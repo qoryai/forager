@@ -78,9 +78,6 @@ type masking struct {
 	covered int
 	// final says the status of the answer, past every 1xx, is written.
 	final bool
-	// before is the byte of the body right before tail, 0 at its start, as
-	// mask.Masker.Scan takes it.
-	before byte
 }
 
 // Header is the headers of the writer it wraps.
@@ -103,11 +100,10 @@ func (mw *masking) Write(b []byte) (int, error) {
 	}
 	buf := append(mw.tail, b...)
 	defer clear(buf)
-	out, rest, kept := mw.m.Scan(nil, buf, mw.covered, mw.before, false)
+	// The masker has the credential's values and no key shape, so no find looks at the
+	// byte before buf: Scan gets 0.
+	out, rest, kept := mw.m.Scan(nil, buf, mw.covered, 0, false)
 	defer clear(out)
-	if rest > 0 {
-		mw.before = buf[rest-1]
-	}
 	mw.tail, mw.covered = append([]byte(nil), buf[rest:]...), kept
 	if len(out) == 0 {
 		return len(b), nil
@@ -135,7 +131,7 @@ func (mw *masking) discard() {
 // server writes once the handler returns.
 func (mw *masking) finish() {
 	if len(mw.tail) > 0 {
-		out, _, _ := mw.m.Scan(nil, mw.tail, mw.covered, mw.before, true)
+		out, _, _ := mw.m.Scan(nil, mw.tail, mw.covered, 0, true)
 		if len(out) > 0 {
 			_, _ = mw.w.Write(out)
 		}

@@ -325,7 +325,8 @@ func TestPrefixesThatOverlapAreMaskedOnce(t *testing.T) {
 // *** by their shapes, which have no WordStart. A find of sk- that starts inside a
 // GitHub token after a letter does not widen that token's ***. A writer agrees with
 // Replace at every split of each text into two writes and in writes of one byte, so it
-// looks at the byte before a prefix that an earlier write ends in.
+// looks at the byte before a prefix that an earlier write ends in, also when a Clear
+// dropped the bytes it kept back.
 func TestAWordStartShapeNeedsNoWordBefore(t *testing.T) {
 	m := mask.New()
 	k20 := strings.Repeat("k", 20)
@@ -365,5 +366,16 @@ func TestAWordStartShapeNeedsNoWordBefore(t *testing.T) {
 	w.Write([]byte("sk-runner"))
 	if out.String() != "task-runner" {
 		t.Errorf("before Flush the writer wrote %q, want %q", out.String(), "task-runner")
+	}
+	// The bytes a Clear drops stay the bytes before the next write: sk- after the
+	// dropped ghp_a is no find.
+	out.Reset()
+	w = mask.NewWriter(&out, m)
+	w.Write([]byte("ghp_a"))
+	m.Clear()
+	w.Write([]byte("sk-" + k20))
+	w.Flush()
+	if out.String() != "sk-"+k20 {
+		t.Errorf("after a Clear that drops ghp_a the writer wrote %q, want %q", out.String(), "sk-"+k20)
 	}
 }
