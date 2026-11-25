@@ -1,81 +1,221 @@
 package mask
 
-import "bytes"
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
 
-// Shape is the form of a kind of key that a masker from [New] replaces with Secret
-// wherever it appears, the prefix included, whether or not the run knows the key's
-// value: Prefix, then a token of at least Min characters of Alphabet. The find covers
-// the whole token, up to Max characters: the characters after them are scanned again
-// as text. A shape is looked for as it is, not percent-encoded or JSON-escaped.
+	"github.com/qoryai/forager/contracts"
+)
+
+// Shape is the form of a kind of key that a masker from [New] or [NewWith] replaces
+// with Secret wherever it appears, the prefix included, whether or not the run knows
+// the key's value: Prefix, then a token of at least Min characters of Alphabet. The
+// find covers the whole token, up to Max characters: the characters after them are
+// scanned again as text. A shape is looked for as it is, not percent-encoded or
+// JSON-escaped. The JSON form is an entry of key-shapes.json
+// (contracts.KeyShapesFile), and [Merge] checks each field as its schema does.
 type Shape struct {
-	// Name says which key the shape is the form of.
-	Name string
-	// Prefix is the text every key of the shape starts with, compared exactly unless
-	// AnyCase is set.
-	Prefix string
+	// Name is the shape's id: 1 to 64 lower-case letters, digits and single hyphens,
+	// such as github-token, once in a list of shapes.
+	Name string `json:"name"`
+	// Prefix is the text every key of the shape starts with, 1 to 64 printable ASCII
+	// characters without a space, compared exactly unless AnyCase is set.
+	Prefix string `json:"prefix"`
 	// AnyCase compares Prefix regardless of the case of its ASCII letters.
-	AnyCase bool
+	AnyCase bool `json:"any_case"`
 	// Blank requires 1 to MaxBlank spaces or tabs between Prefix and the token; the
 	// find covers them.
-	Blank bool
-	// Alphabet is the characters of the token, each an ASCII byte.
-	Alphabet string
-	// Min is how many characters of Alphabet the token has at least.
-	Min int
-	// Max is how many characters of the token a find covers at most: a writer keeps
-	// back at most the prefix, the blanks and Max-1 characters of a token that a write
-	// ends in.
-	Max int
+	Blank bool `json:"blank"`
+	// Alphabet is the characters of the token, printable ASCII without a space, written
+	// as ranges and single characters, such as A-Za-z0-9_-: a - between two characters
+	// is the range from the first up to the second, and a - at the end is the
+	// character - itself.
+	Alphabet string `json:"alphabet"`
+	// Min is how many characters of Alphabet the token has at least, 8 or more.
+	Min int `json:"min"`
+	// Max is how many characters of the token a find covers at most, from Min to
+	// MaxSecretSize: a writer keeps back at most the prefix, the blanks and Max-1
+	// characters of a token that a write ends in.
+	Max int `json:"max"`
 }
 
 // MaxBlank is how many spaces or tabs a [Shape] with Blank allows after its prefix.
 const MaxBlank = 16
 
-// keyMax is the Max of a key's shape: the keys of [Shapes] but the bearer token have
-// 20 to about 110 characters. A token whose prefix can occur inside it costs up to Max
-// steps for each byte a writer keeps back, so the cap stays small.
-const keyMax = 256
+// MaxShapes is how many shapes a masker takes: the default ones and the added ones
+// together. Each shape is looked for in every scan, so the count stays small.
+const MaxShapes = 64
 
-// The alphabets of [Shapes].
+// The bounds of a [Shape]: a name and a prefix of at most 64 characters, which [Merge]
+// checks and the schema does not state, and a min of at least 8, as in the schema.
 const (
-	alnum      = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
-	upperDigit = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
-	// keyChars is the alphabet of a key whose alphabet no public document states.
-	keyChars = alnum + "_-"
-	// tokenChars is the alphabet of a bearer token, the token68 of RFC 7235 without
-	// its padding rule.
-	tokenChars = alnum + "._~+/=-"
+	maxNameLen   = 64
+	maxPrefixLen = 64
+	minToken     = 8
 )
 
-// Shapes is the shapes a masker from [New] replaces, a new slice on each call.
-//
-//   - Anthropic API keys and OAuth tokens: sk-ant- and 16 to 256 of A-Z, a-z, 0-9, _
-//     and -. Anthropic publishes no alphabet or length, so this is the fallback.
-//   - GitHub personal access, OAuth, user-to-server, app installation and refresh
-//     tokens: ghp_, gho_, ghu_, ghs_ and ghr_, each with 36 to 256 of A-Z, a-z and 0-9;
-//     36 is the 30 random and 6 checksum characters of GitHub's token format of 2021,
-//     and a refresh token has 76 characters.
-//   - GitHub fine-grained personal access tokens: github_pat_ and 16 to 256 of A-Z,
-//     a-z, 0-9, _ and -. GitHub publishes no length for them, so this is the fallback.
-//   - AWS access key ids, long-term and temporary: AKIA and ASIA, each with 16 to 256
-//     of A-Z and 0-9; AWS's ids have 20 characters.
-//   - HTTP bearer tokens: bearer in any case, 1 to 16 spaces or tabs, and 16 to 4096
-//     of A-Z, a-z, 0-9 and . _ ~ + / = -. A JSON web token can have thousands of
-//     characters, and a space cannot occur inside the token, so the cap is
-//     MaxSecretSize.
-func Shapes() []Shape {
-	return []Shape{
-		{Name: "Anthropic key", Prefix: "sk-ant-", Alphabet: keyChars, Min: 16, Max: keyMax},
-		{Name: "GitHub personal access token", Prefix: "ghp_", Alphabet: alnum, Min: 36, Max: keyMax},
-		{Name: "GitHub app installation token", Prefix: "ghs_", Alphabet: alnum, Min: 36, Max: keyMax},
-		{Name: "GitHub OAuth token", Prefix: "gho_", Alphabet: alnum, Min: 36, Max: keyMax},
-		{Name: "GitHub user-to-server token", Prefix: "ghu_", Alphabet: alnum, Min: 36, Max: keyMax},
-		{Name: "GitHub refresh token", Prefix: "ghr_", Alphabet: alnum, Min: 36, Max: keyMax},
-		{Name: "GitHub fine-grained personal access token", Prefix: "github_pat_", Alphabet: keyChars, Min: 16, Max: keyMax},
-		{Name: "AWS access key id", Prefix: "AKIA", Alphabet: upperDigit, Min: 16, Max: keyMax},
-		{Name: "AWS temporary access key id", Prefix: "ASIA", Alphabet: upperDigit, Min: 16, Max: keyMax},
-		{Name: "HTTP bearer token", Prefix: "Bearer", AnyCase: true, Blank: true, Alphabet: tokenChars, Min: 16, Max: MaxSecretSize},
+// keyShapes is the form of key-shapes.json.
+type keyShapes struct {
+	Shapes []Shape `json:"shapes"`
+}
+
+// defaults is the shapes of the embedded key-shapes.json, read and checked once; a test
+// reads the same file, so it reads without an error.
+var defaults = sync.OnceValue(func() []Shape {
+	b, err := fs.ReadFile(contracts.FS, contracts.KeyShapesFile)
+	if err != nil {
+		panic(err)
 	}
+	var f keyShapes
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&f); err != nil {
+		panic(contracts.KeyShapesFile + ": " + err.Error())
+	}
+	if err := check(f.Shapes, 0); err != nil {
+		panic(contracts.KeyShapesFile + ": " + err.Error())
+	}
+	return f.Shapes
+})
+
+// Shapes is the default shapes, the ones of key-shapes.json (contracts.KeyShapesFile)
+// that a masker from [New] replaces, a new slice on each call. docs/go.md lists them
+// with the source of each prefix, alphabet and length.
+func Shapes() []Shape { return slices.Clone(defaults()) }
+
+// Merge is the default shapes and then extra, the shapes a deployment adds, a new
+// slice. It refuses an entry of extra that the schema of key-shapes.json refuses, a
+// name the default shapes have or that extra has twice, and more than MaxShapes shapes
+// in all. Each error starts with the fix and counts the entries of extra from 1.
+func Merge(extra []Shape) ([]Shape, error) {
+	d := defaults()
+	if len(d)+len(extra) > MaxShapes {
+		return nil, fmt.Errorf("Add at most %d mask shapes: a masker takes %d, and %d are the default shapes.\nThe list adds %d.", MaxShapes-len(d), MaxShapes, len(d), len(extra))
+	}
+	out := slices.Concat(d, extra)
+	if err := check(out, len(d)); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// check refuses a list of shapes that [Merge] does not return: one with more than
+// MaxShapes shapes, with a shape that [Shape.check] refuses, or with a name twice.
+// from is how many shapes at the start of list are the default ones, which an error
+// does not count: an error counts the others from 1.
+func check(list []Shape, from int) error {
+	if len(list) > MaxShapes {
+		return fmt.Errorf("Give a masker at most %d shapes.\nThe list has %d.", MaxShapes, len(list))
+	}
+	for i, s := range list {
+		if err := s.check(i - from + 1); err != nil {
+			return err
+		}
+		j := slices.IndexFunc(list[:i], func(o Shape) bool { return o.Name == s.Name })
+		switch {
+		case j < 0:
+		case j < from:
+			return fmt.Errorf("Rename mask shape %d: a default shape has that name.\nThe name is %q.", i-from+1, s.Name)
+		default:
+			return fmt.Errorf("Rename mask shape %d: mask shape %d has that name.\nThe name is %q.", i-from+1, j-from+1, s.Name)
+		}
+	}
+	return nil
+}
+
+// check refuses a shape the schema of key-shapes.json refuses, or whose alphabet is not
+// in the form of [Shape.Alphabet], whose name or prefix has more than 64 characters, or
+// whose Max is below its Min. n is the shape's place in its list, from 1.
+func (s Shape) check(n int) error {
+	if !validName(s.Name) {
+		return fmt.Errorf("Set the name of mask shape %d to at most %d of a-z, 0-9 and single hyphens, such as github-token.\nIt is %s.", n, maxNameLen, shown(s.Name))
+	}
+	if s.Prefix == "" || len(s.Prefix) > maxPrefixLen || strings.ContainsFunc(s.Prefix, func(r rune) bool { return r < '!' || r > '~' }) {
+		return fmt.Errorf("Set the prefix of mask shape %d to 1 to %d printable ASCII characters without a space.\nShape %q has %s.", n, maxPrefixLen, s.Name, shown(s.Prefix))
+	}
+	if _, err := expand(s.Alphabet); err != nil {
+		return fmt.Errorf("Write the alphabet of mask shape %d as ranges and characters, such as A-Za-z0-9_-.\n%w The shape is %q.", n, err, s.Name)
+	}
+	if s.Min < minToken || s.Min > MaxSecretSize {
+		return fmt.Errorf("Set the min of mask shape %d to a number from %d to %d.\nShape %q has %d.", n, minToken, MaxSecretSize, s.Name, s.Min)
+	}
+	if s.Max < s.Min || s.Max > MaxSecretSize {
+		return fmt.Errorf("Set the max of mask shape %d to a number from its min, %d, to %d.\nShape %q has %d.", n, s.Min, MaxSecretSize, s.Name, s.Max)
+	}
+	return nil
+}
+
+// validName reports whether name is a shape's name: 1 to 64 of a-z and 0-9 in parts
+// that single hyphens join, the pattern ^[a-z0-9]+(-[a-z0-9]+)*$ of the schema.
+func validName(name string) bool {
+	if name == "" || len(name) > maxNameLen {
+		return false
+	}
+	for _, part := range strings.Split(name, "-") {
+		if part == "" || strings.ContainsFunc(part, func(r rune) bool { return (r < 'a' || r > 'z') && (r < '0' || r > '9') }) {
+			return false
+		}
+	}
+	return true
+}
+
+// shown is s quoted for an error, or its length alone once it has more than 64 bytes.
+func shown(s string) string {
+	if len(s) > 64 {
+		return fmt.Sprintf("%d characters long", len(s))
+	}
+	return strconv.Quote(s)
+}
+
+// expand is the set of bytes an alphabet in the form of [Shape.Alphabet] has, or an
+// error that says what is wrong with it.
+func expand(a string) ([256]bool, error) {
+	var set [256]bool
+	if a == "" {
+		return set, errors.New("The alphabet is empty.")
+	}
+	printable := func(c byte) bool { return '!' <= c && c <= '~' }
+	for i := 0; i < len(a); {
+		c := a[i]
+		switch {
+		case !printable(c):
+			return set, fmt.Errorf("Character %d of the alphabet is a space or no printable ASCII character.", i+1)
+		case c == '-' && i < len(a)-1:
+			return set, fmt.Errorf("Character %d of the alphabet is a - that neither joins a range nor ends the alphabet.", i+1)
+		case i+2 < len(a) && a[i+1] == '-':
+			hi := a[i+2]
+			if !printable(hi) || hi == '-' || hi < c {
+				return set, fmt.Errorf("The range %s of the alphabet does not go from a character up to a later one other than -.", strconv.Quote(a[i:i+3]))
+			}
+			for b := int(c); b <= int(hi); b++ {
+				set[b] = true
+			}
+			i += 3
+		default:
+			set[c] = true
+			i++
+		}
+	}
+	return set, nil
+}
+
+// ShapesJSON is shapes in the form of key-shapes.json, {"shapes": [...]}, indented by
+// two spaces and ending in a line feed: ShapesJSON(Shapes()) is the embedded file, byte
+// for byte.
+func ShapesJSON(shapes []Shape) []byte {
+	if shapes == nil {
+		shapes = []Shape{}
+	}
+	// A Shape has strings, booleans and integers alone, so marshalling cannot fail.
+	b, _ := json.MarshalIndent(keyShapes{Shapes: shapes}, "", "  ")
+	return append(b, '\n')
 }
 
 // shape is a Shape as a masker looks for it. firsts is the first byte of the prefix in
@@ -100,9 +240,8 @@ func compile(shapes []Shape) ([]shape, int) {
 		if s.Prefix != "" {
 			sh.firsts = string(bytes.ToLower(sh.prefix[:1])) + string(bytes.ToUpper(sh.prefix[:1]))
 		}
-		for j := 0; j < len(s.Alphabet); j++ {
-			sh.alpha[s.Alphabet[j]] = true
-		}
+		// The shapes are checked before a masker compiles them, so the alphabet expands.
+		sh.alpha, _ = expand(s.Alphabet)
 		n := len(s.Prefix) + s.Max
 		if s.Blank {
 			n += MaxBlank

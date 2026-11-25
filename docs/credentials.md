@@ -80,8 +80,9 @@ A credential's secret comes from one of three sources:
 - The record lists each credential the run uses, by name. No event contains a
   credential's secret.
 - When an adapter fails, the gateway reports the first line it wrote to standard error,
-  with `***` in place of text in the shape of a known key (`mask.Shapes`) and, for a
-  renewal, of the token the gateway holds for that credential. When an adapter's output
+  with `***` in place of text in the shape of a known key (`mask.Shapes` and the shapes of
+  `gateway.Config.MaskShapes`) and, for a renewal, of the token the gateway holds for
+  that credential. When an adapter's output
   fails `credential.schema.json`, the gateway reports `Fix the output of the adapter
   <PATH> to match credential.schema.json: /apply/0/header fails pattern; ...`: each
   failing location and keyword, at most 5 and then how many more, with no value, and no

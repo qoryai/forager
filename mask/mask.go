@@ -53,7 +53,7 @@ type Masker struct {
 	cleared uint64
 	// secrets counts the different values AddSecret added since the last Clear.
 	secrets int
-	// shapes are the shapes the masker replaces, from New, and shapeLongest the
+	// shapes are the shapes the masker replaces, from New or NewWith, and shapeLongest the
 	// longest find one of them can have; Clear leaves them.
 	shapes       []shape
 	shapeLongest int
@@ -64,7 +64,20 @@ type Masker struct {
 // its writers with [NewWriter] on it.
 func New() *Masker {
 	m := &Masker{}
-	m.shapes, m.shapeLongest = compile(Shapes())
+	m.shapes, m.shapeLongest = compile(defaults())
+	return m
+}
+
+// NewWith is [New] with shapes in place of [Shapes]: pass the list [Merge] returns,
+// the default shapes and a deployment's. NewWith panics on a list that Merge would not
+// return, such as one with a Max above MaxSecretSize, which would make a writer keep
+// back that many bytes; it does not require the default shapes.
+func NewWith(shapes []Shape) *Masker {
+	if err := check(shapes, 0); err != nil {
+		panic("mask.NewWith: " + err.Error())
+	}
+	m := &Masker{}
+	m.shapes, m.shapeLongest = compile(shapes)
 	return m
 }
 

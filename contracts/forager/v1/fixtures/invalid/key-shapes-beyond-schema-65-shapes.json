@@ -1,0 +1,589 @@
+{
+  "shapes": [
+    {
+      "name": "example-0",
+      "prefix": "exk_",
+      "any_case": false,
+      "blank": false,
+      "alphabet": "A-Za-z0-9",
+      "min": 20,
+      "max": 256
+    },
+    {
+      "name": "example-1",
+      "prefix": "exk_",
+      "any_case": false,
+      "blank": false,
+      "alphabet": "A-Za-z0-9",
+      "min": 20,
+      "max": 256
+    },
+    {
+      "name": "example-2",
+      "prefix": "exk_",
+      "any_case": false,
+      "blank": false,
+      "alphabet": "A-Za-z0-9",
+      "min": 20,
+      "max": 256
+    },
+    {
+      "name": "example-3",
+      "prefix": "exk_",
+      "any_case": false,
+      "blank": false,
+      "alphabet": "A-Za-z0-9",
+      "min": 20,
+      "max": 256
+    },
+    {
+      "name": "example-4",
+      "prefix": "exk_",
+      "any_case": false,
+      "blank": false,
+      "alphabet": "A-Za-z0-9",
+      "min": 20,
+      "max": 256
+    },
+    {
+      "name": "example-5",
+      "prefix": "exk_",
+      "any_case": false,
+      "blank": false,
+      "alphabet": "A-Za-z0-9",
+      "min": 20,
+      "max": 256
+    },
+    {
+      "name": "example-6",
+      "prefix": "exk_",
+      "any_case": false,
+      "blank": false,
+      "alphabet": "A-Za-z0-9",
+      "min": 20,
+      "max": 256
+    },
+    {
+      "name": "example-7",
+      "prefix": "exk_",
+      "any_case": false,
+      "blank": false,
+      "alphabet": "A-Za-z0-9",
+      "min": 20,
+      "max": 256
+    },
+    {
+      "name": "example-8",
+      "prefix": "exk_",
+      "any_case": false,
+      "blank": false,
+      "alphabet": "A-Za-z0-9",
+      "min": 20,
+      "max": 256
+    },
+    {
+      "name": "example-9",
+      "prefix": "exk_",
+      "any_case": false,
+      "blank": false,
+      "alphabet": "A-Za-z0-9",
+      "min": 20,
+      "max": 256
+    },
+    {
+      "name": "example-10",
+      "prefix": "exk_",
+      "any_case": false,
+      "blank": false,
+      "alphabet": "A-Za-z0-9",
+      "min": 20,
+      "max": 256
+    },
+    {
+      "name": "example-11",
+      "prefix": "exk_",
+      "any_case": false,
+      "blank": false,
+      "alphabet": "A-Za-z0-9",
+      "min": 20,
+      "max": 256
+    },
+    {
+      "name": "example-12",
+      "prefix": "exk_",
+      "any_case": false,
+      "blank": false,
+      "alphabet": "A-Za-z0-9",
+      "min": 20,
+      "max": 256
+    },
+    {
+      "name": "example-13",
+      "prefix": "exk_",
+      "any_case": false,
+      "blank": false,
+      "alphabet": "A-Za-z0-9",
+      "min": 20,
+      "max": 256
+    },
+    {
+      "name": "example-14",
+      "prefix": "exk_",
+      "any_case": false,
+      "blank": false,
+      "alphabet": "A-Za-z0-9",
+      "min": 20,
+      "max": 256
+    },
+    {
+      "name": "example-15",
+      "prefix": "exk_",
+      "any_case": false,
+      "blank": false,
+      "alphabet": "A-Za-z0-9",
+      "min": 20,
+      "max": 256
+    },
+    {
+      "name": "example-16",
+      "prefix": "exk_",
+      "any_case": false,
+      "blank": false,
+      "alphabet": "A-Za-z0-9",
+      "min": 20,
+      "max": 256
+    },
+    {
+      "name": "example-17",
+      "prefix": "exk_",
+      "any_case": false,
+      "blank": false,
+      "alphabet": "A-Za-z0-9",
+      "min": 20,
+      "max": 256
+    },
+    {
+      "name": "example-18",
+      "prefix": "exk_",
+      "any_case": false,
+      "blank": false,
+      "alphabet": "A-Za-z0-9",
+      "min": 20,
+      "max": 256
+    },
+    {
+      "name": "example-19",
+      "prefix": "exk_",
+      "any_case": false,
+      "blank": false,
+      "alphabet": "A-Za-z0-9",
+      "min": 20,
+      "max": 256
+    },
+    {
+      "name": "example-20",
+      "prefix": "exk_",
+      "any_case": false,
+      "blank": false,
+      "alphabet": "A-Za-z0-9",
+      "min": 20,
+      "max": 256
+    },
+    {
+      "name": "example-21",
+      "prefix": "exk_",
+      "any_case": false,
+      "blank": false,
+      "alphabet": "A-Za-z0-9",
+      "min": 20,
+      "max": 256
+    },
+    {
+      "name": "example-22",
+      "prefix": "exk_",
+      "any_case": false,
+      "blank": false,
+      "alphabet": "A-Za-z0-9",
+      "min": 20,
+      "max": 256
+    },
+    {
+      "name": "example-23",
+      "prefix": "exk_",
+      "any_case": false,
+      "blank": false,
+      "alphabet": "A-Za-z0-9",
+      "min": 20,
+      "max": 256
+    },
+    {
+      "name": "example-24",
+      "prefix": "exk_",
+      "any_case": false,
+      "blank": false,
+      "alphabet": "A-Za-z0-9",
+      "min": 20,
+      "max": 256
+    },
+    {
+      "name": "example-25",
+      "prefix": "exk_",
+      "any_case": false,
+      "blank": false,
+      "alphabet": "A-Za-z0-9",
+      "min": 20,
+      "max": 256
+    },
+    {
+      "name": "example-26",
+      "prefix": "exk_",
+      "any_case": false,
+      "blank": false,
+      "alphabet": "A-Za-z0-9",
+      "min": 20,
+      "max": 256
+    },
+    {
+      "name": "example-27",
+      "prefix": "exk_",
+      "any_case": false,
+      "blank": false,
+      "alphabet": "A-Za-z0-9",
+      "min": 20,
+      "max": 256
+    },
+    {
+      "name": "example-28",
+      "prefix": "exk_",
+      "any_case": false,
+      "blank": false,
+      "alphabet": "A-Za-z0-9",
+      "min": 20,
+      "max": 256
+    },
+    {
+      "name": "example-29",
+      "prefix": "exk_",
+      "any_case": false,
+      "blank": false,
+      "alphabet": "A-Za-z0-9",
+      "min": 20,
+      "max": 256
+    },
+    {
+      "name": "example-30",
+      "prefix": "exk_",
+      "any_case": false,
+      "blank": false,
+      "alphabet": "A-Za-z0-9",
+      "min": 20,
+      "max": 256
+    },
+    {
+      "name": "example-31",
+      "prefix": "exk_",
+      "any_case": false,
+      "blank": false,
+      "alphabet": "A-Za-z0-9",
+      "min": 20,
+      "max": 256
+    },
+    {
+      "name": "example-32",
+      "prefix": "exk_",
+      "any_case": false,
+      "blank": false,
+      "alphabet": "A-Za-z0-9",
+      "min": 20,
+      "max": 256
+    },
+    {
+      "name": "example-33",
+      "prefix": "exk_",
+      "any_case": false,
+      "blank": false,
+      "alphabet": "A-Za-z0-9",
+      "min": 20,
+      "max": 256
+    },
+    {
+      "name": "example-34",
+      "prefix": "exk_",
+      "any_case": false,
+      "blank": false,
+      "alphabet": "A-Za-z0-9",
+      "min": 20,
+      "max": 256
+    },
+    {
+      "name": "example-35",
+      "prefix": "exk_",
+      "any_case": false,
+      "blank": false,
+      "alphabet": "A-Za-z0-9",
+      "min": 20,
+      "max": 256
+    },
+    {
+      "name": "example-36",
+      "prefix": "exk_",
+      "any_case": false,
+      "blank": false,
+      "alphabet": "A-Za-z0-9",
+      "min": 20,
+      "max": 256
+    },
+    {
+      "name": "example-37",
+      "prefix": "exk_",
+      "any_case": false,
+      "blank": false,
+      "alphabet": "A-Za-z0-9",
+      "min": 20,
+      "max": 256
+    },
+    {
+      "name": "example-38",
+      "prefix": "exk_",
+      "any_case": false,
+      "blank": false,
+      "alphabet": "A-Za-z0-9",
+      "min": 20,
+      "max": 256
+    },
+    {
+      "name": "example-39",
+      "prefix": "exk_",
+      "any_case": false,
+      "blank": false,
+      "alphabet": "A-Za-z0-9",
+      "min": 20,
+      "max": 256
+    },
+    {
+      "name": "example-40",
+      "prefix": "exk_",
+      "any_case": false,
+      "blank": false,
+      "alphabet": "A-Za-z0-9",
+      "min": 20,
+      "max": 256
+    },
+    {
+      "name": "example-41",
+      "prefix": "exk_",
+      "any_case": false,
+      "blank": false,
+      "alphabet": "A-Za-z0-9",
+      "min": 20,
+      "max": 256
+    },
+    {
+      "name": "example-42",
+      "prefix": "exk_",
+      "any_case": false,
+      "blank": false,
+      "alphabet": "A-Za-z0-9",
+      "min": 20,
+      "max": 256
+    },
+    {
+      "name": "example-43",
+      "prefix": "exk_",
+      "any_case": false,
+      "blank": false,
+      "alphabet": "A-Za-z0-9",
+      "min": 20,
+      "max": 256
+    },
+    {
+      "name": "example-44",
+      "prefix": "exk_",
+      "any_case": false,
+      "blank": false,
+      "alphabet": "A-Za-z0-9",
+      "min": 20,
+      "max": 256
+    },
+    {
+      "name": "example-45",
+      "prefix": "exk_",
+      "any_case": false,
+      "blank": false,
+      "alphabet": "A-Za-z0-9",
+      "min": 20,
+      "max": 256
+    },
+    {
+      "name": "example-46",
+      "prefix": "exk_",
+      "any_case": false,
+      "blank": false,
+      "alphabet": "A-Za-z0-9",
+      "min": 20,
+      "max": 256
+    },
+    {
+      "name": "example-47",
+      "prefix": "exk_",
+      "any_case": false,
+      "blank": false,
+      "alphabet": "A-Za-z0-9",
+      "min": 20,
+      "max": 256
+    },
+    {
+      "name": "example-48",
+      "prefix": "exk_",
+      "any_case": false,
+      "blank": false,
+      "alphabet": "A-Za-z0-9",
+      "min": 20,
+      "max": 256
+    },
+    {
+      "name": "example-49",
+      "prefix": "exk_",
+      "any_case": false,
+      "blank": false,
+      "alphabet": "A-Za-z0-9",
+      "min": 20,
+      "max": 256
+    },
+    {
+      "name": "example-50",
+      "prefix": "exk_",
+      "any_case": false,
+      "blank": false,
+      "alphabet": "A-Za-z0-9",
+      "min": 20,
+      "max": 256
+    },
+    {
+      "name": "example-51",
+      "prefix": "exk_",
+      "any_case": false,
+      "blank": false,
+      "alphabet": "A-Za-z0-9",
+      "min": 20,
+      "max": 256
+    },
+    {
+      "name": "example-52",
+      "prefix": "exk_",
+      "any_case": false,
+      "blank": false,
+      "alphabet": "A-Za-z0-9",
+      "min": 20,
+      "max": 256
+    },
+    {
+      "name": "example-53",
+      "prefix": "exk_",
+      "any_case": false,
+      "blank": false,
+      "alphabet": "A-Za-z0-9",
+      "min": 20,
+      "max": 256
+    },
+    {
+      "name": "example-54",
+      "prefix": "exk_",
+      "any_case": false,
+      "blank": false,
+      "alphabet": "A-Za-z0-9",
+      "min": 20,
+      "max": 256
+    },
+    {
+      "name": "example-55",
+      "prefix": "exk_",
+      "any_case": false,
+      "blank": false,
+      "alphabet": "A-Za-z0-9",
+      "min": 20,
+      "max": 256
+    },
+    {
+      "name": "example-56",
+      "prefix": "exk_",
+      "any_case": false,
+      "blank": false,
+      "alphabet": "A-Za-z0-9",
+      "min": 20,
+      "max": 256
+    },
+    {
+      "name": "example-57",
+      "prefix": "exk_",
+      "any_case": false,
+      "blank": false,
+      "alphabet": "A-Za-z0-9",
+      "min": 20,
+      "max": 256
+    },
+    {
+      "name": "example-58",
+      "prefix": "exk_",
+      "any_case": false,
+      "blank": false,
+      "alphabet": "A-Za-z0-9",
+      "min": 20,
+      "max": 256
+    },
+    {
+      "name": "example-59",
+      "prefix": "exk_",
+      "any_case": false,
+      "blank": false,
+      "alphabet": "A-Za-z0-9",
+      "min": 20,
+      "max": 256
+    },
+    {
+      "name": "example-60",
+      "prefix": "exk_",
+      "any_case": false,
+      "blank": false,
+      "alphabet": "A-Za-z0-9",
+      "min": 20,
+      "max": 256
+    },
+    {
+      "name": "example-61",
+      "prefix": "exk_",
+      "any_case": false,
+      "blank": false,
+      "alphabet": "A-Za-z0-9",
+      "min": 20,
+      "max": 256
+    },
+    {
+      "name": "example-62",
+      "prefix": "exk_",
+      "any_case": false,
+      "blank": false,
+      "alphabet": "A-Za-z0-9",
+      "min": 20,
+      "max": 256
+    },
+    {
+      "name": "example-63",
+      "prefix": "exk_",
+      "any_case": false,
+      "blank": false,
+      "alphabet": "A-Za-z0-9",
+      "min": 20,
+      "max": 256
+    },
+    {
+      "name": "example-64",
+      "prefix": "exk_",
+      "any_case": false,
+      "blank": false,
+      "alphabet": "A-Za-z0-9",
+      "min": 20,
+      "max": 256
+    }
+  ]
+}

@@ -10,8 +10,8 @@ import (
 	"github.com/qoryai/forager/mask"
 )
 
-// fakeShaped are fake keys of each shape of mask.Shapes, at the shape's least length:
-// none is a real key.
+// fakeShaped are fake keys of the first ten shapes of mask.Shapes, at the shape's least
+// length: none is a real key. TestTheAddedDefaultShapesAreMasked covers the others.
 var fakeShaped = []string{
 	"sk-ant-" + strings.Repeat("x", 16),
 	"ghp_" + strings.Repeat("x", 36),
@@ -25,12 +25,12 @@ var fakeShaped = []string{
 	"Bearer " + strings.Repeat("x", 16),
 }
 
-// TestNewMasksEveryShape pins mask.Shapes in a masker from New: each fake key at its
-// least length is a bare ***, its prefix included, inside text and at its ends; one
-// character fewer is left as it is; a token ends at the first character outside its
-// alphabet; and a token of more than the shape's Max characters, 4096 for a bearer
-// token and 256 for the others, has its characters after Max left as they are. The
-// bearer token's prefix matches in any case, followed by 1 to 16 spaces or tabs. A
+// TestNewMasksEveryShape pins the first ten of mask.Shapes in a masker from New: each
+// fake key at its least length is a bare ***, its prefix included, inside text and at
+// its ends; one character fewer is left as it is; a token ends at the first character
+// outside its alphabet; and a token of more than the shape's Max characters, 4096 for a
+// bearer token and 256 for the others, has its characters after Max left as they are.
+// The bearer token's prefix matches in any case, followed by 1 to 16 spaces or tabs. A
 // masker that New did not make replaces no shape.
 func TestNewMasksEveryShape(t *testing.T) {
 	m := mask.New()
@@ -98,7 +98,8 @@ func TestTheWriterAgreesWithReplaceOnALongToken(t *testing.T) {
 // TestAKeyRepeatedInWritesOfOneByteIsFast pins the cost of the shapes whose prefix can
 // occur inside their token, AKIA and ASIA: 200 KB of each prefix repeated, in writes of
 // 1 byte, masks in less than 5 seconds, 150 under the race detector, and as one
-// Replace; each took about 1.4 seconds on an arm64 laptop with 9 shapes. With a cap of 4096 for AKIA it took about 830 µs per byte, 166 seconds.
+// Replace; each took about 1.4 seconds on an arm64 laptop with 9 shapes, and 1.3 with
+// the 21 default shapes of key-shapes.json. With a cap of 4096 for AKIA it took about 830 µs per byte, 166 seconds.
 func TestAKeyRepeatedInWritesOfOneByteIsFast(t *testing.T) {
 	m := mask.New()
 	for _, prefix := range []string{"AKIA", "ASIA"} {

@@ -10,6 +10,10 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Upgrading
 
+- Read `mask.Shape.Name` as the shape's id, such as `github-personal-access-token`, and
+  `mask.Shape.Alphabet` as ranges and single characters, such as `A-Za-z0-9`: before,
+  `Name` was a phrase and `Alphabet` listed each character. `Shape` has the JSON tags of
+  `key-shapes.json`.
 - Write the member names of Qory Apiary's attach, registration, model-keys and
   run-outcome answers, and of the configuration, in the case their schemas have them.
   Forager reads them by exact case: at the root of one, a member in another case, such
@@ -369,6 +373,20 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Added
 
+- `key-shapes.json` and `key-shapes.schema.json`: the default key shapes that a masker
+  replaces with `***` are a data file, which `mask.Shapes()` reads. Each shape has a
+  `name`, a `prefix`, `any_case`, `blank`, an `alphabet` of ranges and single
+  characters, such as `A-Za-z0-9_-`, and `min` and `max`. Beside the ten shapes of
+  before, the default adds OpenAI's project, service account and admin keys (`sk-proj-`,
+  `sk-svcacct-`, `sk-admin-`), Google API keys (`AIza` and 35 characters), GitLab
+  personal access tokens (`glpat-`), Slack tokens (`xoxa-`, `xoxb-`, `xoxp-`, `xoxr-`,
+  `xoxs-`) and any other key that starts with `sk-` and 20 characters of
+  `A-Z a-z 0-9 _ -`, which also covers text such as `task-` followed by 20 of them.
+  `docs/go.md` lists the sources. `mask.Merge(extra)` returns the default shapes and
+  then a deployment's, refusing an invalid entry, a name of a default shape or a name
+  twice, and more than `mask.MaxShapes` (64) shapes; `mask.NewWith(shapes)` makes a
+  masker with that list; `mask.ShapesJSON(shapes)` writes the file's form; and
+  `contracts.KeyShapesFile` is the file's name. The contract stays at revision 1.
 - `QORY_SESSION`, `session.EnvSession`, in each session's environment: the number the
   gateway assigns to the session's join, counted from 1 in the run, where the gateway
   also numbers a join that it refuses; a walled run that passes it is
@@ -1499,6 +1517,10 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Added
 
+- `gateway.Config.MaskShapes`: the key shapes a deployment adds to the default ones. The
+  gateway replaces a match of either with `***` in the lines of an adapter and of a tool
+  that it reports. `gateway.Start` checks them with `mask.Merge` and returns its error,
+  such as `Rename mask shape 1: a default shape has that name.`
 - The gateway reads OpenAI's limits for a key group of the format `openai-responses`
   (contract README §Credentials, Several model keys, and §The server, The model keys):
   - A ChatGPT subscription's `x-codex-primary-*` and `x-codex-secondary-*` headers:
@@ -2525,6 +2547,10 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Added
 
+- `session.OpenSpec.MaskShapes`: the key shapes a deployment adds to the default ones
+  for a run that makes its masker, which then replaces a match of either with `***`.
+  `session.Open` checks them with `mask.Merge` and returns its error, and refuses
+  `MaskShapes` beside a `Masker`: make that masker with `mask.NewWith`.
 - At the end of each launch of Codex the session reads the rollouts below the
   descriptor's `resume.prefix`: the launch's thread's, the one file `resume.path`
   matches, and every rollout of a child agent of it, found by `parent_thread_id` up to

@@ -239,6 +239,8 @@ type Running struct {
 	stderr  *os.File
 	drained chan struct{}
 	report  func(string)
+	// shaped is the masker of the tool's lines: it replaces the run's key shapes.
+	shaped *mask.Masker
 	// panics gets a panic of the tool's goroutines, under the run's id.
 	panics func(string)
 	// ready says the tool listens, from when its lines are the gateway's to report.
@@ -281,11 +283,19 @@ func (s *Set) Close() {
 // that, what a tool writes to standard error goes to report line by line, and a tool
 // that exits while the run goes on is reported; it is not started again. A ctx that
 // ends while a tool starts ends the wait for it. On a failure every tool started is
-// stopped at once, the one that failed among them, so the stop takes one grace.
-func Start(ctx context.Context, chosen []Chosen, runID string, env []string, report func(string)) (*Set, error) {
+// stopped at once, the one that failed among them, so the stop takes one grace. shapes
+// are the key shapes replaced with *** in each line of a tool that is reported or given
+// as the reason, the list mask.Merge returns; nil is mask.Shapes.
+func Start(ctx context.Context, chosen []Chosen, runID string, env []string, report func(string), shapes []mask.Shape) (*Set, error) {
 	set := &Set{}
+	// The gateway holds none of a tool's secrets, so the masker of its lines replaces
+	// the key shapes alone, and the tools of the run share it.
+	shaped := mask.New()
+	if shapes != nil {
+		shaped = mask.NewWith(shapes)
+	}
 	for _, c := range chosen {
-		t, err := start(ctx, c, runID, env, report)
+		t, err := start(ctx, c, runID, env, report, shaped)
 		if t != nil {
 			set.Tools = append(set.Tools, t)
 		}
@@ -297,7 +307,7 @@ func Start(ctx context.Context, chosen []Chosen, runID string, env []string, rep
 	return set, nil
 }
 
-func start(ctx context.Context, c Chosen, runID string, env []string, report func(string)) (*Running, error) {
+func start(ctx context.Context, c Chosen, runID string, env []string, report func(string), shaped *mask.Masker) (*Running, error) {
 	dir, err := os.MkdirTemp("", socketDirPrefix)
 	if err != nil {
 		return nil, accesskey.ShownError(err)
@@ -323,7 +333,7 @@ func start(ctx context.Context, c Chosen, runID string, env []string, report fun
 	}
 	cmd.Stderr = w
 	t := &Running{Name: c.Name, Serves: c.Serves, Socket: sock, dir: dir, cmd: cmd, exited: make(chan struct{}), drained: make(chan struct{}), stderr: stderr, report: report,
-		panics: routine.ForRun(report, runID)}
+		shaped: shaped, panics: routine.ForRun(report, runID)}
 	err = cmd.Start()
 	w.Close()
 	if err != nil {
@@ -373,7 +383,7 @@ func (t *Running) lines(r io.Reader) {
 		}
 		t.mu.Unlock()
 		if ready {
-			t.report("tool " + accesskey.ShownName(t.Name, false) + ": " + shownLine(line))
+			t.report("tool " + accesskey.ShownName(t.Name, false) + ": " + t.shownLine(line))
 		}
 	}
 	// A line longer than the buffer ends the scan; the rest is read and dropped, so the
@@ -396,7 +406,7 @@ func (t *Running) listens(ctx context.Context) error {
 			t.early = nil
 			t.mu.Unlock()
 			for _, line := range early {
-				t.report("tool " + accesskey.ShownName(t.Name, false) + ": " + shownLine(line))
+				t.report("tool " + accesskey.ShownName(t.Name, false) + ": " + t.shownLine(line))
 			}
 			return nil
 		}
@@ -424,17 +434,15 @@ func (t *Running) reason() string {
 	if len(t.early) == 0 {
 		return ""
 	}
-	return ": " + shownLine(t.early[len(t.early)-1])
+	return ": " + t.shownLine(t.early[len(t.early)-1])
 }
 
-// shapes is the masker of the tool's lines: the gateway holds none of a tool's
-// secrets, so it replaces the matches of mask.Shapes alone.
-var shapes = mask.New()
-
-// shownLine is a line the tool wrote with *** in place of each match of mask.Shapes,
-// and accesskey.ShownValue's phrase in place of a line that contains an access key
-// secret, a run key, a run code or an enrolment code.
-func shownLine(line string) string { return accesskey.ShownValue(shapes.Replace(line), false) }
+// shownLine is a line the tool wrote with *** in place of each match of the run's key
+// shapes, and accesskey.ShownValue's phrase in place of a line that contains an access
+// key secret, a run key, a run code or an enrolment code.
+func (t *Running) shownLine(line string) string {
+	return accesskey.ShownValue(t.shaped.Replace(line), false)
+}
 
 // stop ends the tool and removes its socket's directory.
 func (t *Running) stop() {

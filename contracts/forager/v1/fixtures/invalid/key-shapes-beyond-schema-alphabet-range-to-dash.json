@@ -1,0 +1,13 @@
+{
+  "shapes": [
+    {
+      "name": "example-token",
+      "prefix": "exk_",
+      "any_case": false,
+      "blank": false,
+      "alphabet": "+--",
+      "min": 20,
+      "max": 256
+    }
+  ]
+}
