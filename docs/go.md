@@ -1517,10 +1517,15 @@ token of an alphabet, between a least and a most number of characters (`Min` and
 | Google API key | `AIza` | 35 to 256 of `A-Z a-z 0-9 _ -` | [Microsoft Purview's definition of a Google API key](https://learn.microsoft.com/purview/sit-defn-google-api-key): 39 characters, `AIza` and 35 letters, digits, `-` and `_`; the example key of [Google Cloud's API keys page](https://docs.cloud.google.com/docs/authentication/api-keys) has that form |
 | GitLab personal access token | `glpat-` | 20 to 256 of `A-Z a-z 0-9 _ -` | the prefix is in [GitLab's token prefixes](https://docs.gitlab.com/security/tokens/); the alphabet and the least length are those of the commit scan of Qory's harness |
 | Slack token | `xoxa-`, `xoxb-`, `xoxp-`, `xoxr-`, `xoxs-` | 10 to 256 of `A-Z a-z 0-9 -` | `xoxb-` and `xoxp-` are in [Slack's token types](https://docs.slack.dev/authentication/tokens/), whose oldest user tokens have a secret of 10 characters; the other prefixes, the alphabet and the least length are those of the commit scan of Qory's harness |
-| Any other key that starts with `sk-` | `sk-`, after a byte that is no ASCII letter, digit or `_`, or at the start of the text (`word_start`) | 20 to 256 of `A-Z a-z 0-9 _ -` | the commit scan of Qory's harness, whose pattern starts with a word boundary; it covers the other `sk-` shapes too, and leaves `task-runner-configuration` as it is |
+| Any other key that starts with `sk-` | `sk-`, at the start of the text, after a byte that is no ASCII letter, digit or `_`, or after an escape such as `\n` or `%3D` (`word_start`) | 20 to 256 of `A-Z a-z 0-9 _ -` | the commit scan of Qory's harness, whose pattern starts with a word boundary; it covers the other `sk-` shapes too, and leaves `task-runner-configuration` as it is |
 
 The `***` covers at most `Max` characters of a token: the characters after them stay as
 written, so a writer keeps back at most the prefix, the blanks and `Max`-1 characters.
+Between two writes, a `mask.Writer` keeps back at most the longest find less one byte,
+and 6 bytes of the stream before them. The longest find of a value `AddSecret` adds is
+24576 bytes: a value of `mask.MaxSecretSize` (4096) control bytes, each JSON-escaped as
+`\u00XX`. The longest find of a shape is 4176 bytes: a prefix of 64, 16 blanks and a
+`max` of 4096.
 The keys' tokens stop at 256 characters, because real keys of those shapes have 20 to
 about 160 characters, and a longer cap makes a stream of a repeated prefix, such as
 `AKIAAKIA…` or `ASIAASIA…`, slow to mask. A bearer token, such as a JSON web token, can have thousands
@@ -1543,15 +1548,23 @@ reports. Each entry is a `mask.Shape`, whose JSON form is an entry of `key-shape
 - `name` is the shape's id: lower-case letters and digits in parts that single hyphens
   join, at most 64 characters, such as `github-token`.
 - `prefix` is 1 to 64 printable ASCII characters without a space.
-- `word_start` true counts a find only when the byte before the prefix is not an ASCII
-  letter, digit or `_`, or the prefix starts the text. A writer looks at the last byte
-  of the write before. False, the default when the member is missing, counts a find
-  wherever the prefix is. A second pass over masked text can replace more: in
-  `***sk-` and 20 characters, the `*` before `sk-` is no letter, digit or `_`.
+- `word_start` true counts a find only when the prefix starts the text, or the byte
+  before it is not an ASCII letter, digit or `_`, or the prefix follows an escape: `\`
+  and one letter, `\u` and four hex digits, `\x` and two hex digits, or `%` and two hex
+  digits. So `sk-` counts in `\nsk-`, `\u003dsk-` and `api_key%3Dsk-`, and not in
+  `task-runner-configuration`. It also counts after `\\n`, an escaped backslash and
+  `n`, which ends in `\` and a letter. A writer looks at the last 6 bytes of the writes
+  before; after a `Clear`, the stream goes on as at its start. False, the default when
+  the member is missing, counts a find wherever the prefix is. A second pass over masked
+  text can replace more: in `***sk-` and 20 characters, the `*` before `sk-` is no
+  letter, digit or `_`.
 - `alphabet` is printable ASCII without a space, written as ranges and single
   characters: a `-` between two characters is the range from the first up to the
   second, and a `-` at the end is the character `-` itself.
-- `min` is 8 to 4096, and `max` is from `min` to 4096.
+- `min` is 8 to 4096, and `max` is from `min` to 4096. A `max` above 256 needs `blank`,
+  or a byte of the prefix outside the alphabet: a prefix that can occur inside its
+  token costs up to `max` steps for each byte a writer keeps back. With a `max` of 4096,
+  16 KB of `ak-` repeated, in writes of 1 byte, took 15 seconds; with 256, 0.1 seconds.
 
 `mask.Merge(extra)` returns the default shapes and then `extra`, in their order, and
 refuses an invalid entry, a name of a default shape or a name twice, and more than

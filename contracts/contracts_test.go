@@ -497,7 +497,8 @@ const beyondLinkSchema = "-beyond-schema-"
 // empty prefix or one with a space, an empty alphabet or one with a space or a letter
 // outside ASCII, a min of 7 or a fraction, a max of 4097, any_case or word_start as a
 // string, a pattern member, or no blank; and, beyond the schema, which mask.Merge refuses, a name
-// twice or of 65 characters, a prefix of 65, a max below the min, 65 shapes, and an
+// twice or of 65 characters, a prefix of 65, a max below the min, a max of 257 for a
+// prefix whose bytes are all in the alphabet, 65 shapes, and an
 // alphabet with a - inside that joins no range, a - first, a range down or a range to -.
 // A fixture whose name contains -beyond-schema- breaks a rule only the gateway checks,
 // or for a descriptor the session, or for key shapes mask.Merge, and passes its schema.

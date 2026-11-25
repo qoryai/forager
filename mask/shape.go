@@ -33,8 +33,10 @@ type Shape struct {
 	// Blank requires 1 to MaxBlank spaces or tabs between Prefix and the token; the
 	// find covers them.
 	Blank bool `json:"blank"`
-	// WordStart counts a find only when the byte before the prefix is not an ASCII
-	// letter, digit or _, or the prefix starts the text: sk- in task-runner is no find.
+	// WordStart counts a find only when the prefix starts the text, or the byte before
+	// it is not an ASCII letter, digit or _, or the prefix follows an escape: \ and one
+	// letter, \u and four hex digits, \x and two, or % and two. sk- in task-runner is no
+	// find; sk- in \nsk- and in %3Dsk- is.
 	WordStart bool `json:"word_start"`
 	// Alphabet is the characters of the token, printable ASCII without a space, written
 	// as ranges and single characters, such as A-Za-z0-9_-: a - between two characters
@@ -152,7 +154,52 @@ func (s Shape) check(n int) error {
 	if s.Max < s.Min || s.Max > MaxSecretSize {
 		return fmt.Errorf("Set the max of key shape %d to a number from its min, %d, to %d.\nShape %q has %d.", n, s.Min, MaxSecretSize, s.Name, s.Max)
 	}
+	if s.Max > keyMax && !s.Blank && s.prefixRecurs() {
+		return fmt.Errorf("Set the max of key shape %d to at most %d, or use a prefix with a byte outside its alphabet.\n"+
+			"Shape %q has %d, and its prefix can occur inside its token: a stream of the prefix repeated would be slow to mask.", n, keyMax, s.Name, s.Max)
+	}
 	return nil
+}
+
+// keyMax is the most a shape's Max may be when its prefix can occur inside its token:
+// the default shapes but the bearer token are of keys of 20 to about 160 characters. A
+// token whose prefix can occur inside it costs up to Max steps for each byte a writer
+// keeps back, so the cap stays small: with a Max of 4096, 16 KB of such a prefix
+// repeated took 15 seconds in writes of 1 byte. A prefix cannot occur inside a token
+// when one of its bytes is outside the alphabet, or with Blank, since a find needs a
+// space or a tab after the prefix and the alphabet has neither.
+const keyMax = 256
+
+// prefixRecurs reports whether every byte of the prefix is in the alphabet, in a case
+// the shape allows, so the prefix can occur inside a token. The alphabet is checked.
+func (s Shape) prefixRecurs() bool {
+	set, _ := expand(s.Alphabet)
+	for i := 0; i < len(s.Prefix); i++ {
+		c := s.Prefix[i]
+		in := set[c]
+		if s.AnyCase {
+			in = set[lowerByte(c)] || set[upperByte(c)]
+		}
+		if !in {
+			return false
+		}
+	}
+	return true
+}
+
+// lowerByte and upperByte are c in lower and in upper case, for an ASCII letter.
+func lowerByte(c byte) byte {
+	if 'A' <= c && c <= 'Z' {
+		return c + 'a' - 'A'
+	}
+	return c
+}
+
+func upperByte(c byte) byte {
+	if 'a' <= c && c <= 'z' {
+		return c - 'a' + 'A'
+	}
+	return c
 }
 
 // validName reports whether name is a shape's name: 1 to 64 of a-z and 0-9 in parts
@@ -255,23 +302,73 @@ func compile(shapes []Shape) ([]shape, int) {
 	return out, longest
 }
 
+// maxBefore is how many bytes before a prefix a shape with WordStart looks at: the
+// longest escape, \u and four hex digits.
+const maxBefore = 6
+
 // startsAt reports whether a find of the shape may start at j of in, before being the
-// byte of the text right before in, 0 when in starts the text: with WordStart, only
-// where the byte before j is no ASCII letter, digit or _.
-func (s *shape) startsAt(in []byte, j int, before byte) bool {
+// last bytes of the text right before in, none when in starts the text: with
+// WordStart, only at a word start ([wordStart]).
+func (s *shape) startsAt(in []byte, j int, before []byte) bool {
 	if !s.wordStart {
 		return true
 	}
-	if j > 0 {
-		before = in[j-1]
-	}
-	return !wordByte(before)
+	p, n := lastBytes(before, in[max(j-maxBefore, 0):j])
+	return wordStart(p[:n])
 }
 
-// wordByte reports whether c is an ASCII letter, a digit or _.
-func wordByte(c byte) bool {
-	return 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || c == '_'
+// lastBytes is the last bytes, at most maxBefore, of before and then b, and how many.
+func lastBytes(before, b []byte) (out [maxBefore]byte, n int) {
+	if len(b) >= maxBefore {
+		return out, copy(out[:], b[len(b)-maxBefore:])
+	}
+	keep := min(len(before), maxBefore-len(b))
+	n = copy(out[:], before[len(before)-keep:])
+	return out, n + copy(out[n:], b)
 }
+
+// wordStart reports whether a prefix after the bytes p, the last ones of the text
+// before it, is at a word start: p is empty, as at the start of the text, or its last
+// byte is no ASCII letter, digit or _, or p ends in an escape: \ and one letter, \u
+// and four hex digits, \x and two hex digits, or % and two hex digits. A JSON text
+// writes = as \u003d, a URL as %3D. An escaped backslash before n, \\n, also
+// ends in \ and a letter, so a prefix after it is at a word start too.
+func wordStart(p []byte) bool {
+	n := len(p)
+	if n == 0 {
+		return true
+	}
+	c := p[n-1]
+	switch {
+	case !wordByte(c):
+		return true
+	case n >= 2 && p[n-2] == '\\' && letterByte(c):
+		return true
+	case n >= 3 && p[n-3] == '%' && hexDigits(p[n-2:]):
+		return true
+	case n >= 4 && p[n-4] == '\\' && p[n-3] == 'x' && hexDigits(p[n-2:]):
+		return true
+	case n >= 6 && p[n-6] == '\\' && p[n-5] == 'u' && hexDigits(p[n-4:]):
+		return true
+	}
+	return false
+}
+
+// hexDigits reports whether every byte of b is a hex digit.
+func hexDigits(b []byte) bool {
+	for _, c := range b {
+		if !('0' <= c && c <= '9' || 'a' <= c && c <= 'f' || 'A' <= c && c <= 'F') {
+			return false
+		}
+	}
+	return true
+}
+
+// letterByte reports whether c is an ASCII letter.
+func letterByte(c byte) bool { return 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' }
+
+// wordByte reports whether c is an ASCII letter, a digit or _.
+func wordByte(c byte) bool { return letterByte(c) || '0' <= c && c <= '9' || c == '_' }
 
 // isPrefix reports whether b is the prefix, in a case the shape allows.
 func (s *shape) isPrefix(b []byte) bool {
@@ -339,8 +436,8 @@ func (s *shape) at(in []byte) (n int, open bool) {
 
 // next is the start and the length of the shape's first find at or after from that no
 // byte after in can change, or that ends with in when final; start is -1 for none.
-// before is the byte of the text right before in, 0 when in starts the text.
-func (s *shape) next(in []byte, from int, final bool, before byte) (start, n int) {
+// before is the last bytes of the text right before in, none when in starts the text.
+func (s *shape) next(in []byte, from int, final bool, before []byte) (start, n int) {
 	for from < len(in) {
 		j := s.index(in[from:])
 		if j < 0 {

@@ -14,9 +14,9 @@ release may change what an existing document does, and says so under Upgrading.
   `mask.Shape.Alphabet` as ranges and single characters, such as `A-Za-z0-9`: before,
   `Name` was a phrase and `Alphabet` listed each character. `Shape` has the JSON tags of
   `key-shapes.json`.
-- Pass `mask.Masker.Scan` the byte of the stream right before the bytes it scans, the
-  byte before `rest` of the call before, and 0 for the first bytes: `Scan(dst, b,
-  covered, before, final)`. A shape with `word_start` looks at it.
+- Pass `mask.Masker.Scan` the last bytes of the stream right before the bytes it scans,
+  at most 6 of them read, and none for the first bytes: `Scan(dst, b, covered, before,
+  final)`. A shape with `word_start` looks at them.
 - Write the member names of Qory Apiary's attach, registration, model-keys and
   run-outcome answers, and of the configuration, in the case their schemas have them.
   Forager reads them by exact case: at the root of one, a member in another case, such
@@ -384,9 +384,13 @@ release may change what an existing document does, and says so under Upgrading.
   `sk-svcacct-`, `sk-admin-`), Google API keys (`AIza` and 35 characters), GitLab
   personal access tokens (`glpat-`), Slack tokens (`xoxa-`, `xoxb-`, `xoxp-`, `xoxr-`,
   `xoxs-`) and any other key that starts with `sk-` and 20 characters of
-  `A-Z a-z 0-9 _ -`. A shape with `word_start` counts a find only when the byte before
-  the prefix is not an ASCII letter, digit or `_`, or the prefix starts the text: the
-  shape `sk-` has it, so `task-runner-configuration` stays as it is.
+  `A-Z a-z 0-9 _ -`. A shape with `word_start` counts a find only when the prefix
+  starts the text, or the byte before it is not an ASCII letter, digit or `_`, or the
+  prefix follows an escape: `\` and one letter, `\u` and four hex digits, `\x` and two
+  hex digits, or `%` and two hex digits. The shape `sk-` has it, so
+  `task-runner-configuration` stays as it is, and `\nsk-…` and `api_key%3Dsk-…` are
+  masked. A shape's `max` is at most 256 unless `blank` is true or a byte of its prefix
+  is outside its alphabet, so a stream of a repeated prefix stays fast to mask.
   `docs/go.md` lists the sources. `mask.Merge(extra)` returns the default shapes and
   then a deployment's, refusing an invalid entry, a name of a default shape or a name
   twice, and more than `mask.MaxShapes` (64) shapes; `mask.NewWith(shapes)` makes a

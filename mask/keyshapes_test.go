@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/qoryai/forager/contracts"
 	"github.com/qoryai/forager/mask"
@@ -77,7 +78,9 @@ func TestShapesAreTheFile(t *testing.T) {
 }
 
 // TestMergeKeepsTheOrder pins Merge on lists it accepts: none is the default shapes, and
-// added ones follow the default shapes in their order, in a new slice.
+// added ones follow the default shapes in their order, in a new slice. A max past 256 is
+// accepted with Blank, with a byte of the prefix outside the alphabet, also one outside
+// it only in its case without AnyCase.
 func TestMergeKeepsTheOrder(t *testing.T) {
 	got, err := mask.Merge(nil)
 	if err != nil || !slices.Equal(got, wantShapes) {
@@ -90,6 +93,16 @@ func TestMergeKeepsTheOrder(t *testing.T) {
 	}
 	if want := slices.Concat(wantShapes, []mask.Shape{added, second}); !slices.Equal(got, want) {
 		t.Errorf("Merge = %+v, want %+v", got, want)
+	}
+	for _, long := range []mask.Shape{
+		{Name: "example-blank", Prefix: "ak", Blank: true, Alphabet: keyChars, Min: 20, Max: 4096},
+		{Name: "example-outside", Prefix: "ak!", Alphabet: keyChars, Min: 20, Max: 4096},
+		{Name: "example-case", Prefix: "AK-", Alphabet: "a-z-", Min: 20, Max: 4096},
+		{Name: "example-256", Prefix: "ak-", Alphabet: keyChars, Min: 20, Max: 256},
+	} {
+		if _, err := mask.Merge([]mask.Shape{long}); err != nil {
+			t.Errorf("%s: %v", long.Name, err)
+		}
 	}
 	got[0].Name = "changed"
 	if mask.Shapes()[0].Name != "anthropic-key" {
@@ -147,6 +160,8 @@ func TestMergeRefuses(t *testing.T) {
 		{"a min of 4097", with(func(s *mask.Shape) { s.Min, s.Max = 4097, 4097 }), "Set the min of key shape 1 to a number from 8 to 4096.\nShape \"example-token\" has 4097."},
 		{"a max below the min", with(func(s *mask.Shape) { s.Max = 19 }), "Set the max of key shape 1 to a number from its min, 20, to 4096.\nShape \"example-token\" has 19."},
 		{"a max of 4097", with(func(s *mask.Shape) { s.Max = 4097 }), "Set the max of key shape 1 to a number from its min, 20, to 4096.\nShape \"example-token\" has 4097."},
+		{"a max past 256 with a prefix in the alphabet", with(func(s *mask.Shape) { s.Prefix, s.Alphabet, s.Max = "ak-", "A-Za-z0-9_-", 257 }), "Set the max of key shape 1 to at most 256, or use a prefix with a byte outside its alphabet.\nShape \"example-token\" has 257"},
+		{"a max past 256 with a prefix in the alphabet in any case", with(func(s *mask.Shape) { s.Prefix, s.Alphabet, s.AnyCase, s.Max = "AK-", "a-z-", true, 4096 }), "Set the max of key shape 1 to at most 256, or use a prefix with a byte outside its alphabet."},
 	} {
 		got, err := mask.Merge(c.extra)
 		if err == nil {
@@ -318,15 +333,17 @@ func TestPrefixesThatOverlapAreMaskedOnce(t *testing.T) {
 }
 
 // TestAWordStartShapeNeedsNoWordBefore pins WordStart on the default shape sk-: a find
-// counts only after a byte that is no ASCII letter, digit or _, or at the start of the
-// text. task-runner-configuration and mask- with 20 characters stay as they are, and
-// so do sk- after a digit and after _; sk- with 20 characters after a space, after a
-// quote, after a - and at the start is ***. sk-ant- and sk-proj- keys after a letter are
+// counts only at the start of the text, after a byte that is no ASCII letter, digit or
+// _, or after an escape: \ and a letter, \u and four hex digits, \x and two, or % and
+// two. task-runner-configuration and mask- with 20 characters stay as they are, and so
+// do sk- after a digit, after _ and after what is nearly an escape; sk- with 20
+// characters after a space, a quote, a -, =, \n, \t, %3D, \u003d, \x3d and at the
+// start is ***, and so is sk- after \\n, an escaped backslash and n. sk-ant- and sk-proj- keys after a letter are
 // *** by their shapes, which have no WordStart. A find of sk- that starts inside a
 // GitHub token after a letter does not widen that token's ***. A writer agrees with
 // Replace at every split of each text into two writes and in writes of one byte, so it
-// looks at the byte before a prefix that an earlier write ends in, also when a Clear
-// dropped the bytes it kept back.
+// looks at the bytes before a prefix that earlier writes end in. After a Clear that
+// drops the bytes it kept back, the stream goes on as at its start.
 func TestAWordStartShapeNeedsNoWordBefore(t *testing.T) {
 	m := mask.New()
 	k20 := strings.Repeat("k", 20)
@@ -339,6 +356,23 @@ func TestAWordStartShapeNeedsNoWordBefore(t *testing.T) {
 		"sk-" + k20:                  "***",
 		`"sk-` + k20 + `"`:           `"***"`,
 		"-sk-" + k20:                 "-***",
+		`{"a":"x\nsk-` + k20 + `"}`:  `{"a":"x\n***"}`,
+		`x\tsk-` + k20:               `x\t***`,
+		"api_key%3Dsk-" + k20:        "api_key%3D***",
+		"api_key%3dsk-" + k20:        "api_key%3d***",
+		"key=sk-" + k20:              "key=***",
+		`key\u003dsk-` + k20:         `key\u003d***`,
+		`key\x3dsk-` + k20:           `key\x3d***`,
+		`x\\nsk-` + k20:              `x\\n***`,
+		"x%3Gsk-" + k20:              "x%3Gsk-" + k20,
+		"x%G3sk-" + k20:              "x%G3sk-" + k20,
+		`x\1sk-` + k20:               `x\1sk-` + k20,
+		`x\x3Gsk-` + k20:             `x\x3Gsk-` + k20,
+		`x\y3dsk-` + k20:             `x\y3dsk-` + k20,
+		`x\u03dsk-` + k20:            `x\u03dsk-` + k20,
+		`x\v003dsk-` + k20:           `x\v003dsk-` + k20,
+		`x\u003gsk-` + k20:           `x\u003gsk-` + k20,
+		`x/u003dsk-` + k20:           `x/u003dsk-` + k20,
 		"keysk-ant-api03-" + strings.Repeat("A", 20):          "key***",
 		"keysk-proj-" + strings.Repeat("P", 16):               "key***",
 		"ghp_" + strings.Repeat("a", 36) + "sk-runner-" + k20: "***-runner-" + k20,
@@ -367,15 +401,53 @@ func TestAWordStartShapeNeedsNoWordBefore(t *testing.T) {
 	if out.String() != "task-runner" {
 		t.Errorf("before Flush the writer wrote %q, want %q", out.String(), "task-runner")
 	}
-	// The bytes a Clear drops stay the bytes before the next write: sk- after the
-	// dropped ghp_a is no find.
+	// After a Clear the stream goes on as at its start: sk- right after the dropped
+	// ghp_a is at a word start, though ta was written before.
 	out.Reset()
 	w = mask.NewWriter(&out, m)
+	w.Write([]byte("ta"))
 	w.Write([]byte("ghp_a"))
 	m.Clear()
 	w.Write([]byte("sk-" + k20))
 	w.Flush()
-	if out.String() != "sk-"+k20 {
-		t.Errorf("after a Clear that drops ghp_a the writer wrote %q, want %q", out.String(), "sk-"+k20)
+	if out.String() != "ta***" {
+		t.Errorf("after a Clear that drops ghp_a the writer wrote %q, want %q", out.String(), "ta***")
+	}
+}
+
+// TestAShapeWhosePrefixRecursStaysFast pins the cost of an added shape whose prefix can
+// occur inside its token, ak- with A-Z a-z 0-9 _ -: Merge refuses it with a max of 4096,
+// which took 15 seconds for 16 KB of ak- repeated in writes of 1 byte; with the max of
+// 256 it accepts, and ak! with a max of 4096, the same 16 KB mask in less than 5 seconds,
+// 150 under the race detector, as one Replace does.
+func TestAShapeWhosePrefixRecursStaysFast(t *testing.T) {
+	if _, err := mask.Merge([]mask.Shape{{Name: "example-ak", Prefix: "ak-", Alphabet: keyChars, Min: 20, Max: 4096}}); err == nil {
+		t.Error("Merge accepts ak- with a max of 4096")
+	}
+	for _, s := range []mask.Shape{
+		{Name: "example-ak", Prefix: "ak-", Alphabet: keyChars, Min: 20, Max: 256},
+		{Name: "example-ak", Prefix: "ak!", Alphabet: keyChars, Min: 20, Max: 4096},
+	} {
+		shapes, err := mask.Merge([]mask.Shape{s})
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := mask.NewWith(shapes)
+		text := strings.Repeat(s.Prefix, 16<<10/len(s.Prefix))
+		var out bytes.Buffer
+		w := mask.NewWriter(&out, m)
+		began := time.Now()
+		for i := range len(text) {
+			w.Write([]byte{text[i]})
+		}
+		w.Flush()
+		took := time.Since(began)
+		t.Logf("%s max %d: %d bytes in writes of 1 byte: %s", s.Prefix, s.Max, len(text), took)
+		if limit := slower * 5 * time.Second; took > limit {
+			t.Errorf("%s max %d: took %s, want less than %s", s.Prefix, s.Max, took, limit)
+		}
+		if want := m.Replace(text); out.String() != want {
+			t.Errorf("%s max %d: the writer wrote %d bytes, Replace %d", s.Prefix, s.Max, out.Len(), len(want))
+		}
 	}
 }

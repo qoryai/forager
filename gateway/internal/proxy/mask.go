@@ -101,8 +101,8 @@ func (mw *masking) Write(b []byte) (int, error) {
 	buf := append(mw.tail, b...)
 	defer clear(buf)
 	// The masker has the credential's values and no key shape, so no find looks at the
-	// byte before buf: Scan gets 0.
-	out, rest, kept := mw.m.Scan(nil, buf, mw.covered, 0, false)
+	// bytes before buf: Scan gets none.
+	out, rest, kept := mw.m.Scan(nil, buf, mw.covered, nil, false)
 	defer clear(out)
 	mw.tail, mw.covered = append([]byte(nil), buf[rest:]...), kept
 	if len(out) == 0 {
@@ -131,7 +131,7 @@ func (mw *masking) discard() {
 // server writes once the handler returns.
 func (mw *masking) finish() {
 	if len(mw.tail) > 0 {
-		out, _, _ := mw.m.Scan(nil, mw.tail, mw.covered, 0, true)
+		out, _, _ := mw.m.Scan(nil, mw.tail, mw.covered, nil, true)
 		if len(out) > 0 {
 			_, _ = mw.w.Write(out)
 		}
