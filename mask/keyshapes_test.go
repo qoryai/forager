@@ -142,7 +142,7 @@ func TestMergeRefuses(t *testing.T) {
 		{"a - inside", with(func(s *mask.Shape) { s.Alphabet = "A-Z-a" }), "Write the alphabet of mask shape 1 as ranges and characters, such as A-Za-z0-9_-.\nCharacter 4 of the alphabet is a - that neither joins a range nor ends the alphabet. The shape is \"example-token\"."},
 		{"a range down", with(func(s *mask.Shape) { s.Alphabet = "z-a" }), "Write the alphabet of mask shape 1 as ranges and characters, such as A-Za-z0-9_-.\nThe range \"z-a\" of the alphabet does not go from a character up to a later one other than -. The shape is \"example-token\"."},
 		{"a range to -", with(func(s *mask.Shape) { s.Alphabet = "+--" }), "Write the alphabet of mask shape 1 as ranges and characters, such as A-Za-z0-9_-.\nThe range \"+--\""},
-		{"a range to a space", with(func(s *mask.Shape) { s.Alphabet = "a- " }), "Write the alphabet of mask shape 1 as ranges and characters, such as A-Za-z0-9_-.\nThe range \"a- \""},
+		{"a range to DEL", with(func(s *mask.Shape) { s.Alphabet = "a-\x7f" }), "Write the alphabet of mask shape 1 as ranges and characters, such as A-Za-z0-9_-.\nThe range \"a-\\x7f\""},
 		{"a min of 7", with(func(s *mask.Shape) { s.Min = 7 }), "Set the min of mask shape 1 to a number from 8 to 4096.\nShape \"example-token\" has 7."},
 		{"a min of 4097", with(func(s *mask.Shape) { s.Min, s.Max = 4097, 4097 }), "Set the min of mask shape 1 to a number from 8 to 4096.\nShape \"example-token\" has 4097."},
 		{"a max below the min", with(func(s *mask.Shape) { s.Max = 19 }), "Set the max of mask shape 1 to a number from its min, 20, to 4096.\nShape \"example-token\" has 19."},
