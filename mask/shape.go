@@ -97,7 +97,7 @@ func Shapes() []Shape { return slices.Clone(defaults()) }
 func Merge(extra []Shape) ([]Shape, error) {
 	d := defaults()
 	if len(d)+len(extra) > MaxShapes {
-		return nil, fmt.Errorf("Add at most %d mask shapes: a masker takes %d, and %d are the default shapes.\nThe list adds %d.", MaxShapes-len(d), MaxShapes, len(d), len(extra))
+		return nil, fmt.Errorf("Add at most %d key shapes: a masker takes %d, and %d are the default shapes.\nThe list adds %d.", MaxShapes-len(d), MaxShapes, len(d), len(extra))
 	}
 	out := slices.Concat(d, extra)
 	if err := check(out, len(d)); err != nil {
@@ -122,9 +122,9 @@ func check(list []Shape, from int) error {
 		switch {
 		case j < 0:
 		case j < from:
-			return fmt.Errorf("Rename mask shape %d: a default shape has that name.\nThe name is %q.", i-from+1, s.Name)
+			return fmt.Errorf("Rename key shape %d: a default shape has that name.\nThe name is %q.", i-from+1, s.Name)
 		default:
-			return fmt.Errorf("Rename mask shape %d: mask shape %d has that name.\nThe name is %q.", i-from+1, j-from+1, s.Name)
+			return fmt.Errorf("Rename key shape %d: key shape %d has that name.\nThe name is %q.", i-from+1, j-from+1, s.Name)
 		}
 	}
 	return nil
@@ -135,19 +135,19 @@ func check(list []Shape, from int) error {
 // whose Max is below its Min. n is the shape's place in its list, from 1.
 func (s Shape) check(n int) error {
 	if !validName(s.Name) {
-		return fmt.Errorf("Set the name of mask shape %d to at most %d of a-z, 0-9 and single hyphens, such as github-token.\nIt is %s.", n, maxNameLen, shown(s.Name))
+		return fmt.Errorf("Set the name of key shape %d to at most %d of a-z, 0-9 and single hyphens, such as github-token.\nIt is %s.", n, maxNameLen, shown(s.Name))
 	}
 	if s.Prefix == "" || len(s.Prefix) > maxPrefixLen || strings.ContainsFunc(s.Prefix, func(r rune) bool { return r < '!' || r > '~' }) {
-		return fmt.Errorf("Set the prefix of mask shape %d to 1 to %d printable ASCII characters without a space.\nShape %q has %s.", n, maxPrefixLen, s.Name, shown(s.Prefix))
+		return fmt.Errorf("Set the prefix of key shape %d to 1 to %d printable ASCII characters without a space.\nShape %q has %s.", n, maxPrefixLen, s.Name, shown(s.Prefix))
 	}
 	if _, err := expand(s.Alphabet); err != nil {
-		return fmt.Errorf("Write the alphabet of mask shape %d as ranges and characters, such as A-Za-z0-9_-.\n%w The shape is %q.", n, err, s.Name)
+		return fmt.Errorf("Write the alphabet of key shape %d as ranges and characters, such as A-Za-z0-9_-.\n%w The shape is %q.", n, err, s.Name)
 	}
 	if s.Min < minToken || s.Min > MaxSecretSize {
-		return fmt.Errorf("Set the min of mask shape %d to a number from %d to %d.\nShape %q has %d.", n, minToken, MaxSecretSize, s.Name, s.Min)
+		return fmt.Errorf("Set the min of key shape %d to a number from %d to %d.\nShape %q has %d.", n, minToken, MaxSecretSize, s.Name, s.Min)
 	}
 	if s.Max < s.Min || s.Max > MaxSecretSize {
-		return fmt.Errorf("Set the max of mask shape %d to a number from its min, %d, to %d.\nShape %q has %d.", n, s.Min, MaxSecretSize, s.Name, s.Max)
+		return fmt.Errorf("Set the max of key shape %d to a number from its min, %d, to %d.\nShape %q has %d.", n, s.Min, MaxSecretSize, s.Name, s.Max)
 	}
 	return nil
 }

@@ -126,27 +126,27 @@ func TestMergeRefuses(t *testing.T) {
 		extra []mask.Shape
 		want  string
 	}{
-		{"a default name", with(func(s *mask.Shape) { s.Name = "github-oauth-token" }), "Rename mask shape 1: a default shape has that name.\nThe name is \"github-oauth-token\"."},
-		{"a name twice", []mask.Shape{added, with(func(s *mask.Shape) { s.Prefix = "exl_" })[0]}, "Rename mask shape 2: mask shape 1 has that name.\nThe name is \"example-token\"."},
-		{"too many", many, "Add at most 43 mask shapes: a masker takes 64, and 21 are the default shapes.\nThe list adds 44."},
-		{"an empty name", with(func(s *mask.Shape) { s.Name = "" }), "Set the name of mask shape 1 to at most 64 of a-z, 0-9 and single hyphens, such as github-token.\nIt is \"\"."},
-		{"a name in upper case", with(func(s *mask.Shape) { s.Name = "Example" }), "Set the name of mask shape 1 to"},
-		{"a name with two hyphens", with(func(s *mask.Shape) { s.Name = "example--token" }), "Set the name of mask shape 1 to"},
-		{"a name of 65", with(func(s *mask.Shape) { s.Name = long + "n" }), "Set the name of mask shape 1 to at most 64 of a-z, 0-9 and single hyphens, such as github-token.\nIt is 65 characters long."},
-		{"an empty prefix", with(func(s *mask.Shape) { s.Prefix = "" }), "Set the prefix of mask shape 1 to 1 to 64 printable ASCII characters without a space.\nShape \"example-token\" has \"\"."},
-		{"a prefix with a space", with(func(s *mask.Shape) { s.Name, s.Prefix = long, "ex k" }), "Set the prefix of mask shape 1 to 1 to 64 printable ASCII characters without a space.\nShape \"" + long + "\" has \"ex k\"."},
-		{"a prefix of 65", with(func(s *mask.Shape) { s.Prefix = strings.Repeat("p", 65) }), "Set the prefix of mask shape 1 to"},
-		{"a prefix outside ASCII", with(func(s *mask.Shape) { s.Prefix = "é_" }), "Set the prefix of mask shape 1 to"},
-		{"an empty alphabet", with(func(s *mask.Shape) { s.Alphabet = "" }), "Write the alphabet of mask shape 1 as ranges and characters, such as A-Za-z0-9_-.\nThe alphabet is empty. The shape is \"example-token\"."},
-		{"an alphabet with a space", with(func(s *mask.Shape) { s.Alphabet = "A-Z " }), "Write the alphabet of mask shape 1 as ranges and characters, such as A-Za-z0-9_-.\nCharacter 4 of the alphabet is a space or no printable ASCII character. The shape is \"example-token\"."},
-		{"a - inside", with(func(s *mask.Shape) { s.Alphabet = "A-Z-a" }), "Write the alphabet of mask shape 1 as ranges and characters, such as A-Za-z0-9_-.\nCharacter 4 of the alphabet is a - that neither joins a range nor ends the alphabet. The shape is \"example-token\"."},
-		{"a range down", with(func(s *mask.Shape) { s.Alphabet = "z-a" }), "Write the alphabet of mask shape 1 as ranges and characters, such as A-Za-z0-9_-.\nThe range \"z-a\" of the alphabet does not go from a character up to a later one other than -. The shape is \"example-token\"."},
-		{"a range to -", with(func(s *mask.Shape) { s.Alphabet = "+--" }), "Write the alphabet of mask shape 1 as ranges and characters, such as A-Za-z0-9_-.\nThe range \"+--\""},
-		{"a range to DEL", with(func(s *mask.Shape) { s.Alphabet = "a-\x7f" }), "Write the alphabet of mask shape 1 as ranges and characters, such as A-Za-z0-9_-.\nThe range \"a-\\x7f\""},
-		{"a min of 7", with(func(s *mask.Shape) { s.Min = 7 }), "Set the min of mask shape 1 to a number from 8 to 4096.\nShape \"example-token\" has 7."},
-		{"a min of 4097", with(func(s *mask.Shape) { s.Min, s.Max = 4097, 4097 }), "Set the min of mask shape 1 to a number from 8 to 4096.\nShape \"example-token\" has 4097."},
-		{"a max below the min", with(func(s *mask.Shape) { s.Max = 19 }), "Set the max of mask shape 1 to a number from its min, 20, to 4096.\nShape \"example-token\" has 19."},
-		{"a max of 4097", with(func(s *mask.Shape) { s.Max = 4097 }), "Set the max of mask shape 1 to a number from its min, 20, to 4096.\nShape \"example-token\" has 4097."},
+		{"a default name", with(func(s *mask.Shape) { s.Name = "github-oauth-token" }), "Rename key shape 1: a default shape has that name.\nThe name is \"github-oauth-token\"."},
+		{"a name twice", []mask.Shape{added, with(func(s *mask.Shape) { s.Prefix = "exl_" })[0]}, "Rename key shape 2: key shape 1 has that name.\nThe name is \"example-token\"."},
+		{"too many", many, "Add at most 43 key shapes: a masker takes 64, and 21 are the default shapes.\nThe list adds 44."},
+		{"an empty name", with(func(s *mask.Shape) { s.Name = "" }), "Set the name of key shape 1 to at most 64 of a-z, 0-9 and single hyphens, such as github-token.\nIt is \"\"."},
+		{"a name in upper case", with(func(s *mask.Shape) { s.Name = "Example" }), "Set the name of key shape 1 to"},
+		{"a name with two hyphens", with(func(s *mask.Shape) { s.Name = "example--token" }), "Set the name of key shape 1 to"},
+		{"a name of 65", with(func(s *mask.Shape) { s.Name = long + "n" }), "Set the name of key shape 1 to at most 64 of a-z, 0-9 and single hyphens, such as github-token.\nIt is 65 characters long."},
+		{"an empty prefix", with(func(s *mask.Shape) { s.Prefix = "" }), "Set the prefix of key shape 1 to 1 to 64 printable ASCII characters without a space.\nShape \"example-token\" has \"\"."},
+		{"a prefix with a space", with(func(s *mask.Shape) { s.Name, s.Prefix = long, "ex k" }), "Set the prefix of key shape 1 to 1 to 64 printable ASCII characters without a space.\nShape \"" + long + "\" has \"ex k\"."},
+		{"a prefix of 65", with(func(s *mask.Shape) { s.Prefix = strings.Repeat("p", 65) }), "Set the prefix of key shape 1 to"},
+		{"a prefix outside ASCII", with(func(s *mask.Shape) { s.Prefix = "é_" }), "Set the prefix of key shape 1 to"},
+		{"an empty alphabet", with(func(s *mask.Shape) { s.Alphabet = "" }), "Write the alphabet of key shape 1 as ranges and characters, such as A-Za-z0-9_-.\nThe alphabet is empty. The shape is \"example-token\"."},
+		{"an alphabet with a space", with(func(s *mask.Shape) { s.Alphabet = "A-Z " }), "Write the alphabet of key shape 1 as ranges and characters, such as A-Za-z0-9_-.\nCharacter 4 of the alphabet is a space or no printable ASCII character. The shape is \"example-token\"."},
+		{"a - inside", with(func(s *mask.Shape) { s.Alphabet = "A-Z-a" }), "Write the alphabet of key shape 1 as ranges and characters, such as A-Za-z0-9_-.\nCharacter 4 of the alphabet is a - that neither joins a range nor ends the alphabet. The shape is \"example-token\"."},
+		{"a range down", with(func(s *mask.Shape) { s.Alphabet = "z-a" }), "Write the alphabet of key shape 1 as ranges and characters, such as A-Za-z0-9_-.\nThe range \"z-a\" of the alphabet does not go from a character up to a later one other than -. The shape is \"example-token\"."},
+		{"a range to -", with(func(s *mask.Shape) { s.Alphabet = "+--" }), "Write the alphabet of key shape 1 as ranges and characters, such as A-Za-z0-9_-.\nThe range \"+--\""},
+		{"a range to DEL", with(func(s *mask.Shape) { s.Alphabet = "a-\x7f" }), "Write the alphabet of key shape 1 as ranges and characters, such as A-Za-z0-9_-.\nThe range \"a-\\x7f\""},
+		{"a min of 7", with(func(s *mask.Shape) { s.Min = 7 }), "Set the min of key shape 1 to a number from 8 to 4096.\nShape \"example-token\" has 7."},
+		{"a min of 4097", with(func(s *mask.Shape) { s.Min, s.Max = 4097, 4097 }), "Set the min of key shape 1 to a number from 8 to 4096.\nShape \"example-token\" has 4097."},
+		{"a max below the min", with(func(s *mask.Shape) { s.Max = 19 }), "Set the max of key shape 1 to a number from its min, 20, to 4096.\nShape \"example-token\" has 19."},
+		{"a max of 4097", with(func(s *mask.Shape) { s.Max = 4097 }), "Set the max of key shape 1 to a number from its min, 20, to 4096.\nShape \"example-token\" has 4097."},
 	} {
 		got, err := mask.Merge(c.extra)
 		if err == nil {
@@ -245,7 +245,7 @@ func TestNewWithMasksAnAddedShape(t *testing.T) {
 		shapes []mask.Shape
 		want   string
 	}{
-		{"a max past MaxSecretSize", []mask.Shape{bad}, "mask.NewWith: Set the max of mask shape 1"},
+		{"a max past MaxSecretSize", []mask.Shape{bad}, "mask.NewWith: Set the max of key shape 1"},
 		{"65 shapes", many, "mask.NewWith: Give a masker at most 64 shapes.\nThe list has 65."},
 	} {
 		func() {

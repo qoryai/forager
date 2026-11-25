@@ -1551,7 +1551,7 @@ reports. Each entry is a `mask.Shape`, whose JSON form is an entry of `key-shape
 `mask.Merge(extra)` returns the default shapes and then `extra`, in their order, and
 refuses an invalid entry, a name of a default shape or a name twice, and more than
 `mask.MaxShapes` (64) shapes in all. Each error starts with the fix and counts the
-entries of `extra` from 1, such as `Rename mask shape 1: a default shape has that name.`
+entries of `extra` from 1, such as `Rename key shape 1: a default shape has that name.`
 `session.Open` and `gateway.Start` check the lists with `Merge` and return its error.
 When you pass a `Masker`, make it with `mask.NewWith(shapes)` and the list
 `Merge` returns, and leave `OpenSpec.MaskShapes` empty: `session.Open` refuses both

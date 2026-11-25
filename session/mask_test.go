@@ -843,7 +843,7 @@ func TestAnAddedKeyShapeIsMasked(t *testing.T) {
 		want   string
 	}{
 		{"a default name", []mask.Shape{{Name: "anthropic-key", Prefix: "exk_", Alphabet: "A-Z", Min: 20, Max: 64}}, nil,
-			"Rename mask shape 1: a default shape has that name.\nThe name is \"anthropic-key\"."},
+			"Rename key shape 1: a default shape has that name.\nThe name is \"anthropic-key\"."},
 		{"beside a Masker", added, mask.New(), "Leave OpenSpec.MaskShapes empty beside a Masker, or make the Masker with mask.NewWith."},
 	} {
 		sp, _ := specGateway(t)

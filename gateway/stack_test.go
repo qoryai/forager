@@ -141,7 +141,7 @@ func TestStartRefusesAMaskShapeMergeRefuses(t *testing.T) {
 	start(t, gateway.Config{MaskShapes: []mask.Shape{shape}})
 	shape.Name = "github-oauth-token"
 	_, err := gateway.Start(context.Background(), gateway.Config{Dir: t.TempDir(), MaskShapes: []mask.Shape{shape}})
-	if want := "Rename mask shape 1: a default shape has that name.\nThe name is \"github-oauth-token\"."; err == nil || err.Error() != want {
+	if want := "Rename key shape 1: a default shape has that name.\nThe name is \"github-oauth-token\"."; err == nil || err.Error() != want {
 		t.Errorf("MaskShapes with a default name: %v, want %q", err, want)
 	}
 }

@@ -1520,7 +1520,7 @@ release may change what an existing document does, and says so under Upgrading.
 - `gateway.Config.MaskShapes`: the key shapes a deployment adds to the default ones. The
   gateway replaces a match of either with `***` in the lines of an adapter and of a tool
   that it reports. `gateway.Start` checks them with `mask.Merge` and returns its error,
-  such as `Rename mask shape 1: a default shape has that name.`
+  such as `Rename key shape 1: a default shape has that name.`
 - The gateway reads OpenAI's limits for a key group of the format `openai-responses`
   (contract README §Credentials, Several model keys, and §The server, The model keys):
   - A ChatGPT subscription's `x-codex-primary-*` and `x-codex-secondary-*` headers:
