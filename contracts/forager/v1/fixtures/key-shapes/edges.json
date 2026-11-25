@@ -5,6 +5,7 @@
       "prefix": "!",
       "any_case": false,
       "blank": false,
+      "word_start": false,
       "alphabet": "!-~",
       "min": 8,
       "max": 8
@@ -14,6 +15,7 @@
       "prefix": "~~~",
       "any_case": false,
       "blank": false,
+      "word_start": false,
       "alphabet": "-",
       "min": 4096,
       "max": 4096

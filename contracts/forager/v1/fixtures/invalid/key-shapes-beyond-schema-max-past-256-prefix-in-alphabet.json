@@ -5,6 +5,7 @@
       "prefix": "ak-",
       "any_case": false,
       "blank": false,
+      "word_start": false,
       "alphabet": "A-Za-z0-9_-",
       "min": 20,
       "max": 257

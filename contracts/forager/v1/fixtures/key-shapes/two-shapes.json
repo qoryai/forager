@@ -15,6 +15,7 @@
       "prefix": "Session",
       "any_case": true,
       "blank": true,
+      "word_start": false,
       "alphabet": "A-Za-z0-9._~+/=-",
       "min": 16,
       "max": 4096

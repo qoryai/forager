@@ -1545,6 +1545,8 @@ reports. Each entry is a `mask.Shape`, whose JSON form is an entry of `key-shape
  "word_start": false, "alphabet": "A-Za-z0-9_-", "min": 20, "max": 256}
 ```
 
+Each member is required, and no other member is allowed.
+
 - `name` is the shape's id: lower-case letters and digits in parts that single hyphens
   join, at most 64 characters, such as `github-token`.
 - `prefix` is 1 to 64 printable ASCII characters without a space.
@@ -1553,9 +1555,9 @@ reports. Each entry is a `mask.Shape`, whose JSON form is an entry of `key-shape
   and one letter, `\u` and four hex digits, `\x` and two hex digits, or `%` and two hex
   digits. So `sk-` counts in `\nsk-`, `\u003dsk-` and `api_key%3Dsk-`, and not in
   `task-runner-configuration`. It also counts after `\\n`, an escaped backslash and
-  `n`, which ends in `\` and a letter. A writer looks at the last 6 bytes of the writes
-  before; after a `Clear`, the stream goes on as at its start. False, the default when
-  the member is missing, counts a find wherever the prefix is. A second pass over masked
+  `n`, which ends in `\` and a letter. A `mask.Writer` keeps the last 6 bytes of the
+  writes before and compares them with the escapes; after a `Clear`, the stream goes on
+  as at its start. False counts a find wherever the prefix is. A second pass over masked
   text can replace more: in `***sk-` and 20 characters, the `*` before `sk-` is no
   letter, digit or `_`.
 - `alphabet` is printable ASCII without a space, written as ranges and single
@@ -1566,9 +1568,14 @@ reports. Each entry is a `mask.Shape`, whose JSON form is an entry of `key-shape
   token costs up to `max` steps for each byte a writer keeps back. With a `max` of 4096,
   16 KB of `ak-` repeated, in writes of 1 byte, took 15 seconds; with 256, 0.1 seconds.
 
-`mask.Merge(extra)` returns the default shapes and then `extra`, in their order, and
-refuses an invalid entry, a name of a default shape or a name twice, and more than
-`mask.MaxShapes` (64) shapes in all. Each error starts with the fix and counts the
+`mask.Merge(extra)` returns the default shapes and then `extra`, in their order. It
+refuses a value outside the bounds of `key-shapes.schema.json`, a name of a default
+shape or a name twice, and more than `mask.MaxShapes` (64) shapes in all. `Merge`
+reads `mask.Shape` values, so it does not see the members of the JSON: decoding drops
+an unknown member, such as `pattern`, and makes a missing `blank` false. When you
+decode a deployment's list, refuse unknown members with
+`json.Decoder.DisallowUnknownFields` or the `KnownFields(true)` of a YAML decoder, and
+check the list against `key-shapes.schema.json` to refuse a missing member. Each error starts with the fix and counts the
 entries of `extra` from 1, such as `Rename key shape 1: a default shape has that name.`
 `session.Open` and `gateway.Start` check the lists with `Merge` and return its error.
 When you pass a `Masker`, make it with `mask.NewWith(shapes)` and the list

@@ -209,7 +209,7 @@ func TestTheWriterAgreesWithReplaceOnShapes(t *testing.T) {
 }
 
 // TestMaskingTwiceIsMaskingOnce pins that a masker of the default shapes, apart from
-// WordStart, makes nothing more of its own output: on random texts with shapes' finds
+// WordStart, makes nothing more of what Replace returns: on random texts with shapes' finds
 // and values, one of them with a * inside it, Replace of Replace's output is Replace's
 // output. With WordStart a second pass can replace more: a value right before sk- and
 // 20 characters is ***, and the * before sk- then lets the second pass replace sk-.

@@ -20,7 +20,11 @@ import (
 // find covers the whole token, up to Max characters: the characters after them are
 // scanned again as text. A shape is looked for as it is, not percent-encoded or
 // JSON-escaped. The JSON form is an entry of key-shapes.json
-// (contracts.KeyShapesFile), and [Merge] checks each field as its schema does.
+// (contracts.KeyShapesFile). [Merge] checks the values the schema bounds, but not the
+// members: decoding JSON into a Shape drops an unknown member and makes a missing
+// boolean false. A caller that decodes a deployment's list refuses unknown members,
+// with json.Decoder.DisallowUnknownFields or the KnownFields of a YAML decoder, and a
+// missing member, such as by a check against the schema.
 type Shape struct {
 	// Name is the shape's id: 1 to 64 lower-case letters, digits and single hyphens,
 	// such as github-token, once in a list of shapes.
@@ -96,9 +100,12 @@ var defaults = sync.OnceValue(func() []Shape {
 func Shapes() []Shape { return slices.Clone(defaults()) }
 
 // Merge is the default shapes and then extra, the shapes a deployment adds, a new
-// slice. It refuses an entry of extra that the schema of key-shapes.json refuses, a
-// name the default shapes have or that extra has twice, and more than MaxShapes shapes
-// in all. Each error starts with the fix and counts the entries of extra from 1.
+// slice. It refuses an entry of extra with a value outside the bounds of the schema of
+// key-shapes.json, or one that breaks a rule of the schema's description: a name the
+// default shapes have or that extra has twice, and more than MaxShapes shapes in all,
+// among them. Merge reads Shape values, so a member that a JSON entry lacks or has
+// besides the fields is the caller's to refuse ([Shape]). Each error starts with the
+// fix and counts the entries of extra from 1.
 func Merge(extra []Shape) ([]Shape, error) {
 	d := defaults()
 	if len(d)+len(extra) > MaxShapes {
@@ -143,7 +150,7 @@ func (s Shape) check(n int) error {
 		return fmt.Errorf("Set the name of key shape %d to at most %d of a-z, 0-9 and single hyphens, such as github-token.\nIt is %s.", n, maxNameLen, shown(s.Name))
 	}
 	if s.Prefix == "" || len(s.Prefix) > maxPrefixLen || strings.ContainsFunc(s.Prefix, func(r rune) bool { return r < '!' || r > '~' }) {
-		return fmt.Errorf("Set the prefix of key shape %d to 1 to %d printable ASCII characters without a space.\nShape %q has %s.", n, maxPrefixLen, s.Name, shown(s.Prefix))
+		return fmt.Errorf("Set the prefix of key shape %d to 1 to %d printable ASCII characters without a space.\nThe prefix of shape %q is %s.", n, maxPrefixLen, s.Name, shown(s.Prefix))
 	}
 	if _, err := expand(s.Alphabet); err != nil {
 		return fmt.Errorf("Write the alphabet of key shape %d as ranges and characters, such as A-Za-z0-9_-.\n%w The shape is %q.", n, err, s.Name)
@@ -224,8 +231,8 @@ func shown(s string) string {
 	return strconv.Quote(s)
 }
 
-// expand is the set of bytes an alphabet in the form of [Shape.Alphabet] has, or an
-// error that says what is wrong with it.
+// expand is the set of bytes an alphabet in the form of [Shape.Alphabet] has, or, for
+// an alphabet not in that form, an error with the place of its first fault.
 func expand(a string) ([256]bool, error) {
 	var set [256]bool
 	if a == "" {
@@ -302,7 +309,7 @@ func compile(shapes []Shape) ([]shape, int) {
 	return out, longest
 }
 
-// maxBefore is how many bytes before a prefix a shape with WordStart looks at: the
+// maxBefore is how many bytes before a prefix a shape with WordStart reads: the
 // longest escape, \u and four hex digits.
 const maxBefore = 6
 

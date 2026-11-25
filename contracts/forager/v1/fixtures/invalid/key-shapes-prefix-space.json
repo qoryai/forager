@@ -5,6 +5,7 @@
       "prefix": "ex k_",
       "any_case": false,
       "blank": false,
+      "word_start": false,
       "alphabet": "A-Za-z0-9",
       "min": 20,
       "max": 256

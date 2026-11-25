@@ -146,9 +146,9 @@ func TestMergeRefuses(t *testing.T) {
 		{"a name in upper case", with(func(s *mask.Shape) { s.Name = "Example" }), "Set the name of key shape 1 to"},
 		{"a name with two hyphens", with(func(s *mask.Shape) { s.Name = "example--token" }), "Set the name of key shape 1 to"},
 		{"a name of 65", with(func(s *mask.Shape) { s.Name = long + "n" }), "Set the name of key shape 1 to at most 64 of a-z, 0-9 and single hyphens, such as github-token.\nIt is 65 characters long."},
-		{"an empty prefix", with(func(s *mask.Shape) { s.Prefix = "" }), "Set the prefix of key shape 1 to 1 to 64 printable ASCII characters without a space.\nShape \"example-token\" has \"\"."},
-		{"a prefix with a space", with(func(s *mask.Shape) { s.Name, s.Prefix = long, "ex k" }), "Set the prefix of key shape 1 to 1 to 64 printable ASCII characters without a space.\nShape \"" + long + "\" has \"ex k\"."},
-		{"a prefix of 65", with(func(s *mask.Shape) { s.Prefix = strings.Repeat("p", 65) }), "Set the prefix of key shape 1 to"},
+		{"an empty prefix", with(func(s *mask.Shape) { s.Prefix = "" }), "Set the prefix of key shape 1 to 1 to 64 printable ASCII characters without a space.\nThe prefix of shape \"example-token\" is \"\"."},
+		{"a prefix with a space", with(func(s *mask.Shape) { s.Name, s.Prefix = long, "ex k" }), "Set the prefix of key shape 1 to 1 to 64 printable ASCII characters without a space.\nThe prefix of shape \"" + long + "\" is \"ex k\"."},
+		{"a prefix of 65", with(func(s *mask.Shape) { s.Prefix = strings.Repeat("p", 65) }), "Set the prefix of key shape 1 to 1 to 64 printable ASCII characters without a space.\nThe prefix of shape \"example-token\" is 65 characters long."},
 		{"a prefix outside ASCII", with(func(s *mask.Shape) { s.Prefix = "é_" }), "Set the prefix of key shape 1 to"},
 		{"an empty alphabet", with(func(s *mask.Shape) { s.Alphabet = "" }), "Write the alphabet of key shape 1 as ranges and characters, such as A-Za-z0-9_-.\nThe alphabet is empty. The shape is \"example-token\"."},
 		{"an alphabet with a space", with(func(s *mask.Shape) { s.Alphabet = "A-Z " }), "Write the alphabet of key shape 1 as ranges and characters, such as A-Za-z0-9_-.\nCharacter 4 of the alphabet is a space or no printable ASCII character. The shape is \"example-token\"."},
@@ -342,7 +342,7 @@ func TestPrefixesThatOverlapAreMaskedOnce(t *testing.T) {
 // *** by their shapes, which have no WordStart. A find of sk- that starts inside a
 // GitHub token after a letter does not widen that token's ***. A writer agrees with
 // Replace at every split of each text into two writes and in writes of one byte, so it
-// looks at the bytes before a prefix that earlier writes end in. After a Clear that
+// reads the bytes before a prefix that earlier writes end in. After a Clear that
 // drops the bytes it kept back, the stream goes on as at its start.
 func TestAWordStartShapeNeedsNoWordBefore(t *testing.T) {
 	m := mask.New()
@@ -416,38 +416,47 @@ func TestAWordStartShapeNeedsNoWordBefore(t *testing.T) {
 }
 
 // TestAShapeWhosePrefixRecursStaysFast pins the cost of an added shape whose prefix can
-// occur inside its token, ak- with A-Z a-z 0-9 _ -: Merge refuses it with a max of 4096,
-// which took 15 seconds for 16 KB of ak- repeated in writes of 1 byte; with the max of
-// 256 it accepts, and ak! with a max of 4096, the same 16 KB mask in less than 5 seconds,
-// 150 under the race detector, as one Replace does.
+// occur inside its token, such as ak- with A-Z a-z 0-9 _ -: Merge refuses it with a max
+// of 4096, which took 15 seconds for 16 KB of ak- repeated in writes of 1 byte, and 3.4
+// seconds for 256 KB of tok_ with A-Z a-z 0-9 _ in writes of 64 bytes. With the max of
+// 256 Merge accepts both, and ak! with a max of 4096. Each stream masks in less than 5
+// seconds, 150 under the race detector, to what one Replace returns.
 func TestAShapeWhosePrefixRecursStaysFast(t *testing.T) {
-	if _, err := mask.Merge([]mask.Shape{{Name: "example-ak", Prefix: "ak-", Alphabet: keyChars, Min: 20, Max: 4096}}); err == nil {
-		t.Error("Merge accepts ak- with a max of 4096")
-	}
-	for _, s := range []mask.Shape{
-		{Name: "example-ak", Prefix: "ak-", Alphabet: keyChars, Min: 20, Max: 256},
-		{Name: "example-ak", Prefix: "ak!", Alphabet: keyChars, Min: 20, Max: 4096},
+	for _, c := range []struct {
+		s           mask.Shape
+		size, write int
+	}{
+		{mask.Shape{Name: "example-ak", Prefix: "ak-", Alphabet: keyChars, Min: 20, Max: 256}, 16 << 10, 1},
+		{mask.Shape{Name: "example-ak", Prefix: "ak!", Alphabet: keyChars, Min: 20, Max: 4096}, 16 << 10, 1},
+		{mask.Shape{Name: "example-tok", Prefix: "tok_", Alphabet: "A-Za-z0-9_", Min: 20, Max: 256}, 256 << 10, 64},
 	} {
-		shapes, err := mask.Merge([]mask.Shape{s})
+		if c.s.Prefix != "ak!" {
+			long := c.s
+			long.Max = 4096
+			if _, err := mask.Merge([]mask.Shape{long}); err == nil {
+				t.Errorf("Merge accepts %s with a max of 4096", c.s.Prefix)
+			}
+		}
+		shapes, err := mask.Merge([]mask.Shape{c.s})
 		if err != nil {
 			t.Fatal(err)
 		}
 		m := mask.NewWith(shapes)
-		text := strings.Repeat(s.Prefix, 16<<10/len(s.Prefix))
+		text := strings.Repeat(c.s.Prefix, c.size/len(c.s.Prefix))
 		var out bytes.Buffer
 		w := mask.NewWriter(&out, m)
 		began := time.Now()
-		for i := range len(text) {
-			w.Write([]byte{text[i]})
+		for i := 0; i < len(text); i += c.write {
+			w.Write([]byte(text[i:min(i+c.write, len(text))]))
 		}
 		w.Flush()
 		took := time.Since(began)
-		t.Logf("%s max %d: %d bytes in writes of 1 byte: %s", s.Prefix, s.Max, len(text), took)
+		t.Logf("%s max %d: %d bytes in writes of %d: %s", c.s.Prefix, c.s.Max, len(text), c.write, took)
 		if limit := slower * 5 * time.Second; took > limit {
-			t.Errorf("%s max %d: took %s, want less than %s", s.Prefix, s.Max, took, limit)
+			t.Errorf("%s max %d: took %s, want less than %s", c.s.Prefix, c.s.Max, took, limit)
 		}
 		if want := m.Replace(text); out.String() != want {
-			t.Errorf("%s max %d: the writer wrote %d bytes, Replace %d", s.Prefix, s.Max, out.Len(), len(want))
+			t.Errorf("%s max %d: the writer wrote %d bytes, Replace %d", c.s.Prefix, c.s.Max, out.Len(), len(want))
 		}
 	}
 }

@@ -327,8 +327,8 @@ func index(b []byte, from int, f []byte) int {
 // stands for, which the caller passes as covered with the next bytes. before is the last
 // bytes of the stream right before b, of which Scan reads at most 6: the bytes before
 // rest of the call before, with that call's before ahead of them; empty for the first
-// bytes of the stream, which is how its start is marked. A shape with WordStart looks
-// at them for a find near the start of b. A stream scanned this way, with the bytes
+// bytes of the stream, which is how its start is marked. A shape with WordStart compares
+// them with the bytes and escapes a find may follow, for a find near the start of b. A stream scanned this way, with the bytes
 // kept back scanned with final at its end, is the scan of the whole stream in one call,
 // byte for byte, however the writes split it.
 func (m *Masker) Scan(dst, b []byte, covered int, before []byte, final bool) (out []byte, rest, kept int) {
@@ -655,8 +655,9 @@ type Writer struct {
 	// cleared is the masker's count of Clear calls when tail was kept back.
 	cleared uint64
 	// before and nbefore are the last bytes of the stream right before tail, at most
-	// maxBefore, none at its start and after a Clear: a shape with WordStart looks at
-	// them for a find near the start of tail.
+	// maxBefore, none at its start and after a Clear: a shape with WordStart compares
+	// them with the bytes and escapes a find may follow, for a find near the start of
+	// tail.
 	before  [maxBefore]byte
 	nbefore int
 }

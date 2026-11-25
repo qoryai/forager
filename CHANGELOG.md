@@ -16,7 +16,8 @@ release may change what an existing document does, and says so under Upgrading.
   `key-shapes.json`.
 - Pass `mask.Masker.Scan` the last bytes of the stream right before the bytes it scans,
   at most 6 of them read, and none for the first bytes: `Scan(dst, b, covered, before,
-  final)`. A shape with `word_start` looks at them.
+  final)`. A shape with `word_start` compares them with the bytes and escapes a find may
+  follow.
 - Write the member names of Qory Apiary's attach, registration, model-keys and
   run-outcome answers, and of the configuration, in the case their schemas have them.
   Forager reads them by exact case: at the root of one, a member in another case, such
@@ -392,8 +393,11 @@ release may change what an existing document does, and says so under Upgrading.
   masked. A shape's `max` is at most 256 unless `blank` is true or a byte of its prefix
   is outside its alphabet, so a stream of a repeated prefix stays fast to mask.
   `docs/go.md` lists the sources. `mask.Merge(extra)` returns the default shapes and
-  then a deployment's, refusing an invalid entry, a name of a default shape or a name
-  twice, and more than `mask.MaxShapes` (64) shapes; `mask.NewWith(shapes)` makes a
+  then a deployment's, refusing a value outside the schema's bounds, a name of a
+  default shape or a name twice, and more than `mask.MaxShapes` (64) shapes. `Merge`
+  reads `mask.Shape` values, so when you decode a deployment's list, refuse unknown
+  members, such as with `json.Decoder.DisallowUnknownFields`, and check the list
+  against the schema for a missing member. `mask.NewWith(shapes)` makes a
   masker with that list; `mask.ShapesJSON(shapes)` writes the file's form; and
   `contracts.KeyShapesFile` is the file's name. The contract stays at revision 1.
 - `QORY_SESSION`, `session.EnvSession`, in each session's environment: the number the
