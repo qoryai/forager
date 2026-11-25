@@ -1522,19 +1522,18 @@ token of an alphabet, between a least and a most number of characters (`Min` and
 The `***` covers at most `Max` characters of a token: the characters after them stay as
 written, so a writer keeps back at most the prefix, the blanks and `Max`-1 characters.
 Between two writes, a `mask.Writer` keeps back at most the longest find less one byte,
-and a copy of the 6 bytes written right before them. The longest find of a value `AddSecret` adds is
-24576 bytes: a value of `mask.MaxSecretSize` (4096) control bytes, each JSON-escaped as
-`\u00XX`. The longest find of a shape is 4176 bytes: a prefix of 64, 16 blanks and a
-`max` of 4096.
-The keys' tokens stop at 256 characters, because real keys of those shapes have 20 to
-about 160 characters, and a longer cap makes a stream of a repeated prefix, such as
-`AKIAAKIA…` or `ASIAASIA…`, slow to mask. A bearer token, such as a JSON web token, can have thousands
-of characters, so its cap is 4096, `mask.MaxSecretSize`. A shape is looked for as
-written, not percent-encoded or JSON-escaped; a JSON-escaped `\/` ends a bearer token.
-Shapes whose prefixes start alike, such as `sk-` and `sk-ant-`, give one `***`: of the
-finds at one place the longest wins. `Clear` leaves the shapes. A masker that
-`mask.New()` or `mask.NewWith` did not make, such as the zero `mask.Masker` or
-`mask.Proxy`'s, replaces no shape.
+and a copy of the 6 bytes written right before them. The longest find of a value
+`AddSecret` adds is 24576 bytes: a value of `mask.MaxSecretSize` (4096) control bytes,
+each JSON-escaped as `\u00XX`. The longest find of a shape is 4176 bytes: a prefix of
+64, 16 blanks and a `max` of 4096. The keys' tokens stop at 256 characters, because real
+keys of those shapes have 20 to about 160 characters, and a longer cap makes a stream of
+a repeated prefix, such as `AKIAAKIA…` or `ASIAASIA…`, slow to mask. A bearer token,
+such as a JSON web token, can have thousands of characters, so its cap is 4096,
+`mask.MaxSecretSize`. A shape is looked for as written, not percent-encoded or
+JSON-escaped; a JSON-escaped `\/` ends a bearer token. Shapes whose prefixes start
+alike, such as `sk-` and `sk-ant-`, give one `***`: of the finds at one place the
+longest wins. `Clear` leaves the shapes. A masker that `mask.New()` or `mask.NewWith`
+did not make, such as the zero `mask.Masker` or `mask.Proxy`'s, replaces no shape.
 
 A deployment adds shapes with `OpenSpec.MaskShapes`, for a run that makes its masker, and
 `gateway.Config.MaskShapes`, for the lines of adapters and tools that the gateway
@@ -1564,10 +1563,10 @@ Each member is required, and no other member is allowed.
   characters: a `-` between two characters is the range from the first up to the
   second, and a `-` at the end is the character `-` itself.
 - `min` is 8 to 4096, and `max` is from `min` to 4096. A `max` above 256 needs `blank`,
-  or a byte of the prefix that is outside the alphabet, in both cases when `any_case`
-  is true: a prefix that can occur inside its token costs up to `max` steps for each
-  byte a writer keeps back. With a `max` of 4096,
-  16 KB of `ak-` repeated, in writes of 1 byte, took 15 seconds; with 256, 0.1 seconds.
+  or a byte of the prefix that is outside the alphabet, in both cases when `any_case` is
+  true: a prefix that can occur inside its token costs up to `max` steps for each byte a
+  writer keeps back. With a `max` of 4096, 16 KB of `ak-` repeated, in writes of 1 byte,
+  took 15 seconds; with 256, 0.1 seconds.
 
 `mask.Merge(extra)` returns the default shapes and then `extra`, in their order. It
 refuses a value outside the bounds of `key-shapes.schema.json`, a name of a default
