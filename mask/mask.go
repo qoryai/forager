@@ -324,13 +324,16 @@ func index(b []byte, from int, f []byte) int {
 // or starts with it; or, of a replaced range that a find which starts inside it could
 // extend past the end of b, the bytes from that find's start, after the range's put.
 // rest is where the bytes kept back start in b, and kept how many of them that put
-// stands for, which the caller passes as covered with the next bytes. A stream scanned
-// this way, with the bytes kept back scanned with final at its end, is the scan of the
-// whole stream in one call, byte for byte, however the writes split it.
-func (m *Masker) Scan(dst, b []byte, covered int, final bool) (out []byte, rest, kept int) {
+// stands for, which the caller passes as covered with the next bytes. before is the
+// byte of the stream right before b, the byte before rest of the call before, and 0 for
+// the first bytes of the stream: a shape with WordStart counts a find at the start of b
+// only when before is no ASCII letter, digit or _. A stream scanned this way, with the
+// bytes kept back scanned with final at its end, is the scan of the whole stream in
+// one call, byte for byte, however the writes split it.
+func (m *Masker) Scan(dst, b []byte, covered int, before byte, final bool) (out []byte, rest, kept int) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	return m.scanIn(dst, b, b, covered, final)
+	return m.scanIn(dst, b, b, covered, before, final)
 }
 
 // scanIn is Scan that looks for the finds in in, which has the length of b and its
@@ -338,16 +341,17 @@ func (m *Masker) Scan(dst, b []byte, covered int, final bool) (out []byte, rest,
 // the finds at one place the longest wins, and finds that overlap it widen its range.
 // Each find's next place is kept and looked for again only once the replacing has
 // passed it, and widen looks for each find only forward, so the time is linear in b for
-// a fixed set of finds, however often b contains them and however they overlap. Called
-// with the lock held.
-func (m *Masker) scanIn(dst, b, in []byte, covered int, final bool) (out []byte, rest, kept int) {
+// a fixed set of finds, however often b contains them and however they overlap. before
+// is the byte of the text right before b, 0 when b starts the text. Called with the
+// lock held.
+func (m *Masker) scanIn(dst, b, in []byte, covered int, before byte, final bool) (out []byte, rest, kept int) {
 	covered = min(max(covered, 0), len(b))
 	i := 0
 	if covered > 0 {
 		// The covered bytes go on with a range whose put is written already: every
 		// find that starts in them is part of that range.
-		end := m.widen(in, 0, covered, final)
-		if from := m.goesOn(in, 0, end); !final && from >= 0 {
+		end := m.widen(in, 0, covered, final, before)
+		if from := m.goesOn(in, 0, end, before); !final && from >= 0 {
 			return dst, from, end - from
 		}
 		i = end
@@ -359,7 +363,7 @@ func (m *Masker) scanIn(dst, b, in []byte, covered int, final bool) (out []byte,
 	// sat and slen are each shape's next find, its start and its length.
 	sat, slen := make([]int, len(m.shapes)), make([]int, len(m.shapes))
 	for k := range m.shapes {
-		sat[k], slen[k] = m.shapes[k].next(in, i, final)
+		sat[k], slen[k] = m.shapes[k].next(in, i, final, before)
 	}
 	secret := []byte(Secret)
 	for {
@@ -377,7 +381,7 @@ func (m *Masker) scanIn(dst, b, in []byte, covered int, final bool) (out []byte,
 		}
 		for k := range m.shapes {
 			if sat[k] >= 0 && sat[k] < i {
-				sat[k], slen[k] = m.shapes[k].next(in, i, final)
+				sat[k], slen[k] = m.shapes[k].next(in, i, final, before)
 			}
 			if sat[k] < 0 {
 				continue
@@ -389,8 +393,8 @@ func (m *Masker) scanIn(dst, b, in []byte, covered int, final bool) (out []byte,
 		if start < 0 {
 			break
 		}
-		end := m.widen(in, start, start+n, final)
-		if from := m.goesOn(in, i, end); !final && from >= 0 {
+		end := m.widen(in, start, start+n, final, before)
+		if from := m.goesOn(in, i, end, before); !final && from >= 0 {
 			// A find that could start before the range or at its start and go on
 			// past the end of b, such as a longer value that contains this one or
 			// starts with it, keeps back the bytes from its place, and the range
@@ -409,7 +413,7 @@ func (m *Masker) scanIn(dst, b, in []byte, covered int, final bool) (out []byte,
 	hold := len(b)
 	if !final {
 		for s := max(i, len(b)-(m.window()-1)); s < len(b); s++ {
-			if m.starts(in[s:]) {
+			if m.starts(in, s, before) {
 				hold = s
 				break
 			}
@@ -426,7 +430,7 @@ func (m *Masker) scanIn(dst, b, in []byte, covered int, final bool) (out []byte,
 // cover: each pass over the finds goes on from where the last one stopped, so finds that
 // overlap in turn, such as a value and its percent-encoded form, cost time linear in
 // the range.
-func (m *Masker) widen(in []byte, start, end int, final bool) int {
+func (m *Masker) widen(in []byte, start, end int, final bool, before byte) int {
 	next := make([]int, len(m.pairs))
 	for k := range next {
 		next[k] = start
@@ -471,6 +475,9 @@ func (m *Masker) widen(in []byte, start, end int, final bool) int {
 				}
 				j += snext[k]
 				snext[k] = j + 1
+				if !sh.startsAt(in, j, before) {
+					continue
+				}
 				if f, open := sh.at(in[j:]); f > 0 && (final || !open) && j+f > end {
 					end, grown = j+f, true
 				}
@@ -485,40 +492,43 @@ func (m *Masker) widen(in []byte, start, end int, final bool) int {
 // value's find, and shorter than it, or a shape's find there could change with more
 // bytes. It is -1 when there is none. The place is at most window()-1 bytes before
 // the end of in.
-func (m *Masker) goesOn(in []byte, start, end int) int {
+func (m *Masker) goesOn(in []byte, start, end int, before byte) int {
 	for s := max(start, len(in)-(m.window()-1)); s < end && s < len(in); s++ {
 		for _, p := range m.pairs {
 			if len(in)-s < len(p.find) && bytes.HasPrefix(p.find, in[s:]) {
 				return s
 			}
 		}
-		if m.shapeOpen(in[s:]) {
+		if m.shapeOpen(in, s, before) {
 			return s
 		}
 	}
 	return -1
 }
 
-// shapeOpen reports whether a shape's find at the start of b could change with bytes
-// after b.
-func (m *Masker) shapeOpen(b []byte) bool {
+// shapeOpen reports whether a shape's find at s of in could change with bytes after in,
+// before being the byte of the text right before in.
+func (m *Masker) shapeOpen(in []byte, s int, before byte) bool {
 	for k := range m.shapes {
-		if _, open := m.shapes[k].at(b); open {
+		if !m.shapes[k].startsAt(in, s, before) {
+			continue
+		}
+		if _, open := m.shapes[k].at(in[s:]); open {
 			return true
 		}
 	}
 	return false
 }
 
-// starts reports whether a value's find starts with b, or a shape's find at the start
-// of b could change with bytes after b.
-func (m *Masker) starts(b []byte) bool {
+// starts reports whether a value's find starts with in[s:], or a shape's find at s of in
+// could change with bytes after in, before being the byte of the text right before in.
+func (m *Masker) starts(in []byte, s int, before byte) bool {
 	for _, p := range m.pairs {
-		if bytes.HasPrefix(p.find, b) {
+		if bytes.HasPrefix(p.find, in[s:]) {
 			return true
 		}
 	}
-	return m.shapeOpen(b)
+	return m.shapeOpen(in, s, before)
 }
 
 // contains reports whether b contains a value's find or a shape's prefix.
@@ -553,7 +563,7 @@ func (m *Masker) replace(s string) string {
 	if !m.contains(b) {
 		return s
 	}
-	out, _, _ := m.scanIn(nil, b, b, 0, true)
+	out, _, _ := m.scanIn(nil, b, b, 0, 0, true)
 	return string(out)
 }
 
@@ -581,7 +591,7 @@ func (m *Masker) replaceFold(s string) string {
 	if !m.contains(in) {
 		return s
 	}
-	out, _, _ := m.scanIn(nil, b, in, 0, true)
+	out, _, _ := m.scanIn(nil, b, in, 0, 0, true)
 	return string(out)
 }
 
@@ -642,6 +652,9 @@ type Writer struct {
 	covered int
 	// cleared is the masker's count of Clear calls when tail was kept back.
 	cleared uint64
+	// before is the byte of the stream right before tail, 0 at its start: a shape with
+	// WordStart looks at it for a find at the start of tail.
+	before byte
 }
 
 // NewWriter returns a writer that writes to w with every find of m replaced. With a nil
@@ -697,6 +710,10 @@ func (mw *Writer) scan(b []byte, final bool) []byte {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	if mw.cleared != m.cleared {
+		// The bytes kept back are dropped, and the stream goes on after them.
+		if len(mw.tail) > 0 {
+			mw.before = mw.tail[len(mw.tail)-1]
+		}
 		clear(mw.tail)
 		mw.tail, mw.covered, mw.cleared = nil, 0, m.cleared
 	}
@@ -704,7 +721,10 @@ func (mw *Writer) scan(b []byte, final bool) []byte {
 	buf = append(append(buf, mw.tail...), b...)
 	defer clear(buf)
 	clear(mw.tail)
-	out, rest, kept := m.scanIn(nil, buf, buf, mw.covered, final)
+	out, rest, kept := m.scanIn(nil, buf, buf, mw.covered, mw.before, final)
+	if rest > 0 {
+		mw.before = buf[rest-1]
+	}
 	mw.tail, mw.covered = nil, 0
 	if rest < len(buf) {
 		mw.tail, mw.covered = append([]byte(nil), buf[rest:]...), kept

@@ -126,7 +126,7 @@ func TestAKeyRepeatedInWritesOfOneByteIsFast(t *testing.T) {
 // prefixes and their starts, tokens of 0 to 300 characters of an alphabet that mixes
 // the shapes' alphabets, and values the masker has.
 func shapedText(r *rand.Rand, values []string) string {
-	pieces := []string{"sk-ant-", "ghp_", "ghs_", "gho_", "ghu_", "ghr_", "github_pat_", "AKIA", "ASIA", "AS", "Bearer ", "bearer\t", "BEARER  ", "beare", " \t", "gh", "github_", "Bear", "sk-an", "AK", " ", "*", "\n", "%2F", "/"}
+	pieces := []string{"sk-ant-", "ghp_", "ghs_", "gho_", "ghu_", "ghr_", "github_pat_", "AKIA", "ASIA", "AS", "Bearer ", "bearer\t", "BEARER  ", "beare", " \t", "gh", "github_", "Bear", "sk-an", "sk-", "task-", "AK", " ", "*", "\n", "%2F", "/"}
 	var b strings.Builder
 	for range 1 + r.IntN(8) {
 		switch r.IntN(4) {
@@ -208,14 +208,26 @@ func TestTheWriterAgreesWithReplaceOnShapes(t *testing.T) {
 	}
 }
 
-// TestMaskingTwiceIsMaskingOnce pins that a masker from New makes nothing more of its
-// own output: on random texts with shapes' finds and values, one of them with a * inside
-// it, Replace of Replace's output is Replace's output.
+// TestMaskingTwiceIsMaskingOnce pins that a masker of the default shapes, apart from
+// WordStart, makes nothing more of its own output: on random texts with shapes' finds
+// and values, one of them with a * inside it, Replace of Replace's output is Replace's
+// output. With WordStart a second pass can replace more: a value right before sk- and
+// 20 characters is ***, and the * before sk- then lets the second pass replace sk-.
 func TestMaskingTwiceIsMaskingOnce(t *testing.T) {
+	m := mask.New()
+	m.AddSecret([]byte("xxxxXXXX"))
+	text := "xxxxXXXXsk-" + strings.Repeat("k", 20)
+	if once, twice := m.Replace(text), m.Replace(m.Replace(text)); once != "***sk-"+strings.Repeat("k", 20) || twice != "******" {
+		t.Errorf("a value right before sk-: once %q, twice %q", once, twice)
+	}
+	shapes := mask.Shapes()
+	for i := range shapes {
+		shapes[i].WordStart = false
+	}
 	r := rand.New(rand.NewPCG(5, 6))
 	candidates := []string{"xxxxXXXX", "x-y", "ghp_xx", "fake*value", "fa**ke-value", "Bearer x"}
 	for range 3000 {
-		m := mask.New()
+		m := mask.NewWith(shapes)
 		var values []string
 		for range r.IntN(3) {
 			v := candidates[r.IntN(len(candidates))]

@@ -33,6 +33,9 @@ type Shape struct {
 	// Blank requires 1 to MaxBlank spaces or tabs between Prefix and the token; the
 	// find covers them.
 	Blank bool `json:"blank"`
+	// WordStart counts a find only when the byte before the prefix is not an ASCII
+	// letter, digit or _, or the prefix starts the text: sk- in task-runner is no find.
+	WordStart bool `json:"word_start"`
 	// Alphabet is the characters of the token, printable ASCII without a space, written
 	// as ranges and single characters, such as A-Za-z0-9_-: a - between two characters
 	// is the range from the first up to the second, and a - at the end is the
@@ -221,13 +224,14 @@ func ShapesJSON(shapes []Shape) []byte {
 // shape is a Shape as a masker looks for it. firsts is the first byte of the prefix in
 // each case it may have.
 type shape struct {
-	prefix  []byte
-	anyCase bool
-	blank   bool
-	firsts  string
-	alpha   [256]bool
-	min     int
-	max     int
+	prefix    []byte
+	anyCase   bool
+	blank     bool
+	wordStart bool
+	firsts    string
+	alpha     [256]bool
+	min       int
+	max       int
 }
 
 // compile is the shapes as a masker looks for them, and the longest find one of them
@@ -236,7 +240,7 @@ func compile(shapes []Shape) ([]shape, int) {
 	out := make([]shape, len(shapes))
 	longest := 0
 	for i, s := range shapes {
-		sh := shape{prefix: []byte(s.Prefix), anyCase: s.AnyCase, blank: s.Blank, min: s.Min, max: s.Max}
+		sh := shape{prefix: []byte(s.Prefix), anyCase: s.AnyCase, blank: s.Blank, wordStart: s.WordStart, min: s.Min, max: s.Max}
 		if s.Prefix != "" {
 			sh.firsts = string(bytes.ToLower(sh.prefix[:1])) + string(bytes.ToUpper(sh.prefix[:1]))
 		}
@@ -249,6 +253,24 @@ func compile(shapes []Shape) ([]shape, int) {
 		out[i], longest = sh, max(longest, n)
 	}
 	return out, longest
+}
+
+// startsAt reports whether a find of the shape may start at j of in, before being the
+// byte of the text right before in, 0 when in starts the text: with WordStart, only
+// where the byte before j is no ASCII letter, digit or _.
+func (s *shape) startsAt(in []byte, j int, before byte) bool {
+	if !s.wordStart {
+		return true
+	}
+	if j > 0 {
+		before = in[j-1]
+	}
+	return !wordByte(before)
+}
+
+// wordByte reports whether c is an ASCII letter, a digit or _.
+func wordByte(c byte) bool {
+	return 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || c == '_'
 }
 
 // isPrefix reports whether b is the prefix, in a case the shape allows.
@@ -317,13 +339,18 @@ func (s *shape) at(in []byte) (n int, open bool) {
 
 // next is the start and the length of the shape's first find at or after from that no
 // byte after in can change, or that ends with in when final; start is -1 for none.
-func (s *shape) next(in []byte, from int, final bool) (start, n int) {
+// before is the byte of the text right before in, 0 when in starts the text.
+func (s *shape) next(in []byte, from int, final bool, before byte) (start, n int) {
 	for from < len(in) {
 		j := s.index(in[from:])
 		if j < 0 {
 			break
 		}
 		j += from
+		if !s.startsAt(in, j, before) {
+			from = j + 1
+			continue
+		}
 		if n, open := s.at(in[j:]); n > 0 && (final || !open) {
 			return j, n
 		}

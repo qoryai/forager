@@ -46,7 +46,7 @@ var wantShapes = []mask.Shape{
 	{Name: "slack-xoxp-token", Prefix: "xoxp-", Alphabet: slackChars, Min: 10, Max: 256},
 	{Name: "slack-xoxr-token", Prefix: "xoxr-", Alphabet: slackChars, Min: 10, Max: 256},
 	{Name: "slack-xoxs-token", Prefix: "xoxs-", Alphabet: slackChars, Min: 10, Max: 256},
-	{Name: "sk-api-key", Prefix: "sk-", Alphabet: keyChars, Min: 20, Max: 256},
+	{Name: "sk-api-key", Prefix: "sk-", WordStart: true, Alphabet: keyChars, Min: 20, Max: 256},
 }
 
 // added is a shape a deployment adds, fake and in none of the default shapes.
@@ -314,5 +314,56 @@ func TestPrefixesThatOverlapAreMaskedOnce(t *testing.T) {
 	}
 	if got := writeSplit(m, text, ones); got != want {
 		t.Fatalf("writes of 1 byte: the writer wrote %q, want %q", got, want)
+	}
+}
+
+// TestAWordStartShapeNeedsNoWordBefore pins WordStart on the default shape sk-: a find
+// counts only after a byte that is no ASCII letter, digit or _, or at the start of the
+// text. task-runner-configuration and mask- with 20 characters stay as they are, and
+// so do sk- after a digit and after _; sk- with 20 characters after a space, after a
+// quote, after a - and at the start is ***. sk-ant- and sk-proj- keys after a letter are
+// *** by their shapes, which have no WordStart. A find of sk- that starts inside a
+// GitHub token after a letter does not widen that token's ***. A writer agrees with
+// Replace at every split of each text into two writes and in writes of one byte, so it
+// looks at the byte before a prefix that an earlier write ends in.
+func TestAWordStartShapeNeedsNoWordBefore(t *testing.T) {
+	m := mask.New()
+	k20 := strings.Repeat("k", 20)
+	for text, want := range map[string]string{
+		"task-runner-configuration":  "task-runner-configuration",
+		"mask-" + k20:                "mask-" + k20,
+		"x9sk-" + k20:                "x9sk-" + k20,
+		"x_sk-" + k20:                "x_sk-" + k20,
+		"the key sk-" + k20 + " end": "the key *** end",
+		"sk-" + k20:                  "***",
+		`"sk-` + k20 + `"`:           `"***"`,
+		"-sk-" + k20:                 "-***",
+		"keysk-ant-api03-" + strings.Repeat("A", 20):          "key***",
+		"keysk-proj-" + strings.Repeat("P", 16):               "key***",
+		"ghp_" + strings.Repeat("a", 36) + "sk-runner-" + k20: "***-runner-" + k20,
+	} {
+		if got := m.Replace(text); got != want {
+			t.Errorf("Replace(%q) = %q, want %q", text, got, want)
+		}
+		for k := 0; k <= len(text); k++ {
+			if got := writeSplit(m, text, []int{k}); got != want {
+				t.Errorf("%q split at %d: the writer wrote %q, want %q", text, k, got, want)
+			}
+		}
+		ones := make([]int, len(text))
+		for i := range ones {
+			ones[i] = 1
+		}
+		if got := writeSplit(m, text, ones); got != want {
+			t.Errorf("%q in writes of 1 byte: the writer wrote %q, want %q", text, got, want)
+		}
+	}
+	// A prefix after a letter of an earlier write keeps nothing back for sk-.
+	var out bytes.Buffer
+	w := mask.NewWriter(&out, m)
+	w.Write([]byte("ta"))
+	w.Write([]byte("sk-runner"))
+	if out.String() != "task-runner" {
+		t.Errorf("before Flush the writer wrote %q, want %q", out.String(), "task-runner")
 	}
 }

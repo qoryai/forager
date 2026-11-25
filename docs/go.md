@@ -1517,7 +1517,7 @@ token of an alphabet, between a least and a most number of characters (`Min` and
 | Google API key | `AIza` | 35 to 256 of `A-Z a-z 0-9 _ -` | [Microsoft Purview's definition of a Google API key](https://learn.microsoft.com/purview/sit-defn-google-api-key): 39 characters, `AIza` and 35 letters, digits, `-` and `_`; the example key of [Google Cloud's API keys page](https://docs.cloud.google.com/docs/authentication/api-keys) has that form |
 | GitLab personal access token | `glpat-` | 20 to 256 of `A-Z a-z 0-9 _ -` | the prefix is in [GitLab's token prefixes](https://docs.gitlab.com/security/tokens/); the alphabet and the least length are those of the commit scan of Qory's harness |
 | Slack token | `xoxa-`, `xoxb-`, `xoxp-`, `xoxr-`, `xoxs-` | 10 to 256 of `A-Z a-z 0-9 -` | `xoxb-` and `xoxp-` are in [Slack's token types](https://docs.slack.dev/authentication/tokens/), whose oldest user tokens have a secret of 10 characters; the other prefixes, the alphabet and the least length are those of the commit scan of Qory's harness |
-| Any other key that starts with `sk-` | `sk-` | 20 to 256 of `A-Z a-z 0-9 _ -` | the commit scan of Qory's harness; it covers the other `sk-` shapes too, and text such as `task-` followed by 20 of the alphabet |
+| Any other key that starts with `sk-` | `sk-`, after a byte that is no ASCII letter, digit or `_`, or at the start of the text (`word_start`) | 20 to 256 of `A-Z a-z 0-9 _ -` | the commit scan of Qory's harness, whose pattern starts with a word boundary; it covers the other `sk-` shapes too, and leaves `task-runner-configuration` as it is |
 
 The `***` covers at most `Max` characters of a token: the characters after them stay as
 written, so a writer keeps back at most the prefix, the blanks and `Max`-1 characters.
@@ -1537,12 +1537,17 @@ reports. Each entry is a `mask.Shape`, whose JSON form is an entry of `key-shape
 
 ```json
 {"name": "example-token", "prefix": "exk_", "any_case": false, "blank": false,
- "alphabet": "A-Za-z0-9_-", "min": 20, "max": 256}
+ "word_start": false, "alphabet": "A-Za-z0-9_-", "min": 20, "max": 256}
 ```
 
 - `name` is the shape's id: lower-case letters and digits in parts that single hyphens
   join, at most 64 characters, such as `github-token`.
 - `prefix` is 1 to 64 printable ASCII characters without a space.
+- `word_start` true counts a find only when the byte before the prefix is not an ASCII
+  letter, digit or `_`, or the prefix starts the text. A writer looks at the last byte
+  of the write before. False, the default when the member is missing, counts a find
+  wherever the prefix is. A second pass over masked text can replace more: in
+  `***sk-` and 20 characters, the `*` before `sk-` is no letter, digit or `_`.
 - `alphabet` is printable ASCII without a space, written as ranges and single
   characters: a `-` between two characters is the range from the first up to the
   second, and a `-` at the end is the character `-` itself.
