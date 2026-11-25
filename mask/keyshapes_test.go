@@ -160,8 +160,10 @@ func TestMergeRefuses(t *testing.T) {
 		{"a min of 4097", with(func(s *mask.Shape) { s.Min, s.Max = 4097, 4097 }), "Set the min of key shape 1 to a number from 8 to 4096.\nShape \"example-token\" has 4097."},
 		{"a max below the min", with(func(s *mask.Shape) { s.Max = 19 }), "Set the max of key shape 1 to a number from its min, 20, to 4096.\nShape \"example-token\" has 19."},
 		{"a max of 4097", with(func(s *mask.Shape) { s.Max = 4097 }), "Set the max of key shape 1 to a number from its min, 20, to 4096.\nShape \"example-token\" has 4097."},
-		{"a max past 256 with a prefix in the alphabet", with(func(s *mask.Shape) { s.Prefix, s.Alphabet, s.Max = "ak-", "A-Za-z0-9_-", 257 }), "Set the max of key shape 1 to at most 256, or use a prefix with a byte outside its alphabet.\nShape \"example-token\" has 257"},
-		{"a max past 256 with a prefix in the alphabet in any case", with(func(s *mask.Shape) { s.Prefix, s.Alphabet, s.AnyCase, s.Max = "AK-", "a-z-", true, 4096 }), "Set the max of key shape 1 to at most 256, or use a prefix with a byte outside its alphabet."},
+		{"a max past 256 with a prefix in the alphabet", with(func(s *mask.Shape) { s.Prefix, s.Alphabet, s.Max = "ak-", "A-Za-z0-9_-", 257 }), "Set the max of key shape 1 to at most 256, set blank, or use a prefix byte outside the alphabet.\nShape \"example-token\" has 257"},
+		{"a max past 256 with a prefix in the alphabet in any case", with(func(s *mask.Shape) { s.Prefix, s.Alphabet, s.AnyCase, s.Max = "AK-", "a-z-", true, 4096 }), "Set the max of key shape 1 to at most 256, set blank, or use a prefix byte outside the alphabet.\n" +
+			"Shape \"example-token\" has 4096, and each byte of its prefix is in the alphabet, in one case or the other when any_case is true: " +
+			"a stream of the prefix repeated is slow to mask."},
 	} {
 		got, err := mask.Merge(c.extra)
 		if err == nil {
@@ -343,7 +345,7 @@ func TestPrefixesThatOverlapAreMaskedOnce(t *testing.T) {
 // GitHub token after a letter does not widen that token's ***. A writer agrees with
 // Replace at every split of each text into two writes and in writes of one byte, so it
 // reads the bytes before a prefix that earlier writes end in. After a Clear that
-// drops the bytes it kept back, the stream goes on as at its start.
+// drops the bytes it kept back, and after a Flush, the stream goes on as at its start.
 func TestAWordStartShapeNeedsNoWordBefore(t *testing.T) {
 	m := mask.New()
 	k20 := strings.Repeat("k", 20)
@@ -413,22 +415,36 @@ func TestAWordStartShapeNeedsNoWordBefore(t *testing.T) {
 	if out.String() != "ta***" {
 		t.Errorf("after a Clear that drops ghp_a the writer wrote %q, want %q", out.String(), "ta***")
 	}
+
+	// After a Flush the stream starts again, though nothing was kept back.
+	out.Reset()
+	w = mask.NewWriter(&out, m)
+	w.Write([]byte("ta"))
+	w.Flush()
+	w.Write([]byte("sk-" + k20))
+	w.Flush()
+	if out.String() != "ta***" {
+		t.Errorf("after a Flush the writer wrote %q, want %q", out.String(), "ta***")
+	}
 }
 
 // TestAShapeWhosePrefixRecursStaysFast pins the cost of an added shape whose prefix can
 // occur inside its token, such as ak- with A-Z a-z 0-9 _ -: Merge refuses it with a max
 // of 4096, which took 15 seconds for 16 KB of ak- repeated in writes of 1 byte, and 3.4
 // seconds for 256 KB of tok_ with A-Z a-z 0-9 _ in writes of 64 bytes. With the max of
-// 256 Merge accepts both, and ak! with a max of 4096. Each stream masks in less than 5
-// seconds, 150 under the race detector, to what one Replace returns.
+// 256 Merge accepts both, and ak! with a max of 4096, which also runs a token of 16 KB
+// of a. Each stream masks in less than 5 seconds, 150 under the race detector, to what
+// one Replace returns.
 func TestAShapeWhosePrefixRecursStaysFast(t *testing.T) {
 	for _, c := range []struct {
-		s           mask.Shape
-		size, write int
+		s     mask.Shape
+		text  string
+		write int
 	}{
-		{mask.Shape{Name: "example-ak", Prefix: "ak-", Alphabet: keyChars, Min: 20, Max: 256}, 16 << 10, 1},
-		{mask.Shape{Name: "example-ak", Prefix: "ak!", Alphabet: keyChars, Min: 20, Max: 4096}, 16 << 10, 1},
-		{mask.Shape{Name: "example-tok", Prefix: "tok_", Alphabet: "A-Za-z0-9_", Min: 20, Max: 256}, 256 << 10, 64},
+		{mask.Shape{Name: "example-ak", Prefix: "ak-", Alphabet: keyChars, Min: 20, Max: 256}, strings.Repeat("ak-", 16<<10/3), 1},
+		{mask.Shape{Name: "example-ak", Prefix: "ak!", Alphabet: keyChars, Min: 20, Max: 4096}, strings.Repeat("ak!", 16<<10/3), 1},
+		{mask.Shape{Name: "example-ak", Prefix: "ak!", Alphabet: keyChars, Min: 20, Max: 4096}, "ak!" + strings.Repeat("a", 16<<10), 1},
+		{mask.Shape{Name: "example-tok", Prefix: "tok_", Alphabet: "A-Za-z0-9_", Min: 20, Max: 256}, strings.Repeat("tok_", 256<<10/4), 64},
 	} {
 		if c.s.Prefix != "ak!" {
 			long := c.s
@@ -442,7 +458,7 @@ func TestAShapeWhosePrefixRecursStaysFast(t *testing.T) {
 			t.Fatal(err)
 		}
 		m := mask.NewWith(shapes)
-		text := strings.Repeat(c.s.Prefix, c.size/len(c.s.Prefix))
+		text := c.text
 		var out bytes.Buffer
 		w := mask.NewWriter(&out, m)
 		began := time.Now()

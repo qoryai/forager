@@ -327,10 +327,11 @@ func index(b []byte, from int, f []byte) int {
 // stands for, which the caller passes as covered with the next bytes. before is the last
 // bytes of the stream right before b, of which Scan reads at most 6: the bytes before
 // rest of the call before, with that call's before ahead of them; empty for the first
-// bytes of the stream, which is how its start is marked. A shape with WordStart compares
-// them with the bytes and escapes a find may follow, for a find near the start of b. A stream scanned this way, with the bytes
-// kept back scanned with final at its end, is the scan of the whole stream in one call,
-// byte for byte, however the writes split it.
+// bytes of the stream, which is how its start is marked. For a find near the start of
+// b, a shape with WordStart checks whether they end in a byte or an escape that a find
+// may follow. A stream scanned this way, with the bytes kept back scanned with final at
+// its end, is the scan of the whole stream in one call, byte for byte, however the
+// writes split it.
 func (m *Masker) Scan(dst, b []byte, covered int, before []byte, final bool) (out []byte, rest, kept int) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -655,9 +656,9 @@ type Writer struct {
 	// cleared is the masker's count of Clear calls when tail was kept back.
 	cleared uint64
 	// before and nbefore are the last bytes of the stream right before tail, at most
-	// maxBefore, none at its start and after a Clear: a shape with WordStart compares
-	// them with the bytes and escapes a find may follow, for a find near the start of
-	// tail.
+	// maxBefore, none at its start and after a Clear or a Flush: for a find near the
+	// start of tail, a shape with WordStart checks whether they end in a byte or an
+	// escape that a find may follow.
 	before  [maxBefore]byte
 	nbefore int
 }
@@ -687,13 +688,17 @@ func (mw *Writer) Write(b []byte) (int, error) {
 }
 
 // Flush writes the bytes kept back, with every find replaced, such as one the masker
-// got after the write that kept them back: the stream is over.
+// got after the write that kept them back: the stream is over, and a next write starts
+// it again.
 func (mw *Writer) Flush() error {
 	if mw.m == nil {
 		return nil
 	}
 	mw.mu.Lock()
 	defer mw.mu.Unlock()
+	// The stream is over: the copy of its last bytes goes, whether or not bytes are kept
+	// back.
+	defer mw.forgetBefore()
 	if len(mw.tail) == 0 {
 		return nil
 	}
@@ -704,6 +709,13 @@ func (mw *Writer) Flush() error {
 	}
 	_, err := mw.w.Write(out)
 	return err
+}
+
+// forgetBefore overwrites the copy of the last bytes before tail and empties it, so the
+// next write starts the stream again. Called with mw.mu held.
+func (mw *Writer) forgetBefore() {
+	clear(mw.before[:])
+	mw.nbefore = 0
 }
 
 // scan is the bytes kept back and b with every find replaced, and keeps back again the
@@ -718,8 +730,8 @@ func (mw *Writer) scan(b []byte, final bool) []byte {
 		// The bytes kept back are dropped, and the stream goes on as at its start, so
 		// a prefix right after the dropped bytes is at a word start.
 		clear(mw.tail)
-		clear(mw.before[:])
-		mw.tail, mw.covered, mw.cleared, mw.nbefore = nil, 0, m.cleared, 0
+		mw.forgetBefore()
+		mw.tail, mw.covered, mw.cleared = nil, 0, m.cleared
 	}
 	buf := make([]byte, 0, len(mw.tail)+len(b))
 	buf = append(append(buf, mw.tail...), b...)

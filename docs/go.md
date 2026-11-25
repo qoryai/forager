@@ -1522,7 +1522,7 @@ token of an alphabet, between a least and a most number of characters (`Min` and
 The `***` covers at most `Max` characters of a token: the characters after them stay as
 written, so a writer keeps back at most the prefix, the blanks and `Max`-1 characters.
 Between two writes, a `mask.Writer` keeps back at most the longest find less one byte,
-and 6 bytes of the stream before them. The longest find of a value `AddSecret` adds is
+and a copy of the 6 bytes written right before them. The longest find of a value `AddSecret` adds is
 24576 bytes: a value of `mask.MaxSecretSize` (4096) control bytes, each JSON-escaped as
 `\u00XX`. The longest find of a shape is 4176 bytes: a prefix of 64, 16 blanks and a
 `max` of 4096.
@@ -1564,19 +1564,21 @@ Each member is required, and no other member is allowed.
   characters: a `-` between two characters is the range from the first up to the
   second, and a `-` at the end is the character `-` itself.
 - `min` is 8 to 4096, and `max` is from `min` to 4096. A `max` above 256 needs `blank`,
-  or a byte of the prefix outside the alphabet: a prefix that can occur inside its
-  token costs up to `max` steps for each byte a writer keeps back. With a `max` of 4096,
+  or a byte of the prefix that is outside the alphabet, in both cases when `any_case`
+  is true: a prefix that can occur inside its token costs up to `max` steps for each
+  byte a writer keeps back. With a `max` of 4096,
   16 KB of `ak-` repeated, in writes of 1 byte, took 15 seconds; with 256, 0.1 seconds.
 
 `mask.Merge(extra)` returns the default shapes and then `extra`, in their order. It
 refuses a value outside the bounds of `key-shapes.schema.json`, a name of a default
 shape or a name twice, and more than `mask.MaxShapes` (64) shapes in all. `Merge`
-reads `mask.Shape` values, so it does not see the members of the JSON: decoding drops
-an unknown member, such as `pattern`, and makes a missing `blank` false. When you
-decode a deployment's list, refuse unknown members with
-`json.Decoder.DisallowUnknownFields` or the `KnownFields(true)` of a YAML decoder, and
-check the list against `key-shapes.schema.json` to refuse a missing member. Each error starts with the fix and counts the
-entries of `extra` from 1, such as `Rename key shape 1: a default shape has that name.`
+reads `mask.Shape` values, so it gets no JSON members: decoding drops an unknown
+member, such as `pattern`, and makes a missing `blank` false. When you decode a
+deployment's list, refuse unknown members with `json.Decoder.DisallowUnknownFields` or
+the `KnownFields(true)` of a YAML decoder, and check the list against
+`key-shapes.schema.json` to refuse a missing member. Each error starts with the fix
+and counts the entries of `extra` from 1, such as `Rename key shape 1: a default shape
+has that name.`
 `session.Open` and `gateway.Start` check the lists with `Merge` and return its error.
 When you pass a `Masker`, make it with `mask.NewWith(shapes)` and the list
 `Merge` returns, and leave `OpenSpec.MaskShapes` empty: `session.Open` refuses both

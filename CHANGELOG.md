@@ -16,8 +16,8 @@ release may change what an existing document does, and says so under Upgrading.
   `key-shapes.json`.
 - Pass `mask.Masker.Scan` the last bytes of the stream right before the bytes it scans,
   at most 6 of them read, and none for the first bytes: `Scan(dst, b, covered, before,
-  final)`. A shape with `word_start` compares them with the bytes and escapes a find may
-  follow.
+  final)`. A shape with `word_start` checks whether they end in a byte or an escape
+  that a find may follow.
 - Write the member names of Qory Apiary's attach, registration, model-keys and
   run-outcome answers, and of the configuration, in the case their schemas have them.
   Forager reads them by exact case: at the root of one, a member in another case, such
@@ -390,8 +390,9 @@ release may change what an existing document does, and says so under Upgrading.
   prefix follows an escape: `\` and one letter, `\u` and four hex digits, `\x` and two
   hex digits, or `%` and two hex digits. The shape `sk-` has it, so
   `task-runner-configuration` stays as it is, and `\nsk-…` and `api_key%3Dsk-…` are
-  masked. A shape's `max` is at most 256 unless `blank` is true or a byte of its prefix
-  is outside its alphabet, so a stream of a repeated prefix stays fast to mask.
+  masked. A shape's `max` is at most 256 unless `blank` is true or a byte of the prefix
+  is outside the alphabet, in both cases when `any_case` is true, so a stream of a
+  repeated prefix stays fast to mask.
   `docs/go.md` lists the sources. `mask.Merge(extra)` returns the default shapes and
   then a deployment's, refusing a value outside the schema's bounds, a name of a
   default shape or a name twice, and more than `mask.MaxShapes` (64) shapes. `Merge`

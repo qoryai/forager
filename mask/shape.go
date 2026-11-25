@@ -162,8 +162,9 @@ func (s Shape) check(n int) error {
 		return fmt.Errorf("Set the max of key shape %d to a number from its min, %d, to %d.\nShape %q has %d.", n, s.Min, MaxSecretSize, s.Name, s.Max)
 	}
 	if s.Max > keyMax && !s.Blank && s.prefixRecurs() {
-		return fmt.Errorf("Set the max of key shape %d to at most %d, or use a prefix with a byte outside its alphabet.\n"+
-			"Shape %q has %d, and its prefix can occur inside its token: a stream of the prefix repeated would be slow to mask.", n, keyMax, s.Name, s.Max)
+		return fmt.Errorf("Set the max of key shape %d to at most %d, set blank, or use a prefix byte outside the alphabet.\n"+
+			"Shape %q has %d, and each byte of its prefix is in the alphabet, in one case or the other when any_case is true: "+
+			"a stream of the prefix repeated is slow to mask.", n, keyMax, s.Name, s.Max)
 	}
 	return nil
 }
@@ -321,7 +322,10 @@ func (s *shape) startsAt(in []byte, j int, before []byte) bool {
 		return true
 	}
 	p, n := lastBytes(before, in[max(j-maxBefore, 0):j])
-	return wordStart(p[:n])
+	start := wordStart(p[:n])
+	// p is a copy of up to 6 bytes of the text, which can be the end of a value.
+	clear(p[:])
+	return start
 }
 
 // lastBytes is the last bytes, at most maxBefore, of before and then b, and how many.
@@ -337,8 +341,8 @@ func lastBytes(before, b []byte) (out [maxBefore]byte, n int) {
 // wordStart reports whether a prefix after the bytes p, the last ones of the text
 // before it, is at a word start: p is empty, as at the start of the text, or its last
 // byte is no ASCII letter, digit or _, or p ends in an escape: \ and one letter, \u
-// and four hex digits, \x and two hex digits, or % and two hex digits. A JSON text
-// writes = as \u003d, a URL as %3D. An escaped backslash before n, \\n, also
+// and four hex digits, \x and two hex digits, or % and two hex digits. JSON escapes =
+// as \u003d, a URL as %3D. An escaped backslash before n, \\n, also
 // ends in \ and a letter, so a prefix after it is at a word start too.
 func wordStart(p []byte) bool {
 	n := len(p)
