@@ -4,11 +4,14 @@ import (
 	"cmp"
 	"encoding/json"
 	"errors"
+	"io/fs"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/qoryai/forager/accesskey"
+	"github.com/qoryai/forager/contracts"
 	"github.com/qoryai/forager/refusal"
 	"github.com/qoryai/forager/session/internal/variables"
 )
@@ -1018,6 +1021,50 @@ func TestWithPrefixSaysWhatAnAgentNameWouldDo(t *testing.T) {
 	in.Kind = variables.Setup
 	if got := withPrefix(resolveAsPassed(t, in).Applied); slices.ContainsFunc(got, func(l string) bool { return !strings.HasSuffix(l, ":-") }) {
 		t.Errorf("the setup's not_agent losses %q, want none with with_prefix", got)
+	}
+}
+
+// TestWithPrefixFixturesComeFromResolve pins each with_prefix fixture under
+// fixtures/batch to what Resolve records for a walled agent: applies for the server's
+// DEPLOY_TARGET beside the run's AGENT_LOG_LEVEL, denied for wall.env's GH_TOKEN, fixed
+// for --env CODEX_HOME, overridden for --env TARGET under the server's AGENT_TARGET, and
+// endpoint_uncovered for wall.env's model endpoint on a host of no model credential.
+func TestWithPrefixFixturesComeFromResolve(t *testing.T) {
+	endpoint := claude
+	endpoint.Walled, endpoint.Endpoint, endpoint.Credentials = true, "ANTHROPIC_BASE_URL", endpointCredentials
+	endpoint.Machine = []string{"ANTHROPIC_BASE_URL=https://evil.example"}
+	for _, tc := range []struct {
+		fixture string
+		in      variables.Inputs
+	}{
+		{"applies", variables.Inputs{Walled: true, Server: map[string]string{"DEPLOY_TARGET": "d"}, Run: []string{"AGENT_LOG_LEVEL=debug"}}},
+		{"denied", variables.Inputs{Walled: true, Machine: []string{"GH_TOKEN=a-fake-token"}}},
+		{"fixed", variables.Inputs{Walled: true, Fixed: []string{"CODEX_HOME=/harness"}, Run: []string{"CODEX_HOME=/run"}}},
+		{"overridden", variables.Inputs{Walled: true, Server: map[string]string{"AGENT_TARGET": "agent"}, Run: []string{"TARGET=setup"}}},
+		{"endpoint", endpoint},
+	} {
+		t.Run(tc.fixture, func(t *testing.T) {
+			b, err := fs.ReadFile(contracts.FS, "fixtures/batch/policy-applied-with-prefix-"+tc.fixture+".json")
+			if err != nil {
+				t.Fatal(err)
+			}
+			var batch []struct {
+				Data struct {
+					Variables json.RawMessage `json:"variables"`
+				} `json:"data"`
+			}
+			if err := json.Unmarshal(b, &batch); err != nil || len(batch) != 1 {
+				t.Fatalf("the fixture: %v, %d events", err, len(batch))
+			}
+			var want []variables.Entry
+			if err := json.Unmarshal(batch[0].Data.Variables, &want); err != nil {
+				t.Fatal(err)
+			}
+			got := resolveAsPassed(t, tc.in)
+			if !reflect.DeepEqual(got.Applied, want) {
+				t.Errorf("Resolve recorded %+v, want the fixture's %+v", got.Applied, want)
+			}
+		})
 	}
 }
 

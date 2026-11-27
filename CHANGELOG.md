@@ -380,11 +380,9 @@ release may change what an existing document does, and says so under Upgrading.
 
 - In `dev.qory.run.policy_applied`, a `lost` entry with `why` `not_agent` has an
   optional `with_prefix` for a value of the server, `--env` or `wall.env` whose name
-  does not start with `AGENT_`: what would happen to the value passed as `AGENT_` and
-  the name. `applies`, the agent would get it; `denied`, the deny list or a variable the
-  runtime declares or reserves would still keep it out; `fixed`, the name is one of the
-  run's fixed names; or another reason of `why`, such as `overridden`. It is absent when
-  the same source passed `AGENT_` and the name too. `session.Loss.WithPrefix` and
+  does not start with `AGENT_`: `applies`, or a value of `why`, what would happen to the
+  value if the same source passed it as `AGENT_` and the name. It is absent when the
+  same source passed `AGENT_` and the name too. `session.Loss.WithPrefix` and
   `session.WithPrefixApplies` follow. The revision stays 1.
 - `(*session.Run).RunStep` and `session.StepSpec`: one command of the caller's in a step
   container, a new container of the run's image on the wall's inside network, with no

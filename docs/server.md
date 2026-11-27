@@ -194,8 +194,8 @@ and for each name the run takes the value of the highest that sets it:
   which reach both. The setup container also gets `AGENT_X` as `X`; a value of `X` wins
   there. The record lists the agent's name, with `given`, the name as passed, and a
   value the agent does not get as `not_agent`, with `with_prefix`: `applies` when the
-  agent would get the value under `AGENT_` and the name, or the reason it would still be
-  left out, such as `denied` or `fixed`. The contract's
+  agent would get the value under `AGENT_` and the name, or a value of `why`, the
+  reason it would still be left out. The contract's
   [variables](../contracts/forager/v1/README.md#variables) has the whole rule.
 - A run without a wall takes none of the server's variables, unless
   `SessionSpec.Variables.Unwalled` is `session.UnwalledAccept`. The run's variables,

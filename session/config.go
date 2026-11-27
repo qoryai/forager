@@ -73,10 +73,10 @@ type Kept struct {
 }
 
 // Loss is one source's value that lost, and why: Given is the name the value was passed
-// by when it differs from the variable's name. WithPrefix is set on a loss of
-// [WhyNotAgent] of a name without AGENT_, when the same source passed no value of AGENT_
-// followed by the name: [WithPrefixApplies] when the agent would get the value passed
-// by that name, or the reason it would lose, such as [WhyDenied] or [WhyFixed].
+// by when it differs from the variable's name. WithPrefix is [WithPrefixApplies], or a
+// value of Why: what would happen to a value lost as [WhyNotAgent], whose name does not
+// start with AGENT_, if the same source passed it as AGENT_ followed by the name, empty
+// when that source passed that name too and on every other loss.
 type Loss struct {
 	From, Why, Given string
 	WithPrefix       string
