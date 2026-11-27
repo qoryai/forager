@@ -90,9 +90,11 @@ type StepResult struct {
 	// ExitCode is the exit status of the command, or -1 when the command has none, as
 	// when the step was stopped before the container's start.
 	ExitCode int
-	// Signal is the number of the signal that ended the command, such as 9 for
-	// SIGKILL, and 0 when no signal ended it. Under the container's init, an exit
-	// status of 128+N is signal N.
+	// Signal is a signal or an exit: the number of the signal that may have ended the
+	// command, such as 9 for SIGKILL, and 0 otherwise. Under the container's init, a
+	// command that signal N ends exits with 128+N, the same status as a command that
+	// exits with 128+N itself, so an ExitCode from 129 to 192 sets Signal from 1 to 64,
+	// the Linux signals. Any other ExitCode leaves Signal 0.
 	Signal int
 	// TimedOut is true when StepSpec.Timeout ended the command.
 	TimedOut bool
@@ -418,6 +420,10 @@ func besideSetup(setup, step []bindSource) error {
 	return nil
 }
 
+// maxSignal is the highest Linux signal number: an exit status above 128+maxSignal
+// is a plain exit, never a signal.
+const maxSignal = 64
+
 // unwrapStep stops, reads and removes the step container within the stop's 5 seconds
 // and the removal's limit, whatever ctx's state, fills res from its exit, and reports
 // whether its command started. A removal that failed lists the run among the walled
@@ -427,7 +433,7 @@ func (r *Run) unwrapStep(ctx context.Context, stepper wall.StepWrapper, res *Ste
 	exit, err := stepper.UnwrapStep(context.WithoutCancel(ctx), afterKillWait)
 	if exit.Started {
 		res.ExitCode, res.OOMKilled = exit.ExitCode, exit.OOMKilled
-		if exit.ExitCode > 128 && exit.ExitCode < 256 {
+		if exit.ExitCode > 128 && exit.ExitCode <= 128+maxSignal {
 			res.Signal = exit.ExitCode - 128
 		}
 	}

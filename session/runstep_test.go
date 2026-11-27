@@ -187,8 +187,9 @@ func TestRunStepRunsTheCommandInAStepContainer(t *testing.T) {
 
 // TestRunStepEndsAsTheContainerEnded pins the end of a step from the step container's
 // exit: an exit status otherwise than 0 is failed, out of memory is failed with reason
-// out_of_memory, a time limit that passes is cancelled with reason timeout, and 128+N is
-// signal N; none of them is an error of RunStep.
+// out_of_memory, a time limit that passes is cancelled with reason timeout, 128+N is
+// signal N for N from 1 to 64, and a status above 192 is no signal; none of them is an
+// error of RunStep.
 func TestRunStepEndsAsTheContainerEnded(t *testing.T) {
 	for _, c := range []struct {
 		name    string
@@ -205,6 +206,10 @@ func TestRunStepEndsAsTheContainerEnded(t *testing.T) {
 		{"a program the image lacks", "exit 127", 0, wall.StepExit{Started: true, ExitCode: 127}, event.StateFailed, nil, 0},
 		{"out of memory", "true", 0, wall.StepExit{Started: true, ExitCode: 137, OOMKilled: true}, event.StateFailed, "out_of_memory", 9},
 		{"time limit", "sleep 30", 200 * time.Millisecond, wall.StepExit{Started: true, ExitCode: 143}, event.StateCancelled, "timeout", 15},
+		{"exit 137", "true", 0, wall.StepExit{Started: true, ExitCode: 137}, event.StateFailed, nil, 9},
+		{"exit 192, the last signal", "true", 0, wall.StepExit{Started: true, ExitCode: 192}, event.StateFailed, nil, 64},
+		{"exit 193, past the signals", "true", 0, wall.StepExit{Started: true, ExitCode: 193}, event.StateFailed, nil, 0},
+		{"exit 200", "true", 0, wall.StepExit{Started: true, ExitCode: 200}, event.StateFailed, nil, 0},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			w := newStepWall(t)

@@ -1400,6 +1400,10 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Fixed
 
+- `session.StepResult.Signal` is set only for an exit status from 129 to 192, signals 1
+  to 64, and is a signal or an exit: a command that exits with 128+N itself looks the
+  same as one that signal N ends. Before, any status above 128 set it, so an exit of
+  200 showed signal 72, which is no Linux signal.
 - `fmt` and `encoding/json` print `server.LinkRunAnswer` with the image's `ref` and
   `relay_image` without their user information. Before, a log of the run answer printed
   a registry's credentials in either.

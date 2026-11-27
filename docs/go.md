@@ -617,11 +617,16 @@ applied, the command's output as its lines on `stdout` and `stderr`, and its end
 | The command | `step_exited` | `StepResult` |
 |---|---|---|
 | exits 0 | `succeeded`, 0 | `ExitCode` 0 |
-| exits with N | `failed`, N | `ExitCode` N; for N above 128, `Signal` N-128 |
+| exits with N | `failed`, N | `ExitCode` N; for N from 129 to 192, `Signal` N-128 |
 | ends at the memory limit | `failed`, reason `out_of_memory` | `OOMKilled` |
 | runs past `Timeout` | `cancelled`, reason `timeout` | `TimedOut` |
 | is stopped by `ctx` or `Close` | `cancelled` | the stop's cause as the error |
 | never starts in the container | `failed`, -1 | the error below |
+
+`Signal` is a signal or an exit. Under the step container's init, a command that
+signal N ends exits with 128+N, and a command that exits with 128+N itself looks the
+same: an exit of 137 may be `SIGKILL` or `exit 137`. So `Signal` is set only for 129 to
+192, the Linux signals 1 to 64, and stays 0 for 193 to 255.
 
 A program that the image does not have is the command's failure: the init of the Docker
 wall's step container exits 127, and the step ends `failed`, 127. When the engine starts
