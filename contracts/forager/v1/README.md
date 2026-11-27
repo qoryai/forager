@@ -1893,16 +1893,17 @@ list for every source the deny list covers, the harness's computed values includ
 `forge_tokens` and `model_keys` are names too, of the variables a code forge's token and
 a runtime's model key are read from: the deny list covers them as it covers `names`, a
 credential's `placeholders` may contain them, and `Setup` refuses one with the fix of
-moving it to the gateway's credentials. When the deny list leaves out a value of one,
-the run reports, with no value, `Define <NAME> as a credential in the run configuration,
+removing it, as the agent gets the credential from the gateway. When the deny list
+leaves out a value of one, the run reports, with no value, `Define <NAME> as a credential in the run configuration,
 not as a variable: the run leaves out the value that the server passes, ...` for the
-server's value, and `Move <NAME> to the gateway's credentials in forager.yaml: the run
-leaves out the value that <SOURCE> passes, since denied-variables.json lists it as a
-forge token.` (or `a model key`) for the node's sources; a placeholder of the run has no
-line. For a node's name passed with the prefix, such as `AGENT_GH_TOKEN`, the line is
-`Move AGENT_GH_TOKEN to the gateway's credentials in forager.yaml.`, then `Without the
-AGENT_ prefix it is GH_TOKEN, a forge token, and no container gets forge tokens as
-variables.` `model_keys` has every variable a runtime descriptor's `model.keys` lists, and
+server's value, and `Remove <NAME> from <SOURCES>: the gateway gives the agent its forge
+token.` (or `model key`), then `Without a run key, define the token under
+gateway.credentials in forager.yaml.` (or `the key`), for the node's sources, joined with
+` and `; a placeholder of the run has no line. For a node's name passed with the prefix,
+such as `AGENT_GH_TOKEN`, the line is `Remove AGENT_GH_TOKEN from <SOURCES>: without the
+AGENT_ prefix it is GH_TOKEN, and the gateway gives the agent its forge token.`, then
+`Without a run key, define the token under gateway.credentials in forager.yaml.`
+`model_keys` has every variable a runtime descriptor's `model.keys` lists, and
 `CODEX_API_KEY`, which Codex reads a key from beside `OPENAI_API_KEY` and which its
 descriptor denies. It contains every row of the table but the rows that depend on the
 node and the run: the names the wall sets for the run's bundle, and the runtime's
@@ -1953,8 +1954,8 @@ variables of `model.keys`, the default model provider credential's included, mat
 exact name. It keeps every other member, and then sets the descriptor's `fixed`
 variables in it. For a name of `forge_tokens` or `model_keys` the copy leaves out, other
 than a placeholder of the run and a variable the default model provider credential sets
-or leaves out, the run reports `Move <NAME> to the gateway's credentials in
-forager.yaml: the run leaves out the value that the env of --settings passes, ...`
+or leaves out, the run reports `Remove <NAME> from the env of --settings: the gateway
+gives the agent its model key.` (or `forge token`), then `Without a run key, ...`
 (Denied names). In a run with a default model provider credential the copy also leaves
 out the file's top-level `apiKeyHelper`, `awsAuthRefresh`, `awsCredentialExport`,
 `gcpAuthRefresh` and `modelOverrides`: Claude Code ranks `apiKeyHelper` above
@@ -7440,8 +7441,9 @@ placeholders, then the caller's variables. Before any step, `Setup` refuses a ca
 variable for one of the run's placeholders with `placeholder_conflict`; a `QORY_` name
 other than `QORY_RUN_SYSTEM` and `QORY_RUN_REPOSITORIES`, or a reserved name, with
 `variable_reserved`; and a name of `denied-variables.json`, such as `LD_PRELOAD`, with
-`Move <NAME> to the gateway's credentials in forager.yaml: ...` for a name of its
-`forge_tokens` or `model_keys`. A
+`Remove <NAME> from the setup's variables: the gateway gives the agent its forge token.`
+(or `model key`), then `Without a run key, define the token under gateway.credentials in
+forager.yaml.` (or `the key`), for a name of its `forge_tokens` or `model_keys`. A
 value that contains the password of one of the run's forwarders or of the engine proxy,
 as it is, in a proxy URL or as the base64 of `qory:<password>`, is refused. The helper keeps the container
 running (`Docker.HoldArgs`), and each command runs in it through `docker exec`, as the

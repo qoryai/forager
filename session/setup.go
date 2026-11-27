@@ -578,7 +578,7 @@ func (r *Run) setupEnv(env []string, unprivileged bool) ([]string, error) {
 // placeholders, the run's placeholders, is [refusal.PlaceholderConflict]. A name the
 // built-in deny list, denied-variables.json, matches is refused with no code, such as
 // LD_PRELOAD or HTTPS_PROXY; a credential's name of that list, such as GH_TOKEN, with
-// the fix of moving it to the gateway's credentials. The deny entries of a session,
+// the fix of removing it, as the agent gets the credential from the gateway. The deny entries of a session,
 // Variables.Deny and the runtime's denies, apply in [Run.SetupEnv].
 func checkSetupEnv(env, placeholders, reserved []string) error {
 	checked := names(withoutNames(env, []string{envRunSystem, envRunRepositories}))
@@ -623,8 +623,12 @@ func checkSetupEnv(env, placeholders, reserved []string) error {
 		return err
 	}
 	for _, name := range checked {
-		if slices.ContainsFunc(builtin.Credentials(), func(c string) bool { return strings.EqualFold(c, name) }) {
-			return fmt.Errorf("Move %s to the gateway's credentials in forager.yaml: denied-variables.json lists it as a forge token or a model key, which the setup's variables may not pass into the wall.", accesskey.ShownName(name, false))
+		is := func(c string) bool { return strings.EqualFold(c, name) }
+		if slices.ContainsFunc(builtin.ForgeTokens, is) {
+			return fmt.Errorf("Remove %s from the setup's variables: the gateway gives the agent its forge token.\nWithout a run key, define the token under gateway.credentials in forager.yaml.", accesskey.ShownName(name, false))
+		}
+		if slices.ContainsFunc(builtin.ModelKeys, is) {
+			return fmt.Errorf("Remove %s from the setup's variables: the gateway gives the agent its model key.\nWithout a run key, define the key under gateway.credentials in forager.yaml.", accesskey.ShownName(name, false))
 		}
 		if deny.Matches(name) {
 			return fmt.Errorf("Leave %s out of the setup's variables: denied-variables.json lists it.", accesskey.ShownName(name, false))

@@ -1578,8 +1578,8 @@ func (r *Run) launchLine(spec runSpec, n int, prepared runtimes.Launch) string {
 // forge_tokens or model_keys and whose value a source passed and the run left out: a
 // value of the record the deny list left out, and a name of settings, what the runtime
 // left out of the file it copied. A name has a line for the server's value, whose fix
-// is in the run configuration, and one for the node's sources, whose fix is in
-// forager.yaml; each line has its sources in the record's order, then the env of
+// is in the run configuration, and one for the node's sources, whose fix is to remove it
+// from them; each line has its sources in the record's order, then the env of
 // --settings. A line cites the name the value was passed by: for AGENT_GH_TOKEN, which
 // the agent's container would get as GH_TOKEN, the server's line has both names. A placeholder
 // of the run, and a model key's variable the session sets or leaves out for the default
@@ -1640,14 +1640,18 @@ func leftOutCredentials(entries []variables.Entry, settings, placeholderNames, m
 		case server[given]:
 			lines = append(lines, fmt.Sprintf("Define %s as a credential in the run configuration, not as a variable: the run leaves out the value that the server passes, since denied-variables.json lists it as a %s.", shown, kind))
 		}
-		if from := node[given]; len(from) > 0 && given != name {
-			lines = append(lines, fmt.Sprintf("Move %s to the gateway's credentials in forager.yaml.\nWithout the AGENT_ prefix it is %s, a %s, and no container gets %ss as variables.", shown, accesskey.ShownName(name, false), kind, kind))
-		} else if len(from) > 0 {
-			what := "the value that " + from[0] + " passes"
-			if len(from) > 1 {
-				what = "the values that " + strings.Join(from, " and ") + " pass"
+		if from := node[given]; len(from) > 0 {
+			sources := strings.Join(from, " and ")
+			credential := "token"
+			if kind == "model key" {
+				credential = "key"
 			}
-			lines = append(lines, fmt.Sprintf("Move %s to the gateway's credentials in forager.yaml: the run leaves out %s, since denied-variables.json lists it as a %s.", shown, what, kind))
+			define := "Without a run key, define the " + credential + " under gateway.credentials in forager.yaml."
+			if given != name {
+				lines = append(lines, fmt.Sprintf("Remove %s from %s: without the AGENT_ prefix it is %s, and the gateway gives the agent its %s.\n%s", shown, sources, accesskey.ShownName(name, false), kind, define))
+			} else {
+				lines = append(lines, fmt.Sprintf("Remove %s from %s: the gateway gives the agent its %s.\n%s", shown, sources, kind, define))
+			}
 		}
 	}
 	return lines

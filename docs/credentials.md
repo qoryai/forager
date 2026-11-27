@@ -39,9 +39,11 @@ Behind a wall, the container gets only what the run lists of the machine's envir
   `CLAUDE_CODE_OAUTH_TOKEN`, and a forge token's, such as `GH_TOKEN` or `GITLAB_TOKEN`,
   listed in `wall.env` is left out: the built-in deny list,
   `denied-variables.json`, lists them in `model_keys` and `forge_tokens`, and the run
-  reports `Move <NAME> to the gateway's credentials in forager.yaml: the run leaves out
-  the value that wall.env passes, ...`. Define the credential under
-  `gateway.credentials` instead.
+  reports `Remove <NAME> from wall.env: the gateway gives the agent its forge token.`
+  (or `model key`), then `Without a run key, define the token under gateway.credentials
+  in forager.yaml.` (or `the key`). On a run with a run key, the agent gets the
+  credential from the gateway; on a run with no run key, define the credential under
+  `gateway.credentials`.
 - A credential defined under `gateway.credentials`, and selected by the run's policy,
   stays outside instead.
 

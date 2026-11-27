@@ -122,7 +122,7 @@ func TestTheAgentGetsOnlyAgentNamesAndTheSetupEveryName(t *testing.T) {
 	}
 	var got []string
 	for _, l := range reported {
-		if strings.HasPrefix(l, "Define ") || strings.HasPrefix(l, "Move ") || strings.HasPrefix(l, "Rename ") || strings.HasPrefix(l, "Prefix ") {
+		if strings.HasPrefix(l, "Define ") || strings.HasPrefix(l, "Remove ") || strings.HasPrefix(l, "Rename ") || strings.HasPrefix(l, "Prefix ") {
 			got = append(got, l)
 		}
 	}

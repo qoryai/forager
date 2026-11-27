@@ -1162,8 +1162,8 @@ if err := run.RemoveSetup(ctx); err != nil {
   (`placeholder_conflict`), any other `QORY_` name, `QORY_RUN_ID`, `QORY_SESSION` and
   `QORY_RUN_SOCKET` among them, or a name the machine's credentials are read from
   (`variable_reserved`), and a name of `denied-variables.json`, such as `LD_PRELOAD`; for
-  a credential's name of that list, such as `GH_TOKEN`, the error starts with `Move
-  GH_TOKEN to the gateway's credentials in forager.yaml`.
+  a credential's name of that list, such as `GH_TOKEN`, the error starts with `Remove
+  GH_TOKEN from the setup's variables: the gateway gives the agent its forge token.`
 - It runs until the run closes, unless you call `RemoveSetup`. While it runs, the agent
   reaches a service that setup starts by the name `qory-setup`, such as
   `qory-setup:5432`, and that service can write the working folder. Send a service's

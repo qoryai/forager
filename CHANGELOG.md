@@ -224,14 +224,15 @@ release may change what an existing document does, and says so under Upgrading.
   server's the run reports `Define <NAME> as a credential in the run configuration, not
   as a variable: the run leaves out the value that the server passes, since
   denied-variables.json lists it as a forge token.` (or `a model key`), and for the
-  node's sources `Move <NAME> to the gateway's credentials in forager.yaml: the run
-  leaves out the value that <SOURCE> passes, since denied-variables.json lists it as a
-  forge token.`; `<SOURCE>` is `wall.env`, `--env`, `the harness's defaults`, `the
-  harness` or `the env of --settings`. A credential's
+  node's sources `Remove <NAME> from <SOURCES>: the gateway gives the agent its forge
+  token.`, then `Without a run key, define the token under gateway.credentials in
+  forager.yaml.`; `<SOURCES>` is `wall.env`, `--env`, `the harness's defaults`, `the
+  harness` or `the env of --settings`, joined with ` and `. A credential's
   placeholder may still take one, and the session still sets a model key's variable to
-  its placeholder. `Run.Setup` refuses one with `Move <NAME> to the gateway's
-  credentials in forager.yaml: denied-variables.json lists it as a forge token or a model
-  key, which the setup's variables may not pass into the wall.`
+  its placeholder. `Run.Setup` refuses one with `Remove <NAME> from the setup's
+  variables: the gateway gives the agent its forge token.`, then `Without a run key,
+  define the token under gateway.credentials in forager.yaml.` (for a model key, `model
+  key` and `the key`).
   `contracts.ForgeTokenNames()` and `contracts.ModelKeyNames()` return the two lists, and
   `contracts.DeniedVariables()` the whole file. In 0.7.0, a model key or a forge token
   listed in `wall.env`, `--env` or the `env` of `--settings` reached the agent.
@@ -1226,6 +1227,11 @@ release may change what an existing document does, and says so under Upgrading.
 
 - A failed resume prints two lines: `This run starts without its earlier conversation,
   which could not be restored.`, then the fix, a colon and the cause.
+- For a forge token or a model key passed as a variable, such as `GH_TOKEN` in
+  `wall.env`, the fix is now to remove it, as the agent gets the credential from the
+  gateway, and to define it under `gateway.credentials` in `forager.yaml` only on a run
+  with no run key. Before, the fix was to move it to the gateway section of
+  `forager.yaml`, which qory refuses on a run with a run key.
 - Every session, with or without a wall, and every container the wall starts get
   NODE_USE_ENV_PROXY=1, so Node's fetch and https use the run's proxy (Node 24.0 and
   later, 22.21 and later). `link.ProxyEnv` returns it last, and
