@@ -1,6 +1,8 @@
 package variables_test
 
 import (
+	"cmp"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -952,6 +954,70 @@ func TestToPrefixListsOnlyNamesAPrefixBringsIn(t *testing.T) {
 	in.Kind = variables.Setup
 	if got := resolveAsPassed(t, in); len(got.ToPrefix) != 0 {
 		t.Errorf("the setup's ToPrefix %q, want none", got.ToPrefix)
+	}
+}
+
+// withPrefix is each not_agent loss of applied, one line per loss: the name, then the
+// source and with_prefix, or - when the loss has none.
+func withPrefix(applied []variables.Entry) []string {
+	var out []string
+	for _, e := range applied {
+		for _, l := range e.Lost {
+			if l.Why == variables.WhyNotAgent {
+				out = append(out, e.Name+" "+l.From+":"+cmp.Or(l.WithPrefix, "-"))
+			}
+		}
+	}
+	return out
+}
+
+// TestWithPrefixSaysWhatAnAgentNameWouldDo pins with_prefix on each not_agent loss of a
+// walled agent, from the server, --env and wall.env: applies, for DEPLOY, RUN_PLAIN and
+// MACHINE_PLAIN; denied, for the server's value of a variable the runtime declares, the
+// built-in deny list's GITLAB_TOKEN and the node's entry APP_*; fixed, for the fixed
+// CODEX_HOME and the model key name of KeysFixed; and overridden for --env TARGET, since
+// the server's AGENT_TARGET would still apply. agent_lower is a name without the prefix
+// too. It is left out for a source that passed AGENT_ followed by the name as well, the
+// server's BOTH, and for the server's AGENT_9X, whose rest is not a variable's name.
+func TestWithPrefixSaysWhatAnAgentNameWouldDo(t *testing.T) {
+	in := variables.Inputs{
+		Walled: true, Kind: variables.Agent,
+		Fixed:     []string{"CODEX_HOME=/harness"},
+		KeysFixed: []string{"OTHER_KEY"},
+		Runtime:   []string{"RUNTIME_SET"},
+		Deny:      []string{"APP_*"},
+		Server: map[string]string{"DEPLOY": "d", "RUNTIME_SET": "r", "CODEX_HOME": "/server", "AGENT_TARGET": "agent",
+			"BOTH": "b", "AGENT_BOTH": "a", "AGENT_9X": "x"},
+		Run:     []string{"RUN_PLAIN=r", "GITLAB_TOKEN=a-fake-token", "TARGET=setup", "OTHER_KEY=k", "agent_lower=l", "BOTH=r"},
+		Machine: []string{"MACHINE_PLAIN=m", "APP_NAME=app"},
+	}
+	got := resolveAsPassed(t, in)
+	want(t, "with_prefix", withPrefix(got.Applied), []string{
+		"AGENT_9X apiary:-",
+		"APP_NAME machine:denied",
+		"BOTH apiary:-",
+		"BOTH run:overridden",
+		"CODEX_HOME apiary:fixed",
+		"DEPLOY apiary:applies",
+		"GITLAB_TOKEN run:denied",
+		"MACHINE_PLAIN machine:applies",
+		"OTHER_KEY run:fixed",
+		"RUNTIME_SET apiary:denied",
+		"RUN_PLAIN run:applies",
+		"TARGET run:overridden",
+		"agent_lower run:applies",
+	})
+	b, err := json.Marshal(got.Applied)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `{"from":"apiary","why":"not_agent","with_prefix":"applies"}`) ||
+		!strings.Contains(string(b), `{"from":"apiary","why":"not_agent"}`) {
+		t.Errorf("the record %s, want with_prefix on DEPLOY's loss and none on BOTH's", b)
+	}
+	in.Kind = variables.Setup
+	if got := withPrefix(resolveAsPassed(t, in).Applied); slices.ContainsFunc(got, func(l string) bool { return !strings.HasSuffix(l, ":-") }) {
+		t.Errorf("the setup's not_agent losses %q, want none with with_prefix", got)
 	}
 }
 

@@ -87,7 +87,8 @@
               "properties": {
                 "from": {"$ref": "#/$defs/word"},
                 "why": {"$ref": "#/$defs/word"},
-                "given": {"description": "The name the value was passed by, when it differs from the variable's name, as AGENT_X for X; absent otherwise. A name that contains qak_, qrk_, qecr_, qecn_, qecp_, qecg_, qeci_ or qecd_ in any case is one of name's phrases in its place.", "type": "string", "anyOf": [{"pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$"}, {"enum": ["(a name that contains an access key secret)", "(a name that contains a run key)", "(a name that contains a run code)", "(a name that contains an enrolment code)"]}]}
+                "given": {"description": "The name the value was passed by, when it differs from the variable's name, as AGENT_X for X; absent otherwise. A name that contains qak_, qrk_, qecr_, qecn_, qecp_, qecg_, qeci_ or qecd_ in any case is one of name's phrases in its place.", "type": "string", "anyOf": [{"pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$"}, {"enum": ["(a name that contains an access key secret)", "(a name that contains a run key)", "(a name that contains a run code)", "(a name that contains an enrolment code)"]}]},
+                "with_prefix": {"description": "For a value left out as not_agent because its name does not start with AGENT_: what would happen to it if the same source passed it as AGENT_ followed by the name. applies, the agent would get it; denied, the deny list, or a variable the runtime declares or reserves, would still keep it out; fixed, the name is one of the run's fixed names; overridden, a higher source's value would still apply; or another reason of why, such as endpoint_uncovered. Absent when the same source also passed AGENT_ followed by the name, and for every other loss. An open list, as why is.", "$ref": "#/$defs/word"}
               }
             }
           },

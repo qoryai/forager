@@ -57,7 +57,9 @@ var agentNames = []string{"ONLY", "AGENT_ONLY", "TARGET", "AGENT_TARGET", "DEPLO
 // token is left out under both names, and AGENT_9X reaches neither; the fix for the
 // forge token is reported once however often SetupEnv is called. The join request
 // passes the run's and the machine's AGENT_ names by both names, and policy_applied
-// records the names as passed in given and the names left out as not_agent.
+// records the names as passed in given and the names left out as not_agent, with
+// with_prefix applies for DEPLOY, MACHINE_PLAIN and agent_lower; TARGET and GH_TOKEN,
+// whose AGENT_ names the server passes too, and AGENT_9X have none.
 func TestTheAgentGetsOnlyAgentNamesAndTheSetupEveryName(t *testing.T) {
 	ctx := context.Background()
 	sp, g := specGateway(t)
@@ -147,15 +149,15 @@ func TestTheAgentGetsOnlyAgentNamesAndTheSetupEveryName(t *testing.T) {
 	for _, line := range []string{
 		"AGENT_9X apiary:not_agent",
 		"AGENT_TWICE<-run~AGENT_AGENT_TWICE",
-		"DEPLOY apiary:not_agent",
+		"DEPLOY apiary:not_agent>applies",
 		"GH_TOKEN apiary:not_agent apiary:denied~AGENT_GH_TOKEN",
-		"MACHINE_PLAIN machine:not_agent",
+		"MACHINE_PLAIN machine:not_agent>applies",
 		"ONLY<-apiary~AGENT_ONLY",
 		"QORY_RUN_REPOSITORIES<-apiary",
 		"QORY_RUN_SYSTEM<-apiary",
 		"RUN_ONLY<-run~AGENT_RUN_ONLY",
 		"TARGET<-apiary~AGENT_TARGET apiary:not_agent",
-		"agent_lower machine:not_agent",
+		"agent_lower machine:not_agent>applies",
 	} {
 		name, _, _ := strings.Cut(line, " ")
 		name, _, _ = strings.Cut(name, "<-")
@@ -165,7 +167,8 @@ func TestTheAgentGetsOnlyAgentNamesAndTheSetupEveryName(t *testing.T) {
 	}
 }
 
-// appliedGiven is variablesApplied with each name a value was passed by after ~.
+// appliedGiven is variablesApplied with each name a value was passed by after ~, and a
+// loss's with_prefix after >.
 func appliedGiven(t *testing.T, res *session.Result) []string {
 	t.Helper()
 	pa := joinApplied(events(t, res))
@@ -178,7 +181,10 @@ func appliedGiven(t *testing.T, res *session.Result) []string {
 	}
 	var list []struct {
 		Name, From, Given string
-		Lost              []struct{ From, Why, Given string }
+		Lost              []struct {
+			From, Why, Given string
+			WithPrefix       string `json:"with_prefix"`
+		}
 	}
 	if err := json.Unmarshal(b, &list); err != nil {
 		t.Fatal(err)
@@ -196,6 +202,9 @@ func appliedGiven(t *testing.T, res *session.Result) []string {
 			line += " " + l.From + ":" + l.Why
 			if l.Given != "" {
 				line += "~" + l.Given
+			}
+			if l.WithPrefix != "" {
+				line += ">" + l.WithPrefix
 			}
 		}
 		out = append(out, line)
