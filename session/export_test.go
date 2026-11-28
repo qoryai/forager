@@ -241,3 +241,11 @@ func (r *Run) WallForwarder() (addr, token string, stop func(), err error) {
 // WallProxy returns the address of a walled run's forwarder, where the wall's relay
 // sends every connection, and the token the relay opens each connection with.
 func (r *Run) WallProxy() (addr, token string) { return r.wallFwd.Addr(), r.relayToken }
+
+// SetStepSizeEvery sets how often RunStep adds up a running step's bytes, and returns a
+// function that sets back what it replaced.
+func SetStepSizeEvery(d time.Duration) (restore func()) {
+	old := stepSizeEvery
+	stepSizeEvery = d
+	return func() { stepSizeEvery = old }
+}

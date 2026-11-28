@@ -96,7 +96,7 @@ type StepResult struct {
 	// exits with 128+N itself, so an ExitCode from 129 to 192 sets Signal from 1 to 64,
 	// the Linux signals. Any other ExitCode leaves Signal 0.
 	Signal int
-	// TimedOut is true when StepSpec.Timeout ended the command.
+	// TimedOut is true when StepSpec.Timeout or the disk cap ended the command.
 	TimedOut bool
 	// OOMKilled is true when the engine ended the command at the memory limit.
 	OOMKilled bool
@@ -140,7 +140,11 @@ type runningStep struct {
 // status 0; failed for any other, and with reason out_of_memory when the engine ended
 // the command at the memory limit; cancelled with reason timeout when spec.Timeout
 // ended it; and cancelled when ctx ended or the run was closed, which stop the command
-// with SIGTERM and then SIGKILL 5 seconds later. A command that the image does not have
+// with SIGTERM and then SIGKILL 5 seconds later. Every 2 seconds while the step runs,
+// RunStep adds the bytes of the files in its writable places to the bytes in the step
+// container's writable layer; past 10 GiB it stops the step as spec.Timeout does, with
+// reason timeout, writes the cause as the step's last line and returns it as the error,
+// with the result. A command that the image does not have
 // is the command's failure: the init of the Docker wall's step container exits 127.
 // A step container in which the engine started nothing ends the step failed with -1
 // and is an error, with the engine's message in the step's lines. A stopped step
@@ -317,18 +321,26 @@ func (r *Run) RunStep(ctx context.Context, spec StepSpec) (res *StepResult, err 
 		defer t.Stop()
 		limit = t.C
 	}
+	// The disk cap stops the step as its time limit does.
+	watchCtx, stopWatch := context.WithCancel(runCtx)
+	over, watched := watchStepDisk(watchCtx, stepper, writablePlaces(again.sources))
 	stopped := false
 	// waitErr is how the wall's command that started the step container ended, which an
 	// error has when the container did not start.
-	var waitErr error
+	var waitErr, diskErr error
 	select {
 	case waitErr = <-done:
 		done = nil
 	case <-limit:
 		res.TimedOut = true
+	case <-over:
+		res.TimedOut = true
+		diskErr = stepDiskError(time.Since(step.start), spec.Dir)
 	case <-runCtx.Done():
 		stopped = true
 	}
+	stopWatch()
+	<-watched
 	// The container is stopped, read and removed in every case: docker start --attach
 	// ends once it stops.
 	started, kept := r.unwrapStep(ctx, stepper, res)
@@ -350,6 +362,10 @@ func (r *Run) RunStep(ctx context.Context, spec StepSpec) (res *StepResult, err 
 	case stopped:
 		step.end(event.StateCancelled, res.ExitCode)
 		return res, context.Cause(runCtx)
+	case diskErr != nil:
+		r.writeLog("stderr", 0, step.n, failureLine(diskErr))
+		step.endWith(event.StateCancelled, res.ExitCode, afterReasonTimeout)
+		return res, diskErr
 	case res.TimedOut:
 		step.endWith(event.StateCancelled, res.ExitCode, afterReasonTimeout)
 	case !started:

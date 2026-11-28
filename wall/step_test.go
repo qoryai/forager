@@ -329,3 +329,24 @@ func TestAStepRefusesAnEngineThatAllowsMounts(t *testing.T) {
 		})
 	}
 }
+
+// TestStepSizeReadsTheWritableLayer pins StepSize: docker inspect --size of the step
+// container, its SizeRw as a number, and 0 for an engine that prints none.
+func TestStepSizeReadsTheWritableLayer(t *testing.T) {
+	for out, want := range map[string]int64{"1234\n": 1234, "<no value>\n": 0, "\n": 0} {
+		rec := &recorder{t: t, gateway: "172.30.0.1", uid: 1000, stepSize: out}
+		d := &Docker{Helper: "/opt/qory/qory-linux", RelayArgs: []string{"relay"}, sys: rec}
+		enc, err := d.Prepare(context.Background(), Request{RunID: runID, Image: "example.com/agent:1"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		n, err := enc.(*dockerEnclosure).StepSize(context.Background())
+		if err != nil || n != want {
+			t.Errorf("StepSize for %q: %d, %v; want %d", out, n, err, want)
+		}
+		if !slices.Contains(rec.lines, "docker inspect --type container --size --format '{{.SizeRw}}' qory-"+runID+"-step") {
+			t.Errorf("the commands %q", rec.lines)
+		}
+		enc.Close(context.Background())
+	}
+}

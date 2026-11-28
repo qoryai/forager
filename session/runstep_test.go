@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -35,6 +36,9 @@ type stepWall struct {
 	kept      []wall.KeptContainer
 	// hold, when set, keeps UnwrapStep from returning until it is closed.
 	hold chan struct{}
+	// size is what StepSize returns, and sizeErr its error.
+	size    atomic.Int64
+	sizeErr error
 }
 
 func newStepWall(t *testing.T) *stepWall { return &stepWall{dir: t.TempDir()} }
@@ -107,6 +111,8 @@ func (w *stepWall) UnwrapStep(context.Context, time.Duration) (wall.StepExit, er
 	os.WriteFile(w.stops[len(w.stops)-1], nil, 0o600)
 	return w.exit, w.unwrapErr
 }
+
+func (w *stepWall) StepSize(context.Context) (int64, error) { return w.size.Load(), w.sizeErr }
 
 func (w *stepWall) Kept() []wall.KeptContainer {
 	w.mu.Lock()
@@ -1081,6 +1087,61 @@ func TestRunStepRefusesAnImageWithARuntime(t *testing.T) {
 			}
 			if n := len(stepOrder(events(t, &session.Result{Dir: r.Dir()}))); c.want != "" && n != before {
 				t.Errorf("the refusal wrote %d lines of the record", n-before)
+			}
+		})
+	}
+}
+
+// TestADiskCapStopsTheStep pins the disk cap of a step: once the writable layer that
+// StepSize reports and the files in the step's writable places pass 10 GiB, the step is
+// stopped as by its time limit, ends cancelled with reason timeout, and RunStep returns
+// the fix with the step's time and folder, which the step's lines have too. A size that
+// stays under the cap, or that the wall cannot read, lets the step end with its command.
+func TestADiskCapStopsTheStep(t *testing.T) {
+	defer session.SetStepSizeEvery(20 * time.Millisecond)()
+	for _, c := range []struct {
+		name    string
+		size    int64
+		sizeErr error
+		command string
+		capped  bool
+	}{
+		{"over the cap", 10<<30 + 1, nil, "sleep 30", true},
+		{"under the cap", 10 << 30, nil, "sleep 0.3", false},
+		{"no size", 0, errors.New("engine down"), "sleep 0.3", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			w := newStepWall(t)
+			w.exit = wall.StepExit{Started: true, ExitCode: 143}
+			if !c.capped {
+				w.exit.ExitCode = 0
+			}
+			w.size.Store(c.size)
+			w.sizeErr = c.sizeErr
+			sp, r := openStepRun(t, w)
+			begin := time.Now()
+			res, err := r.RunStep(context.Background(), session.StepSpec{Name: "x", Command: []string{"/bin/sh", "-c", c.command}, Dir: sp.Dir})
+			if time.Since(begin) > 10*time.Second {
+				t.Errorf("the step took %s", time.Since(begin))
+			}
+			d := stepExited(t, r, 1)
+			if !c.capped {
+				if err != nil || res.TimedOut || d["state"] != event.StateSucceeded {
+					t.Errorf("RunStep: %v, %+v, step_exited %v", err, res, d)
+				}
+				return
+			}
+			want := "Make the step write less: it wrote more than 10 GiB.\nThe step was stopped after 0 s; its files stay in " + sp.Dir + "."
+			if err == nil || err.Error() != want || !res.TimedOut {
+				t.Errorf("RunStep: %v, %+v; want %q", err, res, want)
+			}
+			if d["state"] != event.StateCancelled || d["reason"] != "timeout" {
+				t.Errorf("step_exited %v", d)
+			}
+			if got := stepOrder(events(t, &session.Result{Dir: r.Dir()})); !slices.ContainsFunc(got, func(l string) bool {
+				return strings.Contains(l, "Make the step write less: it wrote more than 10 GiB.")
+			}) {
+				t.Errorf("the record has no line with the fix:\n%q", got)
 			}
 		})
 	}

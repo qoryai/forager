@@ -32,6 +32,10 @@ type StepWrapper interface {
 	// gone is not an error, and returns the zero StepExit. A failed removal matches
 	// [ErrContainerKept]: the container may still run, and Close tries again.
 	UnwrapStep(ctx context.Context, grace time.Duration) (StepExit, error)
+	// StepSize is the bytes the step container wrote to its writable layer, outside its
+	// binds, as the engine reports them; 0 when the engine reports none. The session
+	// reads it while the step runs to stop a step that writes too much.
+	StepSize(ctx context.Context) (int64, error)
 	// Kept lists the run's containers whose last removal failed and that may still run:
 	// the agent's, After's, the setup container or the step container. The relay, which
 	// binds the helper alone, is not listed.
@@ -183,6 +187,20 @@ func (e *dockerEnclosure) UnwrapStep(ctx context.Context, grace time.Duration) (
 		return exit, err
 	}
 	return exit, readErr
+}
+
+// StepSize reads the step container's SizeRw with docker inspect --size: the bytes in
+// its writable layer. An engine that prints no number for it reports 0.
+func (e *dockerEnclosure) StepSize(ctx context.Context) (int64, error) {
+	out, err := e.docker(ctx, "inspect", "--type", "container", "--size", "--format", "{{.SizeRw}}", e.step())
+	if err != nil {
+		return 0, err
+	}
+	n, err := strconv.ParseInt(strings.TrimSpace(string(out)), 10, 64)
+	if err != nil || n < 0 {
+		return 0, nil
+	}
+	return n, nil
 }
 
 // stepExit reads docker inspect's status, exit code and OOMKilled of the step container.

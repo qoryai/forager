@@ -636,6 +636,7 @@ applied, the command's output as its lines on `stdout` and `stderr`, and its end
 | exits with N | `failed`, N | `ExitCode` N; for N from 129 to 192, `Signal` N-128 |
 | ends at the memory limit | `failed`, reason `out_of_memory` | `OOMKilled` |
 | runs past `Timeout` | `cancelled`, reason `timeout` | `TimedOut` |
+| writes more than 10 GiB | `cancelled`, reason `timeout` | `TimedOut`, and the error below |
 | is stopped by `ctx` or `Close` | `cancelled` | the stop's cause as the error |
 | never starts in the container | `failed`, -1 | the error below |
 
@@ -649,6 +650,16 @@ wall's step container exits 127, and the step ends `failed`, 127. When the engin
 nothing in the container, `RunStep` returns `Check the step's command and the run's
 image: the step container did not start.`, and the engine's message is in the step's
 lines and in `Output`.
+
+Every 2 seconds while a step runs, `RunStep` adds the bytes of the files in the step's
+writable places, `Dir` and each writable mount, to the bytes in the step container's
+writable layer, as the engine reports them with `docker inspect --size`. The count stops
+at 10 GiB, so a large folder is not read to its end. Past 10 GiB, the step is stopped as
+at `Timeout`, so a step cannot fill the machine's disk. `RunStep` returns the result and
+the error `Make the step write less: it wrote more than 10 GiB.`, with `The step was
+stopped after <n> s; its files stay in <Dir>.` on its second line, and the step's last
+line on `stderr` has the same text. The cap counts the files already in `Dir`, such as a
+clone, and can pass it by up to what the step writes in 2 seconds.
 
 `Output` is the first 1 MiB of the masked output of both streams, in the order the bytes
 arrived. `OutputCut` is true when the command wrote more. A stop sends `SIGTERM`, then

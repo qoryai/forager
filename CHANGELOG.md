@@ -1449,6 +1449,13 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Security
 
+- `RunStep` stops a step whose writable places and container's writable layer hold more
+  than 10 GiB, checked every 2 seconds, as its time limit stops it: the step ends
+  `cancelled` with reason `timeout`, `StepResult.TimedOut` is true, and `RunStep`
+  returns `Make the step write less: it wrote more than 10 GiB.` with the step's time
+  and folder on a second line, also written as the step's last line. Before, a step
+  could fill the machine's disk until its time limit. `wall.StepWrapper` has a new
+  method, `StepSize`, which the Docker wall answers with `docker inspect --size`.
 - `RunStep` refuses a step in a run whose image starts under a container runtime other
   than the engine's default, or with nested Docker, with `Run steps in an image with the
   engine's default runtime and no nested Docker.` and the image and runtime on the
