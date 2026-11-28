@@ -125,6 +125,9 @@ const (
 	// sends requests to the route to link.QoryHost with the session's proxy password
 	// once the agent wrote it into the workspace, [setupRoute].
 	modeSetupRoute = "setup-route"
+	// modeRunAPIPush is the program of a session that sends one POST of artifacts to the
+	// run API, [runAPIPush].
+	modeRunAPIPush = "run-api-push"
 )
 
 // HoldArgs are the arguments that make the helper keep the setup container running.
@@ -301,6 +304,8 @@ func Main() {
 		os.Exit(afterNamespace())
 	case modeSetupRoute:
 		os.Exit(setupRoute())
+	case modeRunAPIPush:
+		os.Exit(runAPIPush())
 	case modeStep:
 		os.Exit(stepProbe(os.Args[2:]))
 	case modeStepBinds:
