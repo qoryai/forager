@@ -35,7 +35,7 @@
             "type": "boolean"
           },
           "word_start": {
-            "description": "True counts a find only when the prefix starts the text, or the byte before it is not an ASCII letter, digit or `_`, or the prefix follows an escape: `\\` and one letter, `\\` and three octal digits from `000` to `377`, `\\u` and four hex digits, `\\x` and two hex digits, or `%` and two hex digits. False counts a find wherever the prefix is.",
+            "description": "True counts a find only when the prefix starts the text, or the byte before it is not an ASCII letter, digit or `_`, or the prefix follows an escape: `\\` and one letter, `\\` and one to three octal digits up to `377`, `\\u` and four hex digits, `\\x` and two hex digits, or `%` and two hex digits. False counts a find wherever the prefix is.",
             "type": "boolean"
           },
           "alphabet": {

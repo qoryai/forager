@@ -1700,12 +1700,13 @@ Each member is required, and no other member is allowed.
 - `prefix` is 1 to 64 printable ASCII characters without a space.
 - `word_start` true counts a find only when the prefix starts the text, or the byte
   before it is not an ASCII letter, digit or `_`, or the prefix follows an escape: `\`
-  and one letter, `\` and three octal digits from `000` to `377`, `\u` and four hex
+  and one letter, `\` and one to three octal digits up to `377`, `\u` and four hex
   digits, `\x` and two hex digits, or `%` and two hex digits. So `sk-` counts in
-  `\nsk-`, `\042sk-`, `\u003dsk-` and `api_key%3Dsk-`, and not in
-  `task-runner-configuration`, `foosk-…` or `\42sk-…`. It also counts after `\\n`, an
-  escaped backslash and `n`, which ends in `\` and a letter, and after `\\042`, which
-  ends in `\` and three octal digits. A `mask.Writer` keeps the last 6 bytes of the
+  `\nsk-`, `\42sk-`, `\042sk-`, `\u003dsk-` and `api_key%3Dsk-`, and not in
+  `task-runner-configuration`, `foosk-…`, `\400sk-…` or `\0042sk-…`: an octal escape
+  takes at most three digits up to `377`. It also counts after `\\n`, an escaped
+  backslash and `n`, which ends in `\` and a letter, and after `\\042`, which ends in
+  `\` and three octal digits. A `mask.Writer` keeps the last 6 bytes of the
   writes before and compares them with the escapes; after a `Clear`, the stream goes on
   as at its start. False counts a find wherever the prefix is. A second pass over masked
   text can replace more: in `***sk-` and 20 characters, the `*` before `sk-` is no
