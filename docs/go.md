@@ -1555,11 +1555,12 @@ Each member is required, and no other member is allowed.
   digits, `\x` and two hex digits, or `%` and two hex digits. So `sk-` counts in
   `\nsk-`, `\042sk-`, `\u003dsk-` and `api_key%3Dsk-`, and not in
   `task-runner-configuration`, `foosk-…` or `\42sk-…`. It also counts after `\\n`, an
-  escaped backslash and `n`, which ends in `\` and a letter. A `mask.Writer` keeps the
-  last 6 bytes of the writes before and compares them with the escapes; after a
-  `Clear`, the stream goes on as at its start. False counts a find wherever the prefix
-  is. A second pass over masked text can replace more: in `***sk-` and 20 characters,
-  the `*` before `sk-` is no letter, digit or `_`.
+  escaped backslash and `n`, which ends in `\` and a letter, and after `\\042`, which
+  ends in `\` and three octal digits. A `mask.Writer` keeps the last 6 bytes of the
+  writes before and compares them with the escapes; after a `Clear`, the stream goes on
+  as at its start. False counts a find wherever the prefix is. A second pass over masked
+  text can replace more: in `***sk-` and 20 characters, the `*` before `sk-` is no
+  letter, digit or `_`.
 - `alphabet` is printable ASCII without a space, written as ranges and single
   characters: a `-` between two characters is the range from the first up to the
   second, and a `-` at the end is the character `-` itself.
