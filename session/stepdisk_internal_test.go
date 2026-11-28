@@ -27,14 +27,49 @@ func TestBytesUpToStopsAtTheLimit(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	if got := bytesUpTo(ctx, []string{dir, file}, 1000, 1<<20); got != 1650 {
-		t.Errorf("the whole count %d, want 1650", got)
+	if got, unreadable := bytesUpTo(ctx, []string{dir, file}, 1000, 1<<20); got != 1650 || unreadable != "" {
+		t.Errorf("the whole count %d, unreadable %q; want 1650", got, unreadable)
 	}
-	if got := bytesUpTo(ctx, []string{dir, file}, 0, 150); got <= 150 || got >= 600 {
+	if got, _ := bytesUpTo(ctx, []string{dir, file}, 0, 150); got <= 150 || got >= 600 {
 		t.Errorf("the count past a limit of 150 is %d: it went on past the first file over it", got)
 	}
-	if got := bytesUpTo(ctx, []string{filepath.Join(dir, "missing")}, 7, 1<<20); got != 7 {
-		t.Errorf("a missing place counts %d", got-7)
+	gone := []string{filepath.Join(dir, "missing"), filepath.Join(dir, "a", "x")}
+	if got, unreadable := bytesUpTo(ctx, gone, 7, 1<<20); got != 7 || unreadable != "" {
+		t.Errorf("a missing place and a name below a file count %d, unreadable %q", got-7, unreadable)
+	}
+}
+
+// TestBytesUpToReportsAnUnreadableFolder pins a folder the step made unreadable: the
+// walk stops at it and reports its path, since its bytes cannot be counted.
+func TestBytesUpToReportsAnUnreadableFolder(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads a folder of mode 0000")
+	}
+	dir := t.TempDir()
+	hidden := filepath.Join(dir, "hidden")
+	if err := os.Mkdir(hidden, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(hidden, "big"), make([]byte, 100), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(hidden, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(hidden, 0o755) })
+	if _, unreadable := bytesUpTo(context.Background(), []string{dir}, 0, 1<<20); unreadable != hidden {
+		t.Errorf("unreadable %q, want %q", unreadable, hidden)
+	}
+}
+
+// TestFreeBytesReadsTheFileSystem pins freeBytes on this machine: a number above 0 for
+// an existing folder, and an error for a missing one.
+func TestFreeBytesReadsTheFileSystem(t *testing.T) {
+	if n, err := freeBytes(t.TempDir()); err != nil || n <= 0 {
+		t.Errorf("freeBytes: %d, %v", n, err)
+	}
+	if _, err := freeBytes(filepath.Join(t.TempDir(), "missing")); err == nil {
+		t.Error("freeBytes of a missing folder returned no error")
 	}
 }
 

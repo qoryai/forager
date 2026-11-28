@@ -249,3 +249,11 @@ func SetStepSizeEvery(d time.Duration) (restore func()) {
 	stepSizeEvery = d
 	return func() { stepSizeEvery = old }
 }
+
+// SetFreeSpace sets what the disk watch of a step reads as the free bytes on the file
+// system of a writable place, and returns a function that sets back what it replaced.
+func SetFreeSpace(free func(path string) (int64, error)) (restore func()) {
+	old := freeSpace
+	freeSpace = free
+	return func() { freeSpace = old }
+}

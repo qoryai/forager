@@ -1099,21 +1099,29 @@ func TestRunStepRefusesAnImageWithARuntime(t *testing.T) {
 // stays under the cap, or that the wall cannot read, lets the step end with its command.
 func TestADiskCapStopsTheStep(t *testing.T) {
 	defer session.SetStepSizeEvery(20 * time.Millisecond)()
+	var free atomic.Int64
+	defer session.SetFreeSpace(func(string) (int64, error) { return free.Load(), nil })()
+	const over = "Make the step write less: it wrote more than 10 GiB."
+	const low = "Free disk space on the machine, or make the step write less: under 1 GiB was left."
 	for _, c := range []struct {
 		name    string
 		size    int64
 		sizeErr error
+		free    int64
 		command string
-		capped  bool
+		cause   string
 	}{
-		{"over the cap", 10<<30 + 1, nil, "sleep 30", true},
-		{"under the cap", 10 << 30, nil, "sleep 0.3", false},
-		{"no size", 0, errors.New("engine down"), "sleep 0.3", false},
+		{"over the cap", 10<<30 + 1, nil, 100 << 30, "sleep 30", over},
+		{"under the cap", 10 << 30, nil, 100 << 30, "sleep 0.3", ""},
+		{"no size", 0, errors.New("engine down"), 100 << 30, "sleep 0.3", ""},
+		{"under 1 GiB free", 0, nil, 1<<30 - 1, "sleep 30", low},
+		{"1 GiB free", 0, nil, 1 << 30, "sleep 0.3", ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
+			free.Store(c.free)
 			w := newStepWall(t)
 			w.exit = wall.StepExit{Started: true, ExitCode: 143}
-			if !c.capped {
+			if c.cause == "" {
 				w.exit.ExitCode = 0
 			}
 			w.size.Store(c.size)
@@ -1125,13 +1133,13 @@ func TestADiskCapStopsTheStep(t *testing.T) {
 				t.Errorf("the step took %s", time.Since(begin))
 			}
 			d := stepExited(t, r, 1)
-			if !c.capped {
+			if c.cause == "" {
 				if err != nil || res.TimedOut || d["state"] != event.StateSucceeded {
 					t.Errorf("RunStep: %v, %+v, step_exited %v", err, res, d)
 				}
 				return
 			}
-			want := "Make the step write less: it wrote more than 10 GiB.\nThe step was stopped after 0 s; its files stay in " + sp.Dir + "."
+			want := c.cause + "\nThe step was stopped after 0 s; its files stay in " + sp.Dir + "."
 			if err == nil || err.Error() != want || !res.TimedOut {
 				t.Errorf("RunStep: %v, %+v; want %q", err, res, want)
 			}
@@ -1139,10 +1147,37 @@ func TestADiskCapStopsTheStep(t *testing.T) {
 				t.Errorf("step_exited %v", d)
 			}
 			if got := stepOrder(events(t, &session.Result{Dir: r.Dir()})); !slices.ContainsFunc(got, func(l string) bool {
-				return strings.Contains(l, "Make the step write less: it wrote more than 10 GiB.")
+				return strings.Contains(l, c.cause)
 			}) {
 				t.Errorf("the record has no line with the fix:\n%q", got)
 			}
 		})
+	}
+}
+
+// TestADiskCapStopsAStepThatHidesAFolder pins a folder of the step's working folder
+// that cannot be read, as after a step's chmod 000: its bytes cannot be counted, so the
+// step is stopped with the fix and the folder's path.
+func TestADiskCapStopsAStepThatHidesAFolder(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads a folder of mode 0000")
+	}
+	defer session.SetStepSizeEvery(20 * time.Millisecond)()
+	defer session.SetFreeSpace(func(string) (int64, error) { return 100 << 30, nil })()
+	w := newStepWall(t)
+	w.exit = wall.StepExit{Started: true, ExitCode: 143}
+	sp, r := openStepRun(t, w)
+	// The folder as the step leaves it: the test's step runs on this machine, where the
+	// step's paths of the working folder are written as /workspace.
+	hidden := filepath.Join(sp.Dir, "hidden")
+	if err := os.Mkdir(hidden, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(hidden, 0o755) })
+	res, err := r.RunStep(context.Background(), session.StepSpec{Name: "x", Dir: sp.Dir, Command: []string{"sleep", "30"}})
+	want := "Make the step write less, and keep its folders readable: it made " + hidden + " unreadable.\n" +
+		"The step was stopped after 0 s; its files stay in " + sp.Dir + "."
+	if err == nil || err.Error() != want || !res.TimedOut {
+		t.Errorf("RunStep: %v, %+v; want %q", err, res, want)
 	}
 }

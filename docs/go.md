@@ -636,7 +636,7 @@ applied, the command's output as its lines on `stdout` and `stderr`, and its end
 | exits with N | `failed`, N | `ExitCode` N; for N from 129 to 192, `Signal` N-128 |
 | ends at the memory limit | `failed`, reason `out_of_memory` | `OOMKilled` |
 | runs past `Timeout` | `cancelled`, reason `timeout` | `TimedOut` |
-| writes more than 10 GiB | `cancelled`, reason `timeout` | `TimedOut`, and the error below |
+| writes more than 10 GiB, leaves under 1 GiB free or hides a folder | `cancelled`, reason `timeout` | `TimedOut`, and the error below |
 | is stopped by `ctx` or `Close` | `cancelled` | the stop's cause as the error |
 | never starts in the container | `failed`, -1 | the error below |
 
@@ -660,6 +660,18 @@ the error `Make the step write less: it wrote more than 10 GiB.`, with `The step
 stopped after <n> s; its files stay in <Dir>.` on its second line, and the step's last
 line on `stderr` has the same text. The cap counts the files already in `Dir`, such as a
 clone, and can pass it by up to what the step writes in 2 seconds.
+
+The same check stops the step in two more cases, with the same second line:
+
+- A folder or file in a writable place cannot be read, such as after the step's
+  `chmod 000`, so its bytes cannot be counted: `Make the step write less, and keep its
+  folders readable: it made <path> unreadable.` A name that the step removed while the
+  check read it is not counted.
+- The file system of a writable place has under 1 GiB free, as `statfs` reports it on
+  Linux and macOS. This also stops a step that fills the disk through files it deleted
+  but keeps open, which no count of files sees: `Free disk space on the machine, or make
+  the step write less: under 1 GiB was left.` The step stops also when other programs
+  of the machine took the space.
 
 `Output` is the first 1 MiB of the masked output of both streams, in the order the bytes
 arrived. `OutputCut` is true when the command wrote more. A stop sends `SIGTERM`, then
