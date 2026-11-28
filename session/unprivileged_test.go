@@ -112,3 +112,40 @@ func TestAPrivilegedSetupStartsNoRestart(t *testing.T) {
 		t.Errorf("the relay started again %d times", len(w.restarts))
 	}
 }
+
+// TestTheHostProxyWaitsForAnUnprivilegedSetup pins HostProxy beside a setup container:
+// with Unprivileged it returns the text that starts with RemoveSetup until RemoveSetup
+// removed the container, then it starts; a privileged setup container does not stop it.
+func TestTheHostProxyWaitsForAnUnprivilegedSetup(t *testing.T) {
+	const refused = "Call RemoveSetup before HostProxy: the setup container with Unprivileged can write the run's binds."
+	for _, unprivileged := range []bool{true, false} {
+		sp, _ := specGateway(t)
+		w := &setupWall{}
+		sp.Wall, sp.Image = w, "example.com/agent:1"
+		ctx := context.Background()
+		r, err := session.Open(ctx, opened(sp))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := r.Setup(ctx, session.SetupSpec{Dir: sp.Dir, Commands: twoCommands[:1], Unprivileged: unprivileged}); err != nil {
+			t.Fatal(err)
+		}
+		h, err := r.HostProxy()
+		switch {
+		case unprivileged && (err == nil || err.Error() != refused):
+			t.Errorf("HostProxy beside the unprivileged setup container: %v, want %q", err, refused)
+		case !unprivileged && err != nil:
+			t.Errorf("HostProxy beside the privileged setup container: %v", err)
+		}
+		h.Close()
+		if err := r.RemoveSetup(ctx); err != nil {
+			t.Fatal(err)
+		}
+		h, err = r.HostProxy()
+		if err != nil {
+			t.Errorf("HostProxy after RemoveSetup, unprivileged %v: %v", unprivileged, err)
+		}
+		h.Close()
+		r.Close(ctx, session.Outcome{State: event.StateSucceeded})
+	}
+}

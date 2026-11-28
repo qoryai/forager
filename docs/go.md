@@ -598,7 +598,10 @@ request. A setup container started with `SetupSpec.Unprivileged` gets the same
 treatment, and `RunStep` runs beside it; beside a setup container without it, `RunStep`
 returns `Start the setup with Unprivileged to run steps: the setup container gets
 credentials.` A `Join` beside an unprivileged setup container returns `Call RemoveSetup
-before the join: the setup container runs with Unprivileged.`
+before the join: the setup container runs with Unprivileged.`, and `HostProxy` returns
+`Call RemoveSetup before HostProxy: the setup container with Unprivileged can write the
+run's binds.`, so no host work with the run's credentials reads the binds while that
+container can still change them. `PushProxy` waits for every setup container.
 
 The first `Join`, or `Setup` without `Unprivileged`, after one or more steps or an
 unprivileged setup sets a new hop token in the forwarder and stops the marking, then

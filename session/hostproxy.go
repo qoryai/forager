@@ -96,9 +96,10 @@ func (h *hostProxies) closeAll() {
 // gets the password before the forwarder starts. An error means no host proxy started:
 // a session of the run is running, the run is closed, a copy step is open, during which
 // a join closes the host proxy, the wall of a session or a step container could not be
-// removed and may still run, so a push must not run beside it, a walled run with an
-// authority has no bundle because the machine has no CA bundle, or the forwarder's port
-// could not be opened.
+// removed and may still run, so a push must not run beside it, a setup container that
+// started with SetupSpec.Unprivileged runs and can write the run's binds, so call
+// [Run.RemoveSetup] first, a walled run with an authority has no bundle because the
+// machine has no CA bundle, or the forwarder's port could not be opened.
 func (r *Run) HostProxy() (HostProxy, error) {
 	if !r.joining.TryLock() {
 		return HostProxy{}, errors.New("start the host proxy after Join returns: a session of the run is still running")
@@ -113,6 +114,11 @@ func (r *Run) HostProxy() (HostProxy, error) {
 	if err := r.wallKept(); err != nil {
 		return HostProxy{}, err
 	}
+	// Commands that run with no credential, in an unprivileged setup container, can still
+	// change the run's binds: host work with the run's credentials waits for its removal.
+	if r.setupUp != nil && r.setupUnprivileged {
+		return HostProxy{}, errHostSetupUnprivileged
+	}
 	if r.bundleErr != nil {
 		return HostProxy{}, r.bundleErr
 	}
@@ -122,6 +128,10 @@ func (r *Run) HostProxy() (HostProxy, error) {
 	}
 	return r.startForwarder(r.answer.ProxySecret, dial, true, &r.hosts)
 }
+
+// errHostSetupUnprivileged refuses a host proxy while a setup container that started
+// with SetupSpec.Unprivileged runs.
+var errHostSetupUnprivileged = errors.New("Call RemoveSetup before HostProxy: the setup container with Unprivileged can write the run's binds.")
 
 // startForwarder starts a forwarder on loopback with a fresh password, which the run's
 // masker gets before the forwarder starts, and lists it in list, the run's host proxies
