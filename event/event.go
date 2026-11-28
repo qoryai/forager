@@ -42,6 +42,9 @@ const (
 	// SessionTranscript is one chunk of the transcript file of a runtime's session, for
 	// a runtime whose descriptor has resume.
 	SessionTranscript = "dev.qory.session.transcript"
+	// SessionResume is whether a session restored the conversation of the paused run
+	// its run continues: at most one per session, right before the runtime starts.
+	SessionResume = "dev.qory.session.resume"
 	// StepStarted and StepExited mark one step of a run's host work, such as a fetch
 	// or a compose: its start, and its end with an outcome.
 	StepStarted = "dev.qory.run.step_started"
@@ -199,6 +202,15 @@ const (
 	// that way. It goes with model_key_limit, and in the contract also with
 	// model_key_switch. A control plane can continue the run.
 	StatePaused = "paused"
+)
+
+// The states of dev.qory.session.resume: the session restored the paused run's
+// conversation, the run configuration has resume and the session could not restore
+// it, or the run configuration has no resume.
+const (
+	ResumeRestored    = "restored"
+	ResumeNotRestored = "not_restored"
+	ResumeNotAsked    = "not_asked"
 )
 
 // IsState reports whether s is a state of dev.qory.run.exited and of

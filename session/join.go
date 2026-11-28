@@ -788,11 +788,11 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 	// The run's first session whose runtime has resume continues the runtime session of
 	// the paused run in the run answer's resume: the launch writes its transcript under
 	// the runtime's home and resumes it. A failure starts the runtime without a resume,
-	// with resumeLine on stderr once the session started.
+	// with the outcome's line on stderr once the session started.
 	// The resume arguments go before an argument of the launch, so the arguments are
 	// checked again with them: in exec --enable -cx=y, --enable takes -cx=y as its value,
 	// and resume <id> before the last argument leaves -cx=y alone, a pair that sets x.
-	prepared, resumeLine, restore, err := r.resumeLaunch(runCtx, resume, sessionDir, spec.Wall != nil, transcriptAt, inside, prepared,
+	prepared, resumed, restore, err := r.resumeLaunch(runCtx, rt.Name(), resume, sessionDir, spec.Wall != nil, transcriptAt, inside, prepared,
 		func(at int, added []string) error {
 			if c, ok := rt.(runtimes.ArgsChecker); ok {
 				return c.CheckArgs(resumedArgs(base, settingsArgs, at, added))
@@ -878,8 +878,8 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 	endStep(event.StateSucceeded)
 	started, start = true, time.Now()
 	r.write(event.SessionStarted, r.sessionStarted(spec, rt, n, prepared, shown, neutral, interactive, cols, rows))
-	if resumeLine != "" {
-		r.writeLog("stderr", n, 0, []byte(neutral(resumeLine)+"\n"))
+	if line := resumed.line(); line != "" {
+		r.writeLog("stderr", n, 0, []byte(neutral(line)+"\n"))
 	}
 	// A resume.prefix inside a read-only mount gets no transcript: one line, as for a
 	// transcript directory the wall does not bind.
@@ -1093,7 +1093,8 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 					return fail(errors.New(resumeArgsKept(unbound.Fix, unbound.Cause)))
 				}
 				prepared.Args = slices.Delete(slices.Clone(prepared.Args), end-len(added), end)
-				r.writeLog("stderr", n, 0, []byte(neutral(resumeFailed(unbound.Fix, unbound.Cause))+"\n"))
+				resumed = notRestored(unbound.Fix, unbound.Cause)
+				r.writeLog("stderr", n, 0, []byte(neutral(resumed.line())+"\n"))
 				restore = nil
 			}
 			r.writeLog("stderr", n, 0, []byte(neutral(noResume(unbound.Fix, unbound.Cause))+"\n"))
@@ -1169,6 +1170,13 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 	// run under runCtx, and whatever they reached ends here.
 	if errors.Is(context.Cause(runCtx), errRunClosed) {
 		return fail(errRunClosed)
+	}
+	// The join's last check is above: the session's dev.qory.session.resume comes right
+	// before its runtime starts, with the outcome of the resume, the wall's transcript
+	// check included, so a session that fails before its runtime starts has none. A later
+	// session of a run whose earlier session tried has none either.
+	if resumed.state != "" {
+		r.write(event.SessionResume, r.resumeData(n, resumed, neutral))
 	}
 	// The wall step ends as the launch starts: the setup commands, each in its setup
 	// step, then the runtime, which runs in none of the join's steps.

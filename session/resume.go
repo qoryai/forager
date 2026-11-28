@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/qoryai/forager/accesskey"
+	"github.com/qoryai/forager/event"
 	"github.com/qoryai/forager/server"
 	"github.com/qoryai/forager/session/internal/runfile"
 	"github.com/qoryai/forager/session/runtimes"
@@ -32,9 +33,12 @@ var maxResumeTranscript = server.MaxTranscript
 const resumeWait = 10 * time.Minute
 
 // resumeLaunch is the launch of a session that resumes the runtime session of the paused
-// run of the run answer's resume, and an empty line; or launch as it is, and the line
-// the session writes on stderr once its dev.qory.session.started is written, when the
-// resume fails. Only the run's first session whose runtime has resume tries. It reads
+// run of the run answer's resume, with the outcome restored; or launch as it is, with
+// the outcome of a failed resume, not_restored with its fix and cause, whose two lines
+// the session writes on stderr once its dev.qory.session.started is written. Only the
+// run's first session whose runtime has resume tries; a session before it whose runtime,
+// named runtime, has no resume gets not_restored, and a later session the zero outcome,
+// for no dev.qory.session.resume. A run answer with no resume is not_asked. It reads
 // the transcript over the gateway's link, [server.Link.Transcript], which on the local
 // link is GET /v1/run-configuration/<run_id>/transcript, and writes the bytes and
 // [ResumeScript] in
@@ -73,16 +77,21 @@ const resumeWait = 10 * time.Minute
 // arguments, before the transcript is fetched: its error is the error of the join, as
 // for arguments that set a setting the session passes only once the resume arguments
 // are among them.
-func (r *Run) resumeLaunch(ctx context.Context, rs *sessionResume, sessionDir string, walled bool, root transcriptRoot, inside func(string) string, launch runtimes.Launch, check func(at int, added []string) error) (runtimes.Launch, string, *restored, error) {
-	if r.answer.Resume == nil || r.resumeTried || rs == nil {
-		return launch, "", nil, nil
+func (r *Run) resumeLaunch(ctx context.Context, runtime string, rs *sessionResume, sessionDir string, walled bool, root transcriptRoot, inside func(string) string, launch runtimes.Launch, check func(at int, added []string) error) (runtimes.Launch, resumeOutcome, *restored, error) {
+	failed := func(fix, cause string) (runtimes.Launch, resumeOutcome, *restored, error) {
+		return launch, notRestored(fix, cause), nil, nil
+	}
+	switch {
+	case r.answer.Resume == nil:
+		return launch, resumeOutcome{state: event.ResumeNotAsked}, nil, nil
+	case r.resumeTried:
+		return launch, resumeOutcome{}, nil, nil
+	case rs == nil:
+		return failed("Use a runtime that can resume a conversation", fmt.Sprintf("the runtime %s has no resume", accesskey.ShownName(runtime, false)))
 	}
 	// want is a copy: a resume.path below another run's home_var moves below this
 	// session's, and the run answer stays as the gateway sent it.
 	want := *r.answer.Resume
-	failed := func(fix, cause string) (runtimes.Launch, string, *restored, error) {
-		return launch, resumeFailed(fix, cause), nil, nil
-	}
 	r.resumeTried = true
 	if u := rs.unset; u != nil {
 		return failed(u.Fix, u.Cause)
@@ -127,7 +136,7 @@ func (r *Run) resumeLaunch(ctx context.Context, rs *sessionResume, sessionDir st
 		return failed(checkPath, fmt.Sprintf("its path %s does not match %s%s, with {cwd_slug} a slug", r.answer.Resume.Path, rs.prefix, pattern.shown))
 	}
 	if err := check(at, args); err != nil {
-		return launch, "", nil, err
+		return launch, resumeOutcome{}, nil, err
 	}
 	if walled {
 		b, err := r.fetchTranscript(ctx)
@@ -138,7 +147,7 @@ func (r *Run) resumeLaunch(ctx context.Context, rs *sessionResume, sessionDir st
 			return failed("Check the session's transcript directory "+pathShown(root.dir), fmt.Sprintf("the write to %s failed: %s", want.Path, accesskey.ShownError(err).Error()))
 		}
 		launch.Args = slices.Concat(launch.Args[:at], args, launch.Args[at:])
-		return launch, "", &restored{sessionID: want.SessionID, rel: rel, args: args, after: len(launch.Args) - at - len(args), size: int64(len(b))}, nil
+		return launch, resumeOutcome{state: event.ResumeRestored}, &restored{sessionID: want.SessionID, rel: rel, args: args, after: len(launch.Args) - at - len(args), size: int64(len(b))}, nil
 	}
 	b, err := r.fetchTranscript(ctx)
 	if err != nil {
@@ -161,7 +170,7 @@ func (r *Run) resumeLaunch(ctx context.Context, rs *sessionResume, sessionDir st
 	}
 	launch.Args = append([]string{script, launch.Command}, launch.Args...)
 	launch.Command = "/bin/sh"
-	return launch, "", &restored{sessionID: want.SessionID, rel: rel, size: int64(len(b))}, nil
+	return launch, resumeOutcome{state: event.ResumeRestored}, &restored{sessionID: want.SessionID, rel: rel, size: int64(len(b))}, nil
 }
 
 // resumedArgs is base, a launch's arguments before the n settings arguments of
@@ -221,6 +230,44 @@ func resumePlace(args []string, r runtimes.Resume) (int, bool) {
 // fetchFix is the fix of a resume whose read of the transcript of run runID failed.
 func fetchFix(runID string) string {
 	return "Check that the control plane has the transcript of run " + runID
+}
+
+// resumeOutcome is what a session's resume came to, the data of its
+// dev.qory.session.resume: state, one of event.ResumeRestored, ResumeNotRestored and
+// ResumeNotAsked, and with not_restored the fix and the cause of the two lines of a
+// failed resume ([resumeFailed]). The zero outcome, of a later session of a run whose
+// earlier session tried, writes no event.
+type resumeOutcome struct {
+	state, fix, cause string
+}
+
+// notRestored is the outcome of a failed resume with fix and cause.
+func notRestored(fix, cause string) resumeOutcome {
+	return resumeOutcome{state: event.ResumeNotRestored, fix: fix, cause: cause}
+}
+
+// line is the two lines of a failed resume the session writes on stderr; empty for an
+// outcome other than not_restored.
+func (o resumeOutcome) line() string {
+	if o.state != event.ResumeNotRestored {
+		return ""
+	}
+	return resumeFailed(o.fix, o.cause)
+}
+
+// maxResumeText is the most bytes of fix and of cause in dev.qory.session.resume.
+const maxResumeText = 2048
+
+// resumeData is the data of the dev.qory.session.resume of session n with outcome o:
+// fix and cause go through neutral and the run's masker, as the stderr line does, and
+// are cut to [maxResumeText] bytes at the end of a character.
+func (r *Run) resumeData(n int, o resumeOutcome, neutral func(string) string) map[string]any {
+	data := map[string]any{"session": n, "state": o.state}
+	if o.state == event.ResumeNotRestored {
+		data["fix"], _ = cutString(r.masker.Replace(neutral(o.fix)), maxResumeText)
+		data["cause"], _ = cutString(r.masker.Replace(neutral(o.cause)), maxResumeText)
+	}
+	return data
 }
 
 // resumeFailedFirst is the first line of a resume that failed.

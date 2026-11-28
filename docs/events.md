@@ -82,6 +82,7 @@ A run behind a wall is recorded the same way. See [the wall](wall.md).
 | `dev.qory.run.step_exited`    | A step ended, with its state and exit code                                 |
 | `dev.qory.run.built`          | After a build: image, size, commit, environment, environment image, base   |
 | `dev.qory.session.started`    | A session joined the run: its runtime is about to start                    |
+| `dev.qory.session.resume`     | Right before the runtime starts: whether the earlier conversation is back  |
 | `dev.qory.run.log`            | One per chunk of a session's output, or of host work outside a session     |
 | `dev.qory.run.resized`        | The pseudo-terminal was resized                                            |
 | `dev.qory.run.egress`         | One per connection, or per request on a terminated host                    |
@@ -194,6 +195,17 @@ earlier conversation, which could not be restored.`, then the fix, a colon and t
 cause, a `404` from the gateway among the causes. Behind a wall the same happens when
 the wall cannot bind the transcript directory where the agent's user writes it. See the
 contract's §The events, A session's transcript.
+
+Each session writes `dev.qory.session.resume` right before its runtime starts, with
+`session` and `state`. `restored` means the transcript is in place and the launch has
+the resume arguments. `not_restored` means the run answer has `resume` and the runtime
+starts without the earlier conversation; `fix` and `cause` are the two parts of the
+second `stderr` line, masked, at most 2048 bytes each. A session whose runtime has no
+`resume`, or that has no runtime, gets `not_restored` with the fix `Use a runtime that
+can resume a conversation`, and the run's next session whose runtime has `resume`
+tries. `not_asked` means the run answer has no `resume`, for every session of the run.
+In a run with `resume`, a session after the one that tried writes none, and so does a
+session that fails before its runtime starts.
 
 Codex prints no result line, so the session writes the `dev.qory.runtime.result` of
 each launch of Codex itself, right before the session's `dev.qory.session.exited`, for

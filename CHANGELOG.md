@@ -378,6 +378,17 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Added
 
+- `dev.qory.session.resume`: whether a session restored the conversation of the paused
+  run its run continues, at most one per session, right before its runtime starts, with
+  `session` and `state`, `restored`, `not_restored` or `not_asked`. `not_restored` has
+  `fix` and `cause`, the two parts of the stderr line of a failed resume, masked, at
+  most 2048 characters each. `not_asked` is every session of a run whose run
+  configuration has no `resume`. In a run with `resume`, a session after the one that
+  tried, and a session that fails before its runtime starts, write none. A session
+  whose runtime has no `resume` gets `not_restored` and the two stderr lines, the
+  second `Use a runtime that can resume a conversation: the runtime <name> has no
+  resume`, and the next session whose runtime has `resume` tries. `event.SessionResume`,
+  `event.ResumeRestored`, `event.ResumeNotRestored` and `event.ResumeNotAsked` follow.
 - In `dev.qory.run.policy_applied`, a `lost` entry with `why` `not_agent` has an
   optional `with_prefix` for a value of the server, `--env` or `wall.env` whose name
   does not start with `AGENT_`: `applies`, or a value of `why`, what would happen to the

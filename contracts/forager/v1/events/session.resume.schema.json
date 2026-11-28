@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://qory.dev/contracts/forager/v1/events/session.resume.schema.json",
+  "title": "dev.qory.session.resume",
+  "description": "Whether the session restored the conversation of the paused run that its run continues. At most one per session, after the session's dev.qory.session.started, right before its runtime starts: a session that fails before its runtime starts has none. In a run whose run configuration has resume, the session that tried the restore has one, the run's first session whose runtime has resume, and so does each session before it, whose runtime has no resume, with not_restored; a later session has none. In a run whose run configuration has no resume, every session has one, with not_asked. A continuing run whose configuration had no resume gets not_asked too: the control plane knows why. restored means the transcript is in place and the launch has the resume arguments; whether the runtime then resumed is the source of its dev.qory.runtime.started.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["session", "state"],
+  "properties": {
+    "session": {"description": "The session's number in the run, from 1, as its dev.qory.session.started has it.", "type": "integer", "minimum": 1},
+    "state": {"description": "restored: the session restored the paused run's transcript and starts the runtime with the resume arguments. not_restored: the run configuration has resume, and the runtime starts without the earlier conversation, for the reason in fix and cause. not_asked: the run configuration has no resume.", "enum": ["restored", "not_restored", "not_asked"]},
+    "fix": {"description": "With not_restored only: what to change so that a continuation restores the conversation, such as Check resume.session_id in the run configuration. It is the part before the colon of the second of the two lines the session writes on stderr, masked as a dev.qory.run.log chunk is, and in a run with a run key with its paths written as in dev.qory.session.started's args. Cut to at most 2048 bytes at the end of a character.", "type": "string", "minLength": 1, "maxLength": 2048},
+    "cause": {"description": "With not_restored only: what went wrong, such as the gateway returned 404 not_found to the transcript request. It is the part after the colon of the same line, masked and written as fix is, and cut the same way.", "type": "string", "minLength": 1, "maxLength": 2048}
+  },
+  "if": {"properties": {"state": {"const": "not_restored"}}, "required": ["state"]},
+  "then": {"required": ["fix", "cause"]},
+  "else": {"not": {"anyOf": [{"required": ["fix"]}, {"required": ["cause"]}]}}
+}

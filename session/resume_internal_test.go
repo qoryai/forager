@@ -4,10 +4,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
+	"github.com/qoryai/forager/event"
+	"github.com/qoryai/forager/mask"
 	"github.com/qoryai/forager/session/runtimes"
 )
 
@@ -287,6 +291,34 @@ func TestResumedArgsLeaveOutTheSettingsArguments(t *testing.T) {
 	} {
 		if got := resumedArgs(base, c.n, c.at, added); !slices.Equal(got, c.want) {
 			t.Errorf("n %d, at %d: %q; want %q", c.n, c.at, got, c.want)
+		}
+	}
+}
+
+// TestResumeDataIsNeutralMaskedAndCut pins the data of dev.qory.session.resume: the
+// fix and the cause of not_restored go through neutral, then the run's masker, and are
+// cut to 2048 bytes at the end of a character; the other states have neither.
+func TestResumeDataIsNeutralMaskedAndCut(t *testing.T) {
+	m := &mask.Masker{}
+	if err := m.AddSecret([]byte("sk-fake-resume-secret")); err != nil {
+		t.Fatal(err)
+	}
+	r := &Run{masker: m}
+	neutral := func(s string) string { return strings.ReplaceAll(s, "/srv/runs/r1", "<run>") }
+	long := strings.Repeat("é", 1500)
+	got := r.resumeData(2, notRestored("Check the session's transcript directory /srv/runs/r1/transcripts/2", "the write of sk-fake-resume-secret failed: "+long), neutral)
+	cause := "the write of " + mask.Secret + " failed: " + long
+	cause = cause[:2047]
+	want := map[string]any{"session": 2, "state": event.ResumeNotRestored, "fix": "Check the session's transcript directory <run>/transcripts/2", "cause": cause}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("the data %v; want %v", got, want)
+	}
+	if c := got["cause"].(string); len(c) > maxResumeText || !utf8.ValidString(c) {
+		t.Errorf("the cause has %d bytes, valid %v", len(c), utf8.ValidString(c))
+	}
+	for _, state := range []string{event.ResumeRestored, event.ResumeNotAsked} {
+		if got := r.resumeData(1, resumeOutcome{state: state}, neutral); !reflect.DeepEqual(got, map[string]any{"session": 1, "state": state}) {
+			t.Errorf("%s: the data %v", state, got)
 		}
 	}
 }
