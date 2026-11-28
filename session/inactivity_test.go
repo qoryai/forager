@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"github.com/qoryai/forager/session"
 	"github.com/qoryai/forager/session/internal/socket"
 	"github.com/qoryai/forager/session/runtimes"
+	"github.com/qoryai/forager/wall"
 )
 
 // inactivity is the limit of these tests: six times the 100 ms between two signs of
@@ -93,19 +95,16 @@ func TestANegativeInactivityIsRefused(t *testing.T) {
 func TestProgressResetsTheInactivityLimit(t *testing.T) {
 	// The hook case prints lines until the sender of the hooks has started, which may
 	// take longer than the limit, then makes progress with hooks alone for 1.2 s. Its
-	// runtime has no transcript. The shell stops the sender, which may stay after its
-	// last hook.
-	hooks := shellSpec(t, `FAKE_HOOK_TICKS=hooks-started `+shellQuote(os.Args[0])+` >/dev/null 2>&1 & `+
-		`while [ ! -f hooks-started ]; do echo waiting; sleep 0.05; done; sleep 1.3; kill $! 2>/dev/null; exit 0`)
+	// runtime has no transcript. GORACE keeps a sender built with the race detector
+	// from sleeping 1 s before it exits, which would be 1 s with no progress.
+	hooks := shellSpec(t, `GORACE=atexit_sleep_ms=0 FAKE_HOOK_TICKS=hooks-started `+shellQuote(os.Args[0])+` & `+
+		`while [ ! -f hooks-started ]; do echo waiting; sleep 0.05; done; wait $!`)
 	hooks.Runtime, hooks.RuntimeInstall = nil, nil
-	const start = `echo '{"type":"start","session_id":"` + resumeID + `","source":"startup"}'; `
 	for name, sp := range map[string]runSpec{
-		"output": shellSpec(t, progressLoop("echo tick")),
-		"a hook": hooks,
-		"the main transcript": transcriptSpec(t, start+`f="$HOME/.resumer/$SLUG/`+resumeID+`.jsonl"; mkdir -p "${f%/*}"; `+
-			progressLoop(`echo '{"line":1}' >> "$f"`)),
-		"a subagent transcript": transcriptSpec(t, start+`f="$HOME/.resumer/$SLUG/`+resumeID+`/subagents/agent-a1.jsonl"; mkdir -p "${f%/*}"; `+
-			progressLoop(`echo '{"line":1}' >> "$f"`)),
+		"output":                shellSpec(t, progressLoop("echo tick")),
+		"a hook":                hooks,
+		"the main transcript":   transcriptSpec(t, mainGrows),
+		"a subagent transcript": transcriptSpec(t, subagentGrows),
 	} {
 		t.Run(name, func(t *testing.T) {
 			sp.Inactivity = inactivity
@@ -123,7 +122,7 @@ func TestProgressResetsTheInactivityLimit(t *testing.T) {
 // TestASilentTranscriptRuntimeIsStopped pins the control of the transcript cases: the
 // same runtime with a transcript that does not grow is stopped at the limit.
 func TestASilentTranscriptRuntimeIsStopped(t *testing.T) {
-	sp := transcriptSpec(t, `echo '{"type":"start","session_id":"`+resumeID+`","source":"startup"}'; sleep 1.2`)
+	sp := transcriptSpec(t, resumerStart+`sleep 1.2`)
 	sp.Inactivity = inactivity
 	res, err := run(context.Background(), sp)
 	if err != nil {
@@ -134,8 +133,77 @@ func TestASilentTranscriptRuntimeIsStopped(t *testing.T) {
 	}
 }
 
+// TestAWalledSubagentTranscriptResetsTheInactivityLimit pins a walled run: the growth of
+// a subagent's transcript in the session's transcript directory, every 100 ms for 3 s,
+// keeps the runtime running past a limit of 1.5 s, to its exit 0. The launch starts
+// through the test binary as the helper's exec, which may take over a second to start
+// when it is built with the race detector; GORACE keeps it from sleeping 1 s before it
+// exits.
+func TestAWalledSubagentTranscriptResetsTheInactivityLimit(t *testing.T) {
+	t.Setenv("QORY_TEST_HOST_ONLY", "1")
+	t.Setenv("GORACE", "atexit_sleep_ms=0")
+	sp := transcriptSpec(t, strings.Replace(subagentGrows, "-lt 12", "-lt 30", 1))
+	sp.Wall, sp.Image, sp.Mounts = &transcriptWall{home: homeOf(sp)}, "example.com/agent:1", []wall.Mount{{Path: sp.Dir}}
+	sp.Inactivity = 1500 * time.Millisecond
+	res, err := run(context.Background(), sp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Inactive || res.State != "succeeded" || res.ExitCode != 0 {
+		t.Errorf("result %+v", res)
+	}
+}
+
+// TestTheInactivityLimitIsNoCancel pins the inactivity limit: Inactive, never Cancelled,
+// also when the context ends after the limit, while the runtime has its grace to leave.
+func TestTheInactivityLimitIsNoCancel(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "pid")
+	sp := shellSpec(t, fmt.Sprintf(`trap '' TERM; echo $$ > %q; exec sleep 30`, file))
+	sp.Inactivity, sp.StopGrace = 300*time.Millisecond, 3*time.Second
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		pidOf(t, file)
+		time.Sleep(900 * time.Millisecond)
+		cancel()
+	}()
+	res, err := run(ctx, sp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ctx.Err() == nil {
+		t.Fatal("the context did not end during the run")
+	}
+	if !res.Inactive || res.Cancelled || res.TimedOut || res.Signal != "SIGKILL" {
+		t.Errorf("a context that ended within the limit's grace: %+v", res)
+	}
+}
+
 // resumeID is the session id of the transcript cases.
 const resumeID = "0b5f4c1e-2d3a-4b6c-8d7e-9f0a1b2c3d4e"
+
+// resumerStart prints the resumer's start, with resumeID.
+const resumerStart = `echo '{"type":"start","session_id":"` + resumeID + `","source":"startup"}'; `
+
+// mainGrows and subagentGrows print the resumer's start, then append a line every
+// 100 ms for 1.2 s to the main transcript, or to a subagent's in the folder named after
+// it, as Claude Code writes them.
+const (
+	mainGrows = resumerStart + `f="$HOME/.resumer/$SLUG/` + resumeID + `.jsonl"; mkdir -p "${f%/*}"; ` +
+		`i=0; while [ $i -lt 12 ]; do echo '{"line":1}' >> "$f"; sleep 0.1; i=$((i+1)); done`
+	subagentGrows = resumerStart + `f="$HOME/.resumer/$SLUG/` + resumeID + `/subagents/agent-a1.jsonl"; mkdir -p "${f%/*}"; ` +
+		`i=0; while [ $i -lt 12 ]; do echo '{"line":1}' >> "$f"; sleep 0.1; i=$((i+1)); done`
+)
+
+// homeOf is the HOME of sp's environment.
+func homeOf(sp runSpec) string {
+	for _, kv := range sp.Env {
+		if home, ok := strings.CutPrefix(kv, "HOME="); ok {
+			return home
+		}
+	}
+	return ""
+}
 
 // transcriptSpec is a session of the resumer runtime, whose transcript lies under
 // ~/.resumer/, running script with a home no other session has, read every 50 ms.

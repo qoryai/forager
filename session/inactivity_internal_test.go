@@ -1,6 +1,9 @@
 package session
 
 import (
+	"maps"
+	"os"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -58,4 +61,49 @@ func TestIdleZeroIsNoLimit(t *testing.T) {
 	w.progress()
 	w.arm(func() { t.Error("a limit of 0 fired") })
 	w.stop()
+}
+
+// TestSizesBelow pins the measure of a watch: each regular file below the start, by its
+// path, at most maxWatchDepth directories down, through no symbolic link, and no files
+// for a start that does not exist.
+func TestSizesBelow(t *testing.T) {
+	base := t.TempDir()
+	write := func(rel, text string) {
+		t.Helper()
+		p := filepath.Join(base, rel)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("s/main.jsonl", "abc")
+	write("s/a/subagents/agent-1.jsonl", "abcdef")
+	write("s/1/2/3/4/5/6/7/8/deep.jsonl", "x")
+	write("s/1/2/3/4/5/6/7/8/9/deeper.jsonl", "x")
+	write("outside/secret.jsonl", "abcdefgh")
+	if err := os.Symlink(filepath.Join(base, "outside"), filepath.Join(base, "s", "linked")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(base, "outside", "secret.jsonl"), filepath.Join(base, "s", "linked.jsonl")); err != nil {
+		t.Fatal(err)
+	}
+	for _, follow := range []bool{false, true} {
+		got, err := sizesBelow(base, "s", follow)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := map[string]int64{"main.jsonl": 3, "a/subagents/agent-1.jsonl": 6, "1/2/3/4/5/6/7/8/deep.jsonl": 1}
+		if !maps.Equal(got, want) {
+			t.Errorf("follow %v: sizes %v, want %v", follow, got, want)
+		}
+	}
+	got, err := sizesBelow(base, "missing/s", false)
+	if err != nil || got == nil || len(got) != 0 {
+		t.Errorf("a missing start: %v %v, want no files", got, err)
+	}
+	if _, err := sizesBelow(base, "s/linked", false); err == nil {
+		t.Error("a start through a symbolic link was measured")
+	}
 }

@@ -761,9 +761,9 @@ type Result struct {
 	// signal reached it at the limit before its exit was observed. A runtime that exited
 	// by itself before that signal is decided by its exit, and TimedOut is false.
 	TimedOut bool
-	// Inactive says the runtime was stopped at the spec's Inactivity: the session's
-	// stop signal reached it after no progress for that long, before its exit was
-	// observed. A runtime that exited by itself before that signal is decided by its
+	// Inactive is true when the session stopped the runtime at the spec's Inactivity:
+	// its stop signal reached the runtime after no progress for that long, before the
+	// runtime's exit was observed. A runtime that exited by itself before that signal is decided by its
 	// exit, and Inactive is false. TimedOut and Cancelled are false with Inactive.
 	Inactive bool
 	// Cancelled says the join's context had ended when the session observed the
