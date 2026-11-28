@@ -1,0 +1,189 @@
+package session
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/netip"
+	"slices"
+	"sync"
+	"time"
+)
+
+// sessionTable is a run's table of its sessions, which the run's forwarders share: the
+// session that runs, the passwords of the walled sessions' proxy URLs, and the
+// addresses of the agent's container of the session that runs. The route to
+// OpenSpec.QoryRoute reads it to pick the session a request comes from.
+type sessionTable struct {
+	// done ends when the run closes.
+	done context.Context
+	// report gets two lines for a failed call of agent: the fix, then the cause.
+	report func(string)
+	// now, when set, replaces the clock of the reports' limit. Tests set it.
+	now func() time.Time
+
+	mu sync.Mutex
+	// session is the number of the session whose launch runs, 0 for none, and ctx ends
+	// when that session ends. routed is true while the route is open to that session.
+	session int
+	ctx     context.Context
+	routed  bool
+	// passwords are the passwords of the proxy URLs of the run's walled sessions, by
+	// session number, and whether the route was open to each.
+	passwords map[int]sessionPassword
+	// agent, behind a wall, returns the addresses of the agent's container of the
+	// session that runs, wall.AgentAddresser; addrs are what it returned for that
+	// session, by session number, until the session ends. Behind a wall a request of the
+	// session that runs counts only from one of them, so a program outside the agent's
+	// container that holds the password, such as one in the setup container, never
+	// counts as the session. lookup lets one call of agent run at a time.
+	agent  func(context.Context) ([]netip.Addr, error)
+	addrs  map[int][]netip.Addr
+	lookup sync.Mutex
+	// lookupReported is when a failed call of agent was last reported.
+	lookupReported time.Time
+}
+
+// sessionPassword is the password of a walled session's proxy URL, and routed is true
+// when the route was open to that session.
+type sessionPassword struct {
+	password string
+	routed   bool
+}
+
+// newSessionTable is the table of a run that closes with done.
+func newSessionTable(done context.Context, report func(string)) *sessionTable {
+	return &sessionTable{done: done, report: report}
+}
+
+// open marks session n, whose launch starts, as the one that runs, with the route open
+// to it when routed, and returns what ends that again, before the session's end is
+// written. password, behind a wall, is the password of the session's proxy URL;
+// without a wall it is empty, since the session's forwarder serves that session alone.
+func (s *sessionTable) open(n int, password string, routed bool) (closeSession func()) {
+	ctx, cancel := context.WithCancel(s.done)
+	s.mu.Lock()
+	s.session, s.ctx, s.routed = n, ctx, routed
+	if password != "" {
+		if s.passwords == nil {
+			s.passwords = map[int]sessionPassword{}
+		}
+		s.passwords[n] = sessionPassword{password, routed}
+	}
+	s.mu.Unlock()
+	return sync.OnceFunc(func() {
+		s.mu.Lock()
+		if s.session == n {
+			s.session, s.ctx, s.routed = 0, nil, false
+		}
+		delete(s.addrs, n)
+		s.mu.Unlock()
+		cancel()
+	})
+}
+
+// routedSession is the session whose launch runs while the route is open to it, 0 for
+// none, with the context that ends with it.
+func (s *sessionTable) routedSession() (int, context.Context) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.routed {
+		return 0, nil
+	}
+	return s.session, s.ctx
+}
+
+// routedOf is the walled session with the route whose proxy URL's password logins, the
+// values of a request's Proxy-Authorization headers, carry: exactly one, Basic,
+// compared in constant time with each session's. For the session that runs, peer, the
+// address the relay wrote for the connection, must also be an address of that
+// session's agent's container ([sessionTable.fromAgent]). It is 0 for none, so the
+// request goes to the gateway's proxy, which denies the route's host, as in a run with
+// no route. A password of a session that has ended passes without the address, since
+// [qoryRoute.serve] answers 503 to it and calls no handler.
+func (s *sessionTable) routedOf(ctx context.Context, logins []string, peer netip.Addr) int {
+	if len(logins) != 1 {
+		return 0
+	}
+	s.mu.Lock()
+	found := 0
+	for n, p := range s.passwords {
+		if p.routed && proxyLogin(logins[0], p.password) {
+			found = n
+		}
+	}
+	current := s.session
+	s.mu.Unlock()
+	if found == 0 || found != current {
+		return found
+	}
+	if !s.fromAgent(ctx, found, peer, routeLookupLine) {
+		return 0
+	}
+	return found
+}
+
+// fromAgent reports whether peer is an address of the agent's container of session n,
+// which [sessionTable.agent] returns: once per session, kept until the session ends. A
+// table with no agent, an invalid peer and a failed call are false, and a failed call
+// is made again for the next request and reported, [sessionTable.reportLookup], with
+// then as the second line.
+func (s *sessionTable) fromAgent(ctx context.Context, n int, peer netip.Addr, then string) bool {
+	if s.agent == nil || !peer.IsValid() {
+		return false
+	}
+	s.lookup.Lock()
+	defer s.lookup.Unlock()
+	s.mu.Lock()
+	addrs, ok := s.addrs[n]
+	s.mu.Unlock()
+	if !ok {
+		lookupCtx, cancel := context.WithTimeout(ctx, qoryHostAgentWait)
+		got, err := s.agent(lookupCtx)
+		cancel()
+		if err != nil {
+			if ctx.Err() == nil {
+				s.reportLookup(n, err, then)
+			}
+			return false
+		}
+		s.mu.Lock()
+		if s.session == n {
+			if s.addrs == nil {
+				s.addrs = map[int][]netip.Addr{}
+			}
+			s.addrs[n] = got
+		}
+		s.mu.Unlock()
+		addrs = got
+	}
+	return slices.Contains(addrs, peer.Unmap())
+}
+
+// reportLookup writes two Report lines for a failed call of [sessionTable.agent] for
+// session n, the fix and then the cause, then, at most once in [qoryHostRecordEvery],
+// as [qoryRoute.recordRefusal] limits its records. The lines have no text of err,
+// which can contain an address of the enclosure.
+func (s *sessionTable) reportLookup(n int, err error, then string) {
+	if s.report == nil {
+		return
+	}
+	s.mu.Lock()
+	now := time.Now()
+	if s.now != nil {
+		now = s.now()
+	}
+	last := s.lookupReported
+	if !last.IsZero() && now.Sub(last) < qoryHostRecordEvery && !now.Before(last) {
+		s.mu.Unlock()
+		return
+	}
+	s.lookupReported = now
+	s.mu.Unlock()
+	within := ""
+	if errors.Is(err, context.DeadlineExceeded) {
+		within = fmt.Sprintf(" within %s", qoryHostAgentWait)
+	}
+	s.report(fmt.Sprintf("Check that the agent's container of session %d runs: the wall returned no address%s.", n, within))
+	s.report(then)
+}

@@ -169,6 +169,8 @@ type Run struct {
 	stepMu   sync.Mutex
 	stepping *runningStep
 	stepKept bool
+	// sessions is the run's session table, which its forwarders read.
+	sessions *sessionTable
 	// route is the run's route to OpenSpec.QoryRoute, nil for a run with none.
 	route *qoryRoute
 	// setupEnvReported is true once a [Run.SetupEnv] of a walled run reported its lines:
@@ -267,8 +269,9 @@ func open(ctx context.Context, spec OpenSpec, masker *mask.Masker, made bool) (*
 	spec.Report = func(line string) { report(masker.Replace(line)) }
 	r := &Run{open: spec, local: local, remote: remote, id: runID, dir: filepath.Join(spec.RunsDir, runID), lastExit: -1, masker: masker, madeMasker: made, passwords: &mask.Masker{}}
 	r.closing, r.markClosed = context.WithCancelCause(context.Background())
+	r.sessions = newSessionTable(r.closing, spec.Report)
 	if spec.QoryRoute != nil {
-		r.route = newQoryRoute(spec.QoryRoute, r.closing, r.writeRouteEgress, spec.Report)
+		r.route = newQoryRoute(spec.QoryRoute, r.sessions, r.writeRouteEgress, spec.Report)
 	}
 	if err := r.start(ctx); err != nil {
 		r.markClosed(nil)

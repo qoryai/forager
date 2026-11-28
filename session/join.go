@@ -1268,7 +1268,7 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 	var exit exitStatus
 	// The route to OpenSpec.QoryRoute is open to this session while its launch runs,
 	// and closes before anything of the session's end is written.
-	closeRoute := route.open(n, routePassword)
+	closeRoute := r.sessions.open(n, routePassword, route != nil)
 	defer closeRoute()
 	if interactive {
 		exit, err = proc.runPTY(limited)

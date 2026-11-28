@@ -483,7 +483,7 @@ func (f *forwarder) serve(c net.Conn, hop string, marked bool) {
 		// to the proxy, which denies the host.
 		routed := 0
 		if way.route != nil && !connectHead(head) && forQoryHost(head) {
-			routed = way.route.sessionOf(f.ctx, logins, peer)
+			routed = way.route.sessions.routedOf(f.ctx, logins, peer)
 		}
 		switch {
 		case connectHead(head):
