@@ -1500,7 +1500,9 @@ release may change what an existing document does, and says so under Upgrading.
   Unprivileged can write the run's binds.` while a setup container started with
   `SetupSpec.Unprivileged` runs. Before, host work with the run's credentials could
   read the binds while commands with no credential could still change them.
-  `PushProxy` already waited for every setup container.
+  `PushProxy` already waited for every setup container. `StackProxy` returns `Call
+  RemoveSetup before StackProxy: the setup container with Unprivileged can write the
+  run's binds.` in the same case, since it sets the harness credentials.
 - `Setup` with `Unprivileged` and `RunStep` close every open host proxy and stack proxy
   before the container starts, as they close the push proxies. Before, a host proxy
   opened earlier still took connections while that container could write the run's

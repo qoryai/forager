@@ -182,7 +182,8 @@ func (r *Run) startForwarder(secret string, dial func(context.Context) (net.Conn
 // machine with no CA bundle file, where [Run.HostProxy] returns the error.
 // It ends at HostProxy.Close, at the run's first Join, at a Setup with
 // SetupSpec.Unprivileged or a RunStep, before its container starts, and at Run.Close.
-// An error means no stack proxy started.
+// An error means no stack proxy started: among others, while a setup container that
+// started with SetupSpec.Unprivileged runs, call [Run.RemoveSetup] first.
 //
 // On one machine it opens each connection to the gateway's proxy with the relay's
 // preamble and the run answer's stack_proxy_secret, and behind a separate gateway it
@@ -203,12 +204,21 @@ func (r *Run) StackProxy() (HostProxy, error) {
 	if r.joinAsked.Load() {
 		return HostProxy{}, errStackAfterJoin
 	}
+	// As for the host proxy: the harness credentials wait for the removal of an
+	// unprivileged setup container.
+	if r.setupUp != nil && r.setupUnprivileged {
+		return HostProxy{}, errStackSetupUnprivileged
+	}
 	var dial func(context.Context) (net.Conn, error)
 	if r.remote != nil {
 		dial = r.link.DialStack
 	}
 	return r.startForwarder(r.answer.StackProxySecret, dial, false, &r.hosts)
 }
+
+// errStackSetupUnprivileged refuses a stack proxy while a setup container that started
+// with SetupSpec.Unprivileged runs.
+var errStackSetupUnprivileged = errors.New("Call RemoveSetup before StackProxy: the setup container with Unprivileged can write the run's binds.")
 
 // errStackAfterJoin refuses a stack proxy once a Join of the run has reached its join
 // request.

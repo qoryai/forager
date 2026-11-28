@@ -614,7 +614,8 @@ credentials.` A `Join` beside an unprivileged setup container returns `Call Remo
 before the join: the setup container runs with Unprivileged.`, and `HostProxy` returns
 `Call RemoveSetup before HostProxy: the setup container with Unprivileged can write the
 run's binds.`, so no host work with the run's credentials reads the binds while that
-container can still change them. `PushProxy` waits for every setup container.
+container can still change them. `StackProxy` returns the same text with `StackProxy` in
+place of `HostProxy`. `PushProxy` waits for every setup container.
 
 The first `Join`, or `Setup` without `Unprivileged`, after one or more steps or an
 unprivileged setup sets a new hop token in the forwarder and stops the marking, then
