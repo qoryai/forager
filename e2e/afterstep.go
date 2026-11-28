@@ -2,6 +2,7 @@ package e2e
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -12,6 +13,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -38,6 +40,9 @@ const (
 	// root.
 	markerFile = "/after-marker"
 )
+
+// pidNamespace is the shape of a PID namespace as /proc/self/ns/pid names it.
+var pidNamespace = regexp.MustCompile(`^pid:\[[0-9]+\]$`)
 
 // afterSocket is where After's container has its socket: the hook socket's directory
 // of the Docker wall, and the name the session gives the socket.
@@ -165,10 +170,11 @@ func afterStartTime(events []map[string]any) (time.Duration, error) {
 // jobFile does not exist by then, so the job did not outlive the agent's container into
 // After's. A second run's After writes afterOut, then outlives AfterTimeout and does not
 // write it again. A process of After's command that sends records to After's socket
-// changes none of the after step's, and with nested Docker what the agent writes with
-// the enclosure's root is not in After's container. The after step's records reach the
-// session only where the socket crosses into the enclosure: After does not run
-// without it, so each of these checks needs Options.Hooks.
+// changes none of the after step's, a process the agent left writes nothing into After's
+// output, since After's container has a separate PID namespace, and with nested Docker what
+// the agent writes with the enclosure's root is not in After's container. The after
+// step's records reach the session only where the socket crosses into the enclosure:
+// After does not run without it, so each of these checks needs Options.Hooks.
 func afterStep(t *testing.T, o Options, h hosts, outside string) {
 	t.Run("After runs once every process the runtime left is gone", func(t *testing.T) {
 		if !o.Hooks {
@@ -366,6 +372,41 @@ func afterStep(t *testing.T, o Options, h hosts, outside string) {
 		}
 		if a := r.res.After; a == nil || a.ExitCode != 3 {
 			t.Errorf("Result.After %+v; want the command's 3, not the forged success", a)
+		}
+	})
+	t.Run("a process the agent left cannot write into After's output", func(t *testing.T) {
+		if !o.Hooks {
+			t.Skip("the adapter does not bind the hook socket into the enclosure on this machine, so the after step's records do not reach the session")
+		}
+		r, err := runIn(t, o, variant{mode: modeLeaveWriter, after: []string{wall.HelperPath, modeAfterNamespace}, afterTimeout: time.Minute}, false, h, outside)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if a := r.res.After; a == nil || a.State != event.StateSucceeded || a.ExitCode != 0 {
+			t.Fatalf("Result.After %+v; want succeeded, 0\nstderr:\n%s", a, r.errs)
+		}
+		// Two well-formed namespaces that differ: After's container has a separate PID
+		// namespace, so no process of the agent's sees After's processes in /proc.
+		var spaces [2]string
+		for i, name := range []string{agentPIDFile, afterPIDFile} {
+			b, err := os.ReadFile(filepath.Join(r.dir, name))
+			if err != nil || !pidNamespace.Match(b) {
+				t.Fatalf("%s on this machine: %q, %v; want pid:[<inode>]", name, b, err)
+			}
+			spaces[i] = string(b)
+		}
+		if spaces[0] == spaces[1] {
+			t.Errorf("the agent's container and After's share the PID namespace %s", spaces[0])
+		}
+		var lines strings.Builder
+		for _, e := range r.events {
+			if d, _ := e["data"].(map[string]any); e["type"] == event.RunLog && d["step"] == float64(r.res.After.Step) {
+				b, _ := base64.StdEncoding.DecodeString(fmt.Sprint(d["bytes"]))
+				lines.Write(b)
+			}
+		}
+		if got := lines.String(); strings.Contains(got, forgedLine) || !strings.Contains(got, "done") {
+			t.Errorf("the after step's lines %q; want After's lines alone, with no %q", got, forgedLine)
 		}
 	})
 	t.Run("what the agent writes with the enclosure's root is not in After's container", func(t *testing.T) {

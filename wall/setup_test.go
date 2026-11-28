@@ -670,6 +670,48 @@ func TestDockerAfterSysctlFollowsTheAgents(t *testing.T) {
 	}
 }
 
+// TestDockerAfterSharesNoNamespace pins that After's container shares no namespace with
+// another container, with and without nested Docker: no flag that joins a PID, IPC, UTS,
+// user or cgroup namespace, no container network, no volumes of another container and no
+// privilege. Its PID namespace is new, so no process the agent left sees After's
+// processes in /proc, and none can write into After's output through /proc/<pid>/fd.
+func TestDockerAfterSharesNoNamespace(t *testing.T) {
+	joins := []string{"--pid", "--ipc", "--uts", "--userns", "--cgroupns", "--volumes-from", "--privileged"}
+	for _, nested := range []bool{false, true} {
+		rec := &recorder{t: t, gateway: "172.30.0.1", local_: true, uid: 1000}
+		d := &Docker{Helper: "/opt/qory/qory-linux", RelayArgs: []string{"run", "relay"}, NestArgs: []string{"run", "nest"}, sys: rec}
+		enc, err := d.Prepare(context.Background(), Request{RunID: runID, Image: "example.com/agent:1", Runtime: "sysbox-runc", Docker: nested})
+		if err != nil {
+			t.Fatal(err)
+		}
+		e := enc.(*dockerEnclosure)
+		agent := launch()
+		agent.Proxy = "172.30.0.1:50123"
+		if _, err := e.Wrap(context.Background(), agent); err != nil {
+			t.Fatal(err)
+		}
+		after, err := e.WrapAfter(context.Background(), Launch{
+			Command: "/opt/qory/qory-linux", Args: []string{"exec", "--after-only"}, Dir: "/work",
+			Proxy: agent.Proxy, Socket: "/tmp/qory-run-2/sock", Mounts: []Mount{{Path: "/work"}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, arg := range after.Args {
+			name, value, _ := strings.Cut(arg, "=")
+			if slices.Contains(joins, name) {
+				t.Errorf("nested Docker %v: After's docker run has %q", nested, arg)
+			}
+			if name == "--network" && i+1 < len(after.Args) && value == "" {
+				value = after.Args[i+1]
+			}
+			if name == "--network" && strings.HasPrefix(value, "container:") {
+				t.Errorf("nested Docker %v: After's docker run joins the network of %q", nested, value)
+			}
+		}
+	}
+}
+
 // TestDockerAfterBindsNoRuntimeFolder pins that After's container does not bind the
 // launch's installed runtime folder, which the agent's container does at
 // /qory/runtime/<runtime>: After runs the caller's command, not the runtime.
