@@ -336,47 +336,69 @@ func TestPrefixesThatOverlapAreMaskedOnce(t *testing.T) {
 
 // TestAWordStartShapeNeedsNoWordBefore pins WordStart on the default shape sk-: a find
 // counts only at the start of the text, after a byte that is no ASCII letter, digit or
-// _, or after an escape: \ and a letter, \u and four hex digits, \x and two, or % and
-// two. task-runner-configuration and mask- with 20 characters stay as they are, and so
-// do sk- after a digit, after _ and after what is nearly an escape; sk- with 20
-// characters after a space, a quote, a -, =, \n, \t, %3D, \u003d, \x3d and at the
-// start is ***, and so is sk- after \\n, an escaped backslash and n. sk-ant- and sk-proj- keys after a letter are
-// *** by their shapes, which have no WordStart. A find of sk- that starts inside a
-// GitHub token after a letter does not widen that token's ***. A writer agrees with
-// Replace at every split of each text into two writes and in writes of one byte, so it
-// reads the bytes before a prefix that earlier writes end in. After a Clear that
-// drops the bytes it kept back, and after a Flush, the stream goes on as at its start.
+// _, or after an escape: \ and a letter, \ and three octal digits up to 377, \u and
+// four hex digits, \x and two, or % and two. task-runner-configuration, desk-, disk-,
+// risk- and whisk- words, and mask- and foo glued to sk- with 20 characters stay as
+// they are, and so do sk- after a digit, after _ and after what is nearly an escape,
+// such as \42, \048 and \442; sk- with 20 characters after a space, a quote, \",
+// &quot;, a -, =, :, \n, \t, %3D, \u003d, \x3d, \x22, \000, \042, \377 and at the start
+// is ***, and so is sk- after \\n, an escaped backslash and n. sk-ant- and sk-proj- keys
+// after a letter are *** by their shapes, which have no WordStart. A find of sk- that
+// starts inside a GitHub token after a letter does not widen that token's ***. A writer
+// agrees with Replace at every split of each text into two writes and in writes of one
+// byte, so it reads the bytes before a prefix that earlier writes end in. After a Clear
+// that drops the bytes it kept back, and after a Flush, the stream goes on as at its
+// start.
 func TestAWordStartShapeNeedsNoWordBefore(t *testing.T) {
 	m := mask.New()
 	k20 := strings.Repeat("k", 20)
 	for text, want := range map[string]string{
-		"task-runner-configuration":  "task-runner-configuration",
-		"mask-" + k20:                "mask-" + k20,
-		"x9sk-" + k20:                "x9sk-" + k20,
-		"x_sk-" + k20:                "x_sk-" + k20,
-		"the key sk-" + k20 + " end": "the key *** end",
-		"sk-" + k20:                  "***",
-		`"sk-` + k20 + `"`:           `"***"`,
-		"-sk-" + k20:                 "-***",
-		`{"a":"x\nsk-` + k20 + `"}`:  `{"a":"x\n***"}`,
-		`x\tsk-` + k20:               `x\t***`,
-		"api_key%3Dsk-" + k20:        "api_key%3D***",
-		"api_key%3dsk-" + k20:        "api_key%3d***",
-		"key=sk-" + k20:              "key=***",
-		`key\u003dsk-` + k20:         `key\u003d***`,
-		`key\x3dsk-` + k20:           `key\x3d***`,
-		`x\\nsk-` + k20:              `x\\n***`,
-		"x%3Gsk-" + k20:              "x%3Gsk-" + k20,
-		"x%G3sk-" + k20:              "x%G3sk-" + k20,
-		`x\1sk-` + k20:               `x\1sk-` + k20,
-		`x\x3Gsk-` + k20:             `x\x3Gsk-` + k20,
-		`x\y3dsk-` + k20:             `x\y3dsk-` + k20,
-		`x\u03dsk-` + k20:            `x\u03dsk-` + k20,
-		`x\v003dsk-` + k20:           `x\v003dsk-` + k20,
-		`x\u003gsk-` + k20:           `x\u003gsk-` + k20,
-		`x/u003dsk-` + k20:           `x/u003dsk-` + k20,
-		"keysk-ant-api03-" + strings.Repeat("A", 20):          "key***",
-		"keysk-proj-" + strings.Repeat("P", 16):               "key***",
+		"task-runner-configuration":                  "task-runner-configuration",
+		"mask-" + k20:                                "mask-" + k20,
+		"x9sk-" + k20:                                "x9sk-" + k20,
+		"x_sk-" + k20:                                "x_sk-" + k20,
+		"the key sk-" + k20 + " end":                 "the key *** end",
+		"sk-" + k20:                                  "***",
+		`"sk-` + k20 + `"`:                           `"***"`,
+		"-sk-" + k20:                                 "-***",
+		`{"a":"x\nsk-` + k20 + `"}`:                  `{"a":"x\n***"}`,
+		`x\tsk-` + k20:                               `x\t***`,
+		"api_key%3Dsk-" + k20:                        "api_key%3D***",
+		"api_key%3dsk-" + k20:                        "api_key%3d***",
+		"key=sk-" + k20:                              "key=***",
+		`key\u003dsk-` + k20:                         `key\u003d***`,
+		`key\x3dsk-` + k20:                           `key\x3d***`,
+		`x\\nsk-` + k20:                              `x\\n***`,
+		`path \042sk-` + k20 + `\042`:                `path \042***\042`,
+		`x\377sk-` + k20:                             `x\377***`,
+		`x\000sk-` + k20:                             `x\000***`,
+		`\042sk-` + k20:                              `\042***`,
+		`x\x22sk-` + k20:                             `x\x22***`,
+		`{\"k\":\"sk-` + k20 + `\"}`:                 `{\"k\":\"***\"}`,
+		"&quot;sk-" + k20 + "&quot;":                 "&quot;***&quot;",
+		"token:sk-" + k20:                            "token:***",
+		"api_key=sk-" + k20:                          "api_key=***",
+		"foosk-" + k20:                               "foosk-" + k20,
+		"disk-usage-report-generator-v2":             "disk-usage-report-generator-v2",
+		"risk-assessment-checklist-2026":             "risk-assessment-checklist-2026",
+		"the desk-reservation-system-for-teams":      "the desk-reservation-system-for-teams",
+		"the whisk-attachment-for-stand-mixers":      "the whisk-attachment-for-stand-mixers",
+		`x\42sk-` + k20:                              `x\42sk-` + k20,
+		`x\048sk-` + k20:                             `x\048sk-` + k20,
+		`x\442sk-` + k20:                             `x\442sk-` + k20,
+		`x\0042sk-` + k20:                            `x\0042sk-` + k20,
+		`x/042sk-` + k20:                             `x/042sk-` + k20,
+		"x%3Gsk-" + k20:                              "x%3Gsk-" + k20,
+		"x%G3sk-" + k20:                              "x%G3sk-" + k20,
+		`x\1sk-` + k20:                               `x\1sk-` + k20,
+		`x\x3Gsk-` + k20:                             `x\x3Gsk-` + k20,
+		`x\y3dsk-` + k20:                             `x\y3dsk-` + k20,
+		`x\u03dsk-` + k20:                            `x\u03dsk-` + k20,
+		`x\v003dsk-` + k20:                           `x\v003dsk-` + k20,
+		`x\u003gsk-` + k20:                           `x\u003gsk-` + k20,
+		`x/u003dsk-` + k20:                           `x/u003dsk-` + k20,
+		"keysk-ant-api03-" + strings.Repeat("A", 20): "key***",
+		"keysk-proj-" + strings.Repeat("P", 16):      "key***",
 		"ghp_" + strings.Repeat("a", 36) + "sk-runner-" + k20: "***-runner-" + k20,
 	} {
 		if got := m.Replace(text); got != want {

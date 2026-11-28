@@ -1517,7 +1517,7 @@ token of an alphabet, between a least and a most number of characters (`Min` and
 | Google API key | `AIza` | 35 to 256 of `A-Z a-z 0-9 _ -` | [Microsoft Purview's definition of a Google API key](https://learn.microsoft.com/purview/sit-defn-google-api-key): 39 characters, `AIza` and 35 letters, digits, `-` and `_`; the example key of [Google Cloud's API keys page](https://docs.cloud.google.com/docs/authentication/api-keys) has that form |
 | GitLab personal access token | `glpat-` | 20 to 256 of `A-Z a-z 0-9 _ -` | the prefix is in [GitLab's token prefixes](https://docs.gitlab.com/security/tokens/); the alphabet and the least length are those of the commit scan of Qory's harness |
 | Slack token | `xoxa-`, `xoxb-`, `xoxp-`, `xoxr-`, `xoxs-` | 10 to 256 of `A-Z a-z 0-9 -` | `xoxb-` and `xoxp-` are in [Slack's token types](https://docs.slack.dev/authentication/tokens/), whose oldest user tokens have a secret of 10 characters; the other prefixes, the alphabet and the least length are those of the commit scan of Qory's harness |
-| Any other key that starts with `sk-` | `sk-`, at the start of the text, after a byte that is no ASCII letter, digit or `_`, or after an escape such as `\n` or `%3D` (`word_start`) | 20 to 256 of `A-Z a-z 0-9 _ -` | the commit scan of Qory's harness, whose pattern starts with a word boundary; it covers the other `sk-` shapes too, and leaves `task-runner-configuration` as it is |
+| Any other key that starts with `sk-` | `sk-`, at the start of the text, after a byte that is no ASCII letter, digit or `_`, or after an escape such as `\n`, `\042` or `%3D` (`word_start`) | 20 to 256 of `A-Z a-z 0-9 _ -` | the commit scan of Qory's harness, whose pattern starts with a word boundary; it covers the other `sk-` shapes too, and leaves `task-runner-configuration` as it is |
 
 The `***` covers at most `Max` characters of a token: the characters after them stay as
 written, so a writer keeps back at most the prefix, the blanks and `Max`-1 characters.
@@ -1551,14 +1551,15 @@ Each member is required, and no other member is allowed.
 - `prefix` is 1 to 64 printable ASCII characters without a space.
 - `word_start` true counts a find only when the prefix starts the text, or the byte
   before it is not an ASCII letter, digit or `_`, or the prefix follows an escape: `\`
-  and one letter, `\u` and four hex digits, `\x` and two hex digits, or `%` and two hex
-  digits. So `sk-` counts in `\nsk-`, `\u003dsk-` and `api_key%3Dsk-`, and not in
-  `task-runner-configuration`. It also counts after `\\n`, an escaped backslash and
-  `n`, which ends in `\` and a letter. A `mask.Writer` keeps the last 6 bytes of the
-  writes before and compares them with the escapes; after a `Clear`, the stream goes on
-  as at its start. False counts a find wherever the prefix is. A second pass over masked
-  text can replace more: in `***sk-` and 20 characters, the `*` before `sk-` is no
-  letter, digit or `_`.
+  and one letter, `\` and three octal digits from `000` to `377`, `\u` and four hex
+  digits, `\x` and two hex digits, or `%` and two hex digits. So `sk-` counts in
+  `\nsk-`, `\042sk-`, `\u003dsk-` and `api_key%3Dsk-`, and not in
+  `task-runner-configuration`, `foosk-…` or `\42sk-…`. It also counts after `\\n`, an
+  escaped backslash and `n`, which ends in `\` and a letter. A `mask.Writer` keeps the
+  last 6 bytes of the writes before and compares them with the escapes; after a
+  `Clear`, the stream goes on as at its start. False counts a find wherever the prefix
+  is. A second pass over masked text can replace more: in `***sk-` and 20 characters,
+  the `*` before `sk-` is no letter, digit or `_`.
 - `alphabet` is printable ASCII without a space, written as ranges and single
   characters: a `-` between two characters is the range from the first up to the
   second, and a `-` at the end is the character `-` itself.
