@@ -208,7 +208,7 @@ func checkKeyGroups(creds []RunCredential) error {
 		}
 		if member := KeyGroupDiffers(creds[first], c); member != "" {
 			return refusal.New(refusal.RunConfigurationInvalid, refusal.Shown(c.Name),
-				"Give the keys of group %s one format, endpoint and auth.\nThe credentials %s and %s differ in %s", group, accesskey.ShownName(creds[first].Name, true), name, member)
+				"Give all keys of a key group the same format, endpoint and auth.\nThe credentials %s and %s of group %s differ in %s", accesskey.ShownName(creds[first].Name, true), name, group, member)
 		}
 	}
 	return nil

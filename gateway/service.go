@@ -466,9 +466,10 @@ func (g *Gateway) edgeHandler(s *side) http.Handler {
 			// A run key that passed, of a run that ended or that the server refused among
 			// them: the connection goes with the answer, signed over a body read whole
 			// within [refusedWait]; one that is not gets no answer, as a refused run key's.
+			// A body the signature does not cover is not read at all.
 			sw.header.Set("Connection", "close")
 			rc := http.NewResponseController(w)
-			rc.SetReadDeadline(time.Now().Add(refusedWait))
+			rc.SetReadDeadline(refusedDeadline(r, body))
 			if !sw.flush(true) {
 				rc.SetReadDeadline(time.Now())
 				panic(http.ErrAbortHandler)
@@ -497,17 +498,36 @@ func forLiveRun(r *http.Request) bool {
 }
 
 // readRefused reads the body of a request refused for its run key, through body, within
-// [refusedWait], and reports whether it is whole and at most [refusedBody].
+// [refusedWait], and reports whether it is whole and at most [refusedBody]. The body of a
+// request other than a POST, which the signature does not cover, is not read: the
+// connection closes after the refusal.
 func readRefused(w http.ResponseWriter, r *http.Request, body *capturedBody) bool {
-	if r.ContentLength > refusedBody {
-		return false
-	}
 	if r.ContentLength == 0 {
 		return true
+	}
+	if !body.post {
+		http.NewResponseController(w).SetReadDeadline(refusedDeadline(r, body))
+		return true
+	}
+	if r.ContentLength > refusedBody {
+		return false
 	}
 	http.NewResponseController(w).SetReadDeadline(time.Now().Add(refusedWait))
 	n, err := io.Copy(io.Discard, io.LimitReader(body, refusedBody+1))
 	return err == nil && n <= refusedBody
+}
+
+// refusedDeadline is the read deadline of a request r whose answer is no 2xx: now for a
+// body that the answer's signature does not cover, one of a request other than a POST, so
+// net/http reads none of it and the connection closes after the answer; otherwise
+// [refusedWait] from now, for the rest of the body the signature covers. A request with no
+// body gets [refusedWait] too: net/http's background read has started, and a deadline of
+// now would end it before the answer.
+func refusedDeadline(r *http.Request, body *capturedBody) time.Time {
+	if !body.post && r.ContentLength != 0 {
+		return time.Now()
+	}
+	return time.Now().Add(refusedWait)
 }
 
 // maxBound is the most of a request's body a bound answer's signature covers: a batch's

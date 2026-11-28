@@ -20,6 +20,7 @@ import (
 	"github.com/qoryai/forager/event"
 	"github.com/qoryai/forager/gateway"
 	"github.com/qoryai/forager/link"
+	"github.com/qoryai/forager/receiver"
 	"github.com/qoryai/forager/server"
 )
 
@@ -813,6 +814,54 @@ func TestAHostCallReopensItsRun(t *testing.T) {
 	if seen := f.requests(); len(seen) != 1 || seen[0].target != "/v1/runs/"+e.a.RunID+"/next-session" || !bytes.Equal(seen[0].body, notJSON) {
 		t.Errorf("the control plane got %+v", seen)
 	}
+}
+
+// TestAHostCallBodyCountsNothingWhileItsRunReopens pins that a host call's body that
+// reaches a separate gateway that started again counts nothing in the memory budget
+// while its run reopens: the gateway reads the body once the reopen ends, and the call
+// then reaches the control plane with the whole body.
+func TestAHostCallBodyCountsNothingWhileItsRunReopens(t *testing.T) {
+	c := gatewayControl(t)
+	f := runAPIOf(c)
+	f.passAttach.Store(true)
+	serveHostCalls(f)
+	cfg := gateway.Config{Dir: t.TempDir()}
+	gateway.SetOpenTries(&cfg, []time.Duration{50 * time.Millisecond}, time.Minute)
+	before := startRemote(t, c, cfg)
+	e := before.open(t, runKeyFor(t, event.NewRunID(), nil), server.LinkRunRequest{})
+	c.attachRefusal.Store(&receiver.Refusal{Status: http.StatusServiceUnavailable, Code: "unavailable"})
+	after := before.restart(t, cfg)
+	f.reset()
+	attaches := len(c.attached())
+	const size = 3 << 20
+	b, err := after.bind(t, gatewayKeys())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	got := make(chan answer, 1)
+	go func() {
+		got <- b.do(t, e.key, http.MethodPost, "/qory-link/run-configuration/"+e.a.RunID+"/findings", make([]byte, size))
+	}()
+	eventually(t, "the reopen's tries", func() bool { return len(c.attached()) > attaches+2 })
+	for end := time.Now().Add(500 * time.Millisecond); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+		if used := gateway.UsedRunAPI(after.g); used != 0 {
+			t.Fatalf("%d bytes of the body count while the run reopens", used)
+		}
+	}
+	c.attachRefusal.Store(nil)
+	select {
+	case a := <-got:
+		if a.status != http.StatusOK {
+			t.Errorf("the POST findings once the run reopened: %d %s", a.status, a.body)
+		}
+	case <-time.After(time.Minute):
+		t.Fatal("no answer once the run reopened")
+	}
+	if seen := f.requests(); len(seen) != 1 || len(seen[0].body) != size {
+		t.Errorf("the control plane got %d requests", len(seen))
+	}
+	isFree(t, "after the answer", after.g)
 }
 
 // TestAHostCallAdmitsItsConnection pins admission on the one address: a connection

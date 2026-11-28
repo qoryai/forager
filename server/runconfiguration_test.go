@@ -341,7 +341,7 @@ func TestKeyGroupsAreChecked(t *testing.T) {
 		t.Errorf("a key with chosen: %v; want run_configuration_invalid at /credentials", err)
 	}
 	for f, want := range map[string]string{
-		"run-configuration-beyond-schema-model-keys-group-mixed.json": "Give the keys of group \"anthropic\" one format, endpoint and auth.\nThe credentials \"model\" and \"model-2\" differ in endpoint",
+		"run-configuration-beyond-schema-model-keys-group-mixed.json": "Give all keys of a key group the same format, endpoint and auth.\nThe credentials \"model\" and \"model-2\" of group \"anthropic\" differ in endpoint",
 	} {
 		var r *accesskey.Refusal
 		if err := register(read("fixtures/invalid/" + f)); !errors.As(err, &r) || r.Code != refusal.RunConfigurationInvalid || !strings.Contains(err.Error(), want) {
@@ -416,7 +416,7 @@ func TestKeyGroupsAreChecked(t *testing.T) {
 			}
 			continue
 		}
-		want := "Give the keys of group \"g\" one format, endpoint and auth.\nThe credentials \"a\" and \"b\" differ in " + p.member
+		want := "Give all keys of a key group the same format, endpoint and auth.\nThe credentials \"a\" and \"b\" of group \"g\" differ in " + p.member
 		if err == nil || !strings.HasPrefix(err.Error(), want+": ") {
 			t.Errorf("two keys that differ in %s: %v; want %q", p.member, err, want)
 		}
@@ -429,6 +429,19 @@ func TestKeyGroupsAreChecked(t *testing.T) {
 	if err := server.CheckCredentials([]server.RunCredential{{Name: "a", Format: "anthropic-messages", Endpoint: "https://api.model.example/anthropic", Auth: server.Auth{Scheme: "bearer"}}}, "a"); err == nil ||
 		!strings.HasPrefix(err.Error(), "Give each API credential a group, the public id of its provider.\nThe credential \"a\" has no group: ") {
 		t.Errorf("an API credential without group: %v", err)
+	}
+	// A group of 64 characters, the longest name, stays out of the first line, which
+	// keeps to 100 characters.
+	long := strings.Repeat("g", 64)
+	longKey := func(name, endpoint string) server.RunCredential {
+		return server.RunCredential{Name: name, Group: long, Format: "anthropic-messages", Endpoint: endpoint, Auth: server.Auth{Scheme: "bearer"}}
+	}
+	err := server.CheckCredentials([]server.RunCredential{longKey("a", "https://one.example"), longKey("b", "https://two.example")}, "a")
+	if err == nil {
+		t.Fatal("two keys of a 64-character group that differ in endpoint: no error")
+	}
+	if first, _, _ := strings.Cut(err.Error(), "\n"); len(first) > 100 || !strings.Contains(err.Error(), long) {
+		t.Errorf("the refusal of a 64-character group: %q; want a first line of 100 characters at most and the group", err)
 	}
 }
 

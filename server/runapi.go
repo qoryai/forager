@@ -81,22 +81,24 @@ func (f *runAPIFile) Close() error { return f.body.Close() }
 // is a transport failure: no answer. A POST
 // goes out once: net/http does not send it again on a connection that failed.
 func (c *Client) RunAPI(ctx context.Context, runURL, runID, method, path string, body []byte, file bool) (*RunAPIAnswer, error) {
-	return c.runAPI(ctx, runURL, runID, method, path, body, file, MaxRunAPIAnswer, MaxRunAPIAnswer)
+	return c.runAPI(ctx, runURL, runID, method, path, body, file, MaxRunAPIAnswer, MaxRunAPIAnswer, nil)
 }
 
 // HostCall sends one host call of the link, a method request with body, nil for a GET,
 // to the run endpoint runURL followed by a slash, the run's id and path, as
 // [Client.RunAPI] sends one, and reads at most most bytes of a 200's body and at most
 // [MaxRefusal] of any other: a longer body is [ErrRunAPITooLarge], and no byte past the
-// bound is read.
-func (c *Client) HostCall(ctx context.Context, runURL, runID, method, path string, body []byte, most int) (*RunAPIAnswer, error) {
-	return c.runAPI(ctx, runURL, runID, method, path, body, false, most, MaxRefusal)
+// bound is read. With count, the answer's body is read through count(body), so the
+// caller counts its bytes as they arrive; an error of that reader ends the read, and
+// HostCall returns it.
+func (c *Client) HostCall(ctx context.Context, runURL, runID, method, path string, body []byte, most int, count func(io.Reader) io.Reader) (*RunAPIAnswer, error) {
+	return c.runAPI(ctx, runURL, runID, method, path, body, false, most, MaxRefusal, count)
 }
 
 // runAPI is [Client.RunAPI] with the bounds of the bytes it reads of a body other than
 // a file: max for a 200, and other for any other status, which [Client.read] then
-// bounds to [MaxRefusal].
-func (c *Client) runAPI(ctx context.Context, runURL, runID, method, path string, body []byte, file bool, max, other int) (*RunAPIAnswer, error) {
+// bounds to [MaxRefusal]; and with count, when not nil, that of [Client.HostCall].
+func (c *Client) runAPI(ctx context.Context, runURL, runID, method, path string, body []byte, file bool, max, other int, count func(io.Reader) io.Reader) (*RunAPIAnswer, error) {
 	var set func(http.Header)
 	if method == http.MethodPost {
 		set = func(h http.Header) { h.Set("Content-Type", "application/json") }
@@ -124,6 +126,10 @@ func (c *Client) runAPI(ctx context.Context, runURL, runID, method, path string,
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		max = other
+	}
+	if count != nil {
+		// The defer above closes the body as it came.
+		resp.Body = io.NopCloser(count(resp.Body))
 	}
 	a, err := c.read(resp, sig, max)
 	if err != nil {

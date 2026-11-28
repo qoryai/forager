@@ -1139,9 +1139,9 @@ apart from every other group's. The keys of one group have one `format`, `endpoi
 `auth`: a key whose `format`, `endpoint`, `auth.scheme`, `auth.username`, `auth.header`
 (letter case ignored), `auth.oauth`, `auth.account_header` (letter case ignored) or
 `auth.account_claim` differs from the group's first key's is
-`run_configuration_invalid`, with the two lines `Give the keys of group
-"con_49cey7zrc2eb9qgn" one format, endpoint and auth.` and `The credentials "model" and
-"model-2" differ in endpoint`. An API credential without `group` fails the schema, and
+`run_configuration_invalid`, with the two lines `Give all keys of a key group the same
+format, endpoint and auth.` and `The credentials "model" and "model-2" of group
+"con_49cey7zrc2eb9qgn" differ in endpoint`. An API credential without `group` fails the schema, and
 so does a host credential with one. The order of a group's entries in `credentials` is
 the order in which the proxy sets them, the default model provider credential's place
 included. The default model provider credential's group starts on the default model
@@ -4620,7 +4620,8 @@ starts, after its body is read: its run may wait 140 seconds for Qory Apiary
 (`server.OpenWait`), and the live runs of an address keep connecting while 64 runs
 from that address, such as a NAT's, wait during a Qory Apiary restart. A run request
 whose run key fails counts against all three until its connection closes. On a bound connection a
-request of the link arrives whole, its body included, within 60 seconds, and its
+request of the link arrives whole, its body included, within 60 seconds (the body of a
+host call whose run reopens within 60 seconds after the reopen), and its
 request line and fields within 16 KiB, the 4 KiB net/http allows past that aside: a
 longer head is net/http's `431`, unsigned. The run request is
 `POST /qory-link/run-configuration`, a reload
@@ -5213,11 +5214,12 @@ Apiary closes a connection that the gateway kept open before any answer. A `2xx`
 Qory Apiary's that verifies under the pin passes with its status and its body, with
 `Content-Type: application/json` when it has one: a next-session answer's `200`, a
 pushed-commits answer's `204` with no body, a findings answer's `200`. The session
-waits 4 minutes at most, and sends nothing once the run's close began or for a run with
-no control plane. Behind a separate gateway, the 4 minutes have three parts. The body has
-60 seconds to arrive. A reopen of the run takes up to 120 seconds. Qory Apiary has 60
-seconds to answer. No time is left to write the answer. If the wait ends, read the
-findings before you send the POST findings again (A POST findings again, below). The
+waits 6 minutes at most, and sends nothing once the run's close began or for a run with
+no control plane. Behind a separate gateway, the 6 minutes have these parts. The request's
+head has 10 seconds to arrive. A reopen of the run takes up to 120 seconds. The body has
+60 seconds to arrive after the reopen. Qory Apiary has 60 seconds to answer. The answer
+has 60 seconds to be written. 50 seconds are left for the connection. If the wait ends,
+read the findings before you send the POST findings again (A POST findings again, below). The
 other answers:
 
 | Status | `error` | `from` | When |
@@ -5235,10 +5237,11 @@ other answers:
 **What a findings call takes.** The gateway keeps at most 512 MiB of bodies and answers
 (§The run API, The limits), and a POST findings body and a GET findings answer count there
 past the first 1 MiB of each. A body counts as its bytes arrive, before the gateway signs
-it, until the call to Qory Apiary ends. An answer counts once it is read and verified,
-until its write to the caller ends, within 60 seconds. An answer during its read does not
-count, nor does the copy of it that a separate gateway signs. The other host calls have no
-body or answer over 1 MiB, so they take none of the 512 MiB.
+it, until the call to Qory Apiary ends. An answer counts as its bytes arrive, before the
+gateway verifies it, until its write to the caller ends, within 60 seconds. Behind a
+separate gateway, the copy of a `2xx` that the gateway signs counts too, until its write
+ends. The other host calls have no body or answer over 1 MiB, so they take none of the
+512 MiB.
 
 A run has at most one GET findings and one POST findings in flight. A second one of the
 same method gets the `429`, and the gateway reads its body only to drop it, or behind a
@@ -5246,9 +5249,10 @@ separate gateway to sign the `429`. The gateway reads no body until it checks th
 id, the run's end, the head (a GET findings with a body, or a `Content-Length` over
 8 MiB), and whether the run has one in flight. Behind a separate gateway, it also checks
 first whether the gateway's close began. The body of a request that fails one of these
-checks counts nothing. Behind a separate gateway, the body of a run that the gateway
-reopens counts during the reopen, up to 120 seconds. A POST findings body has 60 seconds
-to arrive. Behind a separate gateway, the gateway signs its answer to a POST findings
+checks counts nothing. Behind a separate gateway, the gateway reads the body of a run that
+it reopens only once the reopen ends, so the body counts nothing during the reopen, up to
+120 seconds, and then has 60 seconds to arrive. A POST findings body has 60 seconds to
+arrive. Behind a separate gateway, the gateway signs its answer to a POST findings
 that fails one of these checks, such as the `413` and the `429`, over the body: the
 body, up to 8 MiB and one byte, has 10 seconds to arrive, or the connection closes with
 no answer. A request is in flight until the gateway writes its answer, at most 60
@@ -5256,7 +5260,8 @@ seconds after the call to Qory Apiary ends. Behind a separate gateway, only a GE
 findings `200` is written in flight. For any other answer, the request is in flight only
 until the gateway has the answer to sign. A caller that hangs up while Qory Apiary has
 its request ends the call. A GET findings with a body gets the `400` and is never in
-flight.
+flight. Every refusal of a GET findings with a body closes the connection right after
+it, and the gateway waits for none of the body.
 
 **A POST findings again.** Qory Apiary has no key for a repeated POST findings: a second
 request with the same raises makes new findings. Nothing was sent for a session's error

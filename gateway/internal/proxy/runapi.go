@@ -212,9 +212,9 @@ func (l *RunAPILimits) charge(n int64) bool {
 	return true
 }
 
-// ChargeBody is r, the body of a request, charged to the memory budget as it is read
-// ([chargedBody]), and the func that ends the charge: the caller calls release once it
-// keeps the body no more, and a second call does nothing.
+// ChargeBody is r, the body of a request or of a host call's answer, charged to the
+// memory budget as it is read ([chargedBody]), and the func that ends the charge: the
+// caller calls release once it keeps the body no more, and a second call does nothing.
 func (l *RunAPILimits) ChargeBody(r io.Reader) (body io.Reader, release func()) {
 	b := &chargedBody{r: r, limits: l}
 	return b, b.release
@@ -235,9 +235,9 @@ func (l *RunAPILimits) ChargeAnswer(n int) (release func(), ok bool) {
 	return func() { l.used.Add(-over) }, true
 }
 
-// chargedBody reads a POST artifacts body or a host call's and charges [RunAPILimits] for
-// each byte past [runAPIFreeBytes] as it arrives, so a head with a Content-Length and no
-// bytes costs nothing. A read that would pass the budget ends in [ErrRunAPIBudget].
+// chargedBody reads a POST artifacts body, a host call's body or a host call's answer,
+// and charges [RunAPILimits] for each byte past [runAPIFreeBytes] as it arrives, so a
+// head with a Content-Length and no bytes costs nothing. A read that would pass the budget ends in [ErrRunAPIBudget].
 // release ends the charge.
 type chargedBody struct {
 	r       io.Reader

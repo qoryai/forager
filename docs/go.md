@@ -856,9 +856,9 @@ answers. A body is at most 4 KiB for next-session, 64 KiB for pushed-commits and
 for POST findings; GET findings has none, and its answer is at most 16 MiB.
 `PostFindings` returns an error for a body over 8 MiB, with nothing sent. Call each at
 any time from `Open` to `Close`, from any goroutine, while a `Join` runs too, and from
-the check of `Run.SetRunAPICheck`. A call waits at most 4 minutes; in the check, it ends
+the check of `Run.SetRunAPICheck`. A call waits at most 6 minutes; in the check, it ends
 with the check's context, after 90 seconds at most. If `PostFindings` returns an error
-after 4 minutes, read the findings before you send it again.
+after 6 minutes, read the findings before you send it again.
 
 No container reaches any of the calls. On one machine, only a gateway started with
 `gateway.Config.NoLinkSocket` keeps them to the process that holds the link in memory:

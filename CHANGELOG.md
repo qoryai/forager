@@ -48,8 +48,8 @@ release may change what an existing document does, and says so under Upgrading.
   credential with it, fail the schema. The API credentials with one `group` value are
   one key group, and a run can have several. Give the keys of one group one `format`,
   `endpoint` and `auth`: for others, `server.CheckCredentials` returns
-  `run_configuration_invalid`, such as `Give the keys of group "con_49cey7zrc2eb9qgn"
-  one format, endpoint and auth.` with the cause on a second line.
+  `run_configuration_invalid`, such as `Give all keys of a key group the same format,
+  endpoint and auth.` with the two credentials and the group on a second line.
   `server.KeyGroupDiffers` returns the member in which two keys differ. The run answer's
   `credential_hosts` entries of an API credential from the server have `group`
   (`server.LinkCredentialHosts.Group`), and `link.GroupPlaceholder` returns a key's
@@ -464,14 +464,18 @@ release may change what an existing document does, and says so under Upgrading.
   unread to Qory Apiary's run endpoint, signed with the gateway's access key. A POST's
   body is at most 8 MiB and its answer 64 KiB, and a GET's answer 16 MiB. The gateway
   matches a host call's method and its path, and sends a `GET` with no body and no
-  `Content-Type`. A GET findings with a body gets `400` `invalid_request`, and a POST
+  `Content-Type`. A GET findings with a body gets `400` `invalid_request`, and every
+  refusal of a GET findings with a body closes the connection right after it, with none
+  of the body read, on both links. A POST
   findings whose `Content-Length` is over 8 MiB gets `413` `payload_too_large` with none
   of the body counted. On the local link the gateway reads none of it; behind a separate
   gateway it reads up to 8 MiB and one byte, only to sign the `413`. Past 1 MiB, a body
   and an answer count in the gateway's 512 MiB:
   a POST findings body from its arrival, within 60 seconds, to the end of the call to Qory
-  Apiary, and a GET findings answer from its read to the end of its write, which has 60
-  seconds. Over the 512 MiB, the gateway's refusal is `429` `rate_limited`. A run has at
+  Apiary, and a GET findings answer from its arrival to the end of its write, which has 60
+  seconds; behind a separate gateway, the copy of the answer that the gateway signs counts
+  too. Behind a separate gateway, the body of a run that the gateway reopens is read only
+  after the reopen, so it counts nothing during it. Over the 512 MiB, the gateway's refusal is `429` `rate_limited`. A run has at
   most one of each in flight, and a second one gets the same code. The gateway reads no
   body until it checks the run id, the run's end, the request's head, and whether the run
   has one in flight. Behind a separate gateway, it also checks first whether the gateway's
@@ -485,7 +489,11 @@ release may change what an existing document does, and says so under Upgrading.
   body over 8 MiB `Run.PostFindings` returns an error that starts with the fix, with
   nothing sent. Read the findings before you send a POST findings again: Qory Apiary has
   no key for a repeated one, so the same raises make new findings.
-  `server.Client.HostCall` takes the method. No container reaches either call: they go
+  The session waits at most 6 minutes for a host call: behind a separate gateway, that
+  is the time for the request's head, a reopen of the run, the body, Qory Apiary's answer
+  and the answer's write, with 50 seconds for the connection.
+  `server.Client.HostCall` takes the method, and a func that it reads the answer through,
+  so the gateway counts the answer as it arrives. No container reaches either call: they go
   over the link alone, and the run API's route returns `404` for both (§The gateway's
   link, The host calls).
 - Two host calls of the gateway's link, `POST <run.url>/<run_id>/next-session` and

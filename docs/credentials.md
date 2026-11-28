@@ -260,8 +260,9 @@ of the run's model choice (its `con_` id), and the API credentials with one `gro
 are one key group, in the order of `credentials`. A run can have several groups, such as
 one of Anthropic keys and one of OpenAI keys, and each group rotates, cools down and
 stops apart from the others. The keys of one group need one `format`, `endpoint` and
-`auth`: two that differ stop the run with `run_configuration_invalid`, such as `Give the
-keys of group "con_49cey7zrc2eb9qgn" one format, endpoint and auth.` A key of
+`auth`: two that differ stop the run with `run_configuration_invalid`, such as `Give all
+keys of a key group the same format, endpoint and auth.` with the two credentials and
+the group on a second line. A key of
 `forager.yaml` has no `group` and is never in a key group: a session on it gets that key
 alone.
 

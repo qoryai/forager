@@ -114,25 +114,28 @@ func (c Config) hostCallTimeOf() time.Duration {
 // not_found; Qory Apiary gets nothing for any of them. For a c.single, a GET with a body,
 // a Content-Length over 0 or a chunked one, is 400 invalid_request, and a Content-Length
 // over c.request is the 413 with none of the body counted: on the local link the gateway
-// reads none of it. Behind a separate gateway, a refusal of a POST before its body is
-// read, such as the 413 and the 429 of a place taken, is signed over the body, up to
-// c.request + 1 bytes, which must arrive within [refusedWait], 10 seconds; otherwise the
-// connection closes with no answer.
+// reads none of it. Every refusal of a GET with a body closes the connection right after
+// it, with none of the body read, on both links. Behind a separate gateway, a refusal of
+// a POST before its body is read, such as the 413 and the 429 of a place taken, is signed
+// over the body, up to c.request + 1 bytes, which must arrive within [refusedWait], 10
+// seconds; otherwise the connection closes with no answer.
 //
 // A request's body and an answer count past their first 1 MiB in the gateway's memory
-// budget ([proxy.RunAPILimits]): a body as it is read, before it is signed, until the call
-// to Qory Apiary ends, and an answer once it is read and verified, to the end of its
-// write, within [server.HostCallTime]. One past the budget is 429 rate_limited: Qory
-// Apiary gets nothing of the body, and the gateway drops the answer.
+// budget ([proxy.RunAPILimits]): a body as it is read, once the run is found and before
+// it is signed, until the call to Qory Apiary ends, and an answer as it is read, before
+// it is verified, to the end of its write, within [server.HostCallTime]. On the one
+// address the copy of a 2xx that [signedWriter] signs counts too, from the end of the
+// read to the end of the write. One past the budget is 429 rate_limited: Qory Apiary gets
+// nothing of the body, and the gateway drops the answer.
 //
 // A run has at most one c in flight when c.single is true: a second one is 429
 // rate_limited, and Qory Apiary gets nothing of it. For such a c, the run id and the end
 // of the run are checked first ([Gateway.bodyRefusal]), then a GET's body and the
-// Content-Length, then the place is taken, and then the body is read, on the local link
-// within [server.HostCallTime], as on the one address within [edgeReadWait]. A request is
-// in flight until its answer is written; on the one address, any answer but a GET's 200
-// only until the handler passes it to [signedWriter], which signs and writes it after the
-// handler.
+// Content-Length, then the place is taken, then the run is found, on the one address
+// reopened, and then the body is read, on the local link within [server.HostCallTime], as
+// on the one address within [edgeReadWait] from then. A request is in flight until its
+// answer is written; on the one address, any answer but a GET's 200 only until the
+// handler passes it to [signedWriter], which signs and writes it after the handler.
 func (g *Gateway) serveHostCall(s *side, w http.ResponseWriter, r *http.Request, runID string, c *hostCall) {
 	rc := http.NewResponseController(w)
 	release := func() {}
@@ -151,15 +154,16 @@ func (g *Gateway) serveHostCall(s *side, w http.ResponseWriter, r *http.Request,
 	}
 	if c.single {
 		refusal := g.bodyRefusal(s, r, runID)
-		// unread is true for a refusal of the request's head, for which the gateway reads none
-		// of the body.
+		// unread is true for a refusal for which the gateway reads none of the body: one of
+		// the request's head, and every refusal of a GET with a body.
 		// After the handler, net/http reads up to 256 KiB of a body left unread; a read
 		// deadline of now ends that read, so the connection closes after the refusal. Behind
-		// a separate gateway, [Gateway.edgeHandler] sets the deadline to [refusedWait] again.
-		unread := false
+		// a separate gateway, [Gateway.edgeHandler] keeps that deadline for a GET, and sets
+		// it to [refusedWait] for a POST, whose body the refusal's signature covers.
+		unread := c.method == http.MethodGet && r.ContentLength != 0
 		if refusal == nil {
 			refusal = c.headRefusal(r)
-			unread = refusal != nil
+			unread = unread || refusal != nil
 		}
 		call := runCall{runID, c}
 		if refusal == nil {
@@ -183,22 +187,6 @@ func (g *Gateway) serveHostCall(s *side, w http.ResponseWriter, r *http.Request,
 		}
 		defer g.inFlight.Delete(call)
 	}
-	// The body is read before the run is looked up, at most one byte over the limit: on
-	// the one address a reopen of the run may take 120 seconds, longer than the one
-	// address's time to read a request.
-	var body []byte
-	var readErr error
-	if c.method == http.MethodPost {
-		var charged io.Reader
-		charged, release = g.runAPILimits.ChargeBody(io.LimitReader(r.Body, int64(c.request)+1))
-		defer release()
-		body, readErr = io.ReadAll(charged)
-		if errors.Is(readErr, proxy.ErrRunAPIBudget) {
-			body = nil
-			release()
-			drop()
-		}
-	}
 	lr := g.linkRunOf(s, w, r, runID)
 	if lr == nil {
 		return
@@ -208,6 +196,26 @@ func (g *Gateway) serveHostCall(s *side, w http.ResponseWriter, r *http.Request,
 		// starts again.
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return
+	}
+	// The body is read once the run is found, at most one byte over the limit, so it
+	// counts nothing while a reopen of the run on the one address takes up to 120 seconds.
+	// There the body then has [edgeReadWait] to arrive. A body of 0 bytes gets no
+	// deadline: net/http's background read has started, and a deadline would end it.
+	var body []byte
+	var readErr error
+	if c.method == http.MethodPost {
+		if s.remote && r.ContentLength != 0 {
+			rc.SetReadDeadline(time.Now().Add(edgeReadWait))
+		}
+		var charged io.Reader
+		charged, release = g.runAPILimits.ChargeBody(io.LimitReader(r.Body, int64(c.request)+1))
+		defer release()
+		body, readErr = io.ReadAll(charged)
+		if errors.Is(readErr, proxy.ErrRunAPIBudget) {
+			body = nil
+			release()
+			drop()
+		}
 	}
 	lr.touch()
 	switch {
@@ -240,7 +248,15 @@ func (g *Gateway) serveHostCall(s *side, w http.ResponseWriter, r *http.Request,
 	conf, _ := g.config()
 	ctx, cancel := lr.callContext(r, g.cfg.hostCallTimeOf())
 	defer cancel()
-	a, err := g.client.HostCall(ctx, conf.Run.URL, runID, c.method, c.path, body, c.answer)
+	// The answer counts as its bytes arrive, until its write ends.
+	answered := func() {}
+	defer func() { answered() }()
+	count := func(r io.Reader) io.Reader {
+		charged, release := g.runAPILimits.ChargeBody(r)
+		answered = release
+		return charged
+	}
+	a, err := g.client.HostCall(ctx, conf.Run.URL, runID, c.method, c.path, body, c.answer, count)
 	release()
 	if c.single {
 		// A caller that stops reading the answer ends its write at the deadline. On the
@@ -261,6 +277,8 @@ func (g *Gateway) serveHostCall(s *side, w http.ResponseWriter, r *http.Request,
 		case r.Context().Err() != nil:
 			// The caller hung up: nothing reaches it, and nothing failed at Qory Apiary.
 			panic(http.ErrAbortHandler)
+		case errors.Is(err, proxy.ErrRunAPIBudget):
+			refuse(w, http.StatusTooManyRequests, accesskey.CodeRateLimited, nil, accesskey.FromGateway, proxy.RunAPIAnswerFull)
 		case errors.Is(err, server.ErrRunAPITooLarge):
 			g.hostCallFailed(w, runID, c, false, accesskey.ShownError(err).Error())
 		default:
@@ -275,12 +293,16 @@ func (g *Gateway) serveHostCall(s *side, w http.ResponseWriter, r *http.Request,
 				return
 			}
 		}
-		written, ok := g.runAPILimits.ChargeAnswer(len(a.Body))
-		if !ok {
-			refuse(w, http.StatusTooManyRequests, accesskey.CodeRateLimited, nil, accesskey.FromGateway, proxy.RunAPIAnswerFull)
-			return
+		if s.remote {
+			// On the one address, [signedWriter] keeps a copy of the answer until it signs
+			// and writes it, so the copy counts too.
+			written, ok := g.runAPILimits.ChargeAnswer(len(a.Body))
+			if !ok {
+				refuse(w, http.StatusTooManyRequests, accesskey.CodeRateLimited, nil, accesskey.FromGateway, proxy.RunAPIAnswerFull)
+				return
+			}
+			defer written()
 		}
-		defer written()
 		if len(a.Body) > 0 {
 			w.Header().Set("Content-Type", "application/json")
 			if c.method == http.MethodGet {
@@ -289,9 +311,6 @@ func (g *Gateway) serveHostCall(s *side, w http.ResponseWriter, r *http.Request,
 			}
 		}
 		w.WriteHeader(a.Status)
-		// shortcut: an answer that is read does not count until it is whole, at most one of
-		// 16 MiB for each run, nor does the copy that a separate gateway signs, until it is
-		// written; count both when a gateway's memory needs it.
 		w.Write(a.Body)
 		return
 	}
