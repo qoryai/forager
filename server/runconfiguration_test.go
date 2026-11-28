@@ -514,3 +514,84 @@ func TestARunConfigurationsResumeRunsAreChecked(t *testing.T) {
 		}
 	}
 }
+
+// TestStepsAreChecked pins a host credential's steps: the fixture steps-read.json is
+// read with steps read on each credential; steps write, steps on an API credential and
+// an apply item without paths fail the schema; and CheckCredentials refuses steps on a
+// harness or a push credential, as the beyond-schema fixtures have, and each of the
+// schema's refusals for a document not read from bytes, each with the fix on the first
+// line in at most 100 characters.
+func TestStepsAreChecked(t *testing.T) {
+	read := func(path string) string {
+		b, err := fs.ReadFile(contracts.FS, path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	register := func(doc string) (*server.RunConfiguration, error) {
+		v := newVerified(t)
+		v.runDoc = doc
+		rc, _, err := v.client().Register(context.Background(), v.srv.URL+"/v1/runs", registration(t))
+		return rc, err
+	}
+	rc, err := register(read("fixtures/run-configuration/steps-read.json"))
+	if err != nil {
+		t.Fatalf("steps-read.json: %v", err)
+	}
+	for _, c := range rc.Credentials {
+		if c.Steps != server.StepsRead || !c.Work() {
+			t.Errorf("steps-read.json: the credential %+v", c)
+		}
+	}
+	for f, want := range map[string]string{
+		"run-configuration-credentials-steps-write.json":                 "/credentials",
+		"run-configuration-credentials-steps-no-paths.json":              "/credentials",
+		"run-configuration-credentials-api-steps.json":                   "/credentials",
+		"run-configuration-beyond-schema-credentials-push-steps.json":    "Remove steps from the push credential \"push-1\": only a work credential reaches a step.",
+		"run-configuration-beyond-schema-credentials-harness-steps.json": "Remove steps from the harness credential \"harness-1\": only a work credential reaches a step.",
+	} {
+		var r *accesskey.Refusal
+		if _, err := register(read("fixtures/invalid/" + f)); !errors.As(err, &r) || r.Code != refusal.RunConfigurationInvalid || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v; want run_configuration_invalid with %q", f, err, want)
+		}
+	}
+	paths := []string{"/npm/*"}
+	host := func(steps, purpose string, items ...server.Apply) server.RunCredential {
+		return server.RunCredential{Name: "src", Steps: steps, Purpose: purpose, Apply: items}
+	}
+	item := func(p []string) server.Apply {
+		return server.Apply{Hosts: []string{"npm.example.com"}, Scheme: "bearer", Paths: p}
+	}
+	for _, c := range []struct {
+		what string
+		cred server.RunCredential
+		want string
+	}{
+		{"steps read with paths", host("read", "", item(paths)), ""},
+		{"steps read, purpose work", host("read", "work", item(paths)), ""},
+		{"no steps, no paths", host("", "", item(nil)), ""},
+		{"steps write", host("write", "", item(paths)), "Set steps of the credential \"src\" to read, or remove steps.\nread is the one value"},
+		{"an item without paths", host("read", "", item(paths), item(nil)),
+			"Give paths to every apply item of the credential \"src\": a step gets it only on those paths.\nAn item has no paths"},
+		{"a harness credential", host("read", "harness", item(paths)), "Remove steps from the harness credential \"src\": only a work credential reaches a step."},
+		{"a push credential", host("read", "push", item(paths)), "Remove steps from the push credential \"src\": only a work credential reaches a step."},
+		{"a model key", server.RunCredential{Name: "src", Group: "g", Steps: "read", Format: "anthropic-messages", Endpoint: "https://api.model.example/anthropic",
+			Auth: server.Auth{Scheme: "bearer"}, Paths: paths}, "Remove steps from the model key \"src\": a model key never reaches a step."},
+	} {
+		err := server.CheckCredentials([]server.RunCredential{c.cred}, "")
+		if c.want == "" {
+			if err != nil {
+				t.Errorf("%s: %v", c.what, err)
+			}
+			continue
+		}
+		var r *accesskey.Refusal
+		if !errors.As(err, &r) || r.Code != refusal.RunConfigurationInvalid || !strings.HasPrefix(err.Error(), c.want) {
+			t.Errorf("%s: %v; want run_configuration_invalid starting %q", c.what, err, c.want)
+		}
+		if first, _, _ := strings.Cut(c.want, "\n"); len(first) > 100 {
+			t.Errorf("%s: the first line has %d characters", c.what, len(first))
+		}
+	}
+}

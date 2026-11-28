@@ -29,6 +29,7 @@
           "hosts": {"type": "array", "items": {"type": "string", "minLength": 1}},
           "scheme": {"type": "string", "enum": ["bearer", "basic", "header"]},
           "paths": {"type": "array", "items": {"type": "string"}},
+          "steps": {"description": "read for a work credential of the run configuration with steps read: the run's proxy also sets it on a step's GET and HEAD to its hosts and paths. Absent for every other credential.", "enum": ["read"]},
           "purpose": {"description": "harness for a harness credential of the run configuration, which the stack proxy sets and the run's proxy never does. push for a push credential of the run configuration, which the push proxy sets and the run's proxy never does. Absent for every other credential. When the run configuration has harness_hidden, a harness credential's entry is its name and purpose alone, one per credential, with no hosts, scheme or paths.", "enum": ["harness", "push"]}
         },
         "anyOf": [

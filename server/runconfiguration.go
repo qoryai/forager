@@ -149,6 +149,9 @@ func CheckCredentials(creds []RunCredential, model string) error {
 				}
 			}
 		}
+		if err := checkSteps(c); err != nil {
+			return err
+		}
 		for _, a := range c.Applies() {
 			if a.Scheme == "header" && ReservedHeader(a.Header) {
 				return refusal.New(refusal.RunConfigurationInvalid, refusal.Shown(c.Name),
@@ -178,6 +181,39 @@ func CheckCredentials(creds []RunCredential, model string) error {
 	case i >= 0 && creds[i].Format == "":
 		return refusal.New(refusal.RunConfigurationInvalid, refusal.Shown(model),
 			"Set default_model_provider_credential_name to a credential that has a format.\nThe credential %s has no format, so it is not a model key", accesskey.ShownName(model, true))
+	}
+	return nil
+}
+
+// checkSteps refuses a credential's steps that the run's proxy cannot honour, each
+// [refusal.RunConfigurationInvalid] with the credential's name: a value other than
+// [StepsRead], steps on an API credential, on a harness credential or on a push
+// credential, and an apply item without paths, as the schema does for a document read
+// from bytes for all but the purposes.
+func checkSteps(c RunCredential) error {
+	if c.Steps == "" {
+		return nil
+	}
+	name := accesskey.ShownName(c.Name, true)
+	switch {
+	case c.Steps != StepsRead:
+		return refusal.New(refusal.RunConfigurationInvalid, refusal.Shown(c.Name),
+			"Set steps of the credential %s to read, or remove steps.\nread is the one value", name)
+	case c.Format != "":
+		return refusal.New(refusal.RunConfigurationInvalid, refusal.Shown(c.Name),
+			"Remove steps from the model key %s: a model key never reaches a step.", name)
+	case c.Harness():
+		return refusal.New(refusal.RunConfigurationInvalid, refusal.Shown(c.Name),
+			"Remove steps from the harness credential %s: only a work credential reaches a step.", name)
+	case c.Push():
+		return refusal.New(refusal.RunConfigurationInvalid, refusal.Shown(c.Name),
+			"Remove steps from the push credential %s: only a work credential reaches a step.", name)
+	}
+	for _, a := range c.Apply {
+		if a.Paths == nil {
+			return refusal.New(refusal.RunConfigurationInvalid, refusal.Shown(c.Name),
+				"Give paths to every apply item of the credential %s: a step gets it only on those paths.\nAn item has no paths", name)
+		}
 	}
 	return nil
 }
