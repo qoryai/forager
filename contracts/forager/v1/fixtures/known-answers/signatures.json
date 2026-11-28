@@ -18,6 +18,12 @@
       "lines": ["qory-request-ed25519-v1", "ak_f1xt0re000000000", "i_gYKDhIWGh4iJiouMjY6PkA", "POST", "/v1/runs", "{\"version\":1,\"run_id\":\"0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f\",\"labels\":{\"forge\":\"github.com\",\"repository\":\"acme/shop\"},\"about\":{\"title\":\"Fix the failing build\"},\"forager_version\":\"0.7.0\",\"contract_version\":1,\"interval_seconds\":30,\"events\":[\"*\"],\"time\":\"2023-11-14T22:13:20Z\"}"],
       "length": 357,
       "signature": "6IKFHBaK2bZgvqTdylVxM_G2Nueq2crrZ4PjVSE7LQ3MdkJt06YgxcIWBE9mEEwnThWwvMGKC130M1JhPJIqCQ"
+    },
+    {
+      "note": "A POST of a verdict to the run API that session 3 sent, as the gateway signs it: the session is in the target's query, which the signature covers; the last line is the raw body. Signed under the fixture access key secret.",
+      "lines": ["qory-request-ed25519-v1", "ak_f1xt0re000000000", "i_gYKDhIWGh4iJiouMjY6PkA", "POST", "/v1/runs/0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f/verdict?session=3", "{\"verdict\":\"pass\"}"],
+      "length": 156,
+      "signature": "naCmULbsMBrCM14nS6gvbxF0UWGag9-3WCb6hO6EOL4kjaqXIG_bNOnk6_44UydyQMAJ10woN14QBLdilgYiCg"
     }
   ],
   "enrolment": [

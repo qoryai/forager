@@ -10,6 +10,18 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Upgrading
 
+- Read `session` in the query of each run API request that Qory Apiary gets,
+  `?session=<n>`: the number of the session that sent it, `0` for none, which the
+  signature covers as part of the target. The run's forwarder sets `Qory-Session` on
+  each run API request when it reads the head, in place of any the program sent, so a
+  push that waits while the next session starts keeps the session that sent it. Host
+  work sends the run's last session whose join the gateway answered `200`. The gateway
+  answers `400` `bad_request` to a request without one `Qory-Session` of `0` or of such a
+  session, and signs nothing. `server.Client.RunAPI` takes the session. Behind a wall,
+  every session of a run with a run API gets a proxy password, and the forwarder reads
+  one request per connection. As in a run with a check, this touches only plain HTTP
+  through the forwarder: keep-alive ends and the head limits apply. HTTPS goes through
+  `CONNECT` and does not change.
 - Rename a variable to `AGENT_<name>` for the agent: walled agents get no other server,
   `--env` or `wall.env` value. The agent's container gets `AGENT_X` as `X`; the setup
   container gets each name without the prefix under that name and each `AGENT_X` as
