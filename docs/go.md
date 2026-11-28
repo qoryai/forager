@@ -240,7 +240,10 @@ for every run, walled or not, and returns a `session.HostProxy`:
   Forager reads"; a run without a wall does not open.
 - `Close()` ends it: its port takes no connection, and every connection through it
   closes. `Join` closes every open host proxy before its join request, and `Close` does
-  too, so the password opens nothing while a session runs. `HostProxy` returns an error
+  too, so the password opens nothing while a session runs. `Setup` with `Unprivileged`
+  and `RunStep` close every open host proxy and stack proxy before the container starts,
+  so no host work with the run's credentials runs while that container can write the
+  run's binds. `HostProxy` returns an error
   while a `Join` runs, after `Close`, for a walled run with no bundle, and when the port
   cannot be opened. During a `copy` step it returns "exit step 1 before you start the
   host proxy: a join during a copy step closes the host proxy". It also returns an

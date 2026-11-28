@@ -412,6 +412,9 @@ func (r *Run) Setup(ctx context.Context, spec SetupSpec) (err error) {
 	// runs while it can write the run's binds.
 	r.pushes.closeAll()
 	if spec.Unprivileged {
+		// No host work with the run's credentials runs while commands with none can
+		// change the run's binds: the open host and stack proxies end too.
+		r.hosts.closeAll()
 		// Every connection of the relay is unprivileged from here until the next
 		// privileged container's start ends the window.
 		r.openWindow()

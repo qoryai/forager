@@ -1459,6 +1459,10 @@ release may change what an existing document does, and says so under Upgrading.
   `SetupSpec.Unprivileged` runs. Before, host work with the run's credentials could
   read the binds while commands with no credential could still change them.
   `PushProxy` already waited for every setup container.
+- `Setup` with `Unprivileged` and `RunStep` close every open host proxy and stack proxy
+  before the container starts, as they close the push proxies. Before, a host proxy
+  opened earlier still took connections while that container could write the run's
+  binds.
 - The Claude Code descriptor denies 10 more variables, so no value of the server's, the
   run's or the machine's reaches Claude Code, and a walled run has them unset.
   `CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD`, `ANTHROPIC_GOOGLE_CLOUD_BASE_URL`,

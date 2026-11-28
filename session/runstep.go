@@ -242,8 +242,10 @@ func (r *Run) RunStep(ctx context.Context, spec StepSpec) (res *StepResult, err 
 	command := insideAll(spec.Command, inside)
 	// The step container may reach the run's forwarder from here on.
 	r.shutCheck(errCheckAfterStep, false)
-	// No push runs while the step container can write the run's binds.
+	// No push and no other host work with the run's credentials runs while the step
+	// container can write the run's binds.
 	r.pushes.closeAll()
+	r.hosts.closeAll()
 
 	step := r.startStep(event.StepContainer, spec.Name)
 	res = &StepResult{Step: step.n, ExitCode: -1, Started: step.start}
