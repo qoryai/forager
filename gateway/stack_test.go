@@ -21,6 +21,7 @@ import (
 	"github.com/qoryai/forager/gateway"
 	"github.com/qoryai/forager/gateway/internal/proxy"
 	"github.com/qoryai/forager/link"
+	"github.com/qoryai/forager/mask"
 	"github.com/qoryai/forager/server"
 )
 
@@ -129,6 +130,19 @@ func TestStartRefusesAStackHostOfAnotherForm(t *testing.T) {
 		if err == nil || err.Error() != c.want {
 			t.Errorf("StackHosts %q: %v, want %q", c.hosts, err, c.want)
 		}
+	}
+}
+
+// TestStartRefusesAMaskShapeMergeRefuses pins Start's check of MaskShapes: a shape that
+// mask.Merge accepts starts, and one with the name of a default shape is refused with
+// Merge's error.
+func TestStartRefusesAMaskShapeMergeRefuses(t *testing.T) {
+	shape := mask.Shape{Name: "example-token", Prefix: "exk_", Alphabet: "A-Za-z0-9", Min: 20, Max: 64}
+	start(t, gateway.Config{MaskShapes: []mask.Shape{shape}})
+	shape.Name = "github-oauth-token"
+	_, err := gateway.Start(context.Background(), gateway.Config{Dir: t.TempDir(), MaskShapes: []mask.Shape{shape}})
+	if want := "Rename key shape 1: a default shape has that name.\nThe name is \"github-oauth-token\"."; err == nil || err.Error() != want {
+		t.Errorf("MaskShapes with a default name: %v, want %q", err, want)
 	}
 }
 

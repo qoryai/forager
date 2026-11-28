@@ -1650,26 +1650,91 @@ from `QORY_RUN_SYSTEM`'s and `QORY_RUN_REPOSITORIES`', and the forwarders' passw
 
 A masker from `mask.New()` also replaces text in the shape of a known key with a bare
 `***`, its prefix included, whether or not anyone added the key's value. `mask.Shapes()`
-lists the shapes, each a prefix and a token of an alphabet, between a least and a most
-number of characters (`Min` and `Max`):
+returns the default shapes, the ones of `contracts/forager/v1/key-shapes.json`
+(`contracts.KeyShapesFile`, schema `key-shapes.schema.json`), each a prefix and a
+token of an alphabet, between a least and a most number of characters (`Min` and
+`Max`):
 
-| Key | Prefix | Token |
-|---|---|---|
-| Anthropic key | `sk-ant-` | 16 to 256 of `A-Z a-z 0-9 _ -` |
-| GitHub personal access, OAuth, user-to-server, app installation and refresh token | `ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_` | 36 to 256 of `A-Z a-z 0-9` |
-| GitHub fine-grained personal access token | `github_pat_` | 16 to 256 of `A-Z a-z 0-9 _ -` |
-| AWS access key id, long-term and temporary | `AKIA`, `ASIA` | 16 to 256 of `A-Z 0-9` |
-| HTTP bearer token | `bearer` in any case, then 1 to 16 spaces or tabs | 16 to 4096 of `A-Z a-z 0-9 . _ ~ + / = -` |
+| Key | Prefix | Token | Source of the prefix, the alphabet and the least length |
+|---|---|---|---|
+| Anthropic key | `sk-ant-` | 16 to 256 of `A-Z a-z 0-9 _ -` | Anthropic publishes no alphabet or length, so 16 to 256 is the fallback |
+| GitHub personal access, OAuth, user-to-server, app installation and refresh token | `ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_` | 36 to 256 of `A-Z a-z 0-9` | GitHub's token format of 2021: 30 random and 6 checksum characters; a refresh token has 76 |
+| GitHub fine-grained personal access token | `github_pat_` | 16 to 256 of `A-Z a-z 0-9 _ -` | GitHub publishes no length, so 16 to 256 is the fallback |
+| AWS access key id, long-term and temporary | `AKIA`, `ASIA` | 16 to 256 of `A-Z 0-9` | AWS's ids have 20 characters |
+| HTTP bearer token | `bearer` in any case, then 1 to 16 spaces or tabs | 16 to 4096 of `A-Z a-z 0-9 . _ ~ + / = -` | the token68 of RFC 7235 without its padding rule |
+| OpenAI project, service account and admin key | `sk-proj-`, `sk-svcacct-`, `sk-admin-` | 16 to 256 of `A-Z a-z 0-9 _ -` | `sk-admin-` is in the examples of [OpenAI's Admin API keys reference](https://developers.openai.com/api/docs/api-reference/admin-api-keys); `sk-proj-` and `sk-svcacct-` and the alphabet are in the `openai-api-key` rule of [Gitleaks' default rules](https://github.com/gitleaks/gitleaks/blob/master/config/gitleaks.toml). OpenAI publishes no length, so 16 to 256 is the fallback |
+| Google API key | `AIza` | 35 to 256 of `A-Z a-z 0-9 _ -` | [Microsoft Purview's definition of a Google API key](https://learn.microsoft.com/purview/sit-defn-google-api-key): 39 characters, `AIza` and 35 letters, digits, `-` and `_`; the example key of [Google Cloud's API keys page](https://docs.cloud.google.com/docs/authentication/api-keys) has that form |
+| GitLab personal access token | `glpat-` | 20 to 256 of `A-Z a-z 0-9 _ -` | the prefix is in [GitLab's token prefixes](https://docs.gitlab.com/security/tokens/); the alphabet and the least length are those of the commit scan of Qory's harness |
+| Slack token | `xoxa-`, `xoxb-`, `xoxp-`, `xoxr-`, `xoxs-` | 10 to 256 of `A-Z a-z 0-9 -` | `xoxb-` and `xoxp-` are in [Slack's token types](https://docs.slack.dev/authentication/tokens/), whose oldest user tokens have a secret of 10 characters; the other prefixes, the alphabet and the least length are those of the commit scan of Qory's harness |
+| Any other key that starts with `sk-` | `sk-`, at the start of the text, after a byte that is no ASCII letter, digit or `_`, or after an escape such as `\n`, `\042` or `%3D` (`word_start`) | 20 to 256 of `A-Z a-z 0-9 _ -` | the commit scan of Qory's harness, whose pattern starts with a word boundary; it covers the other `sk-` shapes too, and leaves `task-runner-configuration` as it is |
 
 The `***` covers at most `Max` characters of a token: the characters after them stay as
 written, so a writer keeps back at most the prefix, the blanks and `Max`-1 characters.
-The keys' tokens stop at 256 characters, because real keys of those shapes have 20 to
-about 110 characters, and a longer cap makes a stream of a repeated prefix, such as
-`AKIAAKIA…` or `ASIAASIA…`, slow to mask. A bearer token, such as a JSON web token, can have thousands
-of characters, so its cap is 4096, `mask.MaxSecretSize`. A shape is looked for as
-written, not percent-encoded or JSON-escaped; a JSON-escaped `\/` ends a bearer token.
-`Clear` leaves the shapes. A masker that `mask.New()` did not make, such as the zero
-`mask.Masker` or `mask.Proxy`'s, replaces no shape.
+Between two writes, a `mask.Writer` keeps back at most the longest find less one byte,
+and a copy of the 6 bytes written right before them. The longest find of a value
+`AddSecret` adds is 24576 bytes: a value of `mask.MaxSecretSize` (4096) control bytes,
+each JSON-escaped as `\u00XX`. The longest find of a shape is 4176 bytes: a prefix of
+64, 16 blanks and a `max` of 4096. The keys' tokens stop at 256 characters, because real
+keys of those shapes have 20 to about 160 characters, and a longer cap makes a stream of
+a repeated prefix, such as `AKIAAKIA…` or `ASIAASIA…`, slow to mask. A bearer token,
+such as a JSON web token, can have thousands of characters, so its cap is 4096,
+`mask.MaxSecretSize`. A shape is looked for as written, not percent-encoded or
+JSON-escaped; a JSON-escaped `\/` ends a bearer token. Shapes whose prefixes start
+alike, such as `sk-` and `sk-ant-`, give one `***`: of the finds at one place the
+longest wins. `Clear` leaves the shapes. A masker that `mask.New()` or `mask.NewWith`
+did not make, such as the zero `mask.Masker` or `mask.Proxy`'s, replaces no shape.
+
+A deployment adds shapes with `OpenSpec.MaskShapes`, for a run that makes its masker, and
+`gateway.Config.MaskShapes`, for the lines of adapters and tools that the gateway
+reports. Each entry is a `mask.Shape`, whose JSON form is an entry of `key-shapes.json`:
+
+```json
+{"name": "example-token", "prefix": "exk_", "any_case": false, "blank": false,
+ "word_start": false, "alphabet": "A-Za-z0-9_-", "min": 20, "max": 256}
+```
+
+Each member is required, and no other member is allowed.
+
+- `name` is the shape's id: lower-case letters and digits in parts that single hyphens
+  join, at most 64 characters, such as `github-token`.
+- `prefix` is 1 to 64 printable ASCII characters without a space.
+- `word_start` true counts a find only when the prefix starts the text, or the byte
+  before it is not an ASCII letter, digit or `_`, or the prefix follows an escape: `\`
+  and one letter, `\` and one to four octal digits, `\u` and four hex digits, `\x` and
+  two hex digits, or `%` and two hex digits. So `sk-` counts in `\nsk-`, `\42sk-`,
+  `\042sk-`, `\0042sk-`, `\400sk-`, `\u003dsk-` and `api_key%3Dsk-`, and not in
+  `task-runner-configuration`, `foosk-…` or `\082sk-…`. The octal digits have no cap,
+  since decoders differ past `377`: printf reads `\400` as a NUL byte. It also counts
+  after `\\n`, an escaped backslash and `n`, which ends in `\` and a letter, and after
+  `\\042`, which ends in `\` and three octal digits. A `mask.Writer` keeps the last 6
+  bytes of the writes before and compares them with the escapes; after a `Clear`, the
+  stream goes on as at its start. False counts a find wherever the prefix is. A second
+  pass over masked text can replace more: in `***sk-` and 20 characters, the `*` before
+  `sk-` is no letter, digit or `_`.
+- `alphabet` is printable ASCII without a space, written as ranges and single
+  characters: a `-` between two characters is the range from the first up to the
+  second, and a `-` at the end is the character `-` itself.
+- `min` is 8 to 4096, and `max` is from `min` to 4096. A `max` above 256 needs `blank`,
+  or a byte of the prefix that is outside the alphabet, in both cases when `any_case` is
+  true: a prefix that can occur inside its token costs up to `max` steps for each byte a
+  writer keeps back. With a `max` of 4096, 16 KB of `ak-` repeated, in writes of 1 byte,
+  took 15 seconds; with 256, 0.1 seconds.
+
+`mask.Merge(extra)` returns the default shapes and then `extra`, in their order. It
+refuses a value outside the bounds of `key-shapes.schema.json`, a name of a default
+shape or a name twice, and more than `mask.MaxShapes` (64) shapes in all. `Merge`
+reads `mask.Shape` values, so it gets no JSON members: decoding drops an unknown
+member, such as `pattern`, and makes a missing `blank` false. When you decode a
+deployment's list, refuse unknown members with `json.Decoder.DisallowUnknownFields` or
+the `KnownFields(true)` of a YAML decoder, and check the list against
+`key-shapes.schema.json` to refuse a missing member. Each error starts with the fix
+and counts the entries of `extra` from 1, such as `Rename key shape 1: a default shape
+has that name.`
+`session.Open` and `gateway.Start` check the lists with `Merge` and return its error.
+When you pass a `Masker`, make it with `mask.NewWith(shapes)` and the list
+`Merge` returns, and leave `OpenSpec.MaskShapes` empty: `session.Open` refuses both
+together. `mask.NewWith` panics on a list that `Merge` would not return.
+`mask.ShapesJSON(shapes)` writes a list in the form of `key-shapes.json`.
 
 The run's masker does not cover these, and a value in them is sent or written as you or
 the gateway passed it:

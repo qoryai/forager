@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/qoryai/forager/contracts"
+	"github.com/qoryai/forager/mask"
 	"github.com/qoryai/forager/policy"
 )
 
@@ -1233,7 +1234,9 @@ func TestManyFailuresOfAnAnswerAreQuick(t *testing.T) {
 
 // TestAnAdaptersLineHasNoKey pins the adapter's first line of standard error, in the
 // error of a start and in a renewal's report: a match of mask.Shapes is ***, and so is
-// the token the gateway holds for the credential when a renewal fails.
+// the token the gateway holds for the credential when a renewal fails. With the shapes
+// that Merge returns for an added shape, a key of that shape is *** too, and with the
+// default shapes it is left as it is.
 func TestAnAdaptersLineHasNoKey(t *testing.T) {
 	ghp := "ghp_" + strings.Repeat("x", 36)
 	body := "echo 'denied for " + ghp + " and fake-held-token-0123' >&2; exit 3\n"
@@ -1259,6 +1262,21 @@ func TestAnAdaptersLineHasNoKey(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("no renewal was reported")
+	}
+	shapes, err := mask.Merge([]mask.Shape{{Name: "example-token", Prefix: "exk_", Alphabet: "A-Za-z0-9", Min: 20, Max: 64}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	exk := "exk_" + strings.Repeat("Q", 20)
+	body = "echo 'denied for " + exk + " and " + ghp + "' >&2; exit 3\n"
+	defs := []Definition{{Name: "product", Adapter: []string{adapter(t, body)}}}
+	_, err = ResolveWith(context.Background(), defs, []policy.Selected{{Name: "product"}}, nil, "", policy.Observe, nil, func(string) {}, shapes)
+	if err == nil || !strings.HasSuffix(err.Error(), ": exit status 3: denied for *** and ***") {
+		t.Errorf("a start whose adapter fails with a key of an added shape: %v", err)
+	}
+	_, err = ResolveWith(context.Background(), defs, []policy.Selected{{Name: "product"}}, nil, "", policy.Observe, nil, func(string) {}, nil)
+	if err == nil || !strings.HasSuffix(err.Error(), ": exit status 3: denied for "+exk+" and ***") {
+		t.Errorf("the default shapes and a key of an added shape: %v", err)
 	}
 }
 

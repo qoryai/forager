@@ -1,0 +1,24 @@
+{
+  "shapes": [
+    {
+      "name": "a",
+      "prefix": "!",
+      "any_case": false,
+      "blank": false,
+      "word_start": false,
+      "alphabet": "!-~",
+      "min": 8,
+      "max": 8
+    },
+    {
+      "name": "x9-0",
+      "prefix": "~~~",
+      "any_case": false,
+      "blank": false,
+      "word_start": false,
+      "alphabet": "-",
+      "min": 4096,
+      "max": 4096
+    }
+  ]
+}

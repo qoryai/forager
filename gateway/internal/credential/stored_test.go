@@ -36,7 +36,7 @@ func TestACredentialFromTheServerReplacesTheMachinesOnItsHost(t *testing.T) {
 				{Name: "model", Env: "MODEL_TOKEN", Hosts: hosts, Scheme: "bearer", Placeholders: []string{"LOCAL_MODEL_PROVIDER_CREDENTIAL"}},
 				{Name: "plain", Env: "MODEL_TOKEN", Hosts: []string{"plain.example"}, Scheme: "bearer"},
 			}
-			held, err := ResolveWith(context.Background(), defs, []policy.Selected{{Name: "model"}, {Name: "plain"}}, []Stored{storedModel("server-value")}, "", policy.Observe, nil, func(l string) { t.Log(l) })
+			held, err := ResolveWith(context.Background(), defs, []policy.Selected{{Name: "model"}, {Name: "plain"}}, []Stored{storedModel("server-value")}, "", policy.Observe, nil, func(l string) { t.Log(l) }, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -67,7 +67,7 @@ func TestACredentialFromTheServerReplacesTheMachinesOnItsHost(t *testing.T) {
 	}
 	t.Run("an adapter", func(t *testing.T) {
 		defs := []Definition{{Name: "product", Adapter: []string{adapter(t, `echo '{"version":1,"token":"t","apply":[{"hosts":["api.model.example"],"scheme":"bearer"}]}'`+"\n")}}}
-		held, err := ResolveWith(context.Background(), defs, []policy.Selected{{Name: "product"}}, []Stored{storedModel("server-value")}, "", policy.Observe, nil, func(l string) { t.Log(l) })
+		held, err := ResolveWith(context.Background(), defs, []policy.Selected{{Name: "product"}}, []Stored{storedModel("server-value")}, "", policy.Observe, nil, func(l string) { t.Log(l) }, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -88,7 +88,7 @@ func TestACredentialFromTheServerOfTheSameNameReplacesTheMachines(t *testing.T) 
 	defs := []Definition{{Name: "model", Env: "MODEL_TOKEN", Hosts: []string{"api.anthropic.com"}, Scheme: "header", Header: "x-api-key", Placeholders: []string{"ANTHROPIC_API_KEY"}}}
 	stored := []Stored{{Name: "model", Apply: []StoredApply{{Hosts: []string{"api.anthropic.com"}, Scheme: "header", Header: "x-api-key"}}, Placeholders: []string{"ANTHROPIC_API_KEY"},
 		Value: func() []byte { return []byte("server-value") }}}
-	held, err := ResolveWith(context.Background(), defs, []policy.Selected{{Name: "model"}}, stored, "", policy.Enforce, []string{"api.anthropic.com"}, func(l string) { t.Log(l) })
+	held, err := ResolveWith(context.Background(), defs, []policy.Selected{{Name: "model"}}, stored, "", policy.Enforce, []string{"api.anthropic.com"}, func(l string) { t.Log(l) }, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +107,7 @@ func TestACredentialFromTheServerOfTheSameNameReplacesTheMachines(t *testing.T) 
 func TestTwoCredentialsFromTheServerOnOneHostShowNoSecretInAName(t *testing.T) {
 	a, b := storedModel("server-value"), storedModel("server-value")
 	a.Name, b.Name = "x-qak_not-a-real-secret", "y-qak_not-a-real-secret"
-	_, err := ResolveWith(context.Background(), nil, nil, []Stored{a, b}, "", policy.Observe, nil, func(l string) { t.Log(l) })
+	_, err := ResolveWith(context.Background(), nil, nil, []Stored{a, b}, "", policy.Observe, nil, func(l string) { t.Log(l) }, nil)
 	if err == nil || strings.Contains(strings.ToLower(err.Error()), "qak_") || !strings.HasPrefix(err.Error(), "claim api.model.example in only one of the credentials") {
 		t.Errorf("%v", err)
 	}
@@ -118,7 +118,7 @@ func TestTwoCredentialsFromTheServerOnOneHostShowNoSecretInAName(t *testing.T) {
 func TestNoCredentialFromTheServerIsResolveUnchanged(t *testing.T) {
 	t.Setenv("MODEL_TOKEN", "a-token")
 	defs := []Definition{envDefinition("model")}
-	held, err := ResolveWith(context.Background(), defs, []policy.Selected{{Name: "model"}}, nil, "", policy.Observe, nil, func(l string) { t.Log(l) })
+	held, err := ResolveWith(context.Background(), defs, []policy.Selected{{Name: "model"}}, nil, "", policy.Observe, nil, func(l string) { t.Log(l) }, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,7 +150,7 @@ func TestACredentialFromTheServerIsCheckedAsTheMachines(t *testing.T) {
 		"a host the run does not reach": {nil, nil, []Stored{storedModel("server-value")}, []string{"plain.example"},
 			"add api.model.example to the run's egress allow list, or remove the credential server-model: the credential server-model is for api.model.example, which no allow entry covers"},
 	} {
-		held, err := ResolveWith(context.Background(), c.defs, c.sel, c.stored, "", policy.Enforce, c.allow, func(l string) { t.Log(l) })
+		held, err := ResolveWith(context.Background(), c.defs, c.sel, c.stored, "", policy.Enforce, c.allow, func(l string) { t.Log(l) }, nil)
 		if err == nil {
 			held.Close()
 			t.Errorf("%s: the credentials resolved", name)
@@ -207,7 +207,7 @@ func TestTheDefaultCredentialIsTheNamedModelKey(t *testing.T) {
 		"the server's among two":            {[]Definition{first}, []Stored{server}, "server-model", "server-model"},
 		"the local one beside the server's": {[]Definition{first}, []Stored{server}, "first", "first"},
 	} {
-		held, err := ResolveWith(context.Background(), c.defs, selected(c.defs), c.stored, c.defaultName, policy.Observe, nil, func(l string) { t.Log(l) })
+		held, err := ResolveWith(context.Background(), c.defs, selected(c.defs), c.stored, c.defaultName, policy.Observe, nil, func(l string) { t.Log(l) }, nil)
 		if err != nil {
 			t.Errorf("%s: %v", name, err)
 			continue
@@ -239,7 +239,7 @@ func TestTheDefaultCredentialIsTheNamedModelKey(t *testing.T) {
 		"a default with a secret in its name": {[]Definition{first}, nil, "x-qak_not-a-real-secret", []string{"(a name that contains an access key secret)"},
 			"Set default_model_provider_credential_name to one of the run's model keys.\nThe run has the model keys first, and no model key (a name that contains an access key secret): run_configuration_invalid: (a name that contains an access key secret)"},
 	} {
-		held, err := ResolveWith(context.Background(), c.defs, selected(c.defs), c.stored, c.defaultName, policy.Observe, nil, func(l string) { t.Log(l) })
+		held, err := ResolveWith(context.Background(), c.defs, selected(c.defs), c.stored, c.defaultName, policy.Observe, nil, func(l string) { t.Log(l) }, nil)
 		if err == nil {
 			held.Close()
 			t.Errorf("%s: the credentials resolved", name)
@@ -263,7 +263,7 @@ func TestTheDefaultCredentialIsTheNamedModelKey(t *testing.T) {
 func TestTwoModelKeysMayShareAHost(t *testing.T) {
 	t.Setenv("MODEL_TOKEN", "sk-ant-fake-value")
 	first, second := modelKey("first"), modelKey("second")
-	held, err := ResolveWith(context.Background(), []Definition{first, second}, []policy.Selected{{Name: "first"}, {Name: "second"}}, nil, "second", policy.Enforce, []string{"api.model.example"}, func(l string) { t.Log(l) })
+	held, err := ResolveWith(context.Background(), []Definition{first, second}, []policy.Selected{{Name: "first"}, {Name: "second"}}, nil, "second", policy.Enforce, []string{"api.model.example"}, func(l string) { t.Log(l) }, nil)
 	if err != nil {
 		t.Fatalf("two model keys on one host: %v", err)
 	}
@@ -282,7 +282,7 @@ func TestTwoModelKeysMayShareAHost(t *testing.T) {
 		"a host above":              {[]Definition{first, above}, "claim *.model.example in only one of the credentials first and plain; both claim it, and a credential without paths is alone on its hosts"},
 	} {
 		sel := []policy.Selected{{Name: c.defs[0].Name}, {Name: c.defs[1].Name}}
-		held, err := ResolveWith(context.Background(), c.defs, sel, nil, "first", policy.Observe, nil, func(l string) { t.Log(l) })
+		held, err := ResolveWith(context.Background(), c.defs, sel, nil, "first", policy.Observe, nil, func(l string) { t.Log(l) }, nil)
 		if err == nil {
 			held.Close()
 			t.Errorf("%s: the credentials resolved", name)
@@ -292,7 +292,7 @@ func TestTwoModelKeysMayShareAHost(t *testing.T) {
 	}
 	stored := Stored{Name: "server-key", Format: "anthropic-messages", Endpoint: "https://api.model.example/anthropic", Apply: []StoredApply{{Hosts: []string{"api.model.example"}, Scheme: "header", Header: "x-api-key"}},
 		Value: func() []byte { return []byte("sk-ant-fake-server-value") }}
-	held, err = ResolveWith(context.Background(), []Definition{first}, []policy.Selected{{Name: "first"}}, []Stored{stored, storedModel("server-value")}, "server-key", policy.Observe, nil, func(l string) { t.Log(l) })
+	held, err = ResolveWith(context.Background(), []Definition{first}, []policy.Selected{{Name: "first"}}, []Stored{stored, storedModel("server-value")}, "server-key", policy.Observe, nil, func(l string) { t.Log(l) }, nil)
 	if err == nil {
 		held.Close()
 		t.Error("a model key and a host credential from the server on one host resolved")
@@ -311,7 +311,7 @@ func TestAValueThatExpiresIsRenewedOnA401(t *testing.T) {
 		{Hosts: []string{"api.git.example"}, Scheme: "bearer"},
 	}, Value: func() []byte { return []byte("forge-value") }, Rejected: func() { calls++ }}
 	model := storedModel("model-value")
-	held, err := ResolveWith(context.Background(), nil, nil, []Stored{forge, model}, "", policy.Observe, nil, func(l string) { t.Log(l) })
+	held, err := ResolveWith(context.Background(), nil, nil, []Stored{forge, model}, "", policy.Observe, nil, func(l string) { t.Log(l) }, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
