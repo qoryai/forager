@@ -786,13 +786,13 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 		}
 	}
 	// The run's first session whose runtime has resume continues the runtime session of
-	// the paused run in the run answer's resume: the launch writes its transcript under
-	// the runtime's home and resumes it. A failure starts the runtime without a resume,
+	// the paused run in the run answer's resume: the session writes its transcript
+	// before the launch, and the launch resumes it. A failure starts the runtime without a resume,
 	// with the outcome's line on stderr once the session started.
 	// The resume arguments go before an argument of the launch, so the arguments are
 	// checked again with them: in exec --enable -cx=y, --enable takes -cx=y as its value,
 	// and resume <id> before the last argument leaves -cx=y alone, a pair that sets x.
-	prepared, resumed, restore, err := r.resumeLaunch(runCtx, rt.Name(), resume, sessionDir, spec.Wall != nil, transcriptAt, inside, prepared,
+	prepared, resumed, restore, err := r.resumeLaunch(runCtx, rt.Name(), resume, spec.Wall != nil, transcriptAt, wrapEnv, prepared,
 		func(at int, added []string) error {
 			if c, ok := rt.(runtimes.ArgsChecker); ok {
 				return c.CheckArgs(resumedArgs(base, settingsArgs, at, added))
@@ -1203,7 +1203,7 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 	// Codex's usage is each rollout's tokens since this point, before the launch
 	// starts and after a restore.
 	if tr != nil && rt.Name() == codex.Name {
-		tr.codexBaseline(restore)
+		tr.codexBaseline()
 	}
 	// The transcript's reads end before the join returns, on every path: the end of
 	// the runtime below, and a panic in between.

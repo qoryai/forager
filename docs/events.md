@@ -176,11 +176,10 @@ no symbolic link on its path. For anything else it sends nothing and writes one 
 `stderr` that starts with the fix and then shows the cause. When the run answer has
 `resume`, the run's first session whose runtime has `resume` reads the paused run's
 transcript over the gateway's link, `GET <run.url>/<run_id>/transcript`. In a run with
-no wall it writes it in the session's directory as `resume.jsonl`, and starts the
-runtime through `resume.sh`, which copies it under the runtime's home and adds the
-descriptor's arguments, such as `--resume <session id>`. Behind a wall it writes it in
-the transcript directory before the agent's container starts, and adds the arguments
-itself. The arguments go at the end, or right after the argument that equals
+no wall it writes it at `resume.path` before the runtime starts: under `HOME` of the
+launch, or the user's home when that is empty, or at an absolute path. Behind a wall it
+writes it in the transcript directory before the agent's container starts. Either way
+it adds the descriptor's arguments, such as `--resume <session id>`. The arguments go at the end, or right after the argument that equals
 `resume.after`. With `resume.place: before_last` they go right before the first `--`
 after `resume.after`, or else right before the last argument: `codex exec --json
 "<prompt>"` resumes as `codex exec --json resume <session id> "<prompt>"`, and `codex
@@ -189,7 +188,7 @@ session that resumes checks the launch's arguments again with the resume argumen
 their place, and the join fails when the launch's arguments then set a setting the
 session passes. The runtime's first `dev.qory.runtime.started` then has `source`
 `resume` where its rule sets `startup`, when its `session_id` is the restored one. When
-the read or the copy fails, or the paused run's session id starts with `-`, the runtime
+the read or the write fails, or the paused run's session id starts with `-`, the runtime
 starts without a resume, after two lines on `stderr`: `This run starts without its
 earlier conversation, which could not be restored.`, then the fix, a colon and the
 cause, a `404` from the gateway among the causes. Behind a wall the same happens when

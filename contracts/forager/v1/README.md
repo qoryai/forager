@@ -3135,11 +3135,6 @@ compose keeps it out of git:
   - `approve-key.sh` and the copies of the `--mcp-config`, `--agents` and
     system-prompt files: what Claude Code's preparation writes, when it writes them
     (§Sequence step 6, §The descriptor).
-  - `resume.jsonl` and `resume.sh`: in a run with no wall, the paused run's transcript
-    and the script that writes it under the runtime's home and starts the runtime with
-    the descriptor's `resume.args`, for the session that resumes it (§The run API, The
-    transcript of a paused run). Behind a wall the session writes the transcript in
-    `transcripts/<n>/` and writes neither file.
 - `transcripts/<n>/`: behind a wall, the transcript directory of session `<n>` whose
   runtime has `resume`, mode `0700`, which the enclosure binds writable at
   `resume.prefix` inside. The agent writes it; the session reads the transcript there
@@ -6020,9 +6015,15 @@ run's conversation. The answer is a file, as a `200` of `GET
 signed, with `Content-Type: application/x-ndjson`, at most 64 MiB. It contains the
 paused run's `dev.qory.session.transcript` chunks of `resume.path` joined in sequence
 order. The session writes the bytes at `resume.path`, under the runtime's home or at
-its absolute path, then starts the runtime with the descriptor's `resume.args` added, `{session_id}` replaced by
+its absolute path, before the runtime starts, then starts the runtime with the descriptor's `resume.args` added, `{session_id}` replaced by
 `resume.session_id`: `claude --resume <session id>` for Claude Code (§The descriptor,
-Resume). Behind a wall, the session writes them in the session's transcript directory,
+Resume). Without a wall, the runtime's home is `HOME` of the launch's environment, or
+the home of the user the session runs as when that is empty, where the session reads
+the transcript too: it makes each missing directory, mode `0700`, and replaces the
+file, mode `0600`, through any symbolic link above it. A launch with no home for a
+`resume.prefix` under it, and a write that fails, are a failed resume, such as `Check
+that HOME of the runtime is writable: the write to <resume.path> failed: not a
+directory`. Behind a wall, the session writes them in the session's transcript directory,
 or in the writable mount whose place inside contains an absolute `resume.prefix` (§The
 events, A session's transcript), before the agent's container starts: it makes
 the slug directory, mode `0700`, and creates the file, mode `0600`, where none exists,
@@ -6044,8 +6045,7 @@ descriptor's `resume.args`, its first `dev.qory.runtime.started` has `source` `r
 where the descriptor's rule sets `startup`, when its `session_id` is
 `resume.session_id`: Codex prints the same `thread.started` for `codex exec` and `codex
 exec resume`, and its rule sets `startup`. A later `dev.qory.runtime.started`, and one
-with another `session_id`, such as that of a runtime the resume script started without
-the arguments after a failed copy, keeps `startup`. A hook input whose
+with another `session_id` keeps `startup`. A hook input whose
 `resume.path_from` is the path of a file other than `<session id>.jsonl`, under any slug, writes
 one line, `Check that the runtime resumes
 from <path>. The session reads the restored transcript there, and <path_from> of the

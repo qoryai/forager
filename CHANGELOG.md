@@ -1243,6 +1243,15 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Changed
 
+- In a run with no wall, the session writes a paused run's transcript itself before the
+  runtime starts, as behind a wall, and starts the runtime with the resume arguments.
+  It writes below `HOME` of the launch's environment, or below the user's home when
+  that is empty, where it reads the transcript, makes each missing directory mode
+  `0700` and replaces the file mode `0600`. Before, a script in the session's directory
+  copied the file as the runtime started, and an empty `HOME` failed the copy. A write
+  that fails is now known before the launch: the stderr lines stay, and the session's
+  `dev.qory.session.resume` is `not_restored`, such as `Check that HOME of the runtime
+  is writable: the write to <resume.path> failed: not a directory`.
 - A failed resume prints two lines: `This run starts without its earlier conversation,
   which could not be restored.`, then the fix, a colon and the cause.
 - For a forge token or a model key passed as a variable, such as `GH_TOKEN` in
@@ -1403,6 +1412,8 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Removed
 
+- `session.ResumeScript` and `session.ResumeTranscript`: a session with no wall writes
+  no `resume.sh` and no `resume.jsonl` in its directory.
 - `runtime_version` of a runtime descriptor: a descriptor pins no version, since the
   session starts the runtime the caller installed. The descriptor schema refuses a
   descriptor that sets it, so remove it from a descriptor of yours. The Claude Code

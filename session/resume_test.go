@@ -157,9 +157,6 @@ func TestAResumeThatFailsStartsTheRuntimeWithoutIt(t *testing.T) {
 	if !strings.Contains(out, want) {
 		t.Errorf("no line %q in %q", want, out)
 	}
-	if _, err := os.Stat(filepath.Join(res.SessionDir, session.ResumeScript)); err == nil {
-		t.Error("a failed resume wrote its script")
-	}
 	if entries, _ := os.ReadDir(filepath.Join(home, ".resumer")); len(entries) != 1 {
 		t.Errorf("the home's transcripts %v", entries)
 	}
@@ -189,8 +186,7 @@ func (w *transcriptWall) Wrap(ctx context.Context, l wall.Launch) (wall.Launch, 
 // TestAWalledRunRestoresTheTranscriptInItsDirectory pins a run behind a wall whose run
 // answer has resume: the session writes the transcript in the session's transcript
 // directory, transcripts/1/ in the run directory, mode 0700, which the wall binds at
-// resume.prefix inside, and starts the runtime with the resume arguments, through no
-// script; then it reads the transcript there and sends it from offset 0, the restored
+// resume.prefix inside, and starts the runtime with the resume arguments; then it reads the transcript there and sends it from offset 0, the restored
 // bytes first, masked.
 func TestAWalledRunRestoresTheTranscriptInItsDirectory(t *testing.T) {
 	t.Setenv("QORY_TEST_HOST_ONLY", "1")
@@ -213,9 +209,6 @@ func TestAWalledRunRestoresTheTranscriptInItsDirectory(t *testing.T) {
 	}
 	if fi, err := os.Stat(dir); err != nil || fi.Mode().Perm() != 0o700 {
 		t.Errorf("the transcript directory %v %v; want mode 0700", fi, err)
-	}
-	if _, err := os.Stat(filepath.Join(res.SessionDir, session.ResumeScript)); err == nil {
-		t.Error("a walled resume wrote a script")
 	}
 	var file []byte
 	for _, c := range ofType(evs, event.SessionTranscript) {
@@ -464,9 +457,6 @@ func TestARolloutRunResumesWithItsArgumentsAfterExec(t *testing.T) {
 			if path, file := transcriptOf(t, evs); path != paused || file != "ok\n{\"line\":1}\n{\"line\":2}\n" {
 				t.Errorf("the transcript %s %q", path, file)
 			}
-			if _, err := os.Stat(filepath.Join(res.SessionDir, session.ResumeScript)); (err == nil) == walled {
-				t.Errorf("the resume script: %v", err)
-			}
 		})
 	}
 }
@@ -633,6 +623,13 @@ echo '{"line":2}' >> "$f"
 // resume restores "ok\n" at the prefix.
 func absoluteResumerSpec(t *testing.T, prefix, dir string) runSpec {
 	t.Helper()
+	sp, _ := absoluteResumerSpecGateway(t, prefix, dir)
+	return sp
+}
+
+// absoluteResumerSpecGateway is absoluteResumerSpec and its fake local link.
+func absoluteResumerSpecGateway(t *testing.T, prefix, dir string) (runSpec, *linktest.Fake) {
+	t.Helper()
 	sp, g := specGateway(t)
 	// The resumer has no installed folder, as Codex without SessionSpec.RuntimeInstall.
 	sp.Runtime, sp.Forwarder, sp.RuntimeInstall = absoluteResumer(t, prefix), nil, nil
@@ -645,7 +642,7 @@ func absoluteResumerSpec(t *testing.T, prefix, dir string) runSpec {
 	})
 	g.OnTranscript(func(string) linktest.Reply { return linktest.Reply{Status: 200, Body: []byte("ok\n")} })
 	session.SetTranscriptPoll(&sp.SessionSpec, 50*time.Millisecond)
-	return sp
+	return sp, g
 }
 
 // sentTranscript is the transcript a run sent, its chunks joined, each of the path.
@@ -664,8 +661,8 @@ func sentTranscript(t *testing.T, evs []map[string]any, path string) string {
 }
 
 // TestARunWithAnAbsolutePrefixRestoresAndSendsItsTranscript pins a run with no wall
-// whose runtime's resume.prefix is absolute: the resume script writes the transcript at
-// its absolute path, whatever HOME is, the runtime resumes from it, and the session
+// whose runtime's resume.prefix is absolute: the session writes the transcript at its
+// absolute path, whatever HOME is, the runtime resumes from it, and the session
 // sends the file under that path, which starts with /.
 func TestARunWithAnAbsolutePrefixRestoresAndSendsItsTranscript(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "agent-home", "sessions")
@@ -969,5 +966,120 @@ func TestTheResumeEventIsMasked(t *testing.T) {
 		if b, _ := json.Marshal(e); strings.Contains(string(b), "sk-fake-resume-secret") {
 			t.Errorf("the secret in %s", b)
 		}
+	}
+}
+
+// TestAnUnwalledRestoreWritesTheTranscriptBeforeTheLaunch pins the restore with no
+// wall: the session writes the transcript at resume.path below HOME of the launch's
+// environment before the runtime starts, over an older file, and starts the runtime
+// itself with the resume arguments at the end. A launch whose HOME is empty gets the
+// transcript below the user's home, in directories of mode 0700, the file mode 0600.
+func TestAnUnwalledRestoreWritesTheTranscriptBeforeTheLaunch(t *testing.T) {
+	const id = "0b5f4c1e-2d3a-4b6c-8d7e-9f0a1b2c3d4e"
+	for _, emptyHome := range []bool{false, true} {
+		t.Run(fmt.Sprint("empty HOME ", emptyHome), func(t *testing.T) {
+			sp, _, home := resumerSpec(t, "ok\n")
+			dir := filepath.Join(home, ".resumer", cwdSlugOf(sp.Dir))
+			if emptyHome {
+				old := session.SetUserHome(home)
+				t.Cleanup(func() { session.SetUserHome(old) })
+				sp.Env = append(sp.Env, "HOME=")
+				sp.Args = []string{"-c", strings.ReplaceAll(resumerScript, "$HOME", home), "sh"}
+			} else {
+				if err := os.MkdirAll(dir, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(dir, id+".jsonl"), []byte("older\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			res, err := run(context.Background(), sp)
+			if err != nil {
+				t.Fatal(err)
+			}
+			evs := events(t, res)
+			if out := runLogText(t, evs); !strings.Contains(out, "restored: ok\n") || !strings.Contains(out, "args: --resume "+id+"\n") || strings.Contains(out, "older") {
+				t.Errorf("the runtime's output %q", out)
+			}
+			// The script in the arguments has the run's secret, which the record masks.
+			started := data(ofType(evs, event.SessionStarted)[0])
+			args, _ := started["args"].([]any)
+			if want := []any{"sh", "--resume", id}; started["command"] != installedShell || len(args) != 5 || !reflect.DeepEqual(args[2:], want) {
+				t.Errorf("the launch %v %q; want %s and the arguments to end in %q", started["command"], args, installedShell, want)
+			}
+			if got := resumeEvents(t, evs); len(got) != 1 || got[0]["state"] != "restored" {
+				t.Errorf("dev.qory.session.resume %v", got)
+			}
+			fi, err := os.Stat(filepath.Join(dir, id+".jsonl"))
+			if err != nil || fi.Mode().Perm() != 0o600 {
+				t.Errorf("the restored file %v %v; want mode 0600", fi, err)
+			}
+			if emptyHome {
+				for _, d := range []string{filepath.Dir(dir), dir} {
+					if fi, err := os.Stat(d); err != nil || fi.Mode().Perm() != 0o700 {
+						t.Errorf("the directory %s %v %v; want mode 0700", d, fi, err)
+					}
+				}
+			}
+		})
+	}
+}
+
+// TestAnUnwalledWriteThatFailsIsNotRestored pins a restore with no wall whose write
+// fails before the launch, a file where the transcript's directory goes, below the home
+// and at an absolute prefix; and a launch with no home at all, for a prefix below it,
+// which reads no transcript. The runtime starts without the resume arguments, after
+// the two lines of a failed resume, and the session has not_restored with the same fix
+// and cause; the cause has resume.path, not the path on this machine.
+func TestAnUnwalledWriteThatFailsIsNotRestored(t *testing.T) {
+	const id = "0b5f4c1e-2d3a-4b6c-8d7e-9f0a1b2c3d4e"
+	for _, c := range []struct {
+		name string
+		spec func(t *testing.T) (runSpec, *linktest.Fake, string, string)
+	}{
+		{"below the home", func(t *testing.T) (runSpec, *linktest.Fake, string, string) {
+			sp, g, home := resumerSpec(t, "ok\n")
+			if err := os.WriteFile(filepath.Join(home, ".resumer"), nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			return sp, g, "Check that HOME of the runtime is writable", "the write to ~/.resumer/" + cwdSlugOf(sp.Dir) + "/" + id + ".jsonl failed: not a directory"
+		}},
+		{"at an absolute prefix", func(t *testing.T) (runSpec, *linktest.Fake, string, string) {
+			file := filepath.Join(t.TempDir(), "file")
+			if err := os.WriteFile(file, nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			prefix := file + "/sessions/"
+			sp, g := absoluteResumerSpecGateway(t, prefix, filepath.Join(file, "sessions"))
+			return sp, g, "Check that " + file + "/sessions is writable", "the write to " + prefix + id + ".jsonl failed: not a directory"
+		}},
+		{"no home", func(t *testing.T) (runSpec, *linktest.Fake, string, string) {
+			sp, g, _ := resumerSpec(t, "ok\n")
+			old := session.SetUserHome("")
+			t.Cleanup(func() { session.SetUserHome(old) })
+			sp.Env = append(sp.Env, "HOME=")
+			return sp, g, "Set HOME for the runtime", "the runtime has no home, so the session has no place to restore the transcript"
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			sp, g, fix, cause := c.spec(t)
+			res, err := run(context.Background(), sp)
+			if err != nil {
+				t.Fatal(err)
+			}
+			evs := events(t, res)
+			out := runLogText(t, evs)
+			line := "This run starts without its earlier conversation, which could not be restored.\n" + fix + ": " + cause + "\n"
+			if !strings.Contains(out, line) || !strings.Contains(out, "args: \n") || strings.Contains(out, "restored: ok") {
+				t.Errorf("the runtime's output %q; want %q", out, line)
+			}
+			want := []map[string]any{{"session": 1.0, "state": "not_restored", "fix": fix, "cause": cause}}
+			if got := resumeEvents(t, evs); !reflect.DeepEqual(got, want) {
+				t.Errorf("dev.qory.session.resume %v; want %v", got, want)
+			}
+			if c.name == "no home" && len(g.Transcripts()) != 0 {
+				t.Errorf("transcript requests %v; want none", g.Transcripts())
+			}
+		})
 	}
 }
