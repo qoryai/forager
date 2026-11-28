@@ -2001,6 +2001,21 @@ credential the join request asks the gateway for, for this session.
     `SetupSpec.Env`; `Setup` accepts `QORY_RUN_SYSTEM` and `QORY_RUN_REPOSITORIES`. For
     a forge token or a model key passed by a name without `AGENT_`, it reports the fix
     through `OpenSpec.Report` once per run, on the first call that returns no error.
+- `Inactivity` is how long the runtime may run with no progress, counted from its
+  start. Zero means no limit. Each of these is progress:
+  - a transcript of the session grows: the main one, or a subagent's, which the session
+    reads every second;
+  - the runtime or a setup command writes output, which goes to the session's
+    `output.log`;
+  - a record reaches the run socket, such as a hook's.
+
+  At the limit, the session stops the runtime as at `Timeout`, with `StopSignal` and
+  `StopGrace`, and sets `Inactive` in the result. Set it longer than the longest single
+  shell call of the harness: during one shell call, nothing shows progress. A `Timeout`
+  that falls first wins. Without a wall, the session measures a subagent's transcript
+  only below the folder named after the main transcript, as Claude Code writes them:
+  `<session_id>/subagents/agent-<id>.jsonl`. Behind a wall it measures every file in the
+  session's transcript directory.
 - `SocketGrace` is how long the run socket keeps accepting after the runtime exits, so
   a hook on its last event is still read. Zero or less means 200 ms. It is for tests:
   production leaves it zero.
@@ -2026,6 +2041,9 @@ credential the join request asks the gateway for, for this session.
   - At `Timeout`, `cancelled` and `timeout`, with `TimedOut`, when the session's stop
     signal reached the runtime at the limit before its exit was observed. A runtime that
     exited by itself before that signal is decided by its exit.
+  - At `Inactivity`, with `Inactive`, the runtime's exit decides, with no reason:
+    `failed` for a runtime the stop killed, `succeeded` for one that exits 0 at it. No
+    event, reason or field on the wire marks this stop.
   - When the run was stopped from where it was started, a Ctrl-C or a signal to the
     caller, which ends the context, `cancelled` and `interrupted`, with `Cancelled`.
     `ExitCode` and `Signal` are the runtime's, whatever they are.
@@ -2058,13 +2076,18 @@ credential the join request asks the gateway for, for this session.
     says, such as `cancelled` and `no_longer_needed`; `batch_refused` as the reason after
     a refused batch; and `failed` with the code as the reason for an end that carries
     no state, `run_closed` among them.
+- `TimedOut` when the session stopped the runtime at `Timeout`, and `Inactive` when it
+  stopped it at `Inactivity`: in each, the session's stop signal reached the runtime
+  before its exit was observed. A runtime that exited by itself before that signal is
+  decided by its exit, and both are false.
 - `Cancelled` when the run's context had ended at the moment the session observed the
   runtime's exit, whatever the exit status or the signal, and whoever stopped the
   runtime: the session at the context's end, or the runtime itself at a Ctrl-C that
   reached both. In a race it is whichever the session saw first. A context that ends
-  after the exit, while the sinks close, leaves it false, as do the time limit, which is `TimedOut`, a run the gateway closed before
+  after the exit, while the sinks close, leaves it false, as do the time limit, which is `TimedOut`, the inactivity limit,
+  which is `Inactive`, a run the gateway closed before
   the context ended, which is `RunClosed`, and a signal from elsewhere while the
-  context lasts: `Cancelled` is never true with `TimedOut` or with `RunClosed`. On
+  context lasts: `Cancelled` is never true with `TimedOut`, `Inactive` or `RunClosed`. On
   pipes, the exit is observed when the runtime's standard output and standard error
   close: a descendant that holds them open delays it by up to the stop grace, and what
   it writes after the grace is not kept. When it is true, `dev.qory.session.exited` is

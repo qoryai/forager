@@ -377,6 +377,12 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Added
 
+- `SessionSpec.Inactivity` and `Result.Inactive`: the session stops the runtime as at
+  `Timeout` once nothing shows progress for that long, and sets `Inactive`. Progress is
+  a transcript of the session that grows, the main one or a subagent's, output of the
+  runtime or a setup command, and any record on the run socket, such as a hook's. Zero
+  means no limit. Nothing on the wire changes: the runtime's exit decides
+  `dev.qory.session.exited`, with no reason, and `TimedOut` and `Cancelled` stay false.
 - `(*session.Run).RunStep` and `session.StepSpec`: one command of the caller's in a step
   container, a new container of the run's image on the wall's inside network, with no
   run secret, no `QORY_RUN_API`, no nested Docker daemon and no hook socket. It writes a
