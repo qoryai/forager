@@ -501,6 +501,9 @@ func Resolve(in Inputs) (Resolved, error) {
 			}
 		}
 		applies, prefixable := "", false
+		// named is false when AGENT_ followed by name is not a name that the split takes
+		// in, such as AGENT_MY-VAR: a value passed by it would reach no container either.
+		_, _, named := AgentName(AgentPrefix + name)
 		// given is the name a value was passed by when it differs from name.
 		given := func(v value) string {
 			if v.given == name {
@@ -576,14 +579,12 @@ func Resolve(in Inputs) (Resolved, error) {
 			}
 			// The rule for the value under AGENT_ followed by name is the rule for it here,
 			// as the split leaves out only a value passed by name.
-			if ok && v.why == WhyNotAgent && v.given == name && why == "" && !fixed[name] && !slices.Contains(in.KeysFixed, name) {
+			if ok && named && v.why == WhyNotAgent && v.given == name && why == "" && !fixed[name] && !slices.Contains(in.KeysFixed, name) {
 				prefixable = true
 			}
 			if p, waits := unprefixed[r.from]; waits && r.agent && !ok {
 				p.v.given, p.v.why = AgentPrefix+name, ""
-				// As in split, an AGENT_ name whose rest is not a variable's name reaches
-				// no container.
-				if _, _, valid := AgentName(p.v.given); !valid {
+				if !named {
 					p.v.why = WhyNotAgent
 				}
 				prefixedWhy, _ := rule(r.from, p.v)

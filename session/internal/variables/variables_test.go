@@ -939,8 +939,9 @@ func TestAgentName(t *testing.T) {
 // DEPLOY and SETUP_ONLY, which apply under AGENT_ followed by the name. Not TARGET,
 // whose AGENT_ value applies; not the fixed CODEX_HOME, the model key name of KeysFixed,
 // the runtime's RUNTIME_SET or the read-from MACHINE_SECRET of the server, all left out
-// under AGENT_ too; not the denied GH_TOKEN nor the server's malformed AGENT_9X. A setup
-// resolution lists none.
+// under AGENT_ too; not the denied GH_TOKEN nor the server's malformed AGENT_9X; and not
+// the server's MY-VAR and 1ABC or --env RUN-DASH, as AGENT_ followed by such a name is not
+// a variable's name either. A setup resolution lists none.
 func TestToPrefixListsOnlyNamesAPrefixBringsIn(t *testing.T) {
 	in := variables.Inputs{
 		Walled: true, Kind: variables.Agent,
@@ -949,8 +950,8 @@ func TestToPrefixListsOnlyNamesAPrefixBringsIn(t *testing.T) {
 		Runtime:   []string{"RUNTIME_SET"},
 		ReadFrom:  []string{"MACHINE_SECRET"},
 		Server: map[string]string{"AGENT_TARGET": "agent", "DEPLOY": "d", "CODEX_HOME": "/server", "OTHER_KEY": "k",
-			"RUNTIME_SET": "r", "MACHINE_SECRET": "m", "GH_TOKEN": "a-fake-token", "AGENT_9X": "x"},
-		Run: []string{"TARGET=setup", "SETUP_ONLY=s"},
+			"RUNTIME_SET": "r", "MACHINE_SECRET": "m", "GH_TOKEN": "a-fake-token", "AGENT_9X": "x", "MY-VAR": "v", "1ABC": "n"},
+		Run: []string{"TARGET=setup", "SETUP_ONLY=s", "RUN-DASH=r"},
 	}
 	got := resolveAsPassed(t, in)
 	want(t, "agent", got.ToPrefix, []string{"DEPLOY", "SETUP_ONLY"})
