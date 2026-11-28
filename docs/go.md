@@ -189,8 +189,10 @@ configuration, a key or its environment; `Start` makes the same calls again. See
 Without a wall the agent reaches the gateway's proxy through the session's forwarder, on
 loopback; behind one, through the wall's relay and the run's forwarder.
 On the local link every connection to the proxy opens with the relay's preamble and the
-run's proxy secret: without a wall the forwarder writes it, behind one the wall's relay
-does. Without a wall the agent's proxy URL is the forwarder on loopback with a password,
+run's proxy secret, which the forwarder writes. Behind a wall the wall's relay opens each
+connection to the run's forwarder with the run's hop token, a second secret that the
+forwarder checks and takes off; the proxy secret never enters the wall. Without a wall
+the agent's proxy URL is the forwarder on loopback with a password,
 `http://qory:<password>@127.0.0.1:<port>`, the password a secret the session makes for
 the session's forwarder alone, 32 bytes from the system's random source in base64url,
 which lives as long as the session and is never logged or recorded. A connection to the forwarder
@@ -226,8 +228,8 @@ for every run, walled or not, and returns a `session.HostProxy`:
   run key. The run's policy and credentials apply, so the gateway sets the token of a
   fetch, and no token is on the machine.
 - `Env` is `HTTP_PROXY`, `HTTPS_PROXY`, their lower-case forms and `NO_PROXY`, set to
-  `ProxyURL` as for an unwalled session, then each variable of `CAEnv` set to
-  `CABundle` when the run has a certificate authority.
+  `ProxyURL` as for an unwalled session, and `NODE_USE_ENV_PROXY=1`, then each
+  variable of `CAEnv` set to `CABundle` when the run has a certificate authority.
 - `CABundle` is the path of `ca-bundle.pem` in the run directory, the machine's
   authorities and then the run's certificate, no key; empty for a run with no
   authority. `Open` writes the file for every run with an authority, walled or not.
@@ -499,6 +501,149 @@ alone, read-only, stay until the close and do not count, since neither can write
 After `Close` it equals `session.Closed.WallKept`. It reads no file and takes no lock,
 so a call returns at once, also while a session runs.
 
+### Step containers
+
+`(*session.Run).RunStep(ctx, spec)` runs one command of the caller's in a step
+container: a new container of the run's image on the wall's inside network, such as a
+check the work must pass. Use it for a command that needs the work's folder and the
+run's allow list, and no credential:
+
+```go
+res, err := run.RunStep(ctx, session.StepSpec{
+	Name:    "step first/ac-1-x",
+	Command: []string{"/bin/sh", "-c", "make test"},
+	Dir:     workspace,
+	Timeout: 10 * time.Minute,
+})
+if err != nil {
+	return err
+}
+if res.ExitCode != 0 {
+	fmt.Printf("the check failed with %d:\n%s", res.ExitCode, res.Output)
+}
+```
+
+The step container runs as the wall's user with the flags of the setup container, with
+`Dir` writable at `/workspace` in every run, `Mounts` with the checks of
+`SessionSpec.Mounts` and, for a run with an
+authority, the bundle. The wall mounts no helper in it: a program that the image does
+not have comes in a read-only mount of `Mounts`. `Image` is empty or the run's image by
+its name or reference: the node's policy sets the image, so any other is refused. Its environment
+has the relay's proxy variables and the bundle's variables: no run secret, no
+placeholder and no `QORY_RUN_API`. It has no nested Docker daemon and no hook socket.
+
+`Mounts` differ from a session's in one way: a mount with no `Target` whose path lies
+below `Dir` is bound over the bind it lies in, at its names below `/workspace`, read-only
+or writable. Use it to keep the files of a check read-only in a clone that the step
+otherwise writes:
+
+```go
+mounts := []wall.Mount{
+	{Path: filepath.Join(clone, "checks")},                             // writable, a mount point
+	{Path: filepath.Join(clone, "checks", "check.sh"), ReadOnly: true}, // read-only
+}
+```
+
+`Dir` must not lie inside another writable mount or be listed as one: a read-only mount
+below it is then `mount_mode_conflict`, as for a session. A read-only mount must lie one
+name below `Dir`, or each folder between `Dir` and it must be a mount too, as `checks` is
+here: the step can rename any other folder there, and the bind moves with it. Otherwise
+`RunStep` returns `mount_mode_conflict` with the text `List <folder> as a mount, or move
+the mount <path> one name below the workspace <Dir>.` and, on its second line, `The step
+can rename <folder>, and the bind moves with it`.
+
+`RunStep` also returns these:
+
+- A read-only file with more than one hard link: `mount_mode_conflict`, `Remove the other
+  hard links to the mount <path>, or write it again as a new file.` The step could write
+  it through another name. The files inside a read-only folder mount are not checked for
+  hard links: write each of them as a new file.
+- A symbolic link on the way from `Dir` to a mount, the mount's last name included:
+  `mount_target_conflict`, `Remove the symbolic link <link> from the workspace <Dir>, or
+  list the path it resolves to.`
+- A mount inside a read-only mount is reached through that mount's bind, as for a
+  session, and a writable one there is `mount_mode_conflict`.
+- A mount with a `Target` whose path lies below `Dir`: `mount_mode_conflict` or
+  `mount_target_conflict`, as for a session.
+- A mount with a `Target` at or below `/workspace`: `mount_target_conflict`, as in a run
+  whose policy sets its image by reference.
+- While a setup container with `Unprivileged` runs, a mount below `Dir` that the setup
+  container can write: `Call RemoveSetup before the step: the setup container can write
+  <place>, where the step binds <path>.` A step with no mount below `Dir` runs beside it.
+
+Each writable mount below `Dir`, a file too, is a mount point in the step container, so
+the step cannot rename, delete or replace it: the call fails with `EBUSY`, and a `git
+clean` or a checkout that replaces it fails. A step's `Dir` and each mount below it are
+shown below `/workspace` in every run, whatever the policy sets for the image, and the
+paths of the bind that `Dir` lies in are written in `Command` below `/workspace`. When
+`Dir` is part of no other mount, `/workspace` is the mount point of `Dir`'s bind, so the
+step cannot rename it (`EBUSY`), and no bind below `Dir` moves. When `Dir` lies inside a
+writable mount, that mount is at `/workspace` and `Dir` below it, where the step can
+rename `Dir`; no bind moves then either, since a read-only mount below `Dir` is
+`mount_mode_conflict` there and a writable one is reached through the outer mount.
+`Join` keeps its checks: a read-only mount below the workspace is `mount_mode_conflict`
+there.
+
+Known limit: on a disk that ignores the case of names, shared into the engine's virtual
+machine as with Docker Desktop on macOS, the step can reach a read-only file through
+the same name in another case, such as `CHECK.SH` for `check.sh`. That name is not the
+mount point, so a write through it changes the file. Keep `Dir` on a disk that keeps
+the case of names, as on Linux, when a step must not change its read-only mounts.
+
+While a step container may run, the run's forwarder marks every connection of the wall's
+relay as unprivileged. The gateway's proxy applies the run's allow list to each request
+and records it, sets no credential on it, sends none to a tool, which gets `403` with
+the rule `wall:unprivileged`, and returns `403` `unprivileged` for each run API
+request. A setup container started with `SetupSpec.Unprivileged` gets the same
+treatment, and `RunStep` runs beside it; beside a setup container without it, `RunStep`
+returns `Start the setup with Unprivileged to run steps: the setup container gets
+credentials.` A `Join` beside an unprivileged setup container returns `Call RemoveSetup
+before the join: the setup container runs with Unprivileged.`
+
+The first `Join`, or `Setup` without `Unprivileged`, after one or more steps or an
+unprivileged setup sets a new hop token in the forwarder and stops the marking, then
+removes the relay and starts it again with the new token. A connection the old relay
+still held is closed at the forwarder, so no byte of a step reaches the proxy unmarked,
+however late it arrives. Steps that follow one another share one restart. A restart that
+fails fails the join with `Run the join again, or close the run: the relay did not
+start again after the steps.`, and the next join tries again. For `Setup` the restart
+runs before the first step, so a failed restart writes nothing and returns `Run the
+setup again, or close the run: the relay did not start again after the steps.`; a
+`Setup` while a container of the run may still run returns the `ContainerKept` text.
+
+`RunStep` writes one step of kind `container` named `spec.Name` with the run's masker
+applied, the command's output as its lines on `stdout` and `stderr`, and its end:
+
+| The command | `step_exited` | `StepResult` |
+|---|---|---|
+| exits 0 | `succeeded`, 0 | `ExitCode` 0 |
+| exits with N | `failed`, N | `ExitCode` N; for N above 128, `Signal` N-128 |
+| ends at the memory limit | `failed`, reason `out_of_memory` | `OOMKilled` |
+| runs past `Timeout` | `cancelled`, reason `timeout` | `TimedOut` |
+| is stopped by `ctx` or `Close` | `cancelled` | the stop's cause as the error |
+| never starts in the container | `failed`, -1 | the error below |
+
+A program that the image does not have is the command's failure: the init of the Docker
+wall's step container exits 127, and the step ends `failed`, 127. When the engine starts
+nothing in the container, `RunStep` returns `Check the step's command and the run's
+image: the step container did not start.`, and the engine's message is in the step's
+lines and in `Output`.
+
+`Output` is the first 1 MiB of the masked output of both streams, in the order the bytes
+arrived. `OutputCut` is true when the command wrote more. A stop sends `SIGTERM`, then
+`SIGKILL` 5 seconds later. `RunStep` removes the step container before it returns.
+`Close` during a step stops it, waits for `RunStep` to return, and closes the run.
+
+Each error before the step starts with the fix and writes nothing. A step container that
+could not be removed may still run and write the run's binds: the step ends `failed`
+with -1, `ContainerKept()` is true from then on, and `RunStep`, `Setup`, `Join` and the
+host proxies return an error that matches `wall.ErrContainerKept`: `Remove the kept
+container, then close the run: Forager could not remove it, and it may still run.`, and
+on its second line the container's name and the command that removes it, which the wall
+supplies, such as `docker rm -f <name>` for the Docker wall. When the run's engine
+commands run with an engine selection, the command starts with its variables, such as
+`DOCKER_HOST=tcp://engine.example:2376 docker rm -f <name>`, with no password.
+
 After a build of an image, write the build as a step of kind `event.StepBuild`, then
 write its result with `(*session.Run).Built(b)`. `Built` writes `dev.qory.run.built`
 with the members of `session.Built`:
@@ -753,8 +898,12 @@ control plane. A request of the client fails once the run is closed.
 Qory Apiary serves only a run of a work item through a gateway's access key. Any other run gets a `404`, and a POST body over 64 KiB on a node's key gets `502` `answer_unverified`.
 
 Inside a session, read the same base URL from `session.EnvRunAPI`, `QORY_RUN_API`, and
-send the request through `HTTP_PROXY`. A setup container gets the variable too. Behind a
-wall, a value a caller passes for the name is `variable_reserved`.
+send the request through `HTTP_PROXY`. A setup container gets the variable too, unless
+it started with `SetupSpec.Unprivileged`. A step container and an unprivileged setup
+container have no run API: the proxy returns `403` `unprivileged` for each of their
+requests, `Run this from the session, not a step: steps and unprivileged setups have
+no run API access.` Behind a wall, a value a caller passes for the
+name is `variable_reserved`.
 
 A file's `200` is chunked. Treat its bytes as unverified until the read ends cleanly: a
 file that fails its signed digest ends in a read error. The contract's README, §The run
@@ -1596,7 +1745,8 @@ the gateway passed it:
 - `dev.qory.run.built`'s `image`, `environment_image`, `base` and `commit`.
 - `dev.qory.run.exited`'s `reason`, and `dev.qory.run.refused`'s `names`.
 - The errors the run's other methods return, such as `HostProxy`, `StackProxy`,
-  `EngineProxy`, `AgentEnv` and `Built`, apart from the engine proxy's password.
+  `EngineProxy`, `AgentEnv`, `SetupEnv` and `Built`, apart from the engine proxy's
+  password.
 - A value split across two calls of `Step.Log`.
 - The files the run writes for the runtime to read, such as the setup script in the
   session's directory, which has the setup commands as given.
@@ -1775,8 +1925,8 @@ credential the join request asks the gateway for, for this session.
   setup container remains. The host steps still write the workspace, so it keeps the
   checks of a writable place, and a settings file in it is refused as in a writable one. A writable
   mount that holds `Dir` is `mount_mode_conflict`; a read-only one is the one
-  bind. `Join` and `AgentEnv` return an error before the join request, and write
-  nothing, in a run with no `Wall`: `Open the run with a wall to mount the workspace
+  bind. `Join`, `AgentEnv` and `SetupEnv` return an error before the join request,
+  and write nothing, in a run with no `Wall`: `Open the run with a wall to mount the workspace
   read-only: a run with no wall starts the agent on this machine.` They do the same
   beside `Setup`, which runs in the agent's container: `Run the setup with Run.Setup, or
   leave SessionSpec.WorkspaceReadOnly unset: SessionSpec.Setup runs in the agent's
@@ -1886,13 +2036,15 @@ credential the join request asks the gateway for, for this session.
     run directory and `HarnessHome`.
   - `OnVariables` receives each name, its source and the values that lost, once, before
     the agent starts.
+  - In a walled run, only a variable of the server, `Variables.Run` or
+    `Variables.Machine` whose name starts with `AGENT_`, in exact case, reaches the
+    agent, by the rest of its name, with the server's `QORY_RUN_SYSTEM` and
+    `QORY_RUN_REPOSITORIES`. See [variables](server.md#variables).
   - `(*session.Run).AgentEnv(spec)` returns the environment a session of `spec` gets
     from the server's variables, `Variables.Run`, `Variables.Machine`,
     `LaunchDefaults` and `Env`, `NAME=value`, sorted by name, in a new slice on every
-    call. To give the setup container the agent's environment, call it before `Setup`
-    with the session's full spec, and pass the result as `SetupSpec.Env`. The result
-    has `QORY_RUN_SYSTEM` and `QORY_RUN_REPOSITORIES` when the server sets them, and
-    `Setup` accepts both. It resolves the variables as `Join` does, with the deny
+    call. The result has `QORY_RUN_SYSTEM` and `QORY_RUN_REPOSITORIES` when the server
+    sets them. It resolves the variables as `Join` does, with the deny
     lists and the placeholders, and leaves out the names Forager, the proxy, the wall,
     the bundle and `LaunchFixed` set, the placeholders, and a name of
     `denied-variables.json` that `Env` has, such as `PATH`, which `Join` passes to the
@@ -1906,6 +2058,13 @@ credential the join request asks the gateway for, for this session.
     checks the places of a run whose image is a reference, or as it resolves the
     variables, such as `variable_reserved` or `placeholder_conflict`, or that the run
     is closed, or that another call of the run is running.
+  - `(*session.Run).SetupEnv(spec)` returns the setup container's environment, as
+    `AgentEnv` does, but with each value of those three sources without the prefix
+    under its name, and each `AGENT_X` as `X`, not as `AGENT_X`, when no value of `X`
+    is set. Call it before `Setup` with the session's full spec, and pass the result as
+    `SetupSpec.Env`; `Setup` accepts `QORY_RUN_SYSTEM` and `QORY_RUN_REPOSITORIES`. For
+    a forge token or a model key passed by a name without `AGENT_`, it reports the fix
+    through `OpenSpec.Report` once per run, on the first call that returns no error.
 - `SocketGrace` is how long the run socket keeps accepting after the runtime exits, so
   a hook on its last event is still read. Zero or less means 200 ms. It is for tests:
   production leaves it zero.

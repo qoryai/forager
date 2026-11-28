@@ -52,31 +52,34 @@ const endedBeforeJoin = "the session did not start: the run has ended already"
 // include After's step, which the session allows AfterTimeout + 66 seconds: the agent's
 // container's removal and the start of After's container (60 s together), the 5 s
 // between SIGTERM and SIGKILL, and 1 s of output. After a stop from outside it allows
-// StopGrace. It sends the gateway the join request with the names of the variables the session passes a value for and its model key, then checks
-// the session's places, prepares the runtime, resolves the variables, writes
-// dev.qory.session.started and the session's dev.qory.run.policy_applied, behind a
-// wall wraps the launch in the wall that [Open] built, and starts the runtime. Behind
-// the Docker wall the wrap writes the docker run of the agent's container, which
-// starts with the launch, after the wall step, and the session's end removes it; the
-// rest of the wall stays until [Run.Close]. With SessionSpec.After the session removes
-// the agent's container once the runtime exits, then runs After in a new container of the
-// wall, and writes its after step before dev.qory.session.exited. Sessions of one run
-// join one after another.
+// StopGrace. It sends the gateway the join request with the names of the variables the
+// session passes a value for and its model key, then checks the session's places,
+// prepares the runtime, resolves the variables, writes dev.qory.session.started and the
+// session's dev.qory.run.policy_applied, behind a wall wraps the launch in the wall
+// that [Open] built, and starts the runtime. Behind the Docker wall the wrap writes the
+// docker run of the agent's container, which starts with the launch, after the wall
+// step, and the session's end removes it; the rest of the wall stays until [Run.Close].
+// With SessionSpec.After the session removes the agent's container once the runtime
+// exits, then runs After in a new container of the wall, and writes its after step
+// before dev.qory.session.exited. Sessions of one run join one after another.
 //
 // An error means the session did not start. An error before the join request, of a
-// spec the session refuses or of a run whose setup step of [Run.Setup] failed, writes
-// nothing. A join the gateway refuses with a 403, or that fails the session's checks,
-// writes dev.qory.session.exited, failed with -1, the refusal's code as its reason when
-// the session decides that code, and duration_ms 0; a refusal with a code is a
-// [*Refusal]. A failure in the image or the wall step, such as an image that runs as
-// root, an image that cannot be fetched or a launch the wall cannot wrap, writes
+// spec the session refuses, of a run whose setup step of [Run.Setup] failed, or of a
+// run whose setup container started with SetupSpec.Unprivileged and was not removed,
+// writes nothing. The first join after a step container or an unprivileged setup
+// container starts the wall's relay again with a new token, in its wall step: a restart
+// that fails fails the session as a launch the wall cannot wrap does. A join the gateway
+// refuses with a 403, or that fails the session's checks, writes
+// dev.qory.session.exited, failed with -1, the refusal's code as its reason when the
+// session decides that code, and duration_ms 0; a refusal with a code is a [*Refusal].
+// A failure in the image or the wall step, such as an image that runs as root, an image
+// that cannot be fetched or a launch the wall cannot wrap, writes
 // dev.qory.session.started, then dev.qory.session.exited, failed with -1, with the
 // refusal's code as its reason when the wall refused with a code the session decides,
 // and no reason otherwise; a failure with no reason has its text as a dev.qory.run.log
 // chunk of the session on stderr before that dev.qory.session.exited. A docker run of
 // the agent's container that fails ends the session with docker's exit status as the
-// runtime's.
-// The run stays open: what follows is the caller's.
+// runtime's. The run stays open: what follows is the caller's.
 //
 // Every dev.qory.run.log, dev.qory.run.resized and dev.qory.runtime.* event of the
 // session has the session's number as session.
@@ -127,6 +130,11 @@ func (r *Run) join(ctx context.Context, spec SessionSpec) (*Result, error) {
 		if spec.Runtime != nil {
 			return nil, fmt.Errorf("exit step %d before the join: only a session with no runtime joins during a copy step", h.n)
 		}
+	}
+	// The agent's container gets credentials, and every connection of the relay is
+	// unprivileged while an unprivileged setup container may run.
+	if r.setupUp != nil && r.setupUnprivileged {
+		return nil, errors.New("Call RemoveSetup before the join: the setup container runs with Unprivileged.")
 	}
 	// A wall whose removal failed may still run, with the places its entry lists: a
 	// join would rewrite that entry with the join's places alone.
@@ -190,6 +198,14 @@ func (r *Run) checkSession(spec SessionSpec) (runSpec, runtimes.Runtime, error) 
 	s := runSpec{OpenSpec: r.open, SessionSpec: spec}
 	if err := checkVariables(spec.Variables); err != nil {
 		return runSpec{}, nil, err
+	}
+	// Behind a wall the join request passes AGENT_X by both names, and the gateway's
+	// refusal of X would not cite AGENT_X: the session returns placeholder_conflict for
+	// such a value before the join request.
+	if s.Wall != nil {
+		if err := variables.CheckAgentPlaceholders(slices.Concat(spec.Variables.Run, spec.Variables.Machine), r.answer.Placeholders); err != nil {
+			return runSpec{}, nil, err
+		}
 	}
 	if err := checkHarnessHome(spec.HarnessHome); err != nil {
 		return runSpec{}, nil, err
@@ -406,12 +422,16 @@ func joinUnanswered(err error) bool {
 	return !errors.As(err, &ref) && !errors.As(err, &status) && !errors.As(err, &doc)
 }
 
-// wallKept is the error of a call that must not run beside the wall of a session whose
-// removal failed, nil for a run with no such wall: [Run.Join], since the wall may still
-// run, and [Run.HostProxy], since the agent's container may still change what a push
-// sends. A timed-out or cancelled session ends by killing the docker client, which does
-// not prove the container stopped.
+// wallKept is the error of a call that must not run beside the wall of a session or a
+// step container whose removal failed, nil for a run with no such wall: [Run.Join],
+// since the wall may still run, and [Run.HostProxy] and [Run.PushProxy], since the
+// agent's container or the step container may still change what a push sends. A
+// timed-out or cancelled session ends by killing the docker client, which does not
+// prove the container stopped.
 func (r *Run) wallKept() error {
+	if r.stepKept {
+		return wall.ContainerKeptError(r.keptError())
+	}
 	if r.keptBy > 0 {
 		return fmt.Errorf("Open a new run. The wall of session %d could not be removed and may still run, so this run takes no more sessions.", r.keptBy)
 	}
@@ -646,11 +666,12 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 	// binds, and nothing else of the run directory: the settings are read from it, the
 	// record is not the agent's to read or rewrite, and another session's settings are
 	// not its to read. The runtime learns whether the run is walled, and the
-	// placeholders the run sets, with or without a wall. A file the runtime reads from this machine is refused
-	// when a walled run could have written it: one in a place of SessionSpec.Written, in
-	// a writable bind of another walled run in the registry or, behind a wall, in the
-	// workspace, in a writable bind of this session's or in one of the setup container's.
-	// A directory the runtime passes is refused as well when it contains such a place. The places are worked out once, for both.
+	// placeholders the run sets, with or without a wall. A file the runtime reads from
+	// this machine is refused when a walled run could have written it: one in a place
+	// of SessionSpec.Written, in a writable bind of another walled run in the registry
+	// or, behind a wall, in the workspace, in a writable bind of this session's or in
+	// one of the setup container's. A directory the runtime passes is refused as well
+	// when it contains such a place. The places are worked out once, for both.
 	written := sync.OnceValues(func() ([]string, error) {
 		return writtenPlaces(spec, r.id, plan, slices.Concat(r.wallOwn, r.setupBinds))
 	})
@@ -714,7 +735,7 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 	// The harness's values are Forager's to write as the enclosure sees them.
 	harness := spec
 	harness.LaunchFixed, harness.LaunchDefaults = insideValues(spec.LaunchFixed, inside), insideValues(spec.LaunchDefaults, inside)
-	vars, unset, err := resolve(harness, rt, r.answer.Values(), credentialHosts, prepared, placeholderNames, r.reserved, r.img.Docker, r.authority != nil, names(r.caVars), key)
+	vars, unset, err := resolve(harness, variables.Agent, rt, r.answer.Values(), credentialHosts, prepared, placeholderNames, r.reserved, r.img.Docker, r.authority != nil, names(r.caVars), key)
 	if err != nil {
 		return fail(err)
 	}
@@ -803,8 +824,14 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 	if spec.OnVariables != nil {
 		spec.OnVariables(applied(vars.Applied))
 	}
-	for _, line := range leftOutCredentials(vars.Applied, prepared.LeftOut, placeholderNames, key.modelVariables()) {
+	for _, line := range slices.Concat(leftOutCredentials(vars.Applied, prepared.LeftOut, placeholderNames, key.modelVariables()), unnamedLines(vars.Applied)) {
 		r.open.Report(line)
+	}
+	// Setup commands in the agent's container get the agent's variables alone.
+	if spec.Wall != nil && len(spec.SessionSpec.Setup) > 0 {
+		if line := insideSetupLine(vars.ToPrefix, slices.Concat(placeholderNames, key.modelVariables())); line != "" {
+			r.open.Report(line)
+		}
 	}
 	// password is what the first request of every connection to an unwalled forwarder
 	// must contain, the password of the agent's proxy URL, a secret of this session's
@@ -889,8 +916,9 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 			return fail(err)
 		}
 		// The image step, for an image by reference no step fetched yet, spans the
-		// check of the image's manifest, the wall's pull and the check of its user. After a fetch, the wall finds
-		// the image by its digest and the join writes no image step.
+		// check of the image's manifest, the wall's pull and the check of its user.
+		// After a fetch, the wall finds the image by its digest and the join writes no
+		// image step.
 		if puller, ok := spec.Wall.(wall.Puller); ok && r.byReference && r.imageStep == 0 {
 			open = r.startStep(event.StepImage, r.imageShown())
 			if err := r.pullImage(runCtx, puller); err != nil {
@@ -1048,8 +1076,9 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 	// Behind a wall the enclosure works out, once the image is there, whether it binds
 	// the session's transcript directory where the agent's user can write it. When it
 	// does not, the session binds no directory, takes off the resume arguments it added,
-	// sends no transcript and writes one line, and with a restored transcript a second
-	// one: the runtime starts without a resume.
+	// sends no transcript and writes the line of a continuation, and with a restored
+	// transcript the two lines of a failed resume first: the runtime starts without a
+	// resume.
 	if checker, ok := enclosure.(wall.TranscriptChecker); ok && transcriptAt.bind != "" {
 		unbound, err := checker.CheckTranscript(runCtx, wrapEnv, transcriptAt.wallTranscript())
 		if err != nil {
@@ -1064,7 +1093,7 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 					return fail(errors.New(resumeArgsKept(unbound.Fix, unbound.Cause)))
 				}
 				prepared.Args = slices.Delete(slices.Clone(prepared.Args), end-len(added), end)
-				r.writeLog("stderr", n, 0, []byte(neutral(resumeFailed(r.answer.Resume.RunID, unbound.Fix, unbound.Cause))+"\n"))
+				r.writeLog("stderr", n, 0, []byte(neutral(resumeFailed(unbound.Fix, unbound.Cause))+"\n"))
 				restore = nil
 			}
 			r.writeLog("stderr", n, 0, []byte(neutral(noResume(unbound.Fix, unbound.Cause))+"\n"))
@@ -1114,6 +1143,11 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 		}
 		r.listed.askID(runCtx, spec.Wall)
 		if err := r.listed.update(slices.Concat(again.sources, binds, installBinds, r.wallOwn, r.setupBinds)); err != nil {
+			return fail(err)
+		}
+		// No connection of a step container or an unprivileged setup container reaches
+		// the proxy unmarked once the agent's container can connect.
+		if err := r.endWindow(runCtx, "join"); err != nil {
 			return fail(err)
 		}
 		inner, innerArgs := withExec(spec.Exec, unset, command, args)
@@ -1545,43 +1579,53 @@ func (r *Run) launchLine(spec runSpec, n int, prepared runtimes.Launch) string {
 // value of the record the deny list left out, and a name of settings, what the runtime
 // left out of the file it copied. A name has a line for the server's value, whose fix
 // is in the run configuration, and one for the node's sources, whose fix is in
-// forager.yaml; each line has its sources in the record's order, the highest source
-// first, then the env of --settings. A placeholder of the run, and a model key's
-// variable the session sets or leaves out for the default model provider credential,
-// model, have no line: the gateway already has the credential.
+// forager.yaml; each line has its sources in the record's order, then the env of
+// --settings. A line cites the name the value was passed by: for AGENT_GH_TOKEN, which
+// the agent's container would get as GH_TOKEN, the server's line has both names. A placeholder
+// of the run, and a model key's variable the session sets or leaves out for the default
+// model provider credential, model, have no line: the gateway already has the
+// credential.
 func leftOutCredentials(entries []variables.Entry, settings, placeholderNames, model []string) []string {
 	builtin, err := variables.Builtin()
 	if err != nil {
 		return nil
 	}
-	server, node := map[string]bool{}, map[string][]string{}
+	// Each name as passed, the name the container would get, and its sources.
+	server, node, as := map[string]bool{}, map[string][]string{}, map[string]string{}
 	var names []string
-	add := func(name, from string) {
+	add := func(name, given, from string) {
 		if slices.Contains(placeholderNames, name) || slices.Contains(model, name) {
 			return
 		}
-		if !server[name] && node[name] == nil {
-			names = append(names, name)
+		if !server[given] && node[given] == nil {
+			names = append(names, given)
 		}
+		as[given] = name
 		if from == variables.FromApiary {
-			server[name] = true
-		} else if source := sourceOf(from); !slices.Contains(node[name], source) {
-			node[name] = append(node[name], source)
+			server[given] = true
+		} else if source := sourceOf(from); !slices.Contains(node[given], source) {
+			node[given] = append(node[given], source)
 		}
 	}
 	for _, e := range entries {
 		for _, l := range e.Lost {
-			if l.Why == variables.WhyDenied {
-				add(e.Name, l.From)
+			if l.Why != variables.WhyDenied {
+				continue
 			}
+			given := l.Given
+			if given == "" {
+				given = e.Name
+			}
+			add(e.Name, given, l.From)
 		}
 	}
 	for _, name := range settings {
-		add(name, fromSettings)
+		add(name, name, fromSettings)
 	}
 	slices.Sort(names)
 	var lines []string
-	for _, name := range names {
+	for _, given := range names {
+		name := as[given]
 		kind := "forge token"
 		if !slices.ContainsFunc(builtin.ForgeTokens, func(c string) bool { return strings.EqualFold(c, name) }) {
 			if !slices.ContainsFunc(builtin.ModelKeys, func(c string) bool { return strings.EqualFold(c, name) }) {
@@ -1589,11 +1633,16 @@ func leftOutCredentials(entries []variables.Entry, settings, placeholderNames, m
 			}
 			kind = "model key"
 		}
-		shown := accesskey.ShownName(name, false)
-		if server[name] {
+		shown := accesskey.ShownName(given, false)
+		switch {
+		case server[given] && given != name:
+			lines = append(lines, fmt.Sprintf("Define %s as a credential in the run configuration, not as a variable.\nThe agent's container would get it as %s, which denied-variables.json lists as a %s.", shown, accesskey.ShownName(name, false), kind))
+		case server[given]:
 			lines = append(lines, fmt.Sprintf("Define %s as a credential in the run configuration, not as a variable: the run leaves out the value that the server passes, since denied-variables.json lists it as a %s.", shown, kind))
 		}
-		if from := node[name]; len(from) > 0 {
+		if from := node[given]; len(from) > 0 && given != name {
+			lines = append(lines, fmt.Sprintf("Move %s to the gateway's credentials in forager.yaml.\nWithout the AGENT_ prefix it is %s, a %s, and no container gets %ss as variables.", shown, accesskey.ShownName(name, false), kind, kind))
+		} else if len(from) > 0 {
 			what := "the value that " + from[0] + " passes"
 			if len(from) > 1 {
 				what = "the values that " + strings.Join(from, " and ") + " pass"
@@ -1606,6 +1655,44 @@ func leftOutCredentials(entries []variables.Entry, settings, placeholderNames, m
 
 // fromSettings is the source of a name the runtime left out of the file it copied.
 const fromSettings = "settings"
+
+// unnamedLines is a line for each server's variable of entries whose name starts with
+// AGENT_ and whose rest is not a variable's name, which no container gets. The prefix
+// is removed once, so the server's AGENT_AGENT_9X applies as AGENT_9X: no line is
+// written for the server's AGENT_9X then, as every container has a variable of that
+// name.
+func unnamedLines(entries []variables.Entry) []string {
+	var lines []string
+	for _, e := range entries {
+		if _, prefixed, ok := variables.AgentName(e.Name); !prefixed || ok || e.From != "" {
+			continue
+		}
+		if slices.Contains(e.Lost, variables.Loss{From: variables.FromApiary, Why: variables.WhyNotAgent}) {
+			lines = append(lines, fmt.Sprintf("Rename %s in the run configuration's variables: the run leaves it out of every container.", accesskey.ShownName(e.Name, false)))
+		}
+	}
+	return lines
+}
+
+// insideSetupLine is the line for a walled session whose setup commands run in the
+// agent's container, and so get only the agent's variables: it lists toPrefix, the
+// names the agent's resolution lists in [variables.Resolved.ToPrefix], but those of
+// fixed. Empty when no name is listed.
+func insideSetupLine(toPrefix, fixed []string) string {
+	var names []string
+	for _, name := range toPrefix {
+		if !slices.Contains(fixed, name) {
+			names = append(names, accesskey.ShownName(name, false))
+		}
+	}
+	switch len(names) {
+	case 0:
+		return ""
+	case 1:
+		return fmt.Sprintf("Prefix %s with AGENT_ for the setup in the agent's container.\nThat setup gets only the agent's variables, so the run leaves %s out of it.", names[0], names[0])
+	}
+	return fmt.Sprintf("Prefix these with AGENT_ for the setup in the agent's container: %s.\nThat setup sees only the agent's variables, so these are left out of it.", orList(names, ", ", " and "))
+}
 
 // sourceOf is how a line names a source of the record.
 func sourceOf(from string) string {

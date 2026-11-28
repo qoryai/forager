@@ -25,6 +25,17 @@ release may change what an existing document does, and says so under Upgrading.
   other member, such as a configuration's `events`, it fails the document, as before.
   The reference receiver reads the events of a batch by exact case too: `SUBJECT` does
   not set `subject`, and an event without `subject` is `400` `invalid_request`.
+- Rename a variable to `AGENT_<name>` for the agent: walled agents get no other server,
+  `--env` or `wall.env` value. The agent's container gets `AGENT_X` as `X`; the setup
+  container gets each name without the prefix under that name and each `AGENT_X` as
+  `X`, not as `AGENT_X`, and a value of `X` wins there. The server's `QORY_RUN_SYSTEM`
+  and `QORY_RUN_REPOSITORIES` reach both containers as they are. Fill `SetupSpec.Env`
+  from the new `(*session.Run).SetupEnv`; `AgentEnv` returns the agent's set.
+  `dev.qory.run.policy_applied` records the name as passed in `given` and the loss
+  reason `not_agent`. Unwalled runs are unchanged.
+- Allow in the policy each host that a Node program reaches in a run with no wall: its
+  fetch and https requests go through the run's proxy, where before they connected
+  directly. In enforce mode, a host that the policy does not list now gets `403`.
 - Rename `model_credential`: in a run configuration and in the run answer it is
   `default_model_provider_credential_name`, and in a join request and a join answer it
   is `model_provider_credential_name`. The Go fields follow:
@@ -374,6 +385,10 @@ release may change what an existing document does, and says so under Upgrading.
   token could carry the pull. A run whose image the engine does not have fails with "Pull the
   image on this machine before you set the engine proxy: …". Before, the engine pulled a
   missing image the machine defines when the wall created its container.
+- Read the wall's relay token as a hop token on one machine too: the relay opens each
+  connection to the run's forwarder with a token that the forwarder checks and replaces
+  with the run's proxy secret, so the proxy secret no longer reaches the relay's
+  environment file. A wall adapter reads `wall.Launch.ProxyToken` as before.
 
 #### Added
 
@@ -401,6 +416,44 @@ release may change what an existing document does, and says so under Upgrading.
   against the schema for a missing member. `mask.NewWith(shapes)` makes a
   masker with that list; `mask.ShapesJSON(shapes)` writes the file's form; and
   `contracts.KeyShapesFile` is the file's name. The contract stays at revision 1.
+- `(*session.Run).RunStep` and `session.StepSpec`: one command of the caller's in a step
+  container, a new container of the run's image on the wall's inside network, with no
+  run secret, no `QORY_RUN_API`, no nested Docker daemon and no hook socket. It writes a
+  step of the new kind `container` and returns a `session.StepResult` with the exit
+  status, the signal, `TimedOut`, `OOMKilled`, the first 1 MiB of the masked output and
+  the times. `Close` during a step stops it. The Docker wall implements it with
+  `wall.StepWrapper`, whose `Kept` lists each container whose removal failed as a
+  `wall.KeptContainer` with the command that removes it, from the run's engine. A step
+  container gets no helper: a program the image lacks comes in a read-only mount of
+  `StepSpec.Mounts`. A mount with no `Target` below `StepSpec.Dir` is bound over the
+  working folder's bind at its path, so a check's files stay read-only in a clone the
+  step otherwise writes; a read-only one lies one name below `Dir`, or each folder
+  between them is a mount too, else `mount_mode_conflict`. `Dir` must not lie inside
+  another writable mount or be listed as one. A read-only file with more than one hard
+  link is `mount_mode_conflict`; the files inside a read-only folder mount are not
+  checked. Each writable mount below `Dir`, a file too, is a mount point that the step
+  cannot rename, delete or replace (`EBUSY`), so a `git clean` or a checkout that
+  replaces it fails. While a setup container with `Unprivileged` runs, a mount below
+  `Dir` that it can write is an error: call `RemoveSetup` first. A step's `Dir` and its
+  mounts below it are always shown below `/workspace`, whatever the policy sets for the
+  image, so the step can rename no folder above `Dir`; a mount with a `Target` at or
+  below `/workspace` is `mount_target_conflict`. `Join` returns `mount_mode_conflict`
+  for such a read-only mount, as before.
+- A step in a run whose policy sets its image by name sees `/workspace` too: its output
+  and the paths it writes use `/workspace`, and `StepResult.Output` is not written back
+  to paths of this machine. The image's files at `/workspace` are hidden during a step,
+  and the Docker wall refuses an image whose `/workspace` is a symbolic link.
+- `SetupSpec.Unprivileged`: a setup container with no credential and no run API, which
+  steps may run beside. A join while it runs returns "Call RemoveSetup before the join:
+  the setup container runs with Unprivileged."
+- The unprivileged mark: while a step container or an unprivileged setup container may
+  run, the run's forwarder opens the gateway's proxy with the link word
+  `QORY-UNPRIVILEGED`. The proxy applies the run's allow list and records each request,
+  sets no credential, and returns `403` with the rule `wall:unprivileged` for a tool's
+  host and `403` `unprivileged` for the run API. The next join, or setup without
+  `Unprivileged`, sets a new hop token in the forwarder and restarts the relay, so no
+  connection of a step reaches the proxy unmarked.
+
 - `QORY_SESSION`, `session.EnvSession`, in each session's environment: the number the
   gateway assigns to the session's join, counted from 1 in the run, where the gateway
   also numbers a join that it refuses; a walled run that passes it is
@@ -1210,6 +1263,13 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Changed
 
+- A failed resume prints two lines: `This run starts without its earlier conversation,
+  which could not be restored.`, then the fix, a colon and the cause.
+- Every session, with or without a wall, and every container the wall starts get
+  NODE_USE_ENV_PROXY=1, so Node's fetch and https use the run's proxy (Node 24.0 and
+  later, 22.21 and later). `link.ProxyEnv` returns it last, and
+  `denied-variables.json` lists it in `names`. The limits are in
+  [docs/wall.md](docs/wall.md#the-proxy-variables).
 - An `auth` (`auth.schema.json`), an adapter's answer (`credential.schema.json`) with
   its `apply` items, and the data of a `dev.qory.run.exited` accept a member that their
   schema does not define. The member is ignored and the rest is read. Each has an
@@ -3421,6 +3481,15 @@ release may change what an existing document does, and says so under Upgrading.
 ### e2e and CI
 
 #### Added
+
+- `TestDockerNodeUsesTheRunsProxy` runs Node 24 behind the wall in the image of
+  `QORY_WALL_NODE_IMAGE`, and fails under `QORY_WALL_REQUIRE` without it. In a setup
+  container, a step container and a session, Node's built-in `fetch` gets `200` from
+  an origin container that the policy allows, and the proxy's `403` to its tunnel for
+  `denied.invalid`. In the session, `npm view` prints a package's version from the
+  same origin, used as the registry. CI's Wall conformance jobs fetch nodejs.org's
+  linux-x64 tarball of Node 24.22.3, check it against its SHA-256, build the image
+  with it, and run the test.
 
 - `TestDockerConforms` has the case "a read-only file at /etc/codex/hooks.json stays
   as it is": in busybox, with the file at mode `0666` on this machine, the agent reads

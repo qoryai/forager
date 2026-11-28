@@ -97,6 +97,9 @@ type recorder struct {
 	rms []string
 	// agentAddrs is what the inspect of the agent's container's addresses prints.
 	agentAddrs string
+	// stepState is what the inspect of the step container's state prints, "exited 0
+	// false" when empty.
+	stepState string
 }
 
 // statPath is the path inside of a docker cp that checks one, of the form docker cp
@@ -213,6 +216,10 @@ func (r *recorder) run(_ context.Context, argv, env []string) ([]byte, error) {
 		return []byte("true\n"), nil
 	case strings.Contains(line, " inspect --format {{.State"):
 		return []byte("true\n"), nil
+	case strings.Contains(line, "{{.State.Status}}") && r.stepState != "":
+		return []byte(r.stepState + "\n"), nil
+	case strings.Contains(line, "{{.State.Status}}"):
+		return []byte("exited 0 false\n"), nil
 	case strings.Contains(line, ".NetworkSettings.Networks"):
 		return []byte(r.agentAddrs), nil
 	case strings.Contains(line, " logs ") && strings.HasSuffix(line, "-setup"):
@@ -1546,7 +1553,8 @@ func TestTheRelayURLHasTheLaunchsPassword(t *testing.T) {
 
 // TestTheAgentsProxyVariablesHaveThePassword pins Wrap with Launch.ProxyPassword: each
 // of HTTP_PROXY, HTTPS_PROXY, http_proxy and https_proxy in the agent's environment file
-// is the relay's URL with the password, and the password is on no command line.
+// is the relay's URL with the password, NODE_USE_ENV_PROXY is 1, and the password is on
+// no command line.
 func TestTheAgentsProxyVariablesHaveThePassword(t *testing.T) {
 	rec := &recorder{t: t, gateway: "172.30.0.1", uid: 1000}
 	d := &Docker{Helper: "/opt/qory/qory-linux", RelayArgs: []string{"run", "relay"}, sys: rec}
@@ -1578,6 +1586,9 @@ func TestTheAgentsProxyVariablesHaveThePassword(t *testing.T) {
 		if got := env[name]; got != "http://qory:pass-word@qory-proxy:3128" {
 			t.Errorf("%s=%q", name, got)
 		}
+	}
+	if got := env["NODE_USE_ENV_PROXY"]; got != "1" {
+		t.Errorf("NODE_USE_ENV_PROXY=%q, want 1", got)
 	}
 	if strings.Contains(strings.Join(rec.lines, "\n")+strings.Join(wrapped.Args, " "), "pass-word") {
 		t.Error("the password is on a command line")
