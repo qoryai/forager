@@ -340,15 +340,16 @@ func TestPrefixesThatOverlapAreMaskedOnce(t *testing.T) {
 // hex digits, \x and two, or % and two. task-runner-configuration, desk-, disk-, risk-
 // and whisk- words, and mask- and foo glued to sk- with 20 characters stay as they are,
 // and so do sk- after a digit, after _ and after what is nearly an escape, such as
-// \048, \082, \/42, \0/2 and \00042; sk- with 20 characters after a space, a quote, \",
-// &quot;, a -, =, :, \n, \t, %3D, \u003d, \x3d, \x22, \1, \7, \42, \400, \442, \777,
-// \0042, \0377, \000, \042, \377 and at the start is ***, and so is sk- after \\n and
-// \\042, an escaped backslash and n or 042. sk-ant- and sk-proj- keys after a letter
-// are *** by their shapes, which have no WordStart. A find of sk- that starts inside a
-// GitHub token after a letter does not widen that token's ***. A writer agrees with
-// Replace at every split of each text into two writes and in writes of one byte, so it
-// reads the bytes before a prefix that earlier writes end in. After a Clear that drops
-// the bytes it kept back, and after a Flush, the stream goes on as at its start.
+// \048, \082, \/42, \0/2 and \00042, and 1 and 0042 at the start; sk- with 20
+// characters after a space, a quote, \", &quot;, a -, =, :, \n, \t, %3D, \u003d, \x3d,
+// \x22, \1, \7, \42, \400, \442, \777, \0042, \0377, \000, \042, \377 and at the start
+// is ***, and so is sk- after \\n and \\042, an escaped backslash and n or 042. sk-ant-
+// and sk-proj- keys after a letter are *** by their shapes, which have no WordStart. A
+// find of sk- that starts inside a GitHub token after a letter does not widen that
+// token's ***. A writer agrees with Replace at every split of each text into two writes
+// and in writes of one byte, so it reads the bytes before a prefix that earlier writes
+// end in. After a Clear that drops the bytes it kept back, and after a Flush, the
+// stream goes on as at its start.
 func TestAWordStartShapeNeedsNoWordBefore(t *testing.T) {
 	m := mask.New()
 	k20 := strings.Repeat("k", 20)
@@ -392,6 +393,8 @@ func TestAWordStartShapeNeedsNoWordBefore(t *testing.T) {
 		`x\442sk-` + k20:                             `x\442***`,
 		`x\0042sk-` + k20:                            `x\0042***`,
 		`x\00042sk-` + k20:                           `x\00042sk-` + k20,
+		"1sk-" + k20:                                 "1sk-" + k20,
+		"0042sk-" + k20:                              "0042sk-" + k20,
 		`x\082sk-` + k20:                             `x\082sk-` + k20,
 		`x\/42sk-` + k20:                             `x\/42sk-` + k20,
 		`x\0/2sk-` + k20:                             `x\0/2sk-` + k20,
