@@ -630,7 +630,10 @@ sent upstream as the path. On a host that gets a credential, a `TRACE` or `TRACK
 through `CONNECT` is denied in either mode with a `405`, with the rule
 `wall:echo-method` (§Credentials, The answer). A request to a tool's host from a step
 container or a setup container started with `Unprivileged` is denied in either mode with
-a `403` and the rule `wall:unprivileged` (§The gateway's link, The unprivileged mark). Under
+a `403` and the rule `wall:unprivileged` (§The gateway's link, The unprivileged mark), and
+one from there to a host of a credential with `steps: "read"` with a method other than an
+exact `GET` or `HEAD` with a `403` and the rule `wall:steps-read` (§Credentials, Steps and
+package sources). Under
 `observe` a path no entry matches is recorded as
 allowed with an empty `path_rule` and passed on, as a host no entry matches is recorded
 as allowed with an empty `rule`, but the credential is set only where the credential's
@@ -1681,6 +1684,51 @@ answer has no `push_proxy_secret`, and the gateway closes a `QORY-PUSH` connecti
 it unanswered. The push proxy's secret and the run key stay in qory's process: no wall,
 relay or container gets them.
 
+**Steps and package sources.** A host credential may have `steps: "read"`, so a step
+can download from a private package source, such as an npm, PyPI, Maven or NuGet
+registry. Without it no step gets the credential, and the source answers `401`. Every
+`apply` item of such a credential needs `paths`; the schema refuses one without them.
+
+```json
+{"name": "pypi-source", "steps": "read",
+ "apply": [{"hosts": ["pypi.example.com"], "scheme": "basic", "username": "reader",
+            "paths": ["/simple/*", "/packages/*"]}]}
+```
+
+On a connection with the unprivileged mark (§The gateway's link, The unprivileged mark),
+from a step container or a setup container started with `Unprivileged`, the run's proxy
+sets the credential only on a `GET` or `HEAD`, written exactly so, whose path the
+credential's paths match, with no `X-HTTP-Method-Override`, `X-HTTP-Method` or
+`X-Method-Override` header, empty or not, in any case or with an underscore. The proxy
+replaces an `Authorization` the step sent, so the step needs no login, and the step gets
+no value, variable or placeholder. A `GET` with an override header, or to a path outside
+the paths, passes as the run's policy allows it, with no credential. Every request of
+the mark to the credential's hosts with another method, on any path, gets a `403` from
+the proxy and never reaches the host, so a header the step set itself, such as a token
+in `Authorization`, never reaches the host on a write; the rule is `wall:steps-read`,
+and the first line is `qory: run this from the session: steps and unprivileged setup
+containers send only GET or HEAD here.` Sessions, host work and the setup without
+`Unprivileged` get the credential as without `steps`.
+
+The token's scope is the limit: a step can do everything the token allows with a `GET`
+on the credential's hosts and paths, and a `GET` of a token endpoint can return a new
+token, which the proxy does not replace in the answer. Store a token that can only read
+packages, and leave the host's login and token endpoints out of the paths. Paths never
+match the query string.
+
+Each of these is `run_configuration_invalid`, with the credential's name in `names`:
+`steps` with a value other than `read`, on an API credential, or with an `apply` item
+without `paths`, which the schema refuses; for a document not read from bytes, `Give
+paths to every apply item of the credential "npm-source": a step gets it only on those
+paths.`; and `steps` on a harness or a push credential, `Remove steps from the push
+credential "push-1": only a work credential reaches a step.`, and the same for a harness
+credential. A credential of the machine's takes `steps: read` too: one without `paths`
+is refused with `credential npm-source: give the credential paths, or remove steps: a
+step gets it only on those paths`, and a model key with it with `credential model:
+remove steps: a model key never reaches a step`. `dev.qory.run.policy_applied` lists
+each use of such a credential with `steps: "read"`, and a step's request that got it is
+a `dev.qory.run.egress` with `credential` set to its name.
+
 ## Tools
 
 A tool is a program of the machine's that serves hosts, for what a run reaches that
@@ -2453,7 +2501,7 @@ kernel killed a process of the step's container for lack of memory while the ste
 | `machine` | the start of the machine the run runs on |
 | `copy` | host work that copies the session's work out of the wall |
 | `after` | the command `SessionSpec.After` runs inside the wall once the runtime exits (§The wall, After) |
-| `container` | a command of the caller's in a step container, `Run.RunStep`: a new container of the run's image on the wall's inside network, with the unprivileged mark (§The gateway's link, The unprivileged mark) |
+| `container` | a command of the caller's in a step container, `Run.RunStep`: a new container of the run's image on the wall's inside network, with the unprivileged mark (§The gateway's link, The unprivileged mark), which gets no credential but one with `steps: "read"` on a `GET` or `HEAD` (§Credentials, Steps and package sources) |
 
 The steps come after `dev.qory.run.started`, numbered from 1 in the order they start,
 one at a time, apart from one case: a session with no runtime, `bare: true` in its
@@ -5903,7 +5951,9 @@ followed by the run's proxy secret, and behind a separate gateway by the run key
 TLS, bound. The gateway serves such a connection through the run's proxy with its
 policy, its allow list and its record, and with these differences: it sets no
 credential and no key of a key group on any request, so the placeholders reach the host
-as they are; a request for a tool's host gets a `403` with the rule `wall:unprivileged`,
+as they are, but a credential with `steps: "read"` on an exact `GET` or `HEAD` to its
+hosts and paths, and any other method to that credential's hosts gets a `403` with the
+rule `wall:steps-read` (§Credentials, Steps and package sources); a request for a tool's host gets a `403` with the rule `wall:unprivileged`,
 whose first line is `qory: run this from the session: steps and unprivileged setup
 containers reach no tool.`; and the run API returns `403` `unprivileged` (§The run API).
 A connection the forwarder took while the mark was on keeps it. The next join, or setup

@@ -627,6 +627,68 @@ push proxy."
 - Every `dev.qory.run.policy_applied`, the open's and each join's, lists each item of a
   push credential with `purpose: push`.
 
+### Package sources for steps
+
+Add `steps: "read"` to a host credential when a step must download from a private
+package source, such as `npm ci`, `pip install` or `mvn verify` in a check. Without it, a
+step gets no credential, and the source answers `401`.
+
+```json
+{"name": "npm-source", "steps": "read",
+ "apply": [{"hosts": ["npm.example.com"], "scheme": "bearer", "paths": ["/npm/*"]}]}
+{"name": "pypi-source", "steps": "read",
+ "apply": [{"hosts": ["pypi.example.com"], "scheme": "basic", "username": "reader",
+            "paths": ["/simple/*", "/packages/*"]}]}
+```
+
+A credential of the machine's takes `steps: read` beside `hosts`, `auth` and `paths` in
+`forager.yaml`, and `Steps: "read"` in Go's `gateway.Credential`:
+
+```yaml
+gateway:
+  credentials:
+    npm-source:
+      env: NPM_SOURCE_TOKEN
+      hosts: [npm.example.com]
+      auth: {scheme: bearer}
+      paths: [/npm/*]
+      steps: read
+```
+
+- Store a token that can only read packages. A step can do everything the token
+  allows with a `GET`, on the credential's hosts and paths: a `GET` of a token
+  endpoint, for example, can return a new token that can publish.
+- Give every `apply` item `paths`, and leave the host's login and token paths out of
+  them. A path is matched without the query string.
+- A step, or a setup container started with `Unprivileged`, gets the value only on a
+  `GET` or `HEAD`, written exactly so, to the credential's hosts and paths, and only
+  with no `X-HTTP-Method-Override`, `X-HTTP-Method` or `X-Method-Override` header. The
+  step needs no login: the proxy adds the header, and replaces any `Authorization` the
+  step sent. The step's environment and files contain no value and no placeholder.
+- Any other method from a step to the credential's hosts gets a `403`, and never reaches
+  the host, with the rule `wall:steps-read`:
+
+  ```text
+  qory: run this from the session: steps and unprivileged setup containers send only GET or HEAD here.
+  qory: PUT npm.example.com/npm/left-pad denied by the gateway
+  ```
+
+  So `npm publish` fails in a step, and `npm audit`, a `POST`, gets the `403`: npm
+  prints a warning and the install goes on.
+- Sessions, host work and the setup get the credential as without `steps`.
+- Each of these stops the run with `run_configuration_invalid`:
+  - an item without paths: "Give paths to every apply item of the credential
+    "npm-source": a step gets it only on those paths.";
+  - a harness or push credential with steps: "Remove steps from the push credential
+    "push-1": only a work credential reaches a step.";
+  - `steps` other than `read`, or on an API credential.
+
+  In forager.yaml, a model key with `steps` gets "credential model: remove steps: a
+  model key never reaches a step", and one without paths "credential npm-source: give
+  the credential paths, or remove steps: a step gets it only on those paths".
+- `dev.qory.run.policy_applied` lists each use of the credential with `steps: "read"`.
+  A step's download is a `dev.qory.run.egress` with the credential's name.
+
 ## Tools
 
 A **tool** is a program of the machine's that serves hosts. It is for what a run reaches

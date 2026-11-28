@@ -126,8 +126,10 @@ type runningStep struct {
 // bundle's: no run secret, no placeholder and no QORY_RUN_API. It has no nested Docker
 // daemon, no hook socket and no home. While a step container may run, every connection
 // of the wall's relay is unprivileged: the gateway's proxy applies the run's allow list
-// to its requests and records them, sets no credential on them, sends none of them to
-// a tool and returns 403 for each run API request. A service that an unprivileged
+// to its requests and records them, sets no credential on them but one with steps read
+// on an exact GET or HEAD to its hosts and paths, returns 403 for any other method to
+// that credential's hosts, sends none of them to a tool and returns 403 for each run
+// API request. A service that an unprivileged
 // setup container runs is reached by the name qory-setup, as from a session.
 //
 // RunStep writes one step, numbered on from the run's last step, of kind
