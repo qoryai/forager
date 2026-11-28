@@ -418,7 +418,9 @@ func bearer(values []string) (string, bool) {
 // the connection closed unanswered when it is not; then the link's handler, with the
 // run key in the request's context and no Authorization left on it, every answer of
 // it other than a 2xx with Connection: close, once the rest of its body is read within
-// [refusedWait], and the connection closed unanswered when it is not. The connection is
+// [refusedWait], and the connection closed unanswered when it is not. The body of a
+// request other than a POST, which no signature covers, is never read: its refusal or its
+// answer other than a 2xx closes the connection right after it. The connection is
 // admitted once the gateway sends a 2xx to a run request, a reload, a transcript
 // request, a join, a host call (next-session, pushed-commits or findings) or a batch
 // ([forLiveRun]), after the answer; a run request's counts in all only from the start

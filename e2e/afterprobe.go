@@ -19,8 +19,8 @@ import (
 const (
 	afterRouteFile   = "after-route.out"
 	afterInspectFile = "after-inspect.out"
-	// agentPIDFile and afterPIDFile hold the PID namespace of the agent's container and
-	// of After's, as /proc/self/ns/pid names it, such as pid:[4026532123].
+	// The agent's container writes its PID namespace into agentPIDFile, and After's
+	// container into afterPIDFile, as /proc/self/ns/pid names it, such as pid:[4026532123].
 	agentPIDFile = "agent-pidns.out"
 	afterPIDFile = "after-pidns.out"
 )
@@ -42,8 +42,8 @@ func writePIDNamespace(name string) error {
 }
 
 // leaveWriter is [modeLeaveWriter]'s program: it writes its PID namespace into
-// agentPIDFile, starts [modeProcWriter] in a new session, and exits 0 at once. It
-// prints an empty report.
+// agentPIDFile, prints an empty report, starts [modeProcWriter] in a new session, and
+// exits 0 at once. The report comes first, so no line of the writer comes before it.
 func leaveWriter() int {
 	if err := writePIDNamespace(agentPIDFile); err != nil {
 		fmt.Fprintln(os.Stderr, "leave-writer:", err)
@@ -54,13 +54,13 @@ func leaveWriter() int {
 		fmt.Fprintln(os.Stderr, "leave-writer:", err)
 		return 1
 	}
+	fmt.Println(probePrefix + "{}")
 	cmd := exec.Command(self, modeProcWriter)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := cmd.Start(); err != nil {
 		fmt.Fprintln(os.Stderr, "leave-writer:", err)
 		return 1
 	}
-	fmt.Println(probePrefix + "{}")
 	return 0
 }
 

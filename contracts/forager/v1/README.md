@@ -4647,11 +4647,14 @@ A request refused for its run key is answered once: the gateway reads its body, 
 the refusal's signature covers, up to 64 KiB within 10 seconds, answers with
 `Connection: close` and closes the connection. A body declared or sent longer than
 64 KiB, or one that does not come whole within those 10 seconds, closes the connection
-unanswered. No request without a run key the gateway takes keeps a connection open,
-`OPTIONS *` among them. An answer other than a `2xx` to a request whose run key
-passes, a `409` or a `410` among them, carries `Connection: close` too, and the gateway
-closes the connection after it. A request answered other than `2xx` whose body does not
-come whole within 10 seconds of the answer closes the connection unanswered.
+unanswered. A request other than a `POST`, such as a `GET`, that declares a body is
+answered with none of the body read, since the signature covers no such body, and the
+connection closes right after the answer. No request without a run key the gateway takes
+keeps a connection open, `OPTIONS *` among them. An answer other than a `2xx` to a
+request whose run key passes, a `409` or a `410` among them, carries `Connection: close`
+too, and the gateway closes the connection after it. A `POST` answered other than `2xx`
+whose body does not come whole within 10 seconds of the answer closes the connection
+unanswered; the body of any other request is not read.
 
 Rows 2 and 3 are in the order the server decides an attach's refusals in. The message of
 `run_key_invalid` is "the gateway refused the run: run_key_invalid". Each `409` is the
@@ -5253,9 +5256,9 @@ checks counts nothing. Behind a separate gateway, the gateway reads the body of 
 it reopens only once the reopen ends, so the body counts nothing during the reopen, up to
 120 seconds, and then has 60 seconds to arrive. A POST findings body has 60 seconds to
 arrive. Behind a separate gateway, the gateway signs its answer to a POST findings
-that fails one of these checks, such as the `413` and the `429`, over the body: the
-body, up to 8 MiB and one byte, has 10 seconds to arrive, or the connection closes with
-no answer. A request is in flight until the gateway writes its answer, at most 60
+that fails one of these checks, such as the `413` and the `429`, or whose run does not
+reopen, the `503`, over the body: the body, up to 8 MiB and one byte, has 10 seconds to
+arrive, or the connection closes with no answer. A request is in flight until the gateway writes its answer, at most 60
 seconds after the call to Qory Apiary ends. Behind a separate gateway, only a GET
 findings `200` is written in flight. For any other answer, the request is in flight only
 until the gateway has the answer to sign. A caller that hangs up while Qory Apiary has

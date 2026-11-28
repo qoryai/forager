@@ -864,6 +864,32 @@ func TestAHostCallBodyCountsNothingWhileItsRunReopens(t *testing.T) {
 	isFree(t, "after the answer", after.g)
 }
 
+// TestAHostCallBodyOfARunThatDoesNotReopenCountsNothing pins a host call whose run's
+// reopen fails on a separate gateway that started again: the 503 with no body comes
+// before the gateway reads the body, which the gateway then reads only to sign the 503
+// over it, and which counts nothing.
+func TestAHostCallBodyOfARunThatDoesNotReopenCountsNothing(t *testing.T) {
+	c := gatewayControl(t)
+	f := runAPIOf(c)
+	f.passAttach.Store(true)
+	serveHostCalls(f)
+	cfg := gateway.Config{Dir: t.TempDir()}
+	gateway.SetOpenTries(&cfg, []time.Duration{20 * time.Millisecond}, 100*time.Millisecond)
+	before := startRemote(t, c, cfg)
+	e := before.open(t, runKeyFor(t, event.NewRunID(), nil), server.LinkRunRequest{})
+	c.attachRefusal.Store(&receiver.Refusal{Status: http.StatusServiceUnavailable, Code: "unavailable"})
+	after := before.restart(t, cfg)
+	f.reset()
+	// do checks the answer's signature over the whole body.
+	if a := after.do(t, e.key, http.MethodPost, "/qory-link/run-configuration/"+e.a.RunID+"/findings", make([]byte, 3<<20)); a.status != http.StatusServiceUnavailable || len(a.body) != 0 || !a.close {
+		t.Errorf("a POST findings whose run does not reopen: %d close=%v %s", a.status, a.close, a.body)
+	}
+	if seen := f.requests(); len(seen) != 0 {
+		t.Errorf("the control plane got %d requests", len(seen))
+	}
+	isFree(t, "after the 503", after.g)
+}
+
 // TestAHostCallAdmitsItsConnection pins admission on the one address: a connection
 // whose host call gets a 2xx, a next-session request's 200 or a pushed-commits
 // request's 204, is admitted and counts against the bounds no more.

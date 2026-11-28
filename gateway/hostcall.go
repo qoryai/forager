@@ -194,6 +194,9 @@ func (g *Gateway) serveHostCall(s *side, w http.ResponseWriter, r *http.Request,
 	if lr.isSuspended() {
 		// The gateway stops: the caller sends the request again to the gateway that
 		// starts again.
+		if local {
+			drop()
+		}
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}

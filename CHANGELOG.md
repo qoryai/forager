@@ -2115,6 +2115,12 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Fixed
 
+- On the one address, a request other than a `POST` that declares a body, such as a
+  `GET`, gets its refusal at once and its connection closes right after it, with none of
+  the body read: the signature covers no such body. Before, the gateway waited up to 10
+  seconds for that body, and closed a refused run key's request that declared over
+  64 KiB unanswered.
+
 - The CA key sweep removed the files kept to reopen a run whose open was in flight,
   `ca.key` among them, when its record had not changed for 15 minutes. The sweep now
   skips a run from the arrival of its run request until its run answer, as it skips a
