@@ -473,6 +473,9 @@ func sendTo(c *http.Client, method, u string) (*http.Response, error) {
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	// The run's forwarder sets Qory-Session on every request to the run API: 0 is a
+	// request of no session.
+	req.Header.Set(link.QorySessionHeader, "0")
 	return c.Do(req)
 }
 

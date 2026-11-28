@@ -154,9 +154,9 @@ var agentAddr = netip.MustParseAddr("127.0.0.1")
 func loopbackAgent(context.Context) ([]netip.Addr, error) { return []netip.Addr{agentAddr}, nil }
 
 // peerLineOf is the line the wall's relay writes after its preamble on a connection
-// from agentAddr to f: the peer line for a forwarder with the route, none without.
+// from agentAddr to f: the peer line for a forwarder that reads one, none otherwise.
 func peerLineOf(f *forwarder) string {
-	if f.way.route == nil {
+	if !f.way.peer {
 		return ""
 	}
 	return link.RelayPeerLine(agentAddr)
@@ -181,7 +181,7 @@ func walledRoute(t *testing.T, p *routeProxy, q *qoryRoute) *forwarder {
 	if q.sessions.agent == nil {
 		q.sessions.agent = loopbackAgent
 	}
-	f, err := listenForwarding("127.0.0.1:0", forwarding{dial: dialTCP(p.ln.Addr().String()), secret: checkSecret, hop: checkHop, route: q})
+	f, err := listenForwarding("127.0.0.1:0", forwarding{dial: dialTCP(p.ln.Addr().String()), secret: checkSecret, hop: checkHop, route: q, peer: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1022,7 +1022,7 @@ func TestAWalledForwarderWithARouteStillCarriesOtherRequests(t *testing.T) {
 			io.WriteString(c, "pong:"+string(b))
 		}()
 		q, _, _ := routeFor(t, &routeHandler{})
-		f, err := listenForwarding("127.0.0.1:0", forwarding{dial: dialTCP(ln.Addr().String()), hop: checkHop, route: q})
+		f, err := listenForwarding("127.0.0.1:0", forwarding{dial: dialTCP(ln.Addr().String()), hop: checkHop, route: q, peer: true})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1047,7 +1047,7 @@ func TestAWalledForwarderWithARouteStillCarriesOtherRequests(t *testing.T) {
 			h := &routeHandler{}
 			q, _, _ := routeFor(t, h)
 			p := startProxyStandIn(t, checkSecret, nil)
-			way := forwarding{dial: dialTCP(p.Addr().String()), secret: checkSecret, hop: checkHop, route: q}
+			way := forwarding{dial: dialTCP(p.Addr().String()), secret: checkSecret, hop: checkHop, route: q, peer: true}
 			k := &checkCalls{}
 			if checked {
 				way.check = &runAPICheck{check: k.check, runID: checkRunID}

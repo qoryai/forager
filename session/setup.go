@@ -102,8 +102,9 @@ type setupContainer interface {
 // forwarder at the address the enclosure's ProxyAddr returns, and, for an enclosure that
 // starts its relay apart from Wrap, the relay. The relay opens every connection with the
 // run's hop token, which the forwarder checks and takes off. On one machine the forwarder
-// then opens the gateway's proxy with the run's proxy secret, which the relay never gets,
-// and passes on what follows as it arrives until [Run.SetRunAPICheck] sets the check.
+// then opens the gateway's proxy with the run's proxy secret, which the relay never gets.
+// In a run with a run API or a route it reads one request per connection; in any other
+// it passes on what follows as it arrives until [Run.SetRunAPICheck] sets the check.
 // Behind a separate gateway it opens the gateway's proxy with the run key inside TLS.
 // What it made is the caller's to remove with closeWall, also when it fails.
 func (r *Run) openWall(ctx context.Context) error {
@@ -113,13 +114,23 @@ func (r *Run) openWall(ctx context.Context) error {
 	}
 	r.enclosure = enclosure
 	// Behind a wall the route serves a request only from the agent's container, by its
-	// address on the enclosure's network, which the relay writes on each connection.
-	if r.route != nil {
-		a, ok := enclosure.(wall.AgentAddresser)
-		if !ok {
-			return fmt.Errorf("Use a wall that reports the agent's address for a run with a route to its caller.\nThe %s wall does not, so the relay writes no address that separates the agent's container from the setup container.", r.open.Wall.Name())
-		}
+	// address on the enclosure's network, which the relay writes on each connection, and
+	// a request to the run API counts as a session's only from there too. A wall that
+	// reports no address leaves the run API's requests to the password alone.
+	a, addresser := enclosure.(wall.AgentAddresser)
+	if r.route != nil && !addresser {
+		return fmt.Errorf("Use a wall that reports the agent's address for a run with a route to its caller.\nThe %s wall does not, so the relay writes no address that separates the agent's container from the setup container.", r.open.Wall.Name())
+	}
+	// stamped is true for a run whose forwarder stamps the sending session on each run
+	// API request: every walled run with a run API.
+	stamped := r.answer.RunAPI != ""
+	var sessions *sessionTable
+	if stamped {
+		sessions = r.sessions
+	}
+	if addresser && (r.route != nil || stamped) {
 		r.sessions.agent = a.AgentAddrs
+		r.relayPeer = true
 	}
 	bind := enclosure.ProxyAddr()
 	// The hop token is renewed at the end of each window of unprivileged containers
@@ -129,16 +140,16 @@ func (r *Run) openWall(ctx context.Context) error {
 	}
 	var fwd *forwarder
 	if r.remote == nil {
-		fwd, err = listenForwarding(bind, forwarding{dial: dialTCP(r.disc.Proxy.Address), hop: r.relayToken, secret: r.answer.ProxySecret, route: r.route})
+		fwd, err = listenForwarding(bind, forwarding{dial: dialTCP(r.disc.Proxy.Address), hop: r.relayToken, secret: r.answer.ProxySecret, route: r.route, sessions: sessions, peer: r.relayPeer})
 	} else {
-		fwd, err = listenForwarding(bind, forwarding{dial: r.link.DialProxy, dialUnprivileged: r.link.DialProxyUnprivileged, hold: gatewayHold, hop: r.relayToken, route: r.route})
+		fwd, err = listenForwarding(bind, forwarding{dial: r.link.DialProxy, dialUnprivileged: r.link.DialProxyUnprivileged, hold: gatewayHold, hop: r.relayToken, route: r.route, sessions: sessions, peer: r.relayPeer})
 	}
 	if err != nil {
 		return err
 	}
 	r.wallFwd = fwd
 	if s, ok := enclosure.(relayStarter); ok {
-		return s.StartRelay(ctx, wall.Launch{Proxy: fwd.Addr(), ProxyToken: r.relayToken, ProxyPeer: r.route != nil})
+		return s.StartRelay(ctx, wall.Launch{Proxy: fwd.Addr(), ProxyToken: r.relayToken, ProxyPeer: r.relayPeer})
 	}
 	return nil
 }
@@ -425,7 +436,7 @@ func (r *Run) Setup(ctx context.Context, spec SetupSpec) (err error) {
 	r.setupPlaces = again.sources
 	err = container.StartSetup(ctx, wall.Launch{
 		Dir: shown.Dir, Env: env, CA: r.authority, Mounts: shown.Mounts,
-		Limits: spec.Limits, Proxy: r.wallFwd.Addr(), ProxyToken: r.relayToken, ProxyPeer: r.route != nil,
+		Limits: spec.Limits, Proxy: r.wallFwd.Addr(), ProxyToken: r.relayToken, ProxyPeer: r.relayPeer,
 	})
 	if err != nil {
 		return fail(accesskey.ShownError(err))

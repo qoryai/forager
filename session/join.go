@@ -281,6 +281,7 @@ func (r *Run) joinRequest(ctx context.Context, s runSpec, step *Step) (*server.L
 	answer, unanswered, err := r.tryJoin(ctx, server.LinkJoinRequest{Passes: passes(s), ModelKey: s.Runtime != nil, ModelProviderCredentialName: s.ModelProviderCredentialName})
 	if err == nil {
 		r.numbered = answer.Session
+		r.accepted.Store(int64(answer.Session))
 		return answer, answer.Session, nil
 	}
 	if e, ok := server.Ended(err); ok {
@@ -846,17 +847,18 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 		}
 		r.addPassword(password)
 	}
-	// routePassword, behind a wall with the route, is the password of the agent's proxy
-	// URL, which the wall writes into the proxy variables inside: the run's forwarder
-	// serves a request to the route only with it, and only from the address of the
-	// agent's container, so the setup container, which shares the relay, never reaches
-	// the handler.
-	var routePassword string
-	if spec.Wall != nil && route != nil {
-		if routePassword, err = newForwarderSecret(); err != nil {
+	// walledPassword, behind a wall with the route or a run API, is the password of the
+	// agent's proxy URL, which the wall writes into the proxy variables inside: the run's
+	// forwarder serves a request to the route only with it, and only from the address of
+	// the agent's container, so the setup container, which shares the relay, never
+	// reaches the handler; and it stamps a request to the run API with this session only
+	// with it.
+	var walledPassword string
+	if spec.Wall != nil && (route != nil || r.answer.RunAPI != "") {
+		if walledPassword, err = newForwarderSecret(); err != nil {
 			return fail(err)
 		}
-		r.addPassword(routePassword)
+		r.addPassword(walledPassword)
 	}
 	// The session masks with the run's masker even while it is empty: a reload may add
 	// a server's variable value to it while the session runs.
@@ -1157,7 +1159,7 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 			Env:   wrapEnv,
 			CA:    r.authority,
 			Proxy: fwd.Addr(), Socket: sock.Path(), Mounts: shown.Mounts, Limits: spec.Limits,
-			ProxyToken: r.relayToken, ProxyPassword: routePassword, ProxyPeer: r.route != nil,
+			ProxyToken: r.relayToken, ProxyPassword: walledPassword, ProxyPeer: r.relayPeer,
 			Transcript: transcriptAt.wallTranscript(),
 			Runtime:    runtimeFolder(spec, rt),
 		})
@@ -1266,9 +1268,10 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 	})
 	afterSteps.start(func() bool { return false })
 	var exit exitStatus
-	// The route to OpenSpec.QoryRoute is open to this session while its launch runs,
-	// and closes before anything of the session's end is written.
-	closeRoute := r.sessions.open(n, routePassword, route != nil)
+	// The session counts as the one that runs while its launch runs, with the route to
+	// OpenSpec.QoryRoute open to it, until before anything of the session's end is
+	// written.
+	closeRoute := r.sessions.open(n, walledPassword, route != nil)
 	defer closeRoute()
 	if interactive {
 		exit, err = proc.runPTY(limited)

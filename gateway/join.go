@@ -55,6 +55,13 @@ type join struct {
 // dev.qory.session.exited not numbered.
 func (j *join) open() bool { return j.accepted && !j.exited }
 
+// answered reports whether the gateway answered the join of session n 200.
+func (lr *linkRun) answered(n int) bool {
+	lr.mu.Lock()
+	defer lr.mu.Unlock()
+	return n >= 1 && n <= len(lr.joins) && lr.joins[n-1].accepted
+}
+
 // replays reports whether req is the join request of j sent again, whose 200 or 403 its
 // session may not have had: neither j's session.started nor its session.exited is
 // numbered, and req has its passes, model_key and model_provider_credential_name. The

@@ -8,6 +8,7 @@ import (
 	"hash"
 	"io"
 	"net/http"
+	"strconv"
 
 	"github.com/qoryai/forager/accesskey"
 )
@@ -69,8 +70,10 @@ func (f *runAPIFile) Read(p []byte) (int, error) {
 func (f *runAPIFile) Close() error { return f.body.Close() }
 
 // RunAPI sends one request of the run API, signed as [Client.send] signs a request, to
-// the run endpoint runURL followed by a slash, the run's id and path, an escaped path
-// that starts with a slash and has no query. body is a POST's, as the gateway read it,
+// the run endpoint runURL followed by a slash, the run's id, path, an escaped path that
+// starts with a slash and has no query, and ?session= with session, the number of the
+// session that sent the request, 0 for none, which the signature covers as part of the
+// target. body is a POST's, as the gateway read it,
 // and a POST has Content-Type: application/json; no other header of the caller's is
 // sent. With file, the answer's 200 is a file: it comes back as [RunAPIAnswer.File],
 // unread, and the caller reads it to its end and closes it.
@@ -80,15 +83,15 @@ func (f *runAPIFile) Close() error { return f.body.Close() }
 // [ErrRunAPIUnverified], one over the bound is [ErrRunAPITooLarge], and any other error
 // is a transport failure: no answer. A POST
 // goes out once: net/http does not send it again on a connection that failed.
-func (c *Client) RunAPI(ctx context.Context, runURL, runID, method, path string, body []byte, file bool) (*RunAPIAnswer, error) {
-	return c.runAPI(ctx, runURL, runID, method, path, body, file, MaxRunAPIAnswer, MaxRunAPIAnswer, nil)
+func (c *Client) RunAPI(ctx context.Context, runURL, runID, method, path string, session int, body []byte, file bool) (*RunAPIAnswer, error) {
+	return c.runAPI(ctx, runURL, runID, method, path+"?session="+strconv.Itoa(session), body, file, MaxRunAPIAnswer, MaxRunAPIAnswer, nil)
 }
 
 // HostCall sends one host call of the link, a method request with body, nil for a GET,
 // to the run endpoint runURL followed by a slash, the run's id and path, as
-// [Client.RunAPI] sends one, and reads at most most bytes of a 200's body and at most
-// [MaxRefusal] of any other: a longer body is [ErrRunAPITooLarge], and no byte past the
-// bound is read. With count, the answer's body is read through count(body), so the
+// [Client.RunAPI] sends one but with no session, and reads at most most bytes of a 200's
+// body and at most [MaxRefusal] of any other: a longer body is [ErrRunAPITooLarge], and
+// no byte past the bound is read. With count, the answer's body is read through count(body), so the
 // caller counts its bytes as they arrive; an error of that reader ends the read, and
 // HostCall returns it.
 func (c *Client) HostCall(ctx context.Context, runURL, runID, method, path string, body []byte, most int, count func(io.Reader) io.Reader) (*RunAPIAnswer, error) {

@@ -21,7 +21,8 @@ var ErrTranscriptNotFound = errors.New("the server has no transcript for the run
 var ErrTranscriptTooLarge = fmt.Errorf("the transcript is over %d bytes", MaxResumeTranscript)
 
 // ResumeTranscript reads the transcript of the paused run that runID continues: a GET
-// of <runURL>/<runID>/resume/transcript, signed as every request of the run API is.
+// of <runURL>/<runID>/resume/transcript, with no query, signed as every request of the
+// run API is.
 // The 200 is a file ([RunAPIAnswer.File]): Read returns [io.EOF] only once the bytes
 // match the digest the answer's signature covers, [ErrRunAPIUnverified] at the end of
 // any other, and [ErrTranscriptTooLarge] past [MaxResumeTranscript] bytes. The caller
@@ -32,7 +33,7 @@ func (c *Client) ResumeTranscript(ctx context.Context, runURL, runID string) (io
 	if !runIDShape.MatchString(runID) {
 		return nil, errors.New("the transcript request: the run id is not a UUID in the canonical lower-case form")
 	}
-	a, err := c.RunAPI(ctx, runURL, runID, http.MethodGet, "/resume/transcript", nil, true)
+	a, err := c.runAPI(ctx, runURL, runID, http.MethodGet, "/resume/transcript", nil, true, MaxRunAPIAnswer, MaxRunAPIAnswer, nil)
 	switch {
 	case err != nil:
 		return nil, err

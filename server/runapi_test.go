@@ -9,6 +9,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -31,12 +33,14 @@ func runAPIClient(t *testing.T, signer *accesskey.Key, h http.HandlerFunc) (*ser
 }
 
 // TestRunAPISignsTheRequest pins what reaches Qory Apiary: the method and the exact
-// target under the access key, a GET with its timestamp, a POST with its body and
-// Content-Type, and nothing of a caller's.
+// target under the access key, the session in its query, a GET with its timestamp, a
+// POST with its body and Content-Type, and nothing of a caller's. The signature does
+// not verify for the target without the query, nor with another session.
 func TestRunAPISignsTheRequest(t *testing.T) {
 	signer := generate(t)
 	var key *accesskey.Key
 	var checked atomic.Int32
+	var sessions []string
 	c, k, runURL := runAPIClient(t, signer, func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		req := accesskey.Request{AccessKeyID: r.Header.Get(server.HeaderAccessKeyID), InstanceID: r.Header.Get(server.HeaderInstanceID),
@@ -47,6 +51,16 @@ func TestRunAPISignsTheRequest(t *testing.T) {
 		} else {
 			t.Errorf("%s %s does not verify under the access key", r.Method, r.RequestURI)
 		}
+		path, query, _ := strings.Cut(r.RequestURI, "?")
+		if !strings.HasPrefix(path, "/v1/runs/"+runAPIRun+"/") || !strings.HasPrefix(query, "session=") || r.URL.Query().Get("session") == "" {
+			t.Errorf("the target %s has no session in its query", r.RequestURI)
+		}
+		for _, target := range []string{path, path + "?session=99"} {
+			if other := req; key.PublicKey().VerifyRequest(func() accesskey.Request { other.Target = target; return other }(), sig) {
+				t.Errorf("%s %s verifies for the target %s", r.Method, r.RequestURI, target)
+			}
+		}
+		sessions = append(sessions, r.URL.Query().Get("session"))
 		if got := r.Header.Get("Content-Type"); (r.Method == http.MethodPost) != (got == "application/json") {
 			t.Errorf("%s has Content-Type %q", r.Method, got)
 		}
@@ -57,17 +71,18 @@ func TestRunAPISignsTheRequest(t *testing.T) {
 	key = k
 	for _, s := range []struct {
 		method, path, body string
+		session            int
 	}{
-		{http.MethodGet, "/work-item", ""},
-		{http.MethodGet, "/artifacts/a%20b/files/c%23d", ""},
-		{http.MethodPost, "/artifacts", `{"name":"plan"}`},
-		{http.MethodPost, "/verdict", `{"verdict":"pass"}`},
+		{http.MethodGet, "/work-item", "", 0},
+		{http.MethodGet, "/artifacts/a%20b/files/c%23d", "", 2},
+		{http.MethodPost, "/artifacts", `{"name":"plan"}`, 3},
+		{http.MethodPost, "/verdict", `{"verdict":"pass"}`, 12},
 	} {
 		var body []byte
 		if s.body != "" {
 			body = []byte(s.body)
 		}
-		a, err := c.RunAPI(context.Background(), runURL, runAPIRun, s.method, s.path, body, false)
+		a, err := c.RunAPI(context.Background(), runURL, runAPIRun, s.method, s.path, s.session, body, false)
 		if err != nil {
 			t.Fatalf("%s %s: %v", s.method, s.path, err)
 		}
@@ -77,6 +92,9 @@ func TestRunAPISignsTheRequest(t *testing.T) {
 	}
 	if checked.Load() != 4 {
 		t.Errorf("%d requests verified, want 4", checked.Load())
+	}
+	if want := []string{"0", "2", "3", "12"}; !slices.Equal(sessions, want) {
+		t.Errorf("the sessions %q, want %q", sessions, want)
 	}
 }
 
@@ -109,7 +127,7 @@ func TestRunAPIChecksTheAnswer(t *testing.T) {
 		},
 	} {
 		c, _, runURL := runAPIClient(t, signer, h)
-		a, err := c.RunAPI(context.Background(), runURL, runAPIRun, http.MethodGet, "/work-item", nil, false)
+		a, err := c.RunAPI(context.Background(), runURL, runAPIRun, http.MethodGet, "/work-item", 0, nil, false)
 		if !errors.Is(err, server.ErrRunAPIUnverified) || a != nil {
 			t.Errorf("%s: %+v, %v", name, a, err)
 		}
@@ -132,7 +150,7 @@ func TestRunAPITellsAnAnswerOverTheBound(t *testing.T) {
 			w.Write(make([]byte, c.size))
 		}
 		cl, _, runURL := runAPIClient(t, generate(t), h)
-		a, err := cl.RunAPI(context.Background(), runURL, runAPIRun, http.MethodGet, "/work-item", nil, false)
+		a, err := cl.RunAPI(context.Background(), runURL, runAPIRun, http.MethodGet, "/work-item", 0, nil, false)
 		if !errors.Is(err, server.ErrRunAPITooLarge) || errors.Is(err, server.ErrRunAPIUnverified) || a != nil {
 			t.Errorf("%s: %+v, %v", name, a, err)
 		}
@@ -150,7 +168,7 @@ func TestRunAPIPassesARefusalThatVerifies(t *testing.T) {
 		w.Write(body)
 	})
 	for _, file := range []bool{false, true} {
-		a, err := c.RunAPI(context.Background(), runURL, runAPIRun, http.MethodGet, "/artifacts/v/files/f", nil, file)
+		a, err := c.RunAPI(context.Background(), runURL, runAPIRun, http.MethodGet, "/artifacts/v/files/f", 0, nil, file)
 		if err != nil || a.Status != http.StatusGone || !bytes.Equal(a.Body, body) || a.File != nil {
 			t.Errorf("file %v: %+v, %v", file, a, err)
 		}
@@ -178,7 +196,7 @@ func TestRunAPIFileVerifiesAtItsEnd(t *testing.T) {
 			w.Header().Set(server.HeaderSignature, c.signer.SignAnswer(accesskey.Answer{Status: http.StatusOK, RequestSignature: r.Header.Get(server.HeaderSignature), Digest: c.digest}))
 			w.Write(content)
 		})
-		a, err := client.RunAPI(context.Background(), runURL, runAPIRun, http.MethodGet, "/artifacts/v/files/f", nil, true)
+		a, err := client.RunAPI(context.Background(), runURL, runAPIRun, http.MethodGet, "/artifacts/v/files/f", 0, nil, true)
 		if err != nil {
 			t.Fatalf("%s: %v", c.name, err)
 		}
@@ -205,7 +223,7 @@ func TestRunAPIFileWithoutOneSignatureIsUnverified(t *testing.T) {
 			w.Header()[server.HeaderSignature] = values
 			io.WriteString(w, "bytes")
 		})
-		if a, err := c.RunAPI(context.Background(), runURL, runAPIRun, http.MethodGet, "/artifacts/v/files/f", nil, true); !errors.Is(err, server.ErrRunAPIUnverified) {
+		if a, err := c.RunAPI(context.Background(), runURL, runAPIRun, http.MethodGet, "/artifacts/v/files/f", 0, nil, true); !errors.Is(err, server.ErrRunAPIUnverified) {
 			t.Errorf("%s: %+v, %v", name, a, err)
 		}
 	}
@@ -228,7 +246,7 @@ func TestRunAPITimeIsTheContexts(t *testing.T) {
 	defer close(release)
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
-	_, err := c.RunAPI(ctx, runURL, runAPIRun, http.MethodPost, "/verdict", []byte("{}"), false)
+	_, err := c.RunAPI(ctx, runURL, runAPIRun, http.MethodPost, "/verdict", 0, []byte("{}"), false)
 	if err == nil || errors.Is(err, server.ErrRunAPIUnverified) {
 		t.Errorf("%v", err)
 	}
@@ -251,10 +269,10 @@ func TestRunAPISendsAPostOnce(t *testing.T) {
 		}
 		w.Header().Set(server.HeaderSignature, signer.SignAnswer(accesskey.Answer{Status: http.StatusOK, RequestSignature: r.Header.Get(server.HeaderSignature)}))
 	})
-	if _, err := c.RunAPI(context.Background(), runURL, runAPIRun, http.MethodGet, "/work-item", nil, false); err != nil {
+	if _, err := c.RunAPI(context.Background(), runURL, runAPIRun, http.MethodGet, "/work-item", 0, nil, false); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.RunAPI(context.Background(), runURL, runAPIRun, http.MethodPost, "/verdict", []byte("{}"), false); err == nil || errors.Is(err, server.ErrRunAPIUnverified) {
+	if _, err := c.RunAPI(context.Background(), runURL, runAPIRun, http.MethodPost, "/verdict", 0, []byte("{}"), false); err == nil || errors.Is(err, server.ErrRunAPIUnverified) {
 		t.Errorf("%v", err)
 	}
 	if got := posts.Load(); got != 1 {

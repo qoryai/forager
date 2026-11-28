@@ -220,17 +220,29 @@ func SetManifestWait(d time.Duration) time.Duration {
 // WallForwarder starts the forwarder a walled run has, whose address a wall's relay
 // forwards to, and returns its address and the token the relay opens each connection
 // with, and how to stop it: on one machine the run's proxy secret, and behind a separate
-// gateway a hop token.
+// gateway a hop token. In a run with a run API it sets the session on each request to
+// the run API, as the run's forwarder does, with a hop token on one machine too: 0,
+// since no request carries a password.
 func (r *Run) WallForwarder() (addr, token string, stop func(), err error) {
+	var sessions *sessionTable
+	if r.answer.RunAPI != "" {
+		sessions = r.sessions
+	}
 	var f *forwarder
-	if r.remote == nil {
+	switch {
+	case r.remote == nil && sessions == nil:
 		token = r.answer.ProxySecret
 		f, err = listenForwarder("127.0.0.1:0", r.disc.Proxy.Address, "", "")
-	} else {
+	case r.remote == nil:
 		if token, err = newForwarderSecret(); err != nil {
 			return "", "", nil, err
 		}
-		f, err = listenForwarding("127.0.0.1:0", forwarding{dial: r.link.DialProxy, hop: token})
+		f, err = listenForwarding("127.0.0.1:0", forwarding{dial: dialTCP(r.disc.Proxy.Address), hop: token, secret: r.answer.ProxySecret, sessions: sessions})
+	default:
+		if token, err = newForwarderSecret(); err != nil {
+			return "", "", nil, err
+		}
+		f, err = listenForwarding("127.0.0.1:0", forwarding{dial: r.link.DialProxy, hop: token, sessions: sessions})
 	}
 	if err != nil {
 		return "", "", nil, err
@@ -257,3 +269,7 @@ func SetFreeSpace(free func(path string) (int64, error)) (restore func()) {
 	freeSpace = free
 	return func() { freeSpace = old }
 }
+
+// RelayPeer reports whether a walled run's forwarder reads the relay's peer line after
+// the preamble, as the relay writes it with wall.Launch.ProxyPeer.
+func (r *Run) RelayPeer() bool { return r.relayPeer }

@@ -91,7 +91,7 @@ func newStepRun(t *testing.T) *stepRun {
 	}
 	p.Terminate(ca, []Credential{{Name: "key", Hosts: []string{stepKeyHost}, Scheme: "bearer", Token: func() string { return "fake-key-0001" }}},
 		map[string][]string{stepToolHost: {"/*"}}, []Tool{{Name: "files", Hosts: []string{stepToolHost}, Socket: sock}})
-	p.SetRunAPI(&RunAPI{RunID: routeRun, Limits: &RunAPILimits{}, Send: func(context.Context, string, string, []byte, bool) (*server.RunAPIAnswer, error) {
+	p.SetRunAPI(&RunAPI{RunID: routeRun, Limits: &RunAPILimits{}, Send: func(context.Context, string, string, int, []byte, bool) (*server.RunAPIAnswer, error) {
 		s.sent.Add(1)
 		return &server.RunAPIAnswer{Status: http.StatusOK, Header: http.Header{}}, nil
 	}})
@@ -138,6 +138,7 @@ func stepGet(t *testing.T, c *http.Client, target string) (int, string) {
 	t.Helper()
 	req, _ := http.NewRequest(http.MethodGet, target, nil)
 	req.Header.Set("Authorization", "Bearer stand-in")
+	req.Header.Set(link.QorySessionHeader, "0")
 	resp, err := c.Do(req)
 	if err != nil {
 		t.Fatalf("%s: %v", target, err)
@@ -221,7 +222,8 @@ func TestAnUnprivilegedConnectionHasNoRunAPI(t *testing.T) {
 
 // TestTheSharedListenerKnowsBothWords pins that a line of another word, or of the
 // unprivileged word with a secret no run has, is refused, and that ServeUnprivileged
-// marks a connection as the word does.
+// marks a connection as the word does: its run API request gets the 403 before its bad
+// Qory-Session is read.
 func TestTheSharedListenerKnowsBothWords(t *testing.T) {
 	s := newStepRun(t)
 	for _, line := range []string{"QORY-OTHER " + s.secret + "\n", link.UnprivilegedLine("not-the-runs-secret-0000000")} {
@@ -243,7 +245,7 @@ func TestTheSharedListenerKnowsBothWords(t *testing.T) {
 	p := s.l.Lookup(s.secret, false)
 	p.ServeUnprivileged(b)
 	wg.Go(func() {
-		io.WriteString(a, "GET "+routeURL("/work-item")+" HTTP/1.1\r\nHost: "+link.RunAPIHost+"\r\nConnection: close\r\n\r\n")
+		io.WriteString(a, "GET "+routeURL("/work-item")+" HTTP/1.1\r\nHost: "+link.RunAPIHost+"\r\nQory-Session: x\r\nConnection: close\r\n\r\n")
 	})
 	resp, err := http.ReadResponse(bufio.NewReader(a), nil)
 	if err != nil {

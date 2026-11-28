@@ -8,6 +8,8 @@ import (
 	"slices"
 	"sync"
 	"time"
+
+	"github.com/qoryai/forager/link"
 )
 
 // sessionTable is a run's table of its sessions, which the run's forwarders share: the
@@ -186,4 +188,38 @@ func (s *sessionTable) reportLookup(n int, err error, then string) {
 	}
 	s.report(fmt.Sprintf("Check that the agent's container of session %d runs: the wall returned no address%s.", n, within))
 	s.report(then)
+}
+
+// stampLookupLine is the second Report line of a failed call for the agent's addresses
+// of a request to the run API.
+var stampLookupLine = fmt.Sprintf("The request to %s went on with session 0, the number for no session.", link.RunAPIHost)
+
+// stampOf is the session that sent a request to the run API, which the forwarder
+// stamps on it: the walled session whose proxy URL's password logins carry, exactly
+// one, Basic, while that session runs, and from an address of its agent's container,
+// peer, when the table has agent. A wall that reports no addresses leaves agent unset,
+// and the password alone counts. It is 0 for none, and for a session that ended, whose
+// agent's container is gone.
+func (s *sessionTable) stampOf(ctx context.Context, logins []string, peer netip.Addr) int {
+	if len(logins) != 1 {
+		return 0
+	}
+	s.mu.Lock()
+	found := 0
+	for n, p := range s.passwords {
+		if proxyLogin(logins[0], p.password) {
+			found = n
+		}
+	}
+	current := s.session
+	s.mu.Unlock()
+	switch {
+	case found == 0 || found != current:
+		return 0
+	case s.agent == nil:
+		return found
+	case !s.fromAgent(ctx, found, peer, stampLookupLine):
+		return 0
+	}
+	return found
 }

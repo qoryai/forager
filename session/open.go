@@ -92,6 +92,10 @@ type Run struct {
 	joining     sync.Mutex
 	numbered    int
 	maybeJoined bool
+	// accepted is the number of the run's last session whose join the gateway answered
+	// 200, 0 before the first: the session [Run.RunAPI]'s client stamps on its requests.
+	// It is read without the joining lock.
+	accepted atomic.Int64
 	// unflushed is true when the flush at the end of the last join returned before the
 	// gateway accepted the session's last events: behind a separate gateway the next
 	// join is sent only once they are accepted, [Run.tryJoin].
@@ -148,6 +152,10 @@ type Run struct {
 	enclosure  wall.Enclosure
 	wallFwd    *forwarder
 	relayToken string
+	// relayPeer is true when the wall's relay writes the peer line, the address each
+	// connection comes from: for a run with a route or a run API behind a wall that
+	// reports the agent's address.
+	relayPeer bool
 	// windowed is true from [Run.openWindow] to the [Run.endWindow] that restarted the
 	// relay: a step container or an unprivileged setup container ran since the last end.
 	windowed bool
