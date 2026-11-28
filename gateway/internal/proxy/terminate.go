@@ -76,6 +76,11 @@ type Credential struct {
 	// delete, such as refs/heads/qory/wi_01: a push to its hosts whose ref commands
 	// name any other gets a 403 from the branch guard, and so does every push when it is empty.
 	PushRef string
+	// StepRead makes the proxy set the credential on a request of an unprivileged
+	// connection too, but only on an exact GET or HEAD with no method-override header
+	// ([stepRead]); every other request of such a connection to its hosts gets a 403
+	// with [StepReadRule]. False: no request of an unprivileged connection gets it.
+	StepRead bool
 }
 
 // Tool is a program of the machine's that serves hosts: the proxy hands every request
@@ -460,8 +465,8 @@ func (t *terminator) serve(ctx context.Context, client net.Conn, d Decision, aut
 	// every client that speaks to a proxy speaks it.
 	conn := tls.Server(client, &tls.Config{Certificates: []tls.Certificate{*leaf}, NextProtos: []string{"http/1.1"}, MinVersion: tls.VersionTLS12})
 	creds := t.credentials(d.Host)
-	// marked is a tunnel of an unprivileged connection: its requests get no credential
-	// and reach no tool.
+	// marked is a tunnel of an unprivileged connection: its requests reach no tool, and
+	// get no credential but one with StepRead on an exact GET or HEAD.
 	marked := isUnprivileged(ctx)
 	rp := &httputil.ReverseProxy{
 		Rewrite: func(r *httputil.ProxyRequest) {
@@ -555,7 +560,7 @@ func (t *terminator) serve(ctx context.Context, client net.Conn, d Decision, aut
 		}
 		keys := t.p.choice()
 		clean, rule, allowed, c := t.decide(d.Host, sentPath(r.URL), now.Mode, keys)
-		if marked {
+		if marked && (c == nil || !c.StepRead || c.Placeholder != "" || !stepRead(r)) {
 			// No credential, so no header, no key group and no resend: the answer is
 			// still masked below.
 			c = nil
@@ -580,6 +585,10 @@ func (t *terminator) serve(ctx context.Context, client net.Conn, d Decision, aut
 			w.WriteHeader(http.StatusMethodNotAllowed)
 			fmt.Fprintf(w, "qory: use a method other than TRACE or TRACK on this host.\n"+
 				"qory: %s %s%s denied by the gateway: this host gets a credential from the gateway, and the answer to TRACE or TRACK contains the request's headers\n", r.Method, d.Host, accesskey.ShownValue(clean, false))
+			return
+		}
+		if marked && stepWrite(creds, r) {
+			t.p.refuseStepWrite(w, req)
 			return
 		}
 		r.Header.Del(setBy)

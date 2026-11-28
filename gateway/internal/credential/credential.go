@@ -80,6 +80,9 @@ type Definition struct {
 	// KeyPrefixes are the prefixes a model key's token must start with; nil for any
 	// token.
 	KeyPrefixes []string
+	// Steps is read for a credential the proxy also sets on a step's GET and HEAD to
+	// its hosts and paths; empty for one no step gets. A model key has none.
+	Steps string
 }
 
 // Use is one way a held token is used: what the proxy needs to know, and what the
@@ -95,6 +98,9 @@ type Use struct {
 	// PushRef is the one ref a git push through the use may create, update or delete;
 	// empty means every push gets a 403 (the proxy's branch guard).
 	PushRef string
+	// Steps is the credential's steps, the same for every use of one credential: read
+	// when the proxy also sets it on a step's GET and HEAD, empty when no step gets it.
+	Steps string
 	// Stored says the credential is the server's, a run configuration's credentials
 	// entry, whose value Qory Apiary sealed to the access key.
 	Stored bool
@@ -122,6 +128,8 @@ type Stored struct {
 	// item on its endpoint's host, or a host credential's items.
 	Apply        []StoredApply
 	Placeholders []string
+	// Steps is the entry's steps: read, or empty when no step gets the value.
+	Steps string
 	// Format, Endpoint and OAuth are an API credential's; empty for a host credential.
 	// AccountHeader and AccountClaim are an API credential's auth's account_header and
 	// account_claim; empty for none.
@@ -344,7 +352,7 @@ func ResolveWith(ctx context.Context, defs []Definition, selected []policy.Selec
 		h.set(answer)
 		h.shape = answer.shape()
 		for i, a := range answer.Apply {
-			out.Uses = append(out.Uses, &Use{Name: def.Name, Argument: sel.Argument, Hosts: a.Hosts, Scheme: a.Scheme, Username: a.Username, Header: a.Header, Paths: a.Paths, PushRef: a.PushRef,
+			out.Uses = append(out.Uses, &Use{Name: def.Name, Argument: sel.Argument, Hosts: a.Hosts, Scheme: a.Scheme, Username: a.Username, Header: a.Header, Paths: a.Paths, PushRef: a.PushRef, Steps: def.Steps,
 				Format: def.Format, Endpoint: def.Endpoint, OAuth: def.OAuth, held: h, index: i})
 		}
 		for _, p := range slices.Concat(def.Placeholders, answer.Placeholders) {
@@ -372,7 +380,7 @@ func ResolveWith(ctx context.Context, defs []Definition, selected []policy.Selec
 			h.onRejected = s.Rejected
 		}
 		for _, a := range s.Apply {
-			out.Uses = append(out.Uses, &Use{Name: s.Name, Hosts: a.Hosts, Scheme: a.Scheme, Username: a.Username, Header: a.Header, Paths: a.Paths, PushRef: a.PushRef, Stored: true,
+			out.Uses = append(out.Uses, &Use{Name: s.Name, Hosts: a.Hosts, Scheme: a.Scheme, Username: a.Username, Header: a.Header, Paths: a.Paths, PushRef: a.PushRef, Steps: s.Steps, Stored: true,
 				Renewed: renewed, Format: s.Format, Endpoint: s.Endpoint, OAuth: s.OAuth, AccountHeader: s.AccountHeader, AccountClaim: s.AccountClaim, held: h})
 		}
 		for _, p := range s.Placeholders {
@@ -789,6 +797,9 @@ func (d Definition) Check() error {
 	if sources != 1 {
 		return fmt.Errorf("credential %s: exactly one of env, file and adapter says where the token comes from", accesskey.ShownName(d.Name, false))
 	}
+	if err := d.checkSteps(); err != nil {
+		return err
+	}
 	if d.Format != "" {
 		if d.Argument != "" && len(d.Adapter) == 0 {
 			return fmt.Errorf("credential %s: an argument is an adapter's; env and file take none", accesskey.ShownName(d.Name, false))
@@ -832,6 +843,24 @@ func (d Definition) Check() error {
 		return err
 	}
 	return apply{Hosts: d.Hosts, Scheme: d.Scheme, Username: d.Username, Header: d.Header}.check()
+}
+
+// checkSteps refuses steps on a model key, a value other than read, and steps on a
+// definition without paths: an adapter's answer then claims paths within them, so the
+// proxy sets the token on a step's request only on paths the machine gives.
+func (d Definition) checkSteps() error {
+	name := accesskey.ShownName(d.Name, false)
+	switch {
+	case d.Steps == "":
+		return nil
+	case d.Format != "":
+		return fmt.Errorf("credential %s: remove steps: a model key never reaches a step", name)
+	case d.Steps != "read":
+		return fmt.Errorf("credential %s: set steps to read, or remove steps: read is the one value", name)
+	case len(d.Paths) == 0:
+		return fmt.Errorf("credential %s: give the credential paths, or remove steps: a step gets it only on those paths", name)
+	}
+	return nil
 }
 
 // check refuses a run's argument the definition does not provide for.
