@@ -110,7 +110,7 @@ func (s *stepReadRun) last() stepHit {
 	return s.got[len(s.got)-1]
 }
 
-// send sends method to target through c with Authorization: Bearer stand-in and the
+// stepSend sends method to target through c with Authorization: Bearer stand-in and the
 // headers in header, and returns the status and the body.
 func stepSend(t *testing.T, c *http.Client, method, target string, header http.Header) (int, string) {
 	t.Helper()
