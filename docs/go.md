@@ -1700,17 +1700,17 @@ Each member is required, and no other member is allowed.
 - `prefix` is 1 to 64 printable ASCII characters without a space.
 - `word_start` true counts a find only when the prefix starts the text, or the byte
   before it is not an ASCII letter, digit or `_`, or the prefix follows an escape: `\`
-  and one letter, `\` and one to three octal digits up to `377`, `\u` and four hex
-  digits, `\x` and two hex digits, or `%` and two hex digits. So `sk-` counts in
-  `\nsk-`, `\42sk-`, `\042sk-`, `\u003dsk-` and `api_key%3Dsk-`, and not in
-  `task-runner-configuration`, `foosk-…`, `\400sk-…` or `\0042sk-…`: an octal escape
-  takes at most three digits up to `377`. It also counts after `\\n`, an escaped
-  backslash and `n`, which ends in `\` and a letter, and after `\\042`, which ends in
-  `\` and three octal digits. A `mask.Writer` keeps the last 6 bytes of the
-  writes before and compares them with the escapes; after a `Clear`, the stream goes on
-  as at its start. False counts a find wherever the prefix is. A second pass over masked
-  text can replace more: in `***sk-` and 20 characters, the `*` before `sk-` is no
-  letter, digit or `_`.
+  and one letter, `\` and one to four octal digits, `\u` and four hex digits, `\x` and
+  two hex digits, or `%` and two hex digits. So `sk-` counts in `\nsk-`, `\42sk-`,
+  `\042sk-`, `\0042sk-`, `\400sk-`, `\u003dsk-` and `api_key%3Dsk-`, and not in
+  `task-runner-configuration`, `foosk-…` or `\082sk-…`. The octal digits have no cap,
+  since decoders differ past `377`: printf reads `\400` as a NUL byte. It also counts
+  after `\\n`, an escaped backslash and `n`, which ends in `\` and a letter, and after
+  `\\042`, which ends in `\` and three octal digits. A `mask.Writer` keeps the last 6
+  bytes of the writes before and compares them with the escapes; after a `Clear`, the
+  stream goes on as at its start. False counts a find wherever the prefix is. A second
+  pass over masked text can replace more: in `***sk-` and 20 characters, the `*` before
+  `sk-` is no letter, digit or `_`.
 - `alphabet` is printable ASCII without a space, written as ranges and single
   characters: a `-` between two characters is the range from the first up to the
   second, and a `-` at the end is the character `-` itself.

@@ -39,9 +39,9 @@ type Shape struct {
 	Blank bool `json:"blank"`
 	// WordStart counts a find only when the prefix starts the text, or the byte before
 	// it is not an ASCII letter, digit or _, or the prefix follows an escape: \ and one
-	// letter, \ and one to three octal digits up to 377, \u and four hex digits, \x and
-	// two, or % and two. sk- in task-runner is no find; sk- in \nsk-, \42sk-, \042sk-
-	// and %3Dsk- is.
+	// letter, \ and one to four octal digits, \u and four hex digits, \x and two, or %
+	// and two. sk- in task-runner is no find; sk- in \nsk-, \42sk-, \042sk- and %3Dsk-
+	// is.
 	WordStart bool `json:"word_start"`
 	// Alphabet is the characters of the token, printable ASCII without a space, written
 	// as ranges and single characters, such as A-Za-z0-9_-: a - between two characters
@@ -342,12 +342,12 @@ func lastBytes(before, b []byte) (out [maxBefore]byte, n int) {
 // wordStart reports whether a prefix after the bytes p, the last ones of the text
 // before it, is at a word start: p is empty, as at the start of the text, or its last
 // byte is no ASCII letter, digit or _, or p ends in an escape: \ and one letter, \
-// and one to three octal digits up to 377, \u and four hex digits, \x and two hex
-// digits, or % and two hex digits. JSON escapes = as \u003d, a URL as %3D, and a C
-// string, printf %b or echo -e may write " as \42 or \042. An octal escape takes at
-// most three digits, and \400 is past one byte, so a prefix after \400 or \0042 is no
-// word start. An escaped backslash before n, \\n, also ends in \ and a letter, so a
-// prefix after it is at a word start too.
+// and one to four octal digits, \u and four hex digits, \x and two hex digits, or %
+// and two hex digits. JSON escapes = as \u003d, a URL as %3D, and a C string, printf
+// or echo -e may write " as \42, \042 or \0042. The octal digits have no cap, since
+// decoders differ past 377: printf reads \400 as a NUL byte. An escaped backslash
+// before n, \\n, also ends in \ and a letter, so a prefix after it is at a word start
+// too.
 func wordStart(p []byte) bool {
 	n := len(p)
 	if n == 0 {
@@ -381,16 +381,15 @@ func hexDigits(b []byte) bool {
 	return true
 }
 
-// octalEscape reports whether p ends in \ and one to three octal digits of one byte, up
-// to 377.
+// octalEscape reports whether p ends in \ and one to four octal digits.
 func octalEscape(p []byte) bool {
 	n := len(p)
-	for k := 1; k <= 3 && k < n; k++ {
+	for k := 1; k <= 4 && k < n; k++ {
 		if c := p[n-k]; c < '0' || c > '7' {
 			return false
 		}
 		if p[n-k-1] == '\\' {
-			return k < 3 || p[n-3] <= '3'
+			return true
 		}
 	}
 	return false

@@ -402,12 +402,12 @@ release may change what an existing document does, and says so under Upgrading.
   `xoxs-`) and any other key that starts with `sk-` and 20 characters of
   `A-Z a-z 0-9 _ -`. A shape with `word_start` counts a find only when the prefix
   starts the text, or the byte before it is not an ASCII letter, digit or `_`, or the
-  prefix follows an escape: `\` and one letter, `\` and one to three octal digits up
-  to `377`, `\u` and four hex digits, `\x` and two hex digits, or `%` and two hex
-  digits. The shape `sk-` has it, so `task-runner-configuration` stays as it is, and
-  `\nsk-…`, `\42sk-…` and `api_key%3Dsk-…` are masked. A shape's `max` is at most 256
-  unless `blank` is true or a byte of the prefix is outside the alphabet, in both cases
-  when `any_case` is true, so a stream of a repeated prefix stays fast to mask.
+  prefix follows an escape: `\` and one letter, `\` and one to four octal digits,
+  `\u` and four hex digits, `\x` and two hex digits, or `%` and two hex digits. The
+  shape `sk-` has it, so `task-runner-configuration` stays as it is, and `\nsk-…`,
+  `\42sk-…` and `api_key%3Dsk-…` are masked. A shape's `max` is at most 256 unless
+  `blank` is true or a byte of the prefix is outside the alphabet, in both cases when
+  `any_case` is true, so a stream of a repeated prefix stays fast to mask.
   `docs/go.md` lists the sources. `mask.Merge(extra)` returns the default shapes and
   then a deployment's, refusing a value outside the schema's bounds, a name of a
   default shape or a name twice, and more than `mask.MaxShapes` (64) shapes. `Merge`
