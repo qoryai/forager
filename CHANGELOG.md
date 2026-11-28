@@ -385,7 +385,7 @@ release may change what an existing document does, and says so under Upgrading.
   `X-HTTP-Method` or `X-Method-Override` header. Any other method from a step to its
   hosts, and a request with one of those headers, gets `403` with the rule
   `wall:steps-read`, first line `qory: run this from the
-  session: steps and unprivileged setup containers send only GET or HEAD here.` Every
+  session: steps send only GET or HEAD here, with no method-override header.` Every
   `apply` item needs `paths`. Store a token that can only read packages: a step can do
   everything the token allows with a `GET`. `steps` on a harness or push credential,
   on a model key, a value other than `read`, and an item without `paths` are

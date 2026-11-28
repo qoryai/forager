@@ -1706,8 +1706,8 @@ run's policy allows it, with no credential. Every request of the mark to the
 credential's hosts with another method, or with one of those override headers, on any
 path, gets a `403` from the proxy and never reaches the host, so a header the step set
 itself, such as a token in `Authorization`, never reaches the host on a write; the rule is `wall:steps-read`,
-and the first line is `qory: run this from the session: steps and unprivileged setup
-containers send only GET or HEAD here.` Sessions, host work and the setup without
+and the first line is `qory: run this from the session: steps send only GET or HEAD
+here, with no method-override header.` Sessions, host work and the setup without
 `Unprivileged` get the credential as without `steps`.
 
 The token's scope is the limit: a step can do everything the token allows with a `GET`

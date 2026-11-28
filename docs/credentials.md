@@ -670,7 +670,7 @@ gateway:
   `wall:steps-read`:
 
   ```text
-  qory: run this from the session: steps and unprivileged setup containers send only GET or HEAD here.
+  qory: run this from the session: steps send only GET or HEAD here, with no method-override header.
   qory: PUT npm.example.com/npm/left-pad denied by the gateway
   ```
 

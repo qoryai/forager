@@ -35,6 +35,7 @@ const (
 	stepSourceKey  = "fake-src-0001"
 	stepModelKey   = "fake-model-0001"
 	stepModelStand = "qory-model-stand-in"
+	stepWorkHost   = "work.example.com"
 )
 
 func newStepReadRun(t *testing.T) *stepReadRun {
@@ -56,7 +57,7 @@ func newStepReadRun(t *testing.T) *stepReadRun {
 	origin.StartTLS()
 	t.Cleanup(origin.Close)
 
-	p, err := New(policy.Enforce, []string{stepSourceHost, stepModelHost}, nil, s.obs.observe)
+	p, err := New(policy.Enforce, []string{stepSourceHost, stepModelHost, stepWorkHost}, nil, s.obs.observe)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,6 +73,7 @@ func newStepReadRun(t *testing.T) *stepReadRun {
 	s.keys = []Credential{
 		{Name: "src", Hosts: []string{stepSourceHost}, Scheme: "bearer", Paths: []string{"/npm/*"}, StepRead: true, Token: func() string { return stepSourceKey }},
 		{Name: "model", Hosts: []string{stepModelHost}, Scheme: "bearer", Placeholder: stepModelStand, StepRead: true, Token: func() string { return stepModelKey }},
+		{Name: "work", Hosts: []string{stepWorkHost}, Scheme: "bearer", Token: func() string { return "fake-work-0001" }},
 	}
 	// The run's path rules list the source's every path, so a path outside the
 	// credential's paths passes with no credential.
@@ -153,8 +155,9 @@ func TestAStepDownloadsWithAStepReadCredential(t *testing.T) {
 // every request of an unprivileged connection to a host of a credential with StepRead
 // whose method is not an exact GET or HEAD, on a path of the credential and on one
 // outside it: the origin gets none of them, so the step's Authorization never reaches
-// the host, and each is recorded with no credential. A session's POST to the same path
-// still gets the credential.
+// the host, and each is recorded with no credential. A step's PUT to a host whose
+// credential has no StepRead reaches it with the step's Authorization, as before, and
+// a session's POST to the source's path still gets the credential.
 func TestAStepWritesToAStepReadHostGetA403(t *testing.T) {
 	s := newStepReadRun(t)
 	step := s.client(t, link.UnprivilegedLine(s.secret))
@@ -169,7 +172,7 @@ func TestAStepWritesToAStepReadHostGetA403(t *testing.T) {
 		{http.MethodPost, "/-/npm/v1/security/audits"},
 	} {
 		code, body := stepSend(t, step, c.method, "https://"+stepSourceHost+c.path, http.Header{"Authorization": {"Bearer other"}})
-		want := "qory: run this from the session: steps and unprivileged setup containers send only GET or HEAD here.\n" +
+		want := stepReadRefused + "\n" +
 			"qory: " + c.method + " " + stepSourceHost + c.path + " denied by the gateway\n"
 		if code != http.StatusForbidden || body != want {
 			t.Errorf("%s %s: %d %q", c.method, c.path, code, body)
@@ -181,10 +184,17 @@ func TestAStepWritesToAStepReadHostGetA403(t *testing.T) {
 	if n := s.hits(); n != 0 {
 		t.Fatalf("the origin got %d requests of a step that is not GET or HEAD: %+v", n, s.got)
 	}
-	if first, _, _ := strings.Cut("qory: run this from the session: steps and unprivileged setup containers send only GET or HEAD here.", "\n"); len(first) > 100 {
+	if first, _, _ := strings.Cut(stepReadRefused, "\n"); len(first) > 100 {
 		t.Errorf("the first line has %d characters", len(first))
 	}
-	code, _ := stepSend(t, s.client(t, link.RelayLine(s.secret)), http.MethodPost, "https://"+stepSourceHost+"/npm/left-pad", nil)
+	code, _ := stepSend(t, step, http.MethodPut, "https://"+stepWorkHost+"/upload", http.Header{"Authorization": {"Bearer other"}})
+	if got := s.last(); code != http.StatusOK || got.method != http.MethodPut || got.auth != "Bearer other" {
+		t.Errorf("a step's PUT to a host whose credential has no steps: %d, the origin got %+v", code, got)
+	}
+	if d := s.obs.at(-1); d.Credential != "" || !d.Allowed {
+		t.Errorf("a step's PUT to a host whose credential has no steps: the record %+v", d)
+	}
+	code, _ = stepSend(t, s.client(t, link.RelayLine(s.secret)), http.MethodPost, "https://"+stepSourceHost+"/npm/left-pad", nil)
 	if got := s.last(); code != http.StatusOK || got.method != http.MethodPost || got.auth != "Bearer "+stepSourceKey {
 		t.Errorf("a session's POST: %d, the origin got %+v", code, got)
 	}
@@ -192,23 +202,26 @@ func TestAStepWritesToAStepReadHostGetA403(t *testing.T) {
 
 // TestAStepOverrideToAStepReadHostGetsA403 pins the 403 with the rule wall:steps-read
 // to a step's GET or HEAD to a host of a credential with StepRead that has a
-// method-override header, each of methodOverrides, in another case, with an underscore
-// or empty, on a path of the credential and outside it: the origin gets none of them,
-// so the step's Authorization never reaches the host through an override.
+// method-override header: X-HTTP-Method-Override, X-HTTP-Method or X-Method-Override,
+// in another case, with an underscore or empty, on a path of the credential and outside
+// it. The origin gets none of them, so the step's Authorization never reaches the host
+// through an override.
 func TestAStepOverrideToAStepReadHostGetsA403(t *testing.T) {
 	s := newStepReadRun(t)
 	step := s.client(t, link.UnprivilegedLine(s.secret))
-	var headers []http.Header
-	for _, name := range methodOverrides {
-		headers = append(headers, http.Header{http.CanonicalHeaderKey(name): {"PUT"}})
+	headers := []http.Header{
+		{"X-Http-Method-Override": {"PUT"}},
+		{"X-Http-Method": {"PUT"}},
+		{"X-Method-Override": {"DELETE"}},
+		{"X_http_method_override": {"PUT"}},
+		{"X-Http-Method-Override": {""}},
 	}
-	headers = append(headers, http.Header{"X_http_method_override": {"PUT"}}, http.Header{"X-Http-Method-Override": {""}})
 	for _, h := range headers {
 		for _, c := range []struct{ method, path string }{{http.MethodGet, "/npm/left-pad"}, {http.MethodHead, "/npm/left-pad"}, {http.MethodGet, "/other"}} {
 			h := h.Clone()
 			h.Set("Authorization", "Bearer other")
 			code, body := stepSend(t, step, c.method, "https://"+stepSourceHost+c.path, h)
-			if code != http.StatusForbidden || (c.method == http.MethodGet && !strings.HasPrefix(body, "qory: run this from the session: steps and unprivileged setup containers send only GET or HEAD here.\n")) {
+			if code != http.StatusForbidden || (c.method == http.MethodGet && !strings.HasPrefix(body, stepReadRefused+"\n")) {
 				t.Errorf("%s %s with %v: %d %q", c.method, c.path, h, code, body)
 			}
 			if d := s.obs.at(-1); d.PathRule != StepReadRule || d.Allowed || d.Outcome != Refused || d.Credential != "" {

@@ -28,7 +28,7 @@ const StepReadRule = "wall:steps-read"
 var stepReadMethods = []string{http.MethodGet, http.MethodHead}
 
 // methodOverrides are the headers some servers read as the request's method in place
-// of its own: an unprivileged connection's request to a host of a credential with
+// of the request's method: an unprivileged connection's request to a host of a credential with
 // [Credential.StepRead] that has any of them gets a 403.
 var methodOverrides = []string{"X-HTTP-Method-Override", "X-HTTP-Method", "X-Method-Override"}
 
@@ -111,6 +111,9 @@ func (p *Proxy) refuseTool(w http.ResponseWriter, d Decision) {
 		"qory: %s %s%s denied by the gateway\n", accesskey.ShownValue(d.RequestMethod, false), d.Host, accesskey.ShownValue(d.Path, false))
 }
 
+// stepReadRefused is the first line of the 403 of [Proxy.refuseStepWrite].
+const stepReadRefused = "qory: run this from the session: steps send only GET or HEAD here, with no method-override header."
+
 // refuseStepWrite records d, a request on an unprivileged connection that [stepWrite]
 // reports, as refused with [StepReadRule], and writes the 403.
 func (p *Proxy) refuseStepWrite(w http.ResponseWriter, d Decision) {
@@ -118,6 +121,6 @@ func (p *Proxy) refuseStepWrite(w http.ResponseWriter, d Decision) {
 	p.observe(d)
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.WriteHeader(http.StatusForbidden)
-	fmt.Fprintf(w, "qory: run this from the session: steps and unprivileged setup containers send only GET or HEAD here.\n"+
+	fmt.Fprintf(w, stepReadRefused+"\n"+
 		"qory: %s %s%s denied by the gateway\n", accesskey.ShownValue(d.RequestMethod, false), d.Host, accesskey.ShownValue(d.Path, false))
 }
