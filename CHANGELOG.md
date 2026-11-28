@@ -388,8 +388,9 @@ release may change what an existing document does, and says so under Upgrading.
   container, a new container of the run's image on the wall's inside network, with no
   run secret, no `QORY_RUN_API`, no nested Docker daemon and no hook socket. It writes a
   step of the new kind `container` and returns a `session.StepResult` with the exit
-  status, the signal, `TimedOut`, `OOMKilled`, the first 1 MiB of the masked output and
-  the times. `Close` during a step stops it. The Docker wall implements it with
+  status, the signal, for an exit status from 129 to 192, which may also be a plain
+  exit, `TimedOut`, `OOMKilled`, the first 1 MiB of the masked output and the times.
+  `Close` during a step stops it. The Docker wall implements it with
   `wall.StepWrapper`, whose `Kept` lists each container whose removal failed as a
   `wall.KeptContainer` with the command that removes it, from the run's engine. A step
   container gets no helper: a program the image lacks comes in a read-only mount of
@@ -1398,10 +1399,6 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Fixed
 
-- `session.StepResult.Signal` is set only for an exit status from 129 to 192, signals 1
-  to 64, and is a signal or an exit: a command that exits with 128+N itself looks the
-  same as one that signal N ends. Before, any status above 128 set it, so an exit of
-  200 showed signal 72, which is no Linux signal.
 - `fmt` and `encoding/json` print `server.LinkRunAnswer` with the image's `ref` and
   `relay_image` without their user information. Before, a log of the run answer printed
   a registry's credentials in either.
