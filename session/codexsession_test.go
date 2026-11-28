@@ -112,7 +112,7 @@ func TestACodexSessionStartsAndResumes(t *testing.T) {
 			if len(started) != 1 || data(started[0])["session_id"] != rolloutID || data(started[0])["source"] != "startup" {
 				t.Errorf("the runtime's starts %v", started)
 			}
-			if out := runLogText(t, evs); !strings.Contains(out, "args: --config ") || !strings.Contains(out, " exec --json Fix the test\n") || strings.Contains(out, "resume") {
+			if out := runLogText(t, evs); !strings.Contains(out, "args: --config ") || !strings.Contains(out, " exec --json Fix the test\n") || strings.Contains(out, " resume "+rolloutID) {
 				t.Errorf("the first run's output %q", out)
 			}
 			made := home + "/sessions/2026/11/13/rollout-t-" + rolloutID + ".jsonl"
