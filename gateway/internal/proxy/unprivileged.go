@@ -18,8 +18,9 @@ const UnprivilegedRule = "wall:unprivileged"
 
 // StepReadRule is the rule of a request that came on an unprivileged connection to a
 // host of a credential with [Credential.StepRead], with a method other than an exact
-// GET or HEAD: the proxy sends no such request to the host, in either mode, so a
-// header the step set itself, such as Authorization, never reaches the host on a write.
+// GET or HEAD, or with a method-override header: the proxy sends no such request to the
+// host, in either mode, so a header the step set itself, such as Authorization, never
+// reaches the host on a write.
 const StepReadRule = "wall:steps-read"
 
 // stepReadMethods are the methods, written exactly so, on which the proxy sets a
@@ -27,8 +28,8 @@ const StepReadRule = "wall:steps-read"
 var stepReadMethods = []string{http.MethodGet, http.MethodHead}
 
 // methodOverrides are the headers some servers read as the request's method in place
-// of its own: the proxy sets no credential on an unprivileged connection's request
-// that has any of them.
+// of its own: an unprivileged connection's request to a host of a credential with
+// [Credential.StepRead] that has any of them gets a 403.
 var methodOverrides = []string{"X-HTTP-Method-Override", "X-HTTP-Method", "X-Method-Override"}
 
 // stepRead reports whether r of an unprivileged connection may get a credential with
@@ -48,9 +49,9 @@ func stepRead(r *http.Request) bool {
 
 // stepWrite reports whether r of an unprivileged connection is one the proxy refuses
 // with [StepReadRule]: a credential of its host, of any path, has [Credential.StepRead],
-// and its method is not one of [stepReadMethods].
+// and [stepRead] reports false for r, for its method or a method-override header.
 func stepWrite(creds []*Credential, r *http.Request) bool {
-	return !slices.Contains(stepReadMethods, r.Method) && slices.ContainsFunc(creds, func(c *Credential) bool { return c.StepRead })
+	return !stepRead(r) && slices.ContainsFunc(creds, func(c *Credential) bool { return c.StepRead })
 }
 
 // hasHeader reports whether h has a header named name, case ignored and an underscore
@@ -95,8 +96,8 @@ func isUnprivileged(ctx context.Context) bool {
 // connection that opened with link.UnprivilegedPreamble: the run's allow list and the
 // record apply to its requests, the proxy sets no credential on them but one with
 // [Credential.StepRead] on an exact GET or HEAD ([stepRead]), returns 403 for any other
-// method to such a credential's hosts, sends none of them to a tool and returns 403 for
-// each run API request.
+// method, and for a method-override header, to such a credential's hosts, sends none of
+// them to a tool and returns 403 for each run API request.
 func (p *Proxy) ServeUnprivileged(c net.Conn) { p.ServeConn(&unprivileged{Conn: c}) }
 
 // refuseTool records d, a request on an unprivileged connection to a tool's host, as

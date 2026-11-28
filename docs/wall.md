@@ -352,8 +352,8 @@ sends `QORY-UNPRIVILEGED` and the run key inside TLS. The proxy applies the run'
 list to each request on a marked connection and records it, but sets no credential,
 reaches no tool and returns `403` `unprivileged` for the run API. The one exception is a
 credential with `steps: "read"`: the proxy sets it on an exact `GET` or `HEAD` to its
-hosts and paths, and returns `403` for any other method to its hosts
-([package sources for steps](credentials.md#package-sources-for-steps)).
+hosts and paths, and returns `403` for any other method, or a method-override header,
+to its hosts ([package sources for steps](credentials.md#package-sources-for-steps)).
 
 A request a step container sent may still sit in the relay when the step ends. So the
 join or setup that ends the marking first sets a new hop token in the forwarder, in the

@@ -632,7 +632,7 @@ through `CONNECT` is denied in either mode with a `405`, with the rule
 container or a setup container started with `Unprivileged` is denied in either mode with
 a `403` and the rule `wall:unprivileged` (§The gateway's link, The unprivileged mark), and
 one from there to a host of a credential with `steps: "read"` with a method other than an
-exact `GET` or `HEAD` with a `403` and the rule `wall:steps-read` (§Credentials, Steps and
+exact `GET` or `HEAD`, or with a method-override header, with a `403` and the rule `wall:steps-read` (§Credentials, Steps and
 package sources). Under
 `observe` a path no entry matches is recorded as
 allowed with an empty `path_rule` and passed on, as a host no entry matches is recorded
@@ -1701,11 +1701,11 @@ sets the credential only on a `GET` or `HEAD`, written exactly so, whose path th
 credential's paths match, with no `X-HTTP-Method-Override`, `X-HTTP-Method` or
 `X-Method-Override` header, empty or not, in any case or with an underscore. The proxy
 replaces an `Authorization` the step sent, so the step needs no login, and the step gets
-no value, variable or placeholder. A `GET` with an override header, or to a path outside
-the paths, passes as the run's policy allows it, with no credential. Every request of
-the mark to the credential's hosts with another method, on any path, gets a `403` from
-the proxy and never reaches the host, so a header the step set itself, such as a token
-in `Authorization`, never reaches the host on a write; the rule is `wall:steps-read`,
+no value, variable or placeholder. A `GET` to a path outside the paths passes as the
+run's policy allows it, with no credential. Every request of the mark to the
+credential's hosts with another method, or with one of those override headers, on any
+path, gets a `403` from the proxy and never reaches the host, so a header the step set
+itself, such as a token in `Authorization`, never reaches the host on a write; the rule is `wall:steps-read`,
 and the first line is `qory: run this from the session: steps and unprivileged setup
 containers send only GET or HEAD here.` Sessions, host work and the setup without
 `Unprivileged` get the credential as without `steps`.
@@ -5952,8 +5952,8 @@ TLS, bound. The gateway serves such a connection through the run's proxy with it
 policy, its allow list and its record, and with these differences: it sets no
 credential and no key of a key group on any request, so the placeholders reach the host
 as they are, but a credential with `steps: "read"` on an exact `GET` or `HEAD` to its
-hosts and paths, and any other method to that credential's hosts gets a `403` with the
-rule `wall:steps-read` (§Credentials, Steps and package sources); a request for a tool's host gets a `403` with the rule `wall:unprivileged`,
+hosts and paths, and any other method, or a method-override header, to that credential's
+hosts gets a `403` with the rule `wall:steps-read` (§Credentials, Steps and package sources); a request for a tool's host gets a `403` with the rule `wall:unprivileged`,
 whose first line is `qory: run this from the session: steps and unprivileged setup
 containers reach no tool.`; and the run API returns `403` `unprivileged` (§The run API).
 A connection the forwarder took while the mark was on keeps it. The next join, or setup

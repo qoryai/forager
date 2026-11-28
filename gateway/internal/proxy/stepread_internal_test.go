@@ -190,35 +190,52 @@ func TestAStepWritesToAStepReadHostGetA403(t *testing.T) {
 	}
 }
 
-// TestAStepGetsNoStepReadCredentialOutsideItsRule pins that a step's GET gets no
-// credential with StepRead when it has a method-override header, in any case, with an
-// underscore or empty, or when its path is outside the credential's paths: it reaches
-// the origin with the step's Authorization, recorded with no credential. A model key is
+// TestAStepOverrideToAStepReadHostGetsA403 pins the 403 with the rule wall:steps-read
+// to a step's GET or HEAD to a host of a credential with StepRead that has a
+// method-override header, each of methodOverrides, in another case, with an underscore
+// or empty, on a path of the credential and outside it: the origin gets none of them,
+// so the step's Authorization never reaches the host through an override.
+func TestAStepOverrideToAStepReadHostGetsA403(t *testing.T) {
+	s := newStepReadRun(t)
+	step := s.client(t, link.UnprivilegedLine(s.secret))
+	var headers []http.Header
+	for _, name := range methodOverrides {
+		headers = append(headers, http.Header{http.CanonicalHeaderKey(name): {"PUT"}})
+	}
+	headers = append(headers, http.Header{"X_http_method_override": {"PUT"}}, http.Header{"X-Http-Method-Override": {""}})
+	for _, h := range headers {
+		for _, c := range []struct{ method, path string }{{http.MethodGet, "/npm/left-pad"}, {http.MethodHead, "/npm/left-pad"}, {http.MethodGet, "/other"}} {
+			h := h.Clone()
+			h.Set("Authorization", "Bearer other")
+			code, body := stepSend(t, step, c.method, "https://"+stepSourceHost+c.path, h)
+			if code != http.StatusForbidden || (c.method == http.MethodGet && !strings.HasPrefix(body, "qory: run this from the session: steps and unprivileged setup containers send only GET or HEAD here.\n")) {
+				t.Errorf("%s %s with %v: %d %q", c.method, c.path, h, code, body)
+			}
+			if d := s.obs.at(-1); d.PathRule != StepReadRule || d.Allowed || d.Outcome != Refused || d.Credential != "" {
+				t.Errorf("%s %s with %v: the record %+v", c.method, c.path, h, d)
+			}
+		}
+	}
+	if n := s.hits(); n != 0 {
+		t.Fatalf("the origin got %d requests with an override header: %+v", n, s.got)
+	}
+}
+
+// TestAStepGetsNoStepReadCredentialOutsideItsRule pins that a step's GET to a path
+// outside the credential's paths gets no credential with StepRead: it reaches the
+// origin with the step's Authorization, recorded with no credential. A model key is
 // never set for a step, even marked StepRead and with its placeholder sent.
 func TestAStepGetsNoStepReadCredentialOutsideItsRule(t *testing.T) {
 	s := newStepReadRun(t)
 	step := s.client(t, link.UnprivilegedLine(s.secret))
-	for _, c := range []struct {
-		what   string
-		path   string
-		header http.Header
-	}{
-		{"X-HTTP-Method-Override", "/npm/left-pad", http.Header{"X-Http-Method-Override": {"PUT"}}},
-		{"X-HTTP-Method", "/npm/left-pad", http.Header{"X-Http-Method": {"PUT"}}},
-		{"X-Method-Override", "/npm/left-pad", http.Header{"X-Method-Override": {"DELETE"}}},
-		{"an underscore", "/npm/left-pad", http.Header{"X_http_method_override": {"PUT"}}},
-		{"an empty override", "/npm/left-pad", http.Header{"X-Http-Method-Override": {""}}},
-		{"a path outside paths", "/other/left-pad", nil},
-	} {
-		code, body := stepSend(t, step, http.MethodGet, "https://"+stepSourceHost+c.path, c.header)
-		if got := s.last(); code != http.StatusOK || got.path != c.path || got.auth != "Bearer stand-in" {
-			t.Errorf("%s: %d %q, the origin got %+v", c.what, code, body, got)
-		}
-		if d := s.obs.at(-1); d.Credential != "" || !d.Allowed {
-			t.Errorf("%s: the record %+v", c.what, d)
-		}
+	code, body := stepSend(t, step, http.MethodGet, "https://"+stepSourceHost+"/other/left-pad", nil)
+	if got := s.last(); code != http.StatusOK || got.path != "/other/left-pad" || got.auth != "Bearer stand-in" {
+		t.Errorf("a path outside paths: %d %q, the origin got %+v", code, body, got)
 	}
-	code, body := stepSend(t, step, http.MethodGet, "https://"+stepModelHost+"/v1/messages", http.Header{"Authorization": {"Bearer " + stepModelStand}})
+	if d := s.obs.at(-1); d.Credential != "" || !d.Allowed {
+		t.Errorf("a path outside paths: the record %+v", d)
+	}
+	code, body = stepSend(t, step, http.MethodGet, "https://"+stepModelHost+"/v1/messages", http.Header{"Authorization": {"Bearer " + stepModelStand}})
 	if got := s.last(); code != http.StatusOK || got.auth != "Bearer "+stepModelStand {
 		t.Errorf("a model key: %d %q, the origin got %+v", code, body, got)
 	}

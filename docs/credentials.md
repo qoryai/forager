@@ -665,8 +665,9 @@ gateway:
   with no `X-HTTP-Method-Override`, `X-HTTP-Method` or `X-Method-Override` header. The
   step needs no login: the proxy adds the header, and replaces any `Authorization` the
   step sent. The step's environment and files contain no value and no placeholder.
-- Any other method from a step to the credential's hosts gets a `403`, and never reaches
-  the host, with the rule `wall:steps-read`:
+- Any other method from a step to the credential's hosts, and a `GET` or `HEAD` with one
+  of those override headers, gets a `403`, and never reaches the host, with the rule
+  `wall:steps-read`:
 
   ```text
   qory: run this from the session: steps and unprivileged setup containers send only GET or HEAD here.
