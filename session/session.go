@@ -53,6 +53,9 @@ const MaxLabels = server.MaxLabels
 // errTimeout is the cause of the runtime's context ending at the spec's Timeout.
 var errTimeout = errors.New("the run's time limit")
 
+// errInactive is the cause of the runtime's context ending at the spec's Inactivity.
+var errInactive = errors.New("the session's inactivity limit")
+
 // errRunClosed is the cause of the run's context ending when the gateway closes the
 // run: a 410 on the link, or the gateway's 400 to a batch.
 var errRunClosed = errors.New("the run was closed")

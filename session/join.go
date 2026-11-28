@@ -259,8 +259,8 @@ func (r *Run) checkSession(spec SessionSpec) (runSpec, runtimes.Runtime, error) 
 	if s.StopGrace == 0 {
 		s.StopGrace = DefaultStopGrace
 	}
-	if s.Timeout < 0 || s.StopGrace < 0 {
-		return runSpec{}, nil, errors.New("the timeout or the stop grace is negative")
+	if s.Timeout < 0 || s.Inactivity < 0 || s.StopGrace < 0 {
+		return runSpec{}, nil, errors.New("the timeout, the inactivity limit or the stop grace is negative")
 	}
 	if err := CheckStopSignal(s.StopSignal); err != nil {
 		return runSpec{}, nil, err
@@ -1048,9 +1048,16 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 	// is drained counts, and only behind a wall: without one there is no enclosure.
 	var measureMu sync.Mutex
 	var measure map[string]any
+	// activity is the timer of SessionSpec.Inactivity, nil for none: a record of the
+	// run socket other than the measure, a chunk of the runtime's output and the growth
+	// of a transcript are progress. It starts with the runtime, beside the time limit.
+	activity := newIdle(spec.Inactivity, time.Now)
 	// records returns an error for a setup record that is not recorded; Serve counts it
 	// against the cap on a connection's bad lines.
 	records := func(rec runtimes.Record) error {
+		if rec.Source != runtimes.SourceMeasure {
+			activity.progress()
+		}
 		switch rec.Source {
 		case runtimes.SourceSetup:
 			return setupSteps.handle(rec)
@@ -1175,6 +1182,7 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 	endStep(event.StateSucceeded)
 	logs := func(stream string) func([]byte) {
 		return func(b []byte) {
+			activity.progress()
 			r.write(event.RunLog, map[string]any{"stream": stream, "bytes": encode(b), "session": n})
 		}
 	}
@@ -1201,6 +1209,9 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 	// the runtime below, and a panic in between.
 	endTranscript := func() {}
 	if tr != nil {
+		if activity != nil {
+			tr.progress = activity.progress
+		}
 		endTranscript = tr.start(cmp.Or(spec.transcriptPoll, transcriptPoll))
 	}
 	defer endTranscript()
@@ -1221,16 +1232,18 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 		stopLimit = func() { limit.Stop() }
 	}
 	defer stopLimit()
+	activity.arm(func() { cancelLimitCause(errInactive) })
+	defer activity.stop()
 	r.stops.arm(stopRuntime)
-	// Whether the session was cancelled, and whether it timed out, is decided the moment
-	// the runtime's exit is observed. Cancelled: the caller's context had ended by then,
-	// and neither the limit nor the gateway's close had ended the runtime's context
-	// first; the first end is the cause. Timed out: the limit ended it first, and its
-	// stop signal reached the runtime before the exit was observed; a runtime that
-	// exited by itself before that signal, whatever its status, is decided by its exit.
-	// What ends the context later changes nothing. A stop in the gateway's answer to a
-	// batch is decided after the exit, below.
-	var cancelled, timedOut bool
+	// Whether the session was cancelled, and whether it timed out or was inactive, is
+	// decided the moment the runtime's exit is observed. Cancelled: the caller's context
+	// had ended by then, and neither a limit nor the gateway's close had ended the
+	// runtime's context first; the first end is the cause. Timed out, or inactive: that
+	// limit ended it first, and its stop signal reached the runtime before the exit was
+	// observed; a runtime that exited by itself before that signal, whatever its status,
+	// is decided by its exit. What ends the context later changes nothing. A stop in the
+	// gateway's answer to a batch is decided after the exit, below.
+	var cancelled, timedOut, inactive bool
 	// postingAtExit is the count of events on the link in batches whose post began when
 	// the runtime's exit was observed, -1 until then.
 	var postingAtExit atomic.Int64
@@ -1238,8 +1251,9 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 	decide := sync.OnceFunc(func() {
 		postingAtExit.Store(int64(r.posts.Posting()))
 		cause := context.Cause(limited)
-		cancelled = ctx.Err() != nil && !errors.Is(cause, errTimeout) && !errors.Is(cause, errRunClosed) && !errors.Is(cause, errModelKeyStop)
+		cancelled = ctx.Err() != nil && !errors.Is(cause, errTimeout) && !errors.Is(cause, errInactive) && !errors.Is(cause, errRunClosed) && !errors.Is(cause, errModelKeyStop)
 		timedOut = errors.Is(cause, errTimeout) && proc.stopped.Load()
+		inactive = errors.Is(cause, errInactive) && proc.stopped.Load()
 	})
 	proc.exited = func() {
 		decide()
@@ -1248,12 +1262,12 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 		}
 	}
 	// The setup's records are recorded once the launch starts; a command that exits
-	// otherwise than 0 once the session stops the launch, at the limit, the context's
+	// otherwise than 0 once the session stops the launch, at a limit, the context's
 	// end or the run's close, was cancelled. The end of limited once the launch exited
 	// is no stop.
 	setupSteps.start(func() bool {
 		cause := context.Cause(limited)
-		return errors.Is(cause, errTimeout) || errors.Is(cause, errModelKeyStop) || ctx.Err() != nil || errors.Is(context.Cause(runCtx), errRunClosed)
+		return errors.Is(cause, errTimeout) || errors.Is(cause, errInactive) || errors.Is(cause, errModelKeyStop) || ctx.Err() != nil || errors.Is(context.Cause(runCtx), errRunClosed)
 	})
 	afterSteps.start(func() bool { return false })
 	var exit exitStatus
@@ -1267,6 +1281,7 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 		exit, err = proc.runPipes(limited)
 	}
 	closeRoute()
+	activity.stop()
 	// A run closed from outside has nothing further posted, whatever the runtime's
 	// status.
 	closed := errors.Is(context.Cause(runCtx), errRunClosed)
@@ -1294,7 +1309,7 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 		codexUsage = tr.codexUsage(codexThread)
 	}
 	// A setup step still open when the launch ended has no exit status.
-	setupSteps.finish(closed || timedOut || cancelled)
+	setupSteps.finish(closed || timedOut || inactive || cancelled)
 	if err != nil && !closed {
 		r.stops.end()
 		if writesResult {
@@ -1317,7 +1332,7 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 	// event queued so far was in a batch whose post began before the exit, the session
 	// writes a heartbeat for that batch. The gateway takes a stop back once it accepts
 	// dev.qory.session.exited, so the answer is read before that event is written.
-	if !closed && !timedOut && !cancelled {
+	if !closed && !timedOut && !inactive && !cancelled {
 		if at := postingAtExit.Load(); at < 0 || int64(r.posts.Queued()) == at {
 			r.beat()
 		}
@@ -1347,6 +1362,12 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 	case timedOut:
 		// The time limit stopped the runtime before it said how it went.
 		state, reason = event.StateCancelled, event.ReasonTimeout
+	case inactive:
+		// The inactivity limit stopped the runtime. No reason on the wire stands for
+		// this stop: the runtime's exit decides, before a stop in a batch's answer.
+		if exit.code == 0 {
+			state = event.StateSucceeded
+		}
 	case cancelled:
 		// It was stopped from where it was started, a Ctrl-C, before it said how it went.
 		state, reason = event.StateCancelled, event.ReasonInterrupted
@@ -1381,7 +1402,7 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 	if writesResult && !closed {
 		r.writeCodexResult(n, codexThread, state, codexUsage, masker, hidden, neutralText)
 	}
-	res := &Result{RunID: r.id, Dir: dir, SessionDir: sessionDir, Session: n, ExitCode: exit.code, Signal: exit.signal, State: state, Reason: reason, TimedOut: timedOut && !closed, Cancelled: cancelled, RunClosed: closed, After: afterSteps.result()}
+	res := &Result{RunID: r.id, Dir: dir, SessionDir: sessionDir, Session: n, ExitCode: exit.code, Signal: exit.signal, State: state, Reason: reason, TimedOut: timedOut && !closed, Inactive: inactive && !closed, Cancelled: cancelled, RunClosed: closed, After: afterSteps.result()}
 	switch {
 	case closed:
 		// The gateway wrote the session's dev.qory.session.exited in its stream when it

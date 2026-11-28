@@ -109,6 +109,12 @@ type transcript struct {
 	// hooks, when not nil, gets each open of a rollout and each read of a rollout's
 	// first bytes; a test counts them or changes the file there. Nil outside tests.
 	hooks *rolloutHooks
+	// progress, when not nil, is called on each read that finds the file grown, and on
+	// each read that finds another transcript of the session grown ([transcript.watch]).
+	// It is set before start. sizes is the size of each file the last watch found, nil
+	// before the first; only the goroutine of start reads and writes it.
+	progress func()
+	sizes    map[string]int64
 }
 
 // maxTranscriptLine is the longest line of a transcript the session sends, 8 MiB: the
@@ -342,6 +348,9 @@ func (t *transcript) run(stop <-chan struct{}, interval time.Duration) {
 			return
 		case <-tick.C:
 			t.poll(false)
+			if t.progress != nil {
+				t.watch()
+			}
 		}
 	}
 }
@@ -402,6 +411,9 @@ func (t *transcript) poll(final bool) {
 	}
 	if len(b) == 0 && !final {
 		return
+	}
+	if len(b) > 0 && t.progress != nil {
+		t.progress()
 	}
 	t.read += int64(len(b))
 	data := b
@@ -756,6 +768,12 @@ func openUnlinked(base, start string) (int, error) {
 	if err != nil {
 		return -1, err
 	}
+	return openNames(fd, start)
+}
+
+// openNames opens start below the directory fd, which it closes, each name with
+// [openDirAt]: a symbolic link or no directory among them is [errLinked].
+func openNames(fd int, start string) (int, error) {
 	for s := range strings.SplitSeq(start, "/") {
 		if s == "" {
 			continue

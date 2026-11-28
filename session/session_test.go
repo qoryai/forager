@@ -90,6 +90,8 @@ func TestMain(m *testing.M) {
 		os.Exit(fakeSetupRecords())
 	case os.Getenv("FAKE_SOCKET_RECORDS") != "":
 		os.Exit(fakeSocketRecords())
+	case os.Getenv("FAKE_HOOK_TICKS") != "":
+		os.Exit(fakeHookTicks())
 	case os.Getenv("QORY_TEST_FORWARD") != "":
 		if err := socket.Forward(context.Background(), os.Getenv(session.EnvSocket), os.Stdin); err != nil {
 			fmt.Fprintln(os.Stderr, err)
