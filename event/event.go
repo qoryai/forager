@@ -43,7 +43,7 @@ const (
 	// a runtime whose descriptor has resume.
 	SessionTranscript = "dev.qory.session.transcript"
 	// SessionResume is whether a session restored the conversation of the paused run
-	// its run continues: at most one per session, right before the runtime starts.
+	// its run continues: at most one per session, right before the launch starts.
 	SessionResume = "dev.qory.session.resume"
 	// StepStarted and StepExited mark one step of a run's host work, such as a fetch
 	// or a compose: its start, and its end with an outcome.

@@ -813,7 +813,7 @@ func noResumeAnswer(g *linktest.Fake) {
 }
 
 // TestTheSessionResumeEventHasEachState pins dev.qory.session.resume, one for the
-// session, right before its runtime starts: restored for a restore, not_restored with
+// session, right before the launch starts: restored for a restore, not_restored with
 // the fix and the cause of the stderr line for a read of the transcript that fails, and
 // not_asked for a run answer with no resume. Every batch passes the link's schema.
 func TestTheSessionResumeEventHasEachState(t *testing.T) {

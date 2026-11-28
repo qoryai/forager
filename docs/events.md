@@ -195,7 +195,7 @@ cause, a `404` from the gateway among the causes. Behind a wall the same happens
 the wall cannot bind the transcript directory where the agent's user writes it. See the
 contract's §The events, A session's transcript.
 
-Each session writes `dev.qory.session.resume` right before its runtime starts, with
+Each session writes `dev.qory.session.resume` right before the launch starts, with
 `session` and `state`. `restored` means the transcript is in place and the launch has
 the resume arguments. `not_restored` means the run answer has `resume` and the runtime
 starts without the earlier conversation; `fix` and `cause` are the two parts of the
@@ -204,7 +204,7 @@ second `stderr` line, masked, at most 2048 bytes each. A session whose runtime h
 can resume a conversation`, and the run's next session whose runtime has `resume`
 tries. `not_asked` means the run answer has no `resume`, for every session of the run.
 In a run with `resume`, a session after the one that tried writes none, and so does a
-session that fails before its runtime starts.
+session whose join fails. Setup commands inside the wall run after it.
 
 Codex prints no result line, so the session writes the `dev.qory.runtime.result` of
 each launch of Codex itself, right before the session's `dev.qory.session.exited`, for

@@ -1172,9 +1172,10 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 		return fail(errRunClosed)
 	}
 	// The join's last check is above: the session's dev.qory.session.resume comes right
-	// before its runtime starts, with the outcome of the resume, the wall's transcript
-	// check included, so a session that fails before its runtime starts has none. A later
-	// session of a run whose earlier session tried has none either.
+	// before the launch starts, with the outcome of the resume, the wall's transcript
+	// check included, so a session whose join fails has none. The session's setup
+	// commands run inside the launch, after it. A later session of a run whose earlier
+	// session tried has none either.
 	if resumed.state != "" {
 		r.write(event.SessionResume, r.resumeData(n, resumed, neutral))
 	}

@@ -2180,7 +2180,7 @@ The types, one namespace. Forager's:
 | `dev.qory.run.heartbeat` | every `interval_seconds` from the accepted registration until the final event, or from `dev.qory.run.started` when the run has no server; `elapsed_seconds` counts since the open's discovery of its gateway's link | `elapsed_seconds`, `interval_seconds` |
 | `dev.qory.session.exited` | a session ended: its runtime exited or was stopped, its join was refused, or the run ended while it ran, when the gateway's or the resend's `dev.qory.session.exited` comes right before the run's `dev.qory.run.exited`; one per join, the last event of the session's | `session`, `state`, `exit_code`, `signal`, `reason`, `duration_ms`, `peak_memory_bytes`, `cpu_time_ms` |
 | `dev.qory.session.transcript` | one per chunk of the transcript of a runtime's session, for a runtime whose descriptor has `resume`, between the session's `dev.qory.session.started` and `dev.qory.session.exited` (A session's transcript, below) | `session`, `session_id`, `path`, `offset`, `bytes` |
-| `dev.qory.session.resume` | whether the session restored the conversation of the paused run its run continues; at most one per session, after its `dev.qory.session.started`, right before its runtime starts, so a session that fails before has none; in a run with `resume`, a later session than the one that tried has none (§The run API, The transcript of a paused run) | `session`, `state`: `restored`, `not_restored` or `not_asked`; with `not_restored`, `fix` and `cause` |
+| `dev.qory.session.resume` | whether the session restored the conversation of the paused run its run continues; at most one per session, after its `dev.qory.session.started`, right before the launch starts, so a session whose join fails has none, and before the session's setup commands; in a run with `resume`, a later session than the one that tried has none (§The run API, The transcript of a paused run) | `session`, `state`: `restored`, `not_restored` or `not_asked`; with `not_restored`, `fix` and `cause` |
 | `dev.qory.run.exited` | the run ended: the close wrote the caller's outcome, or the run ended without a close; the result and the last event, as `dev.qory.run.refused` is the last of a refused run | `state`, `exit_code`, `signal`, `reason`, `duration_ms` |
 | `dev.qory.run.refused` | the run was refused before it started; in place of `dev.qory.run.started`, the first event after `dev.qory.run.registered` where there is one, heartbeats aside, and the last. The session writes it: when a gateway refused the run request, with the code in its answer on the link, which opens no run at the gateway, recorded only in the session's record, and nothing reaches the server for it; when a gateway's `410` closed the run before the runtime started, with the `410`'s code, `session_lost`, `batch_refused`, `stopped` or `run_closed`, and `status` `410`, only in the session's record; when the session fails after the gateway's run answer and before it writes `dev.qory.run.started`, posted on the link too, and the gateway delivers it | `code`; for a gateway's `410` its code and `status`, `410`; for a gateway's refusal its code and, when it lists any, `names`; for a refusal of the server's its code and `status`. A code without `status` is one of the schema's list; a code of the server's, with its `status`, is kept as the server sent it, one the list does not hold yet included, and a receiver shows a code it does not know as it is |
 
@@ -6064,9 +6064,11 @@ such as `Check that the control plane has the transcript of run <run id>` for a 
 that failed.
 
 The session writes the outcome as `dev.qory.session.resume`, after its
-`dev.qory.session.started`, right before its runtime starts, once every check of the
-join passed, the wall's check of the transcript directory included: a session that
-fails before its runtime starts writes none. `state` is one of three:
+`dev.qory.session.started`, right before the launch starts, once every check of the
+join passed, the wall's check of the transcript directory included: a session whose
+join fails writes none. The session's setup commands inside the wall (§The wall) run
+after it, so a session whose setup command fails has one, and its runtime does not
+start. `state` is one of three:
 
 - `restored`: the transcript is in place and the launch has the descriptor's
   `resume.args`. Whether the runtime then resumed is `source` of its
