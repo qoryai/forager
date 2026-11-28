@@ -1,6 +1,7 @@
 package wall
 
 import (
+	"archive/tar"
 	"bytes"
 	"context"
 	"errors"
@@ -780,5 +781,55 @@ func TestDockerRestartRelayAfterAFailedRestart(t *testing.T) {
 	relay := []string{"rm", "--force", "--volumes", "qory-" + runID + "-relay"}
 	if n := len(slices.DeleteFunc(slices.Clone(e.made), func(c []string) bool { return !slices.Equal(c, relay) })); n != 1 {
 		t.Errorf("the relay's removal is listed %d times", n)
+	}
+}
+
+// TestASetupOrAfterTargetThroughALinkInTheImageIsRefused pins StartSetup's and
+// WrapAfter's check of the names from / down to each Target in the image, as Wrap's: a
+// Target under a symbolic link fails before the container starts, and the same Target
+// under a directory passes.
+func TestASetupOrAfterTargetThroughALinkInTheImageIsRefused(t *testing.T) {
+	dir := tar.Header{Typeflag: tar.TypeDir, Mode: 0o755}
+	link := tar.Header{Typeflag: tar.TypeSymlink, Linkname: "lib", Mode: 0o777}
+	const refused = `wall docker: make "/var/lib" a directory or file in the image, not a symbolic link`
+	for _, container := range []string{"setup", "after"} {
+		for name, c := range map[string]struct {
+			heads map[string]tar.Header
+			want  string
+		}{
+			"a parent that is a link":      {map[string]tar.Header{"/var": dir, "/var/lib": link}, refused},
+			"a parent that is a directory": {map[string]tar.Header{"/var": dir, "/var/lib": dir}, ""},
+		} {
+			t.Run(container+", "+name, func(t *testing.T) {
+				rec := &recorder{t: t, gateway: "172.30.0.1", uid: 1000, heads: c.heads}
+				d := &Docker{Helper: "/opt/qory/qory-linux", RelayArgs: []string{"relay"}, HoldArgs: []string{"run", "hold"}, sys: rec}
+				enc, err := d.Prepare(context.Background(), Request{RunID: runID, Image: "example.com/agent:1"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer enc.Close(context.Background())
+				e := enc.(*dockerEnclosure)
+				l := setupLaunch()
+				l.CA = nil
+				l.Mounts = append(l.Mounts, Mount{Path: "/runs/r1/tool", Target: "/var/lib/tool"})
+				var ran bool
+				if container == "setup" {
+					err = e.StartSetup(context.Background(), l)
+					ran = slices.ContainsFunc(rec.lines, func(l string) bool { return strings.Contains(l, " run --detach --name qory-"+runID+"-setup ") })
+				} else {
+					// WrapAfter returns the docker run of After's container, which the session starts.
+					l.Command = "/opt/qory/qory-linux"
+					var got Launch
+					got, err = e.WrapAfter(context.Background(), l)
+					ran = strings.Contains(words(got.Args), "run --rm --name qory-"+runID+"-after ")
+				}
+				switch {
+				case c.want == "" && (err != nil || !ran):
+					t.Fatalf("the %s container: %v, started %v", container, err, ran)
+				case c.want != "" && (err == nil || !strings.HasPrefix(err.Error(), c.want) || ran):
+					t.Fatalf("the %s container: %v, started %v; want an error that starts with %q", container, err, ran, c.want)
+				}
+			})
+		}
 	}
 }

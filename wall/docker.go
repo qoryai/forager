@@ -1332,11 +1332,18 @@ func (e *dockerEnclosure) Wrap(ctx context.Context, l Launch) (Launch, error) {
 // password and the agent's address only. The environment, through a file, is l.Env, the
 // proxy variables, the socket's and, with l.CA, the variables that point at the bundle.
 // With nested Docker the container runs under the same runtime, with no root, no daemon,
-// no store volume and no IPv6 sysctl, as Wrap sets none. The entrypoint is l.Command. It starts the relay and runs the run's first use of the
-// enclosure when neither ran, as Wrap does.
+// no store volume and no IPv6 sysctl, as Wrap sets none. The entrypoint is l.Command. It
+// refuses a mount whose Target goes through a symbolic link in the image before anything
+// starts, [dockerEnclosure.targetLinks], as Wrap does. It starts the relay and runs the
+// run's first use of the enclosure when neither ran, as Wrap does.
 func (e *dockerEnclosure) WrapAfter(ctx context.Context, l Launch) (Launch, error) {
 	mounts, dir, err := e.mounts(l)
 	if err != nil {
+		return Launch{}, err
+	}
+	// As for the agent's container: a Target through a symbolic link in the image could
+	// put the bind over another mount.
+	if err := e.targetLinks(ctx, l); err != nil {
 		return Launch{}, err
 	}
 	helper, err := mount(e.d.Helper, HelperPath, true)
@@ -1491,8 +1498,10 @@ func (e *dockerEnclosure) removeContainer(ctx context.Context, name string, gone
 // entrypoint is the helper with HoldArgs, [Hold], so it runs until
 // [dockerEnclosure.RemoveSetup] or Close removes it. It starts the relay first when it
 // has not started, [dockerEnclosure.StartRelay], and runs the run's first use of the
-// enclosure when no container of the run's image ran it, as Wrap does. l.Command, l.Args,
-// l.Interactive and l.Socket are not read: the setup container gets no hook socket.
+// enclosure when no container of the run's image ran it, as Wrap does. It refuses a
+// mount whose Target goes through a symbolic link in the image before anything starts,
+// [dockerEnclosure.targetLinks], as Wrap does. l.Command, l.Args, l.Interactive and
+// l.Socket are not read: the setup container gets no hook socket.
 func (e *dockerEnclosure) StartSetup(ctx context.Context, l Launch) error {
 	if len(e.d.HoldArgs) == 0 {
 		return errors.New("wall docker: setup needs the helper's arguments that keep the setup container running, HoldArgs")
@@ -1503,6 +1512,11 @@ func (e *dockerEnclosure) StartSetup(ctx context.Context, l Launch) error {
 	l.Socket = ""
 	mounts, _, err := e.mounts(l)
 	if err != nil {
+		return err
+	}
+	// As for the agent's container: a Target through a symbolic link in the image could
+	// put the bind over another mount.
+	if err := e.targetLinks(ctx, l); err != nil {
 		return err
 	}
 	helper, err := mount(e.d.Helper, HelperPath, true)

@@ -7237,7 +7237,8 @@ up in its parent, so two binds of one root are allowed:
   comma, double quote or newline. Empty, the place inside is its path. A target that
   breaks this fails the join, with no code. A name from `/` down to a target that is a
   symbolic link in the image, such as `/lib64` in an image where it links to `lib`,
-  fails the session: the engine follows it, so the bind could resolve over another mount or
+  fails the session, and fails the setup container, After's container or a step
+  container that binds the mount: the engine follows it, so the bind could resolve over another mount or
   over `/qory`. A name inside another mount's place inside is not read from the image.
   For a read-only mount with a target, a directory of the image on the way to the
   outermost mount whose place inside contains the target, in which the agent can rename

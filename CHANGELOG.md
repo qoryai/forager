@@ -2507,6 +2507,16 @@ release may change what an existing document does, and says so under Upgrading.
   the containers might still run. A failed `docker network rm` still counts `no such`
   and `not found` as gone.
 
+#### Security
+
+- The Docker wall checks each mount's `Target` in the image before it starts the setup
+  container or After's container, as it does for the agent's container and a step
+  container: a name on the way to it that is a symbolic link in the image is refused
+  with `make <name> a directory or file in the image, not a symbolic link`, and so is a
+  read-only mount that the container's user can move by renaming a folder above it.
+  Before, the engine followed such a link, so the bind could land over another mount
+  or over `/qory`.
+
 ### Session
 
 #### Upgrading
