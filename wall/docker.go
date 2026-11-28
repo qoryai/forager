@@ -1196,7 +1196,7 @@ func (e *dockerEnclosure) Wrap(ctx context.Context, l Launch) (Launch, error) {
 	if err != nil {
 		return Launch{}, err
 	}
-	if err := e.targetLinks(ctx, l); err != nil {
+	if err := e.targetLinks(ctx, l, "the agent's container"); err != nil {
 		return Launch{}, err
 	}
 	helper, err := mount(e.d.Helper, HelperPath, true)
@@ -1343,7 +1343,7 @@ func (e *dockerEnclosure) WrapAfter(ctx context.Context, l Launch) (Launch, erro
 	}
 	// As for the agent's container: a Target through a symbolic link in the image could
 	// put the bind over another mount.
-	if err := e.targetLinks(ctx, l); err != nil {
+	if err := e.targetLinks(ctx, l, "After's container"); err != nil {
 		return Launch{}, err
 	}
 	helper, err := mount(e.d.Helper, HelperPath, true)
@@ -1516,7 +1516,7 @@ func (e *dockerEnclosure) StartSetup(ctx context.Context, l Launch) error {
 	}
 	// As for the agent's container: a Target through a symbolic link in the image could
 	// put the bind over another mount.
-	if err := e.targetLinks(ctx, l); err != nil {
+	if err := e.targetLinks(ctx, l, "the setup container"); err != nil {
 		return err
 	}
 	helper, err := mount(e.d.Helper, HelperPath, true)
@@ -1807,8 +1807,10 @@ func (e *dockerEnclosure) mounts(l Launch) ([]string, string, error) {
 // no rename moves. The walk stops at the first name the image does not have: the
 // engine makes it and those below it, owned by root and mode 0755. A directory
 // [dockerEnclosure.copyDirs] makes for the transcript bind is the agent's, mode 0700,
-// and the walk goes on past it. / is not read.
-func (e *dockerEnclosure) targetLinks(ctx context.Context, l Launch) error {
+// and the walk goes on past it. / is not read. who is the container that the texts
+// name, such as "the agent's container" or "the setup container"; each container of
+// the run runs as the wall's user.
+func (e *dockerEnclosure) targetLinks(ctx context.Context, l Launch, who string) error {
 	mounts := l.Mounts
 	placeOf := func(m Mount) string {
 		if m.Target != "" {
@@ -1855,14 +1857,14 @@ func (e *dockerEnclosure) targetLinks(ctx context.Context, l Launch) error {
 				break
 			}
 			if h.Typeflag == tar.TypeSymlink {
-				shown := accesskey.ShownValue(q, true)
-				return fmt.Errorf("wall docker: make %s a directory or file in the image, not a symbolic link: %s is a "+
-					"symbolic link in the image, which the engine follows, so the bind could resolve over another mount or "+
-					"over /qory", shown, shown)
+				return fmt.Errorf("wall docker: replace the symbolic link in the image with a directory or file.\n"+
+					"%s is a symbolic link in the image, on the way to the mount at %s. The engine follows it when it "+
+					"starts %s, so the bind could land over another mount or over /qory.",
+					accesskey.ShownValue(q, true), accesskey.ShownValue(m.Target, true), who)
 			}
 		}
 	}
-	var who *renamer
+	var ids *renamer
 	for _, m := range mounts {
 		if m.Target == "" || !m.ReadOnly {
 			continue
@@ -1873,12 +1875,12 @@ func (e *dockerEnclosure) targetLinks(ctx context.Context, l Launch) error {
 				outer = at
 			}
 		}
-		if who == nil {
-			ids, err := e.newRenamer(ctx, l)
+		if ids == nil {
+			r, err := e.newRenamer(ctx, l)
 			if err != nil {
 				return err
 			}
-			who = ids
+			ids = r
 			for _, d := range ids.made {
 				heads[d] = &tar.Header{Typeflag: tar.TypeDir, Mode: 0o700, Uid: ids.uid, Gid: ids.gid}
 			}
@@ -1896,30 +1898,38 @@ func (e *dockerEnclosure) targetLinks(ctx context.Context, l Launch) error {
 			if err != nil {
 				return err
 			}
-			found := who.renames(h, next)
+			found := ids.renames(h, next)
 			if found == "" {
 				continue
 			}
 			shown := accesskey.ShownValue(q, true)
-			fix := fmt.Sprintf("wall docker: make %s in the image owned by root and writable by root alone, or show the "+
-				"mount %s at a place outside it", shown, accesskey.ShownValue(m.Path, true))
-			rest := fmt.Sprintf("can rename %s on the way to the read-only mount at %s, and the bind moves with it",
-				accesskey.ShownValue(names[k+1], true), accesskey.ShownValue(m.Target, true))
-			if slices.Contains(who.made, q) {
-				return fmt.Errorf("wall docker: show the mount %s at a place outside %s: the wall makes %s for the "+
-					"transcript directory, mode 0700 and owned by the agent, %d:%d, so the agent %s",
-					accesskey.ShownValue(m.Path, true), shown, shown, who.uid, who.gid, rest)
+			const fix = "wall docker: give the folder in the image to root, writable by root alone, or move the mount.\n"
+			rest := fmt.Sprintf("can rename %s on the way to the read-only mount %s at %s, and the bind moves with it. "+
+				"To move the mount, show it at a place outside %s.", accesskey.ShownValue(names[k+1], true),
+				accesskey.ShownValue(m.Path, true), accesskey.ShownValue(m.Target, true), shown)
+			if slices.Contains(ids.made, q) {
+				return fmt.Errorf("wall docker: show the read-only mount at a place outside the transcript directory's folders.\n"+
+					"The wall makes %s for the transcript directory, mode 0700 and owned by %d:%d, so %s %s",
+					shown, ids.uid, ids.gid, who, rest)
 			}
-			if who.uid < 0 {
-				return fmt.Errorf("%s: the agent runs as %s, whose ids are not checked, and %s has mode %04o and owner "+
-					"%d:%d in the image, %s, so the agent %s", fix, accesskey.ShownName(e.user, true), shown,
+			if ids.uid < 0 {
+				return fmt.Errorf("%s%s runs as %s, whose ids are not checked, and the folder %s has mode %04o and owner "+
+					"%d:%d in the image, %s, so it %s", fix, sentence(who), accesskey.ShownName(e.user, true), shown,
 					h.Mode&0o7777, h.Uid, h.Gid, found, rest)
 			}
-			return fmt.Errorf("%s: %s has mode %04o and owner %d:%d in the image, so the agent, %d:%d, %s", fix, shown,
-				h.Mode&0o7777, h.Uid, h.Gid, who.uid, who.gid, rest)
+			return fmt.Errorf("%sThe folder %s has mode %04o and owner %d:%d in the image, so %s, running as %d:%d, %s",
+				fix, shown, h.Mode&0o7777, h.Uid, h.Gid, who, ids.uid, ids.gid, rest)
 		}
 	}
 	return nil
+}
+
+// sentence is s with its first letter in upper case, to start a sentence.
+func sentence(s string) string {
+	if s == "" {
+		return s
+	}
+	return strings.ToUpper(s[:1]) + s[1:]
 }
 
 // renamer is the agent inside as the rename check of [dockerEnclosure.targetLinks]

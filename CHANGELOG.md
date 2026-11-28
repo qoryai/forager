@@ -2474,6 +2474,15 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Changed
 
+- The refusals of a mount's `Target` start with the fix on a first line of at most 100
+  characters and name the container that starts: the agent's container, the setup
+  container, After's container or the step container. A link in the image is
+  `wall docker: replace the symbolic link in the image with a directory or file.`, a
+  folder that the container's user can rename is `wall docker: give the folder in the
+  image to root, writable by root alone, or move the mount.`, and a folder made for the
+  transcript directory is `wall docker: show the read-only mount at a place outside the
+  transcript directory's folders.` The second line names the link or folder, the mount
+  and why.
 - The internal network, the relay and the run's forwarder start when the run opens and
   end when it closes; each session starts and removes only the agent's container.
 - The relay now starts from the machine's default image, never from the run's, when the
@@ -2520,11 +2529,10 @@ release may change what an existing document does, and says so under Upgrading.
 
 - The Docker wall checks each mount's `Target` in the image before it starts the setup
   container or After's container, as it does for the agent's container and a step
-  container: a name on the way to it that is a symbolic link in the image is refused
-  with `make <name> a directory or file in the image, not a symbolic link`, and so is a
-  read-only mount that the container's user can move by renaming a folder above it.
-  Before, the engine followed such a link, so the bind could land over another mount
-  or over `/qory`.
+  container: a name on the way to it that is a symbolic link in the image is refused,
+  and so is a read-only mount that the container's user can move by renaming a folder
+  above it. Before, the engine followed such a link, so the bind could land over another
+  mount or over `/qory`.
 
 ### Session
 

@@ -791,7 +791,8 @@ func TestDockerRestartRelayAfterAFailedRestart(t *testing.T) {
 func TestASetupOrAfterTargetThroughALinkInTheImageIsRefused(t *testing.T) {
 	dir := tar.Header{Typeflag: tar.TypeDir, Mode: 0o755}
 	link := tar.Header{Typeflag: tar.TypeSymlink, Linkname: "lib", Mode: 0o777}
-	const refused = `wall docker: make "/var/lib" a directory or file in the image, not a symbolic link`
+	const refused = "wall docker: replace the symbolic link in the image with a directory or file.\n" +
+		`"/var/lib" is a symbolic link in the image, on the way to the mount at "/var/lib/tool". The engine follows it when it starts `
 	for _, container := range []string{"setup", "after"} {
 		for name, c := range map[string]struct {
 			heads map[string]tar.Header
@@ -812,6 +813,7 @@ func TestASetupOrAfterTargetThroughALinkInTheImageIsRefused(t *testing.T) {
 				l := setupLaunch()
 				l.CA = nil
 				l.Mounts = append(l.Mounts, Mount{Path: "/runs/r1/tool", Target: "/var/lib/tool"})
+				shown := map[string]string{"setup": "the setup container,", "after": "After's container,"}
 				var ran bool
 				if container == "setup" {
 					err = e.StartSetup(context.Background(), l)
@@ -826,8 +828,8 @@ func TestASetupOrAfterTargetThroughALinkInTheImageIsRefused(t *testing.T) {
 				switch {
 				case c.want == "" && (err != nil || !ran):
 					t.Fatalf("the %s container: %v, started %v", container, err, ran)
-				case c.want != "" && (err == nil || !strings.HasPrefix(err.Error(), c.want) || ran):
-					t.Fatalf("the %s container: %v, started %v; want an error that starts with %q", container, err, ran, c.want)
+				case c.want != "" && (err == nil || !strings.HasPrefix(err.Error(), c.want+shown[container]) || ran):
+					t.Fatalf("the %s container: %v, started %v; want an error that starts with %q", container, err, ran, c.want+shown[container])
 				}
 			})
 		}

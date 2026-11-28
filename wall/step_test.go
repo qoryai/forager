@@ -155,7 +155,8 @@ func TestAStepTargetThroughALinkInTheImageIsRefused(t *testing.T) {
 		want  string
 	}{
 		"a parent that is a link": {map[string]tar.Header{"/var": dir, "/var/lib": link},
-			`wall docker: make "/var/lib" a directory or file in the image, not a symbolic link`},
+			"wall docker: replace the symbolic link in the image with a directory or file.\n" + `"/var/lib" is a symbolic link in the ` +
+				`image, on the way to the mount at "/var/lib/tool". The engine follows it when it starts the step container,`},
 		"a parent that is a directory": {map[string]tar.Header{"/var": dir, "/var/lib": dir}, ""},
 	} {
 		t.Run(name, func(t *testing.T) {

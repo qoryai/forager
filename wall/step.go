@@ -84,7 +84,7 @@ func (e *dockerEnclosure) WrapStep(ctx context.Context, l Launch) (Launch, error
 	}
 	// As for the agent's container: a Target through a symbolic link in the image could
 	// put the bind over another mount.
-	if err := e.targetLinks(ctx, l); err != nil {
+	if err := e.targetLinks(ctx, l, "the step container"); err != nil {
 		return Launch{}, err
 	}
 	limits, err := limits(l.Limits)
