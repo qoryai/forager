@@ -534,6 +534,8 @@ not have comes in a read-only mount of `Mounts`. `Image` is empty or the run's i
 its name or reference: the node's policy sets the image, so any other is refused. Its environment
 has the relay's proxy variables and the bundle's variables: no run secret, no
 placeholder and no `QORY_RUN_API`. It has no nested Docker daemon and no hook socket.
+The Docker wall pins the engine's built-in seccomp profile on it and refuses a step on an
+engine where a step could mount ([the wall's docs](wall.md#step-containers-and-the-engine)).
 
 A run whose image starts under a container runtime other than the engine's default, or
 with nested Docker, runs no step: such a runtime, such as `sysbox-runc`, lets a process

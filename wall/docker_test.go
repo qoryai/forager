@@ -100,6 +100,10 @@ type recorder struct {
 	// stepState is what the inspect of the step container's state prints, "exited 0
 	// false" when empty.
 	stepState string
+	// info is what docker info prints for the step's engine check: the security options
+	// as JSON, then the default runtime; seccomp with the built-in profile and runc when
+	// empty.
+	info string
 }
 
 // statPath is the path inside of a docker cp that checks one, of the form docker cp
@@ -196,6 +200,11 @@ func (r *recorder) run(_ context.Context, argv, env []string) ([]byte, error) {
 			}
 			return []byte("Error response from daemon: Could not find the file " + inside + " in container " + strings.Split(strings.Fields(line)[2], ":")[0]), errors.New("exit status 1")
 		}
+	case strings.Contains(line, " info --format "):
+		if r.info == "" {
+			return []byte(`["name=seccomp,profile=builtin","name=cgroupns"]` + "\nrunc\n"), nil
+		}
+		return []byte(r.info), nil
 	case strings.Contains(line, " version --format "):
 		if r.version == "" {
 			return []byte("28.0.0\n"), nil

@@ -71,12 +71,17 @@ func (e *dockerEnclosure) step() string { return e.base + "-step" }
 // proxy variables, set to the relay's address with no password, and, with l.CA, the variables
 // that point at the bundle. It has no --rm, so UnwrapStep reads its exit before it
 // removes it, and no hook socket. With nested Docker it runs under the same runtime,
-// with no root, no daemon, no store volume and no IPv6 sysctl. The entrypoint is
-// l.Command. It refuses a mount whose Target goes through a symbolic link in the image
-// before anything starts, [dockerEnclosure.targetLinks], as Wrap does. It starts the
+// with no root, no daemon, no store volume and no IPv6 sysctl. It pins the engine's
+// built-in seccomp profile. The entrypoint is l.Command. Before anything starts, it
+// refuses an engine on which a step could mount, [dockerEnclosure.stepEngine], and a
+// mount whose Target goes through a symbolic link in the image,
+// [dockerEnclosure.targetLinks], as Wrap does. It starts the
 // relay and runs the run's first use of the enclosure when neither ran, as Wrap does,
 // and returns docker start --attach of the container.
 func (e *dockerEnclosure) WrapStep(ctx context.Context, l Launch) (Launch, error) {
+	if err := e.stepEngine(ctx); err != nil {
+		return Launch{}, err
+	}
 	l.Socket = ""
 	mounts, dir, err := e.mounts(l)
 	if err != nil {
@@ -114,7 +119,10 @@ func (e *dockerEnclosure) WrapStep(ctx context.Context, l Launch) (Launch, error
 		create = append(create, "--runtime", e.req.Runtime)
 	}
 	create = append(create, e.hardening()...)
-	create = append(create, "--no-healthcheck")
+	// The engine's built-in seccomp profile, whatever profile the daemon sets for other
+	// containers: it refuses mount and unshare to a process with no capability, so the
+	// step cannot mount over its read-only places.
+	create = append(create, "--security-opt", "seccomp=builtin", "--no-healthcheck")
 	if !e.req.Docker {
 		// As After's container, which follows the agent's.
 		create = append(create, "--sysctl", "net.ipv6.conf.default.disable_ipv6=1")

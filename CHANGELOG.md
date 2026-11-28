@@ -2527,6 +2527,14 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Security
 
+- The Docker wall starts a step container with `--security-opt seccomp=builtin`, and
+  before a run's first step it refuses an engine on which a step could mount over its
+  read-only places: `Run steps on an engine with seccomp on and runc or crun as its
+  default runtime.`, with the cause on a second line. It refuses `podman` and `nerdctl`,
+  a Docker engine that reports no seccomp, and a step runtime, the run's or else the
+  engine's default, that the new data file `wall/step-runtimes.json` does not list
+  (`runc`, `io.containerd.runc.v2`, `crun`). Before, a daemon set to `unconfined` or to a
+  looser profile, or a default runtime that allows mounts, let a step mount over them.
 - The Docker wall checks each mount's `Target` in the image before it starts the setup
   container or After's container, as it does for the agent's container and a step
   container: a name on the way to it that is a symbolic link in the image is refused,

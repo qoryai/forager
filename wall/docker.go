@@ -466,6 +466,8 @@ type dockerEnclosure struct {
 	// env is the engine's selection every command of the run's runs with, nil for
 	// Forager's own environment.
 	env []string
+	// stepEngineOK is true once [dockerEnclosure.stepEngine] passed for the run.
+	stepEngineOK bool
 	// created is true once the never-started container of the run's image exists, which
 	// the image's files are read out of.
 	created bool
