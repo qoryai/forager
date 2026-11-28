@@ -1013,6 +1013,9 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 	summaries, _ := rt.(runtimes.Summaries)
 	// tr sends the runtime's transcript, for a runtime with resume; nil otherwise.
 	var tr *transcript
+	// shared is tr for the goroutines of the socket and the output, which start before
+	// tr is set: it is stored once tr is ready, before the launch starts.
+	var shared atomic.Pointer[transcript]
 	// resumedID is the restored session id, a string, once the launch keeps the resume
 	// arguments the session added. The runtime's first dev.qory.runtime.started then
 	// has source resume where its rule sets startup, as Codex's thread.started does
@@ -1031,8 +1034,10 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 				e.Data = maps.Clone(e.Data)
 				e.Data["source"] = "resume"
 			}
-			if id, ok := e.Data["session_id"].(string); ok && tr != nil {
-				tr.started(id)
+			if t, id := shared.Load(), e.Data["session_id"]; t != nil {
+				if id, ok := id.(string); ok {
+					t.started(id)
+				}
 			}
 			if id, ok := e.Data["session_id"].(string); ok && e.Data["agent_id"] == nil {
 				launchThread.Store(id)
@@ -1069,8 +1074,8 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 			}
 			return nil
 		}
-		if tr != nil {
-			tr.record(rec)
+		if t := shared.Load(); t != nil {
+			t.record(rec)
 		}
 		mapper.Handle(rec)
 		return nil
@@ -1212,6 +1217,7 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 		if activity != nil {
 			tr.progress = activity.progress
 		}
+		shared.Store(tr)
 		endTranscript = tr.start(cmp.Or(spec.transcriptPoll, transcriptPoll))
 	}
 	defer endTranscript()

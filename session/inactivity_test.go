@@ -273,3 +273,18 @@ func TestDurationIsTheSessionsDuration(t *testing.T) {
 		})
 	}
 }
+
+// TestAHookOfARuntimeWithATranscript pins a hook record of a runtime whose transcript
+// the session reads: the socket's goroutine reaches the transcript with no data race,
+// which the race detector checks.
+func TestAHookOfARuntimeWithATranscript(t *testing.T) {
+	hook := `{"source":"hooks","record":{"hook_event_name":"Notification"}}`
+	sp := shellSpec(t, `GORACE=atexit_sleep_ms=0 FAKE_SOCKET_RECORDS=`+shellQuote(hook)+` `+shellQuote(os.Args[0]))
+	res, err := run(context.Background(), sp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.State != "succeeded" {
+		t.Errorf("result %+v", res)
+	}
+}
