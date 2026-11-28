@@ -243,8 +243,8 @@ type Kept struct {
 // passed by, set only when it differs from the entry's name. WithPrefix is
 // [WithPrefixApplies], or a value of Why: what would happen to a value lost as
 // [WhyNotAgent], whose name does not start with [AgentPrefix], if the same source passed
-// it as AGENT_ followed by the name, empty when that source passed that name too and on
-// every other loss.
+// it as AGENT_ followed by the name, empty when that source passed AGENT_ followed by
+// the name too, and on every other loss.
 type Loss struct {
 	From       string `json:"from"`
 	Why        string `json:"why"`
@@ -508,8 +508,8 @@ func Resolve(in Inputs) (Resolved, error) {
 			}
 			return v.given
 		}
-		// lose is why v, a value whose rules give why, loses to the values taken so
-		// far, or empty when it applies.
+		// lose is why v loses to the values taken so far, with why the reason its rules
+		// leave it out, or empty when it applies.
 		lose := func(v value, why string) string {
 			switch {
 			case v.why != "":
@@ -581,6 +581,11 @@ func Resolve(in Inputs) (Resolved, error) {
 			}
 			if p, waits := unprefixed[r.from]; waits && r.agent && !ok {
 				p.v.given, p.v.why = AgentPrefix+name, ""
+				// As in split, an AGENT_ name whose rest is not a variable's name reaches
+				// no container.
+				if _, _, valid := AgentName(p.v.given); !valid {
+					p.v.why = WhyNotAgent
+				}
 				prefixedWhy, _ := rule(r.from, p.v)
 				e.Lost[p.i].WithPrefix = cmp.Or(lose(p.v, prefixedWhy), WithPrefixApplies)
 			}

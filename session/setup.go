@@ -578,8 +578,9 @@ func (r *Run) setupEnv(env []string, unprivileged bool) ([]string, error) {
 // placeholders, the run's placeholders, is [refusal.PlaceholderConflict]. A name the
 // built-in deny list, denied-variables.json, matches is refused with no code, such as
 // LD_PRELOAD or HTTPS_PROXY; a credential's name of that list, such as GH_TOKEN, with
-// the fix of removing it, as the agent gets the credential from the gateway. The deny entries of a session,
-// Variables.Deny and the runtime's denies, apply in [Run.SetupEnv].
+// the fix of removing it, as the agent gets the credential from the gateway. The deny
+// entries of a session, Variables.Deny and the runtime's denies, apply in
+// [Run.SetupEnv].
 func checkSetupEnv(env, placeholders, reserved []string) error {
 	checked := names(withoutNames(env, []string{envRunSystem, envRunRepositories}))
 	slices.Sort(checked)

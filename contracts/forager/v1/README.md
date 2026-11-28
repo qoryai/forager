@@ -1799,16 +1799,17 @@ Every other name of those sources stays out of the agent's container, recorded a
 `not_agent`, but the server's `QORY_RUN_SYSTEM` and `QORY_RUN_REPOSITORIES`, which
 reach it by these names. In the record, `with_prefix` shows whether the value would
 reach the agent under `AGENT_` and the name (The record of the variables, below). The
-setup container gets each name without the prefix under that name, and each `AGENT_X`
-as `X`, not as `AGENT_X`; when both are set, the value of `X` wins there. A setup whose commands
-run in the agent's container gets the agent's variables alone, and the session reports
-the names to prefix. A server's name that starts with `AGENT_` and has no variable name
-after it, such as `AGENT_` or `AGENT_9X`, reaches no container: it is recorded as
-`not_agent`, and the session reports the name to change. From `--env` or `wall.env`
-such a name stops the run, with the fix first: `Rename AGENT_9X: the agent's container
-would get 9X, which is not a variable's name.` The fixed names, the harness's defaults
-and the environment the run inherits are not split. An unwalled run takes each name as
-it is. In Go, `AgentEnv` returns the agent's set and `SetupEnv` the setup container's.
+setup container gets each name without the prefix under that name, and each `AGENT_X` as
+`X`, not as `AGENT_X`; when both are set, the value of `X` wins there. A setup whose
+commands run in the agent's container gets the agent's variables alone, and the session
+reports the names to prefix. A server's name that starts with `AGENT_` and has no
+variable name after it, such as `AGENT_` or `AGENT_9X`, reaches no container: it is
+recorded as `not_agent`, and the session reports the name to change. From `--env` or
+`wall.env` such a name stops the run, with the fix first: `Rename AGENT_9X: the agent's
+container would get 9X, which is not a variable's name.` The fixed names, the harness's
+defaults and the environment the run inherits are not split. An unwalled run takes each
+name as it is. In Go, `AgentEnv` returns the agent's set and `SetupEnv` the setup
+container's.
 
 **The order.** Several sources may set one name. For each name the run takes the value
 of the highest source that sets it:
@@ -1895,20 +1896,20 @@ list for every source the deny list covers, the harness's computed values includ
 a runtime's model key are read from: the deny list covers them as it covers `names`, a
 credential's `placeholders` may contain them, and `Setup` refuses one with the fix of
 removing it, as the agent gets the credential from the gateway. When the deny list
-leaves out a value of one, the run reports, with no value, `Define <NAME> as a credential in the run configuration,
-not as a variable: the run leaves out the value that the server passes, ...` for the
-server's value, and `Remove <NAME> from <SOURCES>: the gateway gives the agent its forge
-token.` (or `model key`), then `Without a run key, define the token under
-gateway.credentials in forager.yaml.` (or `the key`), for the node's sources, joined with
-` and `; a placeholder of the run has no line. For a node's name passed with the prefix,
-such as `AGENT_GH_TOKEN`, the line is `Remove AGENT_GH_TOKEN from <SOURCES>: without the
-AGENT_ prefix it is GH_TOKEN, and the gateway gives the agent its forge token.`, then
-`Without a run key, define the token under gateway.credentials in forager.yaml.`
-`model_keys` has every variable a runtime descriptor's `model.keys` lists, and
-`CODEX_API_KEY`, which Codex reads a key from beside `OPENAI_API_KEY` and which its
-descriptor denies. It contains every row of the table but the rows that depend on the
-node and the run: the names the wall sets for the run's bundle, and the runtime's
-`denies` and `overrides`, which `runtimes.json` lists.
+leaves out a value of one, the run reports, with no value, `Define <NAME> as a
+credential in the run configuration, not as a variable: the run leaves out the value
+that the server passes, ...` for the server's value, and `Remove <NAME> from <SOURCES>:
+the gateway gives the agent its forge token.` (or `model key`), then `Without a run key,
+define the token under gateway.credentials in forager.yaml.` (or `the key`), for the
+node's sources, joined with ` and `; a placeholder of the run has no line. For a node's
+name passed with the prefix, such as `AGENT_GH_TOKEN`, the line is `Remove
+AGENT_GH_TOKEN from <SOURCES>: without the AGENT_ prefix it is GH_TOKEN, and the gateway
+gives the agent its forge token.`, then `Without a run key, define the token under
+gateway.credentials in forager.yaml.` `model_keys` has every variable a runtime
+descriptor's `model.keys` lists, and `CODEX_API_KEY`, which Codex reads a key from
+beside `OPENAI_API_KEY` and which its descriptor denies. It contains every row of the
+table but the rows that depend on the node and the run: the names the wall sets for the
+run's bundle, and the runtime's `denies` and `overrides`, which `runtimes.json` lists.
 
 | Name | Why |
 |---|---|
@@ -2071,13 +2072,13 @@ agent's names, above), `endpoint_uncovered`, the endpoint's host is none of the 
 the run's model credential, or `endpoint_unreadable`, the value is not an `https` URL
 with a host Forager reads. `with_prefix` is `applies`, or a value of `why`: what would
 happen to a value left out as `not_agent`, whose name does not start with `AGENT_`, if
-the same source passed it as `AGENT_` and the name, absent when that source passed that
-name too and on every other loss. An entry has `kept`, behind
-a wall, when the value that applies is one of the model endpoint's variable whose host
-is a host of the run's model credential: `why` `endpoint_covered` and the credential's
-name, `credential`. A run with a default model
-provider credential has no `kept`: the default model provider credential's endpoint is a
-fixed value.
+the same source passed it as `AGENT_` and the name, absent when that source passed
+`AGENT_` and the name too, and on every other loss. It is `not_agent` for a name whose
+`AGENT_` form is not a variable's name either, such as `MY-VAR`. An entry has `kept`,
+behind a wall, when the value that applies is one of the model endpoint's variable whose
+host is a host of the run's model credential: `why` `endpoint_covered` and the
+credential's name, `credential`. A run with a default model provider credential has no
+`kept`: the default model provider credential's endpoint is a fixed value.
 
 ```json
 [{"name": "DEPLOY_REGION",

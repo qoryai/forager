@@ -978,10 +978,12 @@ func withPrefix(applied []variables.Entry) []string {
 // walled agent, from the server, --env and wall.env: applies, for DEPLOY, RUN_PLAIN and
 // MACHINE_PLAIN; denied, for the server's value of a variable the runtime declares, the
 // built-in deny list's GITLAB_TOKEN and the node's entry APP_*; fixed, for the fixed
-// CODEX_HOME and the model key name of KeysFixed; and overridden for --env TARGET, since
-// the server's AGENT_TARGET would still apply. agent_lower is a name without the prefix
-// too. It is left out for a source that passed AGENT_ followed by the name as well, the
-// server's BOTH, and for the server's AGENT_9X, whose rest is not a variable's name.
+// CODEX_HOME and the model key name of KeysFixed; overridden for --env TARGET, since the
+// server's AGENT_TARGET would still apply; and not_agent for the server's MY-VAR and 1ABC
+// and --env RUN-DASH, as AGENT_ followed by such a name is not a variable's name either.
+// agent_lower is a name without the prefix too. It is left out for a source that passed
+// AGENT_ followed by the name as well, the server's BOTH, and for the server's AGENT_9X,
+// whose rest is not a variable's name.
 func TestWithPrefixSaysWhatAnAgentNameWouldDo(t *testing.T) {
 	in := variables.Inputs{
 		Walled: true, Kind: variables.Agent,
@@ -990,12 +992,14 @@ func TestWithPrefixSaysWhatAnAgentNameWouldDo(t *testing.T) {
 		Runtime:   []string{"RUNTIME_SET"},
 		Deny:      []string{"APP_*"},
 		Server: map[string]string{"DEPLOY": "d", "RUNTIME_SET": "r", "CODEX_HOME": "/server", "AGENT_TARGET": "agent",
-			"BOTH": "b", "AGENT_BOTH": "a", "AGENT_9X": "x"},
-		Run:     []string{"RUN_PLAIN=r", "GITLAB_TOKEN=a-fake-token", "TARGET=setup", "OTHER_KEY=k", "agent_lower=l", "BOTH=r"},
+			"BOTH": "b", "AGENT_BOTH": "a", "AGENT_9X": "x", "MY-VAR": "v", "1ABC": "n"},
+		Run: []string{"RUN_PLAIN=r", "GITLAB_TOKEN=a-fake-token", "TARGET=setup", "OTHER_KEY=k", "agent_lower=l", "BOTH=r",
+			"RUN-DASH=r"},
 		Machine: []string{"MACHINE_PLAIN=m", "APP_NAME=app"},
 	}
 	got := resolveAsPassed(t, in)
 	want(t, "with_prefix", withPrefix(got.Applied), []string{
+		"1ABC apiary:not_agent",
 		"AGENT_9X apiary:-",
 		"APP_NAME machine:denied",
 		"BOTH apiary:-",
@@ -1004,7 +1008,9 @@ func TestWithPrefixSaysWhatAnAgentNameWouldDo(t *testing.T) {
 		"DEPLOY apiary:applies",
 		"GITLAB_TOKEN run:denied",
 		"MACHINE_PLAIN machine:applies",
+		"MY-VAR apiary:not_agent",
 		"OTHER_KEY run:fixed",
+		"RUN-DASH run:not_agent",
 		"RUNTIME_SET apiary:denied",
 		"RUN_PLAIN run:applies",
 		"TARGET run:overridden",

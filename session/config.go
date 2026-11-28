@@ -76,7 +76,7 @@ type Kept struct {
 // by when it differs from the variable's name. WithPrefix is [WithPrefixApplies], or a
 // value of Why: what would happen to a value lost as [WhyNotAgent], whose name does not
 // start with AGENT_, if the same source passed it as AGENT_ followed by the name, empty
-// when that source passed that name too and on every other loss.
+// when that source passed AGENT_ followed by the name too, and on every other loss.
 type Loss struct {
 	From, Why, Given string
 	WithPrefix       string
