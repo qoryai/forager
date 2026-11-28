@@ -377,6 +377,8 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Added
 
+- `Result.Duration`: how long the session ran, on every session that returns a result,
+  the same time as `duration_ms` of its `dev.qory.session.exited`.
 - `SessionSpec.Inactivity` and `Result.Inactive`: the session stops the runtime as at
   `Timeout` once nothing shows progress for that long, and sets `Inactive`. Progress is
   a transcript of the session that grows, the main one or a subagent's, output of the

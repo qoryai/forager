@@ -1379,7 +1379,8 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 	case exit.code == 0:
 		state = event.StateSucceeded
 	}
-	exited := map[string]any{"session": n, "state": state, "exit_code": exit.code, "duration_ms": time.Since(start).Milliseconds()}
+	elapsed := time.Since(start)
+	exited := map[string]any{"session": n, "state": state, "exit_code": exit.code, "duration_ms": elapsed.Milliseconds()}
 	if exit.signal != "" {
 		exited["signal"] = exit.signal
 	}
@@ -1402,7 +1403,7 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 	if writesResult && !closed {
 		r.writeCodexResult(n, codexThread, state, codexUsage, masker, hidden, neutralText)
 	}
-	res := &Result{RunID: r.id, Dir: dir, SessionDir: sessionDir, Session: n, ExitCode: exit.code, Signal: exit.signal, State: state, Reason: reason, TimedOut: timedOut && !closed, Inactive: inactive && !closed, Cancelled: cancelled, RunClosed: closed, After: afterSteps.result()}
+	res := &Result{RunID: r.id, Dir: dir, SessionDir: sessionDir, Session: n, ExitCode: exit.code, Signal: exit.signal, State: state, Reason: reason, TimedOut: timedOut && !closed, Inactive: inactive && !closed, Cancelled: cancelled, RunClosed: closed, Duration: elapsed, After: afterSteps.result()}
 	switch {
 	case closed:
 		// The gateway wrote the session's dev.qory.session.exited in its stream when it

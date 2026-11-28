@@ -788,6 +788,11 @@ type Result struct {
 	// session_lost when it heard nothing from the session for three heartbeat
 	// intervals, and batch_refused when it refused a batch from the run's session.
 	ClosedReason string
+	// Duration is how long the session ran: duration_ms of its dev.qory.session.exited,
+	// to the nanosecond. It counts from dev.qory.session.started, so the wall's start
+	// and the setup commands are in it, and ends once the runtime exited and After, when
+	// the spec has one, ended.
+	Duration time.Duration
 	// After is the outcome of the session's after step, SessionSpec.After's: nil when
 	// the spec has no After, and when the run was closed from outside before After
 	// started; a run closed while After runs has it cancelled with ExitCode -1. Join

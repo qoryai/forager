@@ -176,3 +176,32 @@ func fakeHookTicks() int {
 	}
 	return 0
 }
+
+// TestDurationIsTheSessionsDuration pins Result.Duration: the duration_ms of the
+// session's dev.qory.session.exited, on a session that ends by itself and on one the
+// inactivity limit stopped.
+func TestDurationIsTheSessionsDuration(t *testing.T) {
+	for name, c := range map[string]struct {
+		script     string
+		inactivity time.Duration
+	}{
+		"an exit":        {"sleep 0.3", 0},
+		"the inactivity": {"sleep 30", 300 * time.Millisecond},
+	} {
+		t.Run(name, func(t *testing.T) {
+			sp := shellSpec(t, c.script)
+			sp.Inactivity = c.inactivity
+			res, err := run(context.Background(), sp)
+			if err != nil {
+				t.Fatal(err)
+			}
+			exited := ofType(events(t, res), "dev.qory.session.exited")
+			if len(exited) != 1 {
+				t.Fatalf("session.exited %v", exited)
+			}
+			if ms := data(exited[0])["duration_ms"]; res.Duration < 300*time.Millisecond || ms != float64(res.Duration.Milliseconds()) {
+				t.Errorf("Duration %v, duration_ms %v", res.Duration, ms)
+			}
+		})
+	}
+}

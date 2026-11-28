@@ -2098,6 +2098,10 @@ credential the join request asks the gateway for, for this session.
   `batch_refused` when it refused a batch from the run's session. The runtime was stopped as at its time limit. A server's
   `410` closes no run: Qory Apiary records what a run reports and never ends a run it
   did not start.
+- `Duration`, how long the session ran: `duration_ms` of its `dev.qory.session.exited`,
+  to the nanosecond, on every session that returns a result. It counts from
+  `dev.qory.session.started`, so the wall's start and the setup commands are in it, and
+  ends once the runtime exited and `After`, when the spec has one, ended.
 - `After`, for a spec with `After`, the after step's outcome: `Step`, its number;
   `State`, `succeeded`, `failed` or `cancelled`; `ExitCode`, the command's status,
   `127` for a program the helper did not find, `126` for one it could not start or
