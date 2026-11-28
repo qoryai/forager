@@ -532,6 +532,14 @@ its name or reference: the node's policy sets the image, so any other is refused
 has the relay's proxy variables and the bundle's variables: no run secret, no
 placeholder and no `QORY_RUN_API`. It has no nested Docker daemon and no hook socket.
 
+A run whose image starts under a container runtime other than the engine's default, or
+with nested Docker, runs no step: such a runtime, such as `sysbox-runc`, lets a process
+in the container mount, so a step could mount over its read-only places. `RunStep` then
+returns `Run steps in an image with the engine's default runtime and no nested Docker.`
+and, on its second line, `The run's image <image> sets runtime <runtime>, under which a
+step could mount over its read-only places.` Select an image with no runtime for a run
+with steps, in the node's policy or the machine's default image.
+
 `Mounts` differ from a session's in one way: a mount with no `Target` whose path lies
 below `Dir` is bound over the bind it lies in, at its names below `/workspace`, read-only
 or writable. Use it to keep the files of a check read-only in a clone that the step

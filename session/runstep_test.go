@@ -1044,3 +1044,44 @@ func TestAStepBindsItsPlacesUnderTheWorkspace(t *testing.T) {
 		})
 	}
 }
+
+// TestRunStepRefusesAnImageWithARuntime pins the refusal of a step in a run whose image
+// starts under a container runtime other than the engine's default, with or without
+// nested Docker: no step container starts and nothing is written. The run's default image
+// runs the step.
+func TestRunStepRefusesAnImageWithARuntime(t *testing.T) {
+	const fix = "Run steps in an image with the engine's default runtime and no nested Docker.\n"
+	defs := append(slices.Clone(images), session.Image{Name: "other-runtime", Ref: "example.com/agent:1-other", Runtime: "example-runc"})
+	for _, c := range []struct{ selected, want string }{
+		{"with-docker", fix + `The run's image example.com/agent:1-docker sets runtime sysbox-runc and nested Docker, under which a step could mount over its read-only places.`},
+		{"other-runtime", fix + `The run's image example.com/agent:1-other sets runtime example-runc, under which a step could mount over its read-only places.`},
+		{"", ""},
+	} {
+		t.Run("image "+c.selected, func(t *testing.T) {
+			ctx := context.Background()
+			w := newStepWall(t)
+			w.exit = wall.StepExit{Started: true}
+			sp, g := specGateway(t, "FAKE_EXIT=0")
+			hasRunAPI(g)
+			selecting(g, c.selected)
+			sp.Wall, sp.Image, sp.Images = w, "base", defs
+			sp.RunID = event.NewRunID()
+			r, err := session.Open(ctx, opened(sp))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer r.Close(ctx, session.Outcome{State: event.StateSucceeded})
+			before := len(stepOrder(events(t, &session.Result{Dir: r.Dir()})))
+			_, err = r.RunStep(ctx, session.StepSpec{Name: "x", Command: []string{"true"}, Dir: sp.Dir})
+			switch {
+			case c.want == "" && (err != nil || w.started() != 1):
+				t.Fatalf("a step in the default image: %v, %d step containers", err, w.started())
+			case c.want != "" && (err == nil || err.Error() != c.want || w.started() != 0):
+				t.Fatalf("RunStep: %v, %d step containers; want %q", err, w.started(), c.want)
+			}
+			if n := len(stepOrder(events(t, &session.Result{Dir: r.Dir()}))); c.want != "" && n != before {
+				t.Errorf("the refusal wrote %d lines of the record", n-before)
+			}
+		})
+	}
+}

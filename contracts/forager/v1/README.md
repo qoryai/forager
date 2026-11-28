@@ -2462,7 +2462,7 @@ kernel killed a process of the step's container for lack of memory while the ste
 | `machine` | the start of the machine the run runs on |
 | `copy` | host work that copies the session's work out of the wall |
 | `after` | the command `SessionSpec.After` runs inside the wall once the runtime exits (§The wall, After) |
-| `container` | a command of the caller's in a step container, `Run.RunStep`: a new container of the run's image on the wall's inside network, with the unprivileged mark (§The gateway's link, The unprivileged mark) |
+| `container` | a command of the caller's in a step container, `Run.RunStep`: a new container of the run's image on the wall's inside network, with the unprivileged mark (§The gateway's link, The unprivileged mark); a run whose image sets a container runtime or nested Docker runs none |
 
 The steps come after `dev.qory.run.started`, numbered from 1 in the order they start,
 one at a time, apart from one case: a session with no runtime, `bare: true` in its

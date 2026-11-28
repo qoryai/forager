@@ -1449,6 +1449,11 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Security
 
+- `RunStep` refuses a step in a run whose image starts under a container runtime other
+  than the engine's default, or with nested Docker, with `Run steps in an image with the
+  engine's default runtime and no nested Docker.` and the image and runtime on the
+  second line. Before, a step ran under the run's runtime, and a runtime that lets a
+  process mount, such as `sysbox-runc`, let the step mount over its read-only places.
 - `HostProxy` returns `Call RemoveSetup before HostProxy: the setup container with
   Unprivileged can write the run's binds.` while a setup container started with
   `SetupSpec.Unprivileged` runs. Before, host work with the run's credentials could
