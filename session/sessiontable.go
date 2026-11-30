@@ -98,9 +98,9 @@ func (s *sessionTable) routedSession() (int, context.Context) {
 	return s.session, s.ctx
 }
 
-// routedOf is the walled session with the route whose proxy URL's password logins, the
-// values of a request's Proxy-Authorization headers, carry: exactly one, Basic,
-// compared in constant time with each session's. For the session that runs, peer, the
+// routedOf is the walled session with the route whose proxy URL's password is in logins,
+// the values of a request's Proxy-Authorization headers: exactly one, Basic, compared
+// in constant time with each session's. For the session that runs, peer, the
 // address the relay wrote for the connection, must also be an address of that
 // session's agent's container ([sessionTable.fromAgent]). It is 0 for none, so the
 // request goes to the gateway's proxy, which denies the route's host, as in a run with
@@ -201,7 +201,7 @@ func (s *sessionTable) reportLookup(n int, err error, then string) {
 var stampLookupLine = fmt.Sprintf("The request to %s went on with session 0, the number for no session.", link.RunAPIHost)
 
 // stampOf is the session that sent a request to the run API, which the forwarder
-// stamps on it: the walled session whose proxy URL's password logins carry, exactly
+// stamps on it: the walled session whose proxy URL's password is in logins, exactly
 // one, Basic, while that session runs, and from an address of its agent's container,
 // peer, when the table has agent. A wall that reports no addresses leaves agent unset,
 // and the password alone counts. It is 0 for none, and for a session that ended, whose

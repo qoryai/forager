@@ -733,13 +733,13 @@ func relayed(t *testing.T, addr, token string, peer bool, what string) string {
 	return string(b)
 }
 
-// TestAWalledRunWithoutTheCheckPassesRequestsAsTheyCome pins a walled run with a control
+// TestAWalledRunWithoutTheCheckPassesPostsUnchecked pins a walled run with a control
 // plane whose caller never calls Run.SetRunAPICheck: the setup container's POST to the
 // run API reaches the gateway's proxy unchecked and gets its reply. The forwarder reads
 // one request per connection all the same, to set the session on it: a GET kept alive
 // after the POST gets nothing, and a GET whose head is over the forwarder's limits gets
 // 431.
-func TestAWalledRunWithoutTheCheckPassesRequestsAsTheyCome(t *testing.T) {
+func TestAWalledRunWithoutTheCheckPassesPostsUnchecked(t *testing.T) {
 	sp, g := specGateway(t, "FAKE_EXIT=0")
 	hasRunAPI(g)
 	w := &setupWall{}

@@ -222,7 +222,7 @@ func SetManifestWait(d time.Duration) time.Duration {
 // with, and how to stop it: on one machine the run's proxy secret, and behind a separate
 // gateway a hop token. In a run with a run API it sets the session on each request to
 // the run API, as the run's forwarder does, with a hop token on one machine too: 0,
-// since no request carries a password.
+// since no request has a password.
 func (r *Run) WallForwarder() (addr, token string, stop func(), err error) {
 	var sessions *sessionTable
 	if r.answer.RunAPI != "" {
