@@ -254,7 +254,9 @@ func TestAnUnwalledForwarderStampsItsSession(t *testing.T) {
 	}
 	header := []string{loginOf(password), "Connection: Qory-Session", "Qory-Session: 7"}
 	send(toRunAPI("GET", "/work-item", "", header...))
-	send("GET http://other.example/x HTTP/1.1\r\nHost: other.example\r\n" + strings.Join(header, "\r\n") + "\r\n\r\n")
+	// The request to another host has no Connection, so only the forwarder's drop of
+	// the header takes the program's Qory-Session off.
+	send("GET http://other.example/x HTTP/1.1\r\nHost: other.example\r\n" + loginOf(password) + "\r\nQory-Session: 7\r\n\r\n")
 	if got := st.of(stampPath("/work-item")); !slices.Equal(got, []string{"4"}) {
 		t.Errorf("Qory-Session %q, want 4", got)
 	}
