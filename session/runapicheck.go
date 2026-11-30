@@ -101,7 +101,7 @@ var ErrRunAPIHold = errors.New("hold the run API POST")
 // runs. It returns an error, and changes nothing, when check is nil; the run has no wall
 // or no control plane; the run is closed or closing; the check is set already;
 // [Run.Setup] passed its checks; a [Run.Join] passed its checks; or a connection
-// reached the run's forwarder with the relay's preamble, and so passed on unread. A
+// reached the run's forwarder with the relay's preamble, and so passed on unchecked. A
 // connection that shows that preamble during the call shows it either before the check
 // is set, and the call returns that error, or after it, and every request on it is
 // checked. A connection without the preamble is closed, and changes nothing.

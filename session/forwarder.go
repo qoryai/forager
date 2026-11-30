@@ -86,7 +86,9 @@ const (
 // On every head it reads, the forwarder takes off each link.QorySessionHeader the
 // program sent, and sets the header on a plain request to link.RunAPIHost: the number of
 // the session that sent it, read when the head is read, and 0 for none. Without a wall
-// the number is the session's that the forwarder serves.
+// the number is the session's that the forwarder serves. Any reading of the host
+// counts, the Host header among them, as for the check: a request to another host
+// with Host: run-api.qory.invalid gets the header too.
 //
 // Behind a wall, a connection accepted while [forwarder.mark] is in force, or that shows
 // the hop then, is unprivileged: the forwarder opens its connection to the proxy with
@@ -347,13 +349,14 @@ func (f *forwarder) show(marked bool) (forwarding, bool) {
 var (
 	errCheckSet   = errors.New("Call SetRunAPICheck once per run: the run API check is set already.")
 	errCheckShown = errors.New("Call SetRunAPICheck before the wall's relay connects to the run's proxy: " +
-		"the run's forwarder passed a connection of the relay on unread, so it cannot check that connection's requests.")
+		"the run's forwarder sent a request of the relay on unchecked, so the check cannot cover it.")
 	errCheckClosed = errors.New("Open another run to check its run API: the run's forwarder is closed.")
 )
 
 // setCheck sets k as the check of every connection that shows the relay's hop or
 // preamble from now on. It fails, and sets nothing, once a check is set, once the
-// forwarder is closed, or once a connection showed them, whose requests pass on unread.
+// forwarder is closed, or once a connection showed them, whose requests pass on
+// unchecked.
 // A connection that shows them during the call does so either before it, so the call
 // fails, or after it, with k. A connection that shows neither changes nothing.
 func (f *forwarder) setCheck(k *runAPICheck) error {
