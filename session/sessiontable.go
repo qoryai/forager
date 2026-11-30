@@ -23,6 +23,8 @@ type sessionTable struct {
 	report func(string)
 	// now, when set, replaces the clock of the reports' limit. Tests set it.
 	now func() time.Time
+	// stamped, when set, gets each number that stampOf returns. Tests set it.
+	stamped func(n int)
 
 	mu sync.Mutex
 	// session is the number of the session whose launch runs, 0 for none, and ctx ends
@@ -205,6 +207,15 @@ var stampLookupLine = fmt.Sprintf("The request to %s went on with session 0, the
 // and the password alone counts. It is 0 for none, and for a session that ended, whose
 // agent's container is gone.
 func (s *sessionTable) stampOf(ctx context.Context, logins []string, peer netip.Addr) int {
+	n := s.stampOfLogins(ctx, logins, peer)
+	if s.stamped != nil {
+		s.stamped(n)
+	}
+	return n
+}
+
+// stampOfLogins is [sessionTable.stampOf] without the call of stamped.
+func (s *sessionTable) stampOfLogins(ctx context.Context, logins []string, peer netip.Addr) int {
 	if len(logins) != 1 {
 		return 0
 	}

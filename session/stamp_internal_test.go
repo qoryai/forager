@@ -102,6 +102,8 @@ func TestAHeldPostKeepsItsSession(t *testing.T) {
 	for _, held := range []string{"the check", "the slot"} {
 		t.Run(held, func(t *testing.T) {
 			s, closeOne := stampTable()
+			stamped := make(chan int, 2)
+			s.stamped = func(n int) { stamped <- n }
 			entered, release := make(chan string, 2), make(chan struct{})
 			k := &checkCalls{answer: func(_ context.Context, req RunAPIRequest) (*RunAPIRefusal, error) {
 				entered <- req.Path
@@ -116,8 +118,10 @@ func TestAHeldPostKeepsItsSession(t *testing.T) {
 			var second net.Conn
 			if held == "the slot" {
 				second = relayFrom(t, f, agentAddr, withLogin(toRunAPI("POST", "/verdict", "{}"), loginOf(routePassword)))
-				// The second POST waits for the slot that the first one holds.
-				time.Sleep(200 * time.Millisecond)
+				// The second POST waits for the slot that the first one has, its head
+				// read and stamped.
+				<-stamped
+				<-stamped
 			}
 			closeOne()
 			s.open(2, routePassword2, false)
