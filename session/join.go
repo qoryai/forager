@@ -1057,7 +1057,11 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 	// run socket other than the measure, each read of the runtime's output and the
 	// growth of a transcript are progress. It starts with the runtime, beside the time
 	// limit.
-	activity := newIdle(spec.Inactivity, time.Now)
+	clock := spec.idleClock
+	if clock == nil {
+		clock = time.Now
+	}
+	activity := newIdle(spec.Inactivity, clock)
 	// records returns an error for a setup record that is not recorded; Serve counts it
 	// against the cap on a connection's bad lines.
 	records := func(rec runtimes.Record) error {

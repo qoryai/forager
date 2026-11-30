@@ -41,6 +41,9 @@ func SetUserHome(dir string) string {
 // SetTranscriptPoll sets how often a join of spec reads the runtime's transcript.
 func SetTranscriptPoll(spec *SessionSpec, d time.Duration) { spec.transcriptPoll = d }
 
+// SetIdleClock sets the clock of the Inactivity limit of a join of spec.
+func SetIdleClock(spec *SessionSpec, now func() time.Time) { spec.idleClock = now }
+
 // TranscriptReaders is the number of goroutines that read a runtime's transcript.
 func TranscriptReaders() int { return len(transcriptStacks()) }
 

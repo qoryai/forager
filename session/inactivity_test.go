@@ -24,20 +24,54 @@ func progressLoop(step string) string {
 	return `i=0; while [ $i -lt 12 ]; do ` + step + `; sleep 0.1; i=$((i+1)); done`
 }
 
+// heldClock sets the clock of sp's inactivity limit: it stands still until the file
+// ready exists in sp.Dir, then is an hour on. The limit passes only once the runtime
+// created the file, at the next check of the limit, so a runtime that sets a trap first
+// has it before the stop.
+func heldClock(sp *runSpec) {
+	base, ready := time.Now(), filepath.Join(sp.Dir, "ready")
+	session.SetIdleClock(&sp.SessionSpec, func() time.Time {
+		if _, err := os.Stat(ready); err == nil {
+			return base.Add(time.Hour)
+		}
+		return base
+	})
+}
+
+// onFile calls f once the file exists, or never when the test ends first.
+func onFile(t *testing.T, file string, f func()) {
+	done := make(chan struct{})
+	t.Cleanup(func() { close(done) })
+	go func() {
+		for {
+			if _, err := os.Stat(file); err == nil {
+				f()
+				return
+			}
+			select {
+			case <-done:
+				return
+			case <-time.After(10 * time.Millisecond):
+			}
+		}
+	}()
+}
+
 // TestSilenceStopsTheRuntimeAtTheInactivityLimit pins a runtime with no progress for
 // SessionSpec.Inactivity: the session stops it as at the time limit, Result.Inactive is
 // true, TimedOut and Cancelled are false, and the runtime's exit decides
 // dev.qory.session.exited, with no reason: failed for one the stop killed, succeeded for
-// one that exits 0 at the stop. That runtime prints a line once its trap is set, which
-// starts the limit again, so the stop never comes before the trap.
+// one that exits 0 at the stop. The limit passes only once the runtime is ready
+// ([heldClock]), its trap set.
 func TestSilenceStopsTheRuntimeAtTheInactivityLimit(t *testing.T) {
 	for name, c := range map[string]struct{ script, state string }{
-		"killed by the stop": {"sleep 30", "failed"},
-		"exit 0 at the stop": {`trap 'exit 0' TERM; echo trapped; while :; do sleep 0.05; done`, "succeeded"},
+		"killed by the stop": {"touch ready; sleep 30", "failed"},
+		"exit 0 at the stop": {`trap 'exit 0' TERM; touch ready; while :; do sleep 0.05; done`, "succeeded"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			sp := shellSpec(t, c.script)
 			sp.Inactivity = 300 * time.Millisecond
+			heldClock(&sp)
 			res, err := run(context.Background(), sp)
 			if err != nil {
 				t.Fatal(err)
@@ -167,17 +201,14 @@ func TestAWalledSubagentTranscriptResetsTheInactivityLimit(t *testing.T) {
 
 // TestTheInactivityLimitIsNoCancel pins the inactivity limit: Inactive, never Cancelled,
 // also when the context ends after the limit, while the runtime has its grace to leave.
+// The runtime's trap writes the file termed at the stop, and the context ends then.
 func TestTheInactivityLimitIsNoCancel(t *testing.T) {
-	file := filepath.Join(t.TempDir(), "pid")
-	sp := shellSpec(t, fmt.Sprintf(`trap '' TERM; echo $$ > %q; exec sleep 30`, file))
+	sp := shellSpec(t, `trap 'touch termed' TERM; touch ready; while :; do sleep 0.05; done`)
 	sp.Inactivity, sp.StopGrace = 300*time.Millisecond, 3*time.Second
+	heldClock(&sp)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	go func() {
-		pidOf(t, file)
-		time.Sleep(900 * time.Millisecond)
-		cancel()
-	}()
+	onFile(t, filepath.Join(sp.Dir, "termed"), cancel)
 	res, err := run(ctx, sp)
 	if err != nil {
 		t.Fatal(err)

@@ -581,6 +581,9 @@ type SessionSpec struct {
 	// transcriptPoll is how often the session reads the runtime's transcript; zero
 	// means [transcriptPoll]. A test sets it.
 	transcriptPoll time.Duration
+	// idleClock is the clock of the Inactivity limit; nil means time.Now. A test sets
+	// it.
+	idleClock func() time.Time
 }
 
 // RuntimeInstall is a runtime's program as the caller installed it on this machine.
