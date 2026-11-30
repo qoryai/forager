@@ -84,7 +84,7 @@ const (
 // three passes on as it is, after the same preamble.
 //
 // On every head it reads, the forwarder takes off each link.QorySessionHeader the
-// program sent, and adds its own to a plain request to link.RunAPIHost: the number of
+// program sent, and sets the header on a plain request to link.RunAPIHost: the number of
 // the session that sent it, read when the head is read, and 0 for none. Without a wall
 // the number is the session's that the forwarder serves.
 //
