@@ -1720,10 +1720,11 @@ match the query string.
 Each of these is `run_configuration_invalid`, with the credential's name in `names`:
 `steps` with a value other than `read`, on an API credential, or with an `apply` item
 without `paths`, which the schema refuses; for a document not read from bytes, `Give
-paths to every apply item of the credential "npm-source": a step gets it only on those
-paths.`; and `steps` on a harness or a push credential, `Remove steps from the push
-credential "push-1": only a work credential reaches a step.`, and the same for a harness
-credential. A credential of the machine's takes `steps: read` too: one without `paths`
+paths to every apply item of a credential with steps: a step gets it only on those
+paths.`, for empty `paths` too; and `steps` on a harness or a push credential, `Remove
+steps from push credentials: only a work credential reaches a step.`, and `Remove steps
+from harness credentials: only a work credential reaches a step.` Each of these texts
+has a second line with the credential's name. A credential of the machine's takes `steps: read` too: one without `paths`
 is refused with `credential npm-source: give the credential paths, or remove steps: a
 step gets it only on those paths`, and a model key with it with `credential model:
 remove steps: a model key never reaches a step`. `dev.qory.run.policy_applied` lists

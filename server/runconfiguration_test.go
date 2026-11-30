@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -548,8 +549,8 @@ func TestStepsAreChecked(t *testing.T) {
 		"run-configuration-credentials-steps-write.json":                 "/credentials",
 		"run-configuration-credentials-steps-no-paths.json":              "/credentials",
 		"run-configuration-credentials-api-steps.json":                   "/credentials",
-		"run-configuration-beyond-schema-credentials-push-steps.json":    "Remove steps from the push credential \"push-1\": only a work credential reaches a step.",
-		"run-configuration-beyond-schema-credentials-harness-steps.json": "Remove steps from the harness credential \"harness-1\": only a work credential reaches a step.",
+		"run-configuration-beyond-schema-credentials-push-steps.json":    "Remove steps from push credentials: only a work credential reaches a step.\nThe push credential \"push-1\" has steps",
+		"run-configuration-beyond-schema-credentials-harness-steps.json": "Remove steps from harness credentials: only a work credential reaches a step.\nThe harness credential \"harness-1\" has steps",
 	} {
 		var r *accesskey.Refusal
 		if _, err := register(read("fixtures/invalid/" + f)); !errors.As(err, &r) || r.Code != refusal.RunConfigurationInvalid || !strings.Contains(err.Error(), want) {
@@ -557,8 +558,12 @@ func TestStepsAreChecked(t *testing.T) {
 		}
 	}
 	paths := []string{"/npm/*"}
+	// A name of 64 characters, the most the schema allows, so each first line is
+	// checked at its longest.
+	long := "src-" + strings.Repeat("a", 60)
+	shown := strconv.Quote(long)
 	host := func(steps, purpose string, items ...server.Apply) server.RunCredential {
-		return server.RunCredential{Name: "src", Steps: steps, Purpose: purpose, Apply: items}
+		return server.RunCredential{Name: long, Steps: steps, Purpose: purpose, Apply: items}
 	}
 	item := func(p []string) server.Apply {
 		return server.Apply{Hosts: []string{"npm.example.com"}, Scheme: "bearer", Paths: p}
@@ -571,13 +576,15 @@ func TestStepsAreChecked(t *testing.T) {
 		{"steps read with paths", host("read", "", item(paths)), ""},
 		{"steps read, purpose work", host("read", "work", item(paths)), ""},
 		{"no steps, no paths", host("", "", item(nil)), ""},
-		{"steps write", host("write", "", item(paths)), "Set steps of the credential \"src\" to read, or remove steps.\nread is the one value"},
+		{"steps write", host("write", "", item(paths)), "Set steps to read, or remove steps: read is the one value.\nThe credential " + shown + " has another value"},
 		{"an item without paths", host("read", "", item(paths), item(nil)),
-			"Give paths to every apply item of the credential \"src\": a step gets it only on those paths.\nAn item has no paths"},
-		{"a harness credential", host("read", "harness", item(paths)), "Remove steps from the harness credential \"src\": only a work credential reaches a step."},
-		{"a push credential", host("read", "push", item(paths)), "Remove steps from the push credential \"src\": only a work credential reaches a step."},
-		{"a model key", server.RunCredential{Name: "src", Group: "g", Steps: "read", Format: "anthropic-messages", Endpoint: "https://api.model.example/anthropic",
-			Auth: server.Auth{Scheme: "bearer"}, Paths: paths}, "Remove steps from the model key \"src\": a model key never reaches a step."},
+			"Give paths to every apply item of a credential with steps: a step gets it only on those paths.\nThe credential " + shown + " has an item without paths"},
+		{"an item with empty paths", host("read", "", item(paths), item([]string{})),
+			"Give paths to every apply item of a credential with steps: a step gets it only on those paths.\nThe credential " + shown + " has an item without paths"},
+		{"a harness credential", host("read", "harness", item(paths)), "Remove steps from harness credentials: only a work credential reaches a step.\nThe harness credential " + shown + " has steps"},
+		{"a push credential", host("read", "push", item(paths)), "Remove steps from push credentials: only a work credential reaches a step.\nThe push credential " + shown + " has steps"},
+		{"a model key", server.RunCredential{Name: long, Group: "g", Steps: "read", Format: "anthropic-messages", Endpoint: "https://api.model.example/anthropic",
+			Auth: server.Auth{Scheme: "bearer"}, Paths: paths}, "Remove steps from the model key: a model key never reaches a step.\nThe model key " + shown + " has steps"},
 	} {
 		err := server.CheckCredentials([]server.RunCredential{c.cred}, "")
 		if c.want == "" {
@@ -590,8 +597,10 @@ func TestStepsAreChecked(t *testing.T) {
 		if !errors.As(err, &r) || r.Code != refusal.RunConfigurationInvalid || !strings.HasPrefix(err.Error(), c.want) {
 			t.Errorf("%s: %v; want run_configuration_invalid starting %q", c.what, err, c.want)
 		}
-		if first, _, _ := strings.Cut(c.want, "\n"); len(first) > 100 {
-			t.Errorf("%s: the first line has %d characters", c.what, len(first))
+		if err != nil {
+			if first, _, _ := strings.Cut(err.Error(), "\n"); len(first) > 100 {
+				t.Errorf("%s: the first line has %d characters", c.what, len(first))
+			}
 		}
 	}
 }

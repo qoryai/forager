@@ -679,11 +679,13 @@ gateway:
   prints a warning and the install goes on.
 - Sessions, host work and the setup get the credential as without `steps`.
 - Each of these stops the run with `run_configuration_invalid`:
-  - an item without paths: "Give paths to every apply item of the credential
-    "npm-source": a step gets it only on those paths.";
-  - a harness or push credential with steps: "Remove steps from the push credential
-    "push-1": only a work credential reaches a step.";
+  - an item without paths, or with empty paths: "Give paths to every apply item of a
+    credential with steps: a step gets it only on those paths.";
+  - a push credential with steps: "Remove steps from push credentials: only a work
+    credential reaches a step.", and the same for harness credentials;
   - `steps` other than `read`, or on an API credential.
+
+  Each has a second line with the credential's name.
 
   In forager.yaml, a model key with `steps` gets "credential model: remove steps: a
   model key never reaches a step", and one without paths "credential npm-source: give
