@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/qoryai/forager/internal/linktest"
 	"github.com/qoryai/forager/session"
 	"github.com/qoryai/forager/session/internal/socket"
 	"github.com/qoryai/forager/session/runtimes"
@@ -380,5 +381,37 @@ func TestAHookOfARuntimeWithATranscript(t *testing.T) {
 	}
 	if res.State != "succeeded" {
 		t.Errorf("result %+v", res)
+	}
+}
+
+// TestAStopInABatchAfterTheInactivityLimitChangesNothing pins a stop in a batch's answer
+// that comes while the runtime has its grace after the inactivity limit: the limit came
+// first, so the result, dev.qory.session.exited and the reports agree, with no reason
+// and no report of the stop.
+func TestAStopInABatchAfterTheInactivityLimitChangesNothing(t *testing.T) {
+	sp, g, reports := remoteSpec(t, 0)
+	sp.Args = []string{"-c", `trap 'trap "" TERM; echo termed; sleep 0.5; exit 143' TERM; touch ready; while :; do sleep 0.05; done`}
+	sp.Inactivity, sp.StopGrace = 300*time.Millisecond, 5*time.Second
+	heldClock(&sp)
+	g.OnBatch(func(evs []map[string]any) linktest.Reply {
+		if hasLog(evs, "termed") {
+			return keyStop
+		}
+		return linktest.Reply{Status: 200}
+	})
+	res, err := run(context.Background(), sp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.Inactive || res.State != "failed" || res.Reason != "" || res.ExitCode != 143 {
+		t.Errorf("result %+v", res)
+	}
+	if state, reason, code := endedWith(t, res); state != "failed" || reason != "" || code != 143 {
+		t.Errorf("session.exited %s %q %d", state, reason, code)
+	}
+	for _, r := range reports() {
+		if strings.Contains(r, "stopped") {
+			t.Errorf("report %q", r)
+		}
 	}
 }

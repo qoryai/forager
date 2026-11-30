@@ -1427,6 +1427,10 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 	case timedOut:
 		r.open.Report(fmt.Sprintf("the runtime was stopped at the limit of %s", spec.Timeout))
 		r.write(event.SessionExited, exited)
+	case inactive:
+		// The inactivity limit came first: a stop in a batch's answer during the grace
+		// set neither the state nor a report.
+		r.write(event.SessionExited, exited)
 	case stopReason != "":
 		r.open.Report(stopReports[stopReason])
 		r.write(event.SessionExited, exited)
