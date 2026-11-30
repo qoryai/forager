@@ -1054,8 +1054,9 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 	var measureMu sync.Mutex
 	var measure map[string]any
 	// activity is the timer of SessionSpec.Inactivity, nil for none: a record of the
-	// run socket other than the measure, a chunk of the runtime's output and the growth
-	// of a transcript are progress. It starts with the runtime, beside the time limit.
+	// run socket other than the measure, each read of the runtime's output and the
+	// growth of a transcript are progress. It starts with the runtime, beside the time
+	// limit.
 	activity := newIdle(spec.Inactivity, time.Now)
 	// records returns an error for a setup record that is not recorded; Serve counts it
 	// against the cap on a connection's bad lines.
@@ -1187,7 +1188,6 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 	endStep(event.StateSucceeded)
 	logs := func(stream string) func([]byte) {
 		return func(b []byte) {
-			activity.progress()
 			r.write(event.RunLog, map[string]any{"stream": stream, "bytes": encode(b), "session": n})
 		}
 	}
@@ -1222,7 +1222,7 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 		endTranscript = tr.start(cmp.Or(spec.transcriptPoll, transcriptPoll))
 	}
 	defer endTranscript()
-	proc := &process{stop: runtimes.StopSignal(spec.StopSignal), grace: spec.StopGrace, command: launch.Command, args: launch.Args, env: launch.Env, dir: launch.Dir, stdin: spec.Stdin, stdout: stdout, stderr: stderr, logs: logs, masker: masker, harness: hidden, output: output, cols: cols, rows: rows, resized: resized}
+	proc := &process{progress: activity.progressFunc(), stop: runtimes.StopSignal(spec.StopSignal), grace: spec.StopGrace, command: launch.Command, args: launch.Args, env: launch.Env, dir: launch.Dir, stdin: spec.Stdin, stdout: stdout, stderr: stderr, logs: logs, masker: masker, harness: hidden, output: output, cols: cols, rows: rows, resized: resized}
 	// The limit ends the runtime and nothing else: the wall is closed on the caller's
 	// context, as after any exit. The run being closed from outside ends it the same
 	// way.

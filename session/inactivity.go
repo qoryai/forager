@@ -48,6 +48,14 @@ func (w *idle) quiet() bool {
 	return w.now().Sub(w.start)-time.Duration(w.last.Load()) >= w.limit/2
 }
 
+// progressFunc is progress, nil for no limit.
+func (w *idle) progressFunc() func() {
+	if w == nil {
+		return nil
+	}
+	return w.progress
+}
+
 // arm counts the limit from now on, and calls fire once, from the timer's goroutine,
 // when it passes with no progress.
 func (w *idle) arm(fire func()) {

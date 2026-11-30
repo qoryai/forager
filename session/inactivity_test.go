@@ -89,11 +89,11 @@ func TestANegativeInactivityIsRefused(t *testing.T) {
 	}
 }
 
-// TestProgressResetsTheInactivityLimit pins each sign of progress: output, a record on
-// the run socket, the main transcript's growth, also after the session's reads of it
-// ended, and a subagent transcript's growth, under another working directory's slug
-// too, as after a resume, each keep a runtime that makes progress every 100 ms for
-// 1.2 s running past a limit of 600 ms, to its exit 0.
+// TestProgressResetsTheInactivityLimit pins each sign of progress: output, a part of a
+// line included, a record on the run socket, the main transcript's growth and a
+// subagent transcript's growth, under another working directory's slug too, as after a
+// resume, each keep a runtime that makes progress every 100 ms for 1.2 s running past
+// a limit of 600 ms, to its exit 0.
 func TestProgressResetsTheInactivityLimit(t *testing.T) {
 	// The hook case prints lines until the sender of the hooks has started, which may
 	// take longer than the limit, then makes progress with hooks alone for 1.2 s. Its
@@ -109,6 +109,8 @@ func TestProgressResetsTheInactivityLimit(t *testing.T) {
 		progressLoop(`echo '{"line":1}' >> "$f"`)
 	for name, sp := range map[string]runSpec{
 		"output":                               shellSpec(t, progressLoop("echo tick")),
+		"output with no newline":               shellSpec(t, progressLoop("printf .")),
+		"output on stderr":                     shellSpec(t, progressLoop("printf . >&2")),
 		"a hook":                               hooks,
 		"the main transcript":                  transcriptSpec(t, mainGrows),
 		"the main transcript after its reads":  transcriptSpec(t, shorter),
