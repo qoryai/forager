@@ -4,6 +4,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -105,5 +106,40 @@ func TestSizesBelow(t *testing.T) {
 	}
 	if _, err := sizesBelow(base, "s/linked", false); err == nil {
 		t.Error("a start through a symbolic link was measured")
+	}
+}
+
+// TestASearchOpensLiteralNames pins a search of a pattern with names that match one
+// name alone: it opens them without listing their directory, so only the folder of the
+// * counts against the cap, and a session id that is no single name finds nothing.
+func TestASearchOpensLiteralNames(t *testing.T) {
+	base := t.TempDir()
+	for _, rel := range []string{"proj/abc/subagents/agent-1.jsonl", "proj/other/x.jsonl", "x/subagents/agent-1.jsonl"} {
+		p := filepath.Join(base, "p", rel)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("{}\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tmpl := "{cwd_slug}/{session_id}/subagents/agent-*.jsonl"
+	var opened []string
+	s := &search{pattern: newPathPattern(tmpl, "abc", "proj", false), limit: 1, stop: 10,
+		beforeOpen: func(_ int, name string) { opened = append(opened, name) }}
+	if err := s.run(base, "p", false); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"proj/abc/subagents/agent-1.jsonl"}; !slices.Equal(s.found, want) || s.listed != 1 {
+		t.Errorf("found %v after %d entries, want %v after 1", s.found, s.listed, want)
+	}
+	if want := []string{"proj", "abc", "subagents"}; !slices.Equal(opened, want) {
+		t.Errorf("opened %v, want %v", opened, want)
+	}
+	for _, id := range []string{"../x", "..", "."} {
+		s := &search{pattern: newPathPattern(tmpl, id, "proj", false), stop: 10}
+		if err := s.run(base, "p", false); err != nil || len(s.found) != 0 {
+			t.Errorf("session id %q: found %v, %v", id, s.found, err)
+		}
 	}
 }

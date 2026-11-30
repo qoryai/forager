@@ -637,6 +637,10 @@ func (r *Run) newSessionTranscript(s *sessionResume, n int, walled bool, root tr
 type pathPattern struct {
 	// names has one expression for each name, nil for one that matches nothing.
 	names []*regexp.Regexp
+	// literals has, for each name, the one name it matches when it has no * and no
+	// {cwd_slug} that matches any slug, which a search opens without listing its
+	// directory; empty otherwise, and for a name that matches nothing.
+	literals []string
 	// shown is the path with each value replaced, a * left as it is, and {cwd_slug}
 	// too when it matches any slug, for a line.
 	shown string
@@ -660,6 +664,8 @@ func newPathPattern(tmpl, id, slug string, anySlug bool) *pathPattern {
 	for name := range strings.SplitSeq(tmpl, "/") {
 		var b strings.Builder
 		b.WriteString("^")
+		literal := !strings.Contains(name, "*") && !(anySlug && strings.Contains(name, "{cwd_slug}"))
+		value := strings.NewReplacer("{session_id}", id, "{cwd_slug}", slug).Replace(name)
 		for name != "" {
 			switch {
 			case strings.HasPrefix(name, "*"):
@@ -684,6 +690,10 @@ func newPathPattern(tmpl, id, slug string, anySlug bool) *pathPattern {
 		// A failed compile returns nil, which matches nothing.
 		re, _ := regexp.Compile(b.String())
 		p.names = append(p.names, re)
+		if !literal || re == nil || value == "." || value == ".." || strings.ContainsAny(value, "/\x00") {
+			value = ""
+		}
+		p.literals = append(p.literals, value)
 	}
 	return p
 }
@@ -849,6 +859,43 @@ type search struct {
 	beforeOpen func(dirFD int, name string)
 }
 
+// literal is [search.below] for a name of the pattern that matches one name alone, lit:
+// it opens or reads lit without listing the directory fd, and lists no entry. lit is
+// never empty, . or .., and has no / or NUL ([newPathPattern]).
+func (s *search) literal(fd int, rel string, i int, lit string, last bool) error {
+	at := path.Join(rel, lit)
+	if last {
+		if s.beforeStat != nil {
+			s.beforeStat(at)
+		}
+		var st unix.Stat_t
+		err := unix.Fstatat(fd, lit, &st, unix.AT_SYMLINK_NOFOLLOW)
+		if errors.Is(err, unix.ENOENT) {
+			return nil
+		}
+		s.found = append(s.found, at)
+		switch {
+		case s.states == nil:
+		case err == nil:
+			s.states[at] = stateOf(&st)
+		default:
+			s.statErr = cmp.Or(s.statErr, err)
+		}
+		return nil
+	}
+	if s.beforeOpen != nil {
+		s.beforeOpen(fd, lit)
+	}
+	next, err := openDirAt(fd, lit)
+	switch {
+	case errors.Is(err, unix.ENOENT), errors.Is(err, unix.ELOOP), errors.Is(err, unix.ENOTDIR), errors.Is(err, unix.EACCES):
+		return nil
+	case err != nil:
+		return err
+	}
+	return s.below(next, at, i+1)
+}
+
 // below adds to found the paths below the directory fd, which it closes, relative to
 // the start of the search with rel the path of the directory, whose names from the
 // i-th on match the pattern, until found has s.stop paths, two when s.stop is 0.
@@ -857,6 +904,9 @@ func (s *search) below(fd int, rel string, i int) error {
 	defer f.Close()
 	last := i == len(s.pattern.names)-1
 	stop := cmp.Or(s.stop, 2)
+	if lit := s.pattern.literals[i]; lit != "" {
+		return s.literal(fd, rel, i, lit, last)
+	}
 	for {
 		entries, err := f.ReadDir(findBatch)
 		for _, e := range entries {
