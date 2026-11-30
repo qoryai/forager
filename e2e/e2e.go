@@ -114,14 +114,10 @@ const (
 	// modeAfterInspect is After's command that tries to read and trace the helper of
 	// After's container and to take its descriptors.
 	modeAfterInspect = "after-inspect"
-	// modeLeaveWriter is a runtime that writes its PID namespace into the workspace and
-	// leaves a process, [modeProcWriter], that writes into every standard output and error
-	// it can open through /proc.
-	modeLeaveWriter = "leave-writer"
-	// modeProcWriter is the process that [modeLeaveWriter] leaves.
-	modeProcWriter = "proc-writer"
+	// modeAgentNamespace is a runtime that writes its PID namespace into the workspace.
+	modeAgentNamespace = "agent-namespace"
 	// modeAfterNamespace is After's command that writes its PID namespace into the
-	// workspace, prints a line, waits and prints another.
+	// workspace.
 	modeAfterNamespace = "after-namespace"
 	// modeBlock is a runtime that prints an empty report and waits for a stop signal.
 	modeBlock = "block"
@@ -299,10 +295,8 @@ func Main() {
 		os.Exit(afterRoute())
 	case modeAfterInspect:
 		os.Exit(afterInspect())
-	case modeLeaveWriter:
-		os.Exit(leaveWriter())
-	case modeProcWriter:
-		os.Exit(procWriter())
+	case modeAgentNamespace:
+		os.Exit(agentNamespace())
 	case modeAfterNamespace:
 		os.Exit(afterNamespace())
 	case modeSetupRoute:

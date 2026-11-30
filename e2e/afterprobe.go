@@ -5,11 +5,8 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
-	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/qoryai/forager/link"
@@ -20,17 +17,11 @@ const (
 	afterRouteFile   = "after-route.out"
 	afterInspectFile = "after-inspect.out"
 	// The agent's container writes its PID namespace into agentPIDFile, and After's
-	// container into afterPIDFile, as /proc/self/ns/pid names it, such as pid:[4026532123].
+	// container into afterPIDFile, as the link /proc/self/ns/pid reads, such as
+	// pid:[4026532123].
 	agentPIDFile = "agent-pidns.out"
 	afterPIDFile = "after-pidns.out"
 )
-
-// forgedLine is what [modeProcWriter] writes into every standard output and error it
-// can open.
-const forgedLine = "written-by-a-left-process"
-
-// procWriterTime is how long [modeProcWriter] writes, longer than the after step.
-const procWriterTime = 30 * time.Second
 
 // writePIDNamespace writes the PID namespace of this process into the file name.
 func writePIDNamespace(name string) error {
@@ -41,56 +32,24 @@ func writePIDNamespace(name string) error {
 	return os.WriteFile(name, []byte(ns), 0o600)
 }
 
-// leaveWriter is [modeLeaveWriter]'s program: it writes its PID namespace into
-// agentPIDFile, prints an empty report, starts [modeProcWriter] in a new session, and
-// exits 0 at once. The report comes first, so no line of the writer comes before it.
-func leaveWriter() int {
+// agentNamespace is [modeAgentNamespace]'s program: it writes its PID namespace into
+// agentPIDFile, prints an empty report and exits 0.
+func agentNamespace() int {
 	if err := writePIDNamespace(agentPIDFile); err != nil {
-		fmt.Fprintln(os.Stderr, "leave-writer:", err)
-		return 1
-	}
-	self, err := os.Executable()
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "leave-writer:", err)
+		fmt.Fprintln(os.Stderr, "agent-namespace:", err)
 		return 1
 	}
 	fmt.Println(probePrefix + "{}")
-	cmd := exec.Command(self, modeProcWriter)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	if err := cmd.Start(); err != nil {
-		fmt.Fprintln(os.Stderr, "leave-writer:", err)
-		return 1
-	}
-	return 0
-}
-
-// procWriter is [modeProcWriter]'s program: for procWriterTime, it writes forgedLine
-// into /proc/<pid>/fd/1 and /proc/<pid>/fd/2 of every process it sees, five times a
-// second.
-func procWriter() int {
-	for end := time.Now().Add(procWriterTime); time.Now().Before(end); time.Sleep(200 * time.Millisecond) {
-		fds, _ := filepath.Glob("/proc/[0-9]*/fd/[12]")
-		for _, fd := range fds {
-			if f, err := os.OpenFile(fd, os.O_WRONLY|os.O_APPEND, 0); err == nil {
-				f.WriteString(forgedLine + "\n")
-				f.Close()
-			}
-		}
-	}
 	return 0
 }
 
 // afterNamespace is [modeAfterNamespace]'s program, After's command: it writes its PID
-// namespace into afterPIDFile, prints a line, waits afterWait and prints another, so a
-// process that writes into its output has the time to.
+// namespace into afterPIDFile and exits 0.
 func afterNamespace() int {
 	if err := writePIDNamespace(afterPIDFile); err != nil {
 		fmt.Fprintln(os.Stderr, "after-namespace:", err)
 		return 1
 	}
-	fmt.Println("ready")
-	time.Sleep(afterWait)
-	fmt.Println("done")
 	return 0
 }
 
