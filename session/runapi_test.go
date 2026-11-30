@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -974,4 +976,72 @@ func TestSetRunAPICheckBesideSetupJoinAndClose(t *testing.T) {
 			}
 		}
 	})
+}
+
+// TestAWalledRunWithARunAPIStampsTheSession pins the wiring of a walled run with a
+// control plane and no route: the relay writes the peer line, the session's launch has a
+// proxy password, and a request to the run API with that password reaches the proxy with
+// Qory-Session: 1 from the agent's address and 0 from the setup container's.
+func TestAWalledRunWithARunAPIStampsTheSession(t *testing.T) {
+	sp, g := specGateway(t)
+	hasRunAPI(g)
+	w := &setupWall{}
+	sp.Wall, sp.Image = w, "example.com/agent:1"
+	sp.Forwarder = nil
+	dir := t.TempDir()
+	envFile, done := dir+"/env", dir+"/done"
+	sp.Env = append(sp.Env, "FAKE_ROUTE_ENV="+envFile, "FAKE_ROUTE_DONE="+done)
+	ctx := context.Background()
+	r, err := session.Open(ctx, opened(sp))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close(ctx, session.Outcome{State: event.StateSucceeded})
+	if err := r.Setup(ctx, session.SetupSpec{Dir: sp.Dir, Commands: twoCommands[:1]}); err != nil {
+		t.Fatal(err)
+	}
+	if !w.setup.ProxyPeer || !r.RelayPeer() {
+		t.Error("the relay does not write the peer line")
+	}
+	results := make(chan error, 1)
+	go func() {
+		_, err := r.Join(ctx, sp.SessionSpec)
+		results <- err
+	}()
+	var proxy string
+	waitFor(t, func() bool {
+		b, err := os.ReadFile(envFile)
+		proxy, _, _ = strings.Cut(string(b), "\n")
+		return err == nil
+	})
+	u, err := url.Parse(proxy)
+	if err != nil || u.User == nil {
+		t.Fatalf("the launch's proxy URL %q has no password", proxy)
+	}
+	password, _ := u.User.Password()
+	login := "Proxy-Authorization: Basic " + base64.StdEncoding.EncodeToString([]byte(u.User.Username()+":"+password)) + "\r\n"
+	get := "GET " + link.RunAPIURL(r.ID()) + "/work-item HTTP/1.1\r\nHost: " + link.RunAPIHost + "\r\n" + login + "\r\n"
+	for _, peer := range []netip.Addr{agentAddr, setupPeer} {
+		c, err := net.Dial("tcp", w.setup.Proxy)
+		if err != nil {
+			t.Fatal(err)
+		}
+		io.WriteString(c, link.RelayLine(w.setup.ProxyToken)+link.RelayPeerLine(peer)+get)
+		c.SetReadDeadline(time.Now().Add(10 * time.Second))
+		b, _ := io.ReadAll(c)
+		c.Close()
+		if !strings.HasPrefix(string(b), "HTTP/1.1 200 OK\r\n") {
+			t.Errorf("from %s: %q", peer, b)
+		}
+	}
+	if got := g.Sessions(); !slices.Equal(got, []string{"1", "0"}) {
+		t.Errorf("the proxy got Qory-Session %q, want 1 from the agent's address and 0 from the setup container's", got)
+	}
+	os.WriteFile(done, nil, 0o600)
+	if err := <-results; err != nil {
+		t.Fatal(err)
+	}
+	if w.got.ProxyPassword == "" || w.got.ProxyPassword != password {
+		t.Errorf("the launch's password %q, the proxy URL's %q", w.got.ProxyPassword, password)
+	}
 }
