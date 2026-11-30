@@ -291,7 +291,7 @@ func (h *Held) Close() {
 // paths that do not overlap, a host the run's allow list does not cover under enforce,
 // a claim above the definition's own. report hears of a renewal that failed.
 func Resolve(ctx context.Context, defs []Definition, selected []policy.Selected, mode policy.Mode, allow []string, report func(string)) (*Held, error) {
-	return ResolveWith(ctx, defs, selected, nil, "", mode, allow, report)
+	return ResolveWith(ctx, defs, selected, nil, "", mode, allow, report, nil)
 }
 
 // ResolveWith is [Resolve] beside the credentials from the server, stored, which come
@@ -303,8 +303,10 @@ func Resolve(ctx context.Context, defs []Definition, selected []policy.Selected,
 // name of a credential of the machine's that stays is refused, so the record lists each
 // once. The checks of Resolve then cover all of them. defaultName is the run
 // configuration's default_model_provider_credential_name, the name of the model key the
-// runtime starts with, empty when it names none ([Held.setDefaultCredential]).
-func ResolveWith(ctx context.Context, defs []Definition, selected []policy.Selected, stored []Stored, defaultName string, mode policy.Mode, allow []string, report func(string)) (*Held, error) {
+// runtime starts with, empty when it names none ([Held.setDefaultCredential]). shapes
+// are the key shapes replaced with *** in an adapter's line that the gateway reports,
+// the list mask.Merge returns; nil is mask.Shapes.
+func ResolveWith(ctx context.Context, defs []Definition, selected []policy.Selected, stored []Stored, defaultName string, mode policy.Mode, allow []string, report func(string), shapes []mask.Shape) (*Held, error) {
 	out := &Held{}
 	replaced := func(hosts []string) bool {
 		for _, s := range stored {
@@ -336,7 +338,7 @@ func ResolveWith(ctx context.Context, defs []Definition, selected []policy.Selec
 		if len(def.Adapter) == 0 && replaced(def.hosts()) {
 			continue
 		}
-		h := &held{def: def, argument: sel.Argument, report: report, done: make(chan struct{})}
+		h := &held{def: def, argument: sel.Argument, report: report, shapes: shapes, done: make(chan struct{})}
 		answer, err := h.ask(ctx)
 		if err != nil {
 			out.Close()
@@ -374,7 +376,7 @@ func ResolveWith(ctx context.Context, defs []Definition, selected []policy.Selec
 		}
 	}
 	for _, s := range stored {
-		h := &held{def: Definition{Name: s.Name}, value: s.Value, group: s.Entry.Group, done: make(chan struct{})}
+		h := &held{def: Definition{Name: s.Name}, value: s.Value, group: s.Entry.Group, shapes: shapes, done: make(chan struct{})}
 		renewed := s.Rejected != nil
 		if renewed {
 			h.onRejected = s.Rejected
@@ -589,8 +591,8 @@ func KeyMatches(prefixes []string, value []byte) bool {
 
 // MaxClaimPayload is the most bytes of a JWT payload [AccountClaim] decodes, once
 // decoded: it bounds what the gateway decodes of a model key's value each time it
-// loads one. The claims of a subscription's token under the member account_claim
-// points into are 8 members (the 521 probe, item 7).
+// loads one. The claims of a subscription's token under the member account_claim points
+// into were 8 members in a measured token.
 const MaxClaimPayload = 8 << 10
 
 // AccountClaim is the string at pointer, a JSON pointer (RFC 6901), in the JWT payload
@@ -950,6 +952,8 @@ type held struct {
 	// panics gets a panic of the renewal's goroutines.
 	panics func(string)
 	shape  string
+	// shapes are the key shapes masked replaces; nil is mask.Shapes.
+	shapes []mask.Shape
 	// placeholders are the definition's placeholders and then the adapter's, each once.
 	placeholders []string
 	// group is the key group of an API credential from the server; empty for every
@@ -1093,11 +1097,15 @@ func (d Definition) prefixError() error {
 	return fmt.Errorf("give the model key %s a token that starts with %s, its key_prefixes: the token starts with none of them", accesskey.ShownName(d.Name, false), strings.Join(shown, " or "))
 }
 
-// masked is s with *** in place of a match of mask.Shapes and of each token the gateway
-// holds for the credential, such as the one a renewal would replace: an adapter's line
-// may contain a key. The masker's copies are overwritten before it returns.
+// masked is s with *** in place of a match of the run's key shapes and of each token the
+// gateway holds for the credential, such as the one a renewal would replace: an
+// adapter's line may contain a key. The masker's copies are overwritten before it
+// returns.
 func (h *held) masked(s string) string {
 	m := mask.New()
+	if h.shapes != nil {
+		m = mask.NewWith(h.shapes)
+	}
 	defer m.Clear()
 	h.mu.Lock()
 	for _, t := range h.tokens {

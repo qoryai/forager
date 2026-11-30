@@ -195,3 +195,9 @@ func ForgeTokenNames() []string { return slices.Clone(denied().ForgeTokens) }
 // descriptor reads a model key from, such as ANTHROPIC_API_KEY: a new slice on each
 // call.
 func ModelKeyNames() []string { return slices.Clone(denied().ModelKeys) }
+
+// KeyShapesFile is the file of the key shapes under forager/v1: the default kinds of
+// key, each a prefix and a token of an alphabet, that a masker from mask.New replaces
+// with *** wherever they appear, and that mask.Shapes reads. key-shapes.schema.json is
+// its schema.
+const KeyShapesFile = "key-shapes.json"

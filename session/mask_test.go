@@ -809,3 +809,47 @@ func TestOpenKeepsTheRefusalsRetryAfter(t *testing.T) {
 		}
 	}
 }
+
+// TestAnAddedKeyShapeIsMasked pins OpenSpec.MaskShapes: with no Masker, a key of an added
+// shape is *** in a host step's name and line, in the record and in what the gateway
+// received. Open refuses a shape that mask.Merge refuses, with Merge's error, and
+// MaskShapes beside a Masker.
+func TestAnAddedKeyShapeIsMasked(t *testing.T) {
+	added := []mask.Shape{{Name: "example-token", Prefix: "exk_", Alphabet: "A-Za-z0-9", Min: 20, Max: 64}}
+	key := "exk_" + strings.Repeat("Q", 20)
+	sp, g := specGateway(t)
+	sp.MaskShapes = added
+	ctx := context.Background()
+	r, err := session.Open(ctx, opened(sp))
+	if err != nil {
+		t.Fatal(err)
+	}
+	hostStep(t, r, event.StepFetch, "fetch "+key, "fetched "+key+"\n")
+	if _, err := r.Close(ctx, session.Outcome{State: event.StateSucceeded}); err != nil {
+		t.Fatal(err)
+	}
+	noneInDir(t, r.Dir(), key)
+	if logs := noneSent(t, g, key); !strings.Contains(logs, "fetched ***\n") {
+		t.Errorf("the gateway's run.log chunks have no %q:\n%s", "fetched ***\n", logs)
+	}
+	if steps := ofType(events(t, &session.Result{Dir: r.Dir()}), event.StepStarted); len(steps) == 0 || data(steps[0])["name"] != "fetch ***" {
+		t.Errorf("the host step's step_started %v, want the name fetch ***", steps)
+	}
+
+	for _, c := range []struct {
+		name   string
+		shapes []mask.Shape
+		masker *mask.Masker
+		want   string
+	}{
+		{"a default name", []mask.Shape{{Name: "anthropic-key", Prefix: "exk_", Alphabet: "A-Z", Min: 20, Max: 64}}, nil,
+			"Rename key shape 1: a default shape has that name.\nThe name is \"anthropic-key\"."},
+		{"beside a Masker", added, mask.New(), "Leave OpenSpec.MaskShapes empty beside a Masker, or make the Masker with mask.NewWith."},
+	} {
+		sp, _ := specGateway(t)
+		sp.MaskShapes, sp.Masker = c.shapes, c.masker
+		if _, err := session.Open(ctx, opened(sp)); err == nil || err.Error() != c.want {
+			t.Errorf("%s: Open returned %v, want %q", c.name, err, c.want)
+		}
+	}
+}

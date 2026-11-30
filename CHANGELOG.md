@@ -10,6 +10,21 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Upgrading
 
+- Read `mask.Shape.Name` as the shape's id, such as `github-personal-access-token`, and
+  `mask.Shape.Alphabet` as ranges and single characters, such as `A-Za-z0-9`: before,
+  `Name` was a phrase and `Alphabet` listed each character. `Shape` has the JSON tags of
+  `key-shapes.json`.
+- Pass `mask.Masker.Scan` the last bytes of the stream right before the bytes it scans,
+  at most 6 of them read, and none for the first bytes: `Scan(dst, b, covered, before,
+  final)`. A shape with `word_start` checks whether they end in a byte or an escape
+  that a find may follow.
+- Write the member names of Qory Apiary's attach, registration, model-keys and
+  run-outcome answers, and of the configuration, in the case their schemas have them.
+  Forager reads them by exact case: at the root of one, a member in another case, such
+  as `WORKSPACES` in a configuration, sets nothing. In an object whose schema allows no
+  other member, such as a configuration's `events`, it fails the document, as before.
+  The reference receiver reads the events of a batch by exact case too: `SUBJECT` does
+  not set `subject`, and an event without `subject` is `400` `invalid_request`.
 - Rename a variable to `AGENT_<name>` for the agent: walled agents get no other server,
   `--env` or `wall.env` value. The agent's container gets `AGENT_X` as `X`; the setup
   container gets each name without the prefix under that name and each `AGENT_X` as
@@ -395,6 +410,30 @@ release may change what an existing document does, and says so under Upgrading.
   `steps: "read"` on each use. Sessions get the credential as before. A gateway built
   before this change refuses a run configuration with `steps`
   (`run_configuration_invalid`).
+- `key-shapes.json` and `key-shapes.schema.json`: the default key shapes that a masker
+  replaces with `***` are a data file, which `mask.Shapes()` reads. Each shape has a
+  `name`, a `prefix`, `any_case`, `blank`, an `alphabet` of ranges and single
+  characters, such as `A-Za-z0-9_-`, and `min` and `max`. Beside the ten shapes of
+  before, the default adds OpenAI's project, service account and admin keys (`sk-proj-`,
+  `sk-svcacct-`, `sk-admin-`), Google API keys (`AIza` and 35 characters), GitLab
+  personal access tokens (`glpat-`), Slack tokens (`xoxa-`, `xoxb-`, `xoxp-`, `xoxr-`,
+  `xoxs-`) and any other key that starts with `sk-` and 20 characters of
+  `A-Z a-z 0-9 _ -`. A shape with `word_start` counts a find only when the prefix
+  starts the text, or the byte before it is not an ASCII letter, digit or `_`, or the
+  prefix follows an escape: `\` and one letter, `\` and one to four octal digits,
+  `\u` and four hex digits, `\x` and two hex digits, or `%` and two hex digits. The
+  shape `sk-` has it, so `task-runner-configuration` stays as it is, and `\nsk-…`,
+  `\42sk-…` and `api_key%3Dsk-…` are masked. A shape's `max` is at most 256 unless
+  `blank` is true or a byte of the prefix is outside the alphabet, in both cases when
+  `any_case` is true, so a stream of a repeated prefix stays fast to mask.
+  `docs/go.md` lists the sources. `mask.Merge(extra)` returns the default shapes and
+  then a deployment's, refusing a value outside the schema's bounds, a name of a
+  default shape or a name twice, and more than `mask.MaxShapes` (64) shapes. `Merge`
+  reads `mask.Shape` values, so when you decode a deployment's list, refuse unknown
+  members, such as with `json.Decoder.DisallowUnknownFields`, and check the list
+  against the schema for a missing member. `mask.NewWith(shapes)` makes a
+  masker with that list; `mask.ShapesJSON(shapes)` writes the file's form; and
+  `contracts.KeyShapesFile` is the file's name. The contract stays at revision 1.
 - `(*session.Run).RunStep` and `session.StepSpec`: one command of the caller's in a step
   container, a new container of the run's image on the wall's inside network, with no
   run secret, no `QORY_RUN_API`, no nested Docker daemon and no hook socket. It writes a
@@ -1261,10 +1300,9 @@ release may change what an existing document does, and says so under Upgrading.
   the secret is set. An unknown `scheme` or `format` is still refused, and the other
   objects keep their rule. A reader of `runtimes.json` follows the same rule for each
   runtime. README §Versions, Members a reader does not define, has the rule.
-- Forager reads Qory Apiary's attach, registration, model-keys and run-outcome
-  answers, and the configuration, by exact case: a member such as `WORKSPACES` sets
-  nothing. A configuration whose `version` is `1.0` or `1e0` is refused with `Write
-  /version as a whole number, such as 1, with no fraction or exponent`.
+- A configuration whose `version` is `1.0` or `1e0` fails with `Write /version as a whole
+  number, such as 1, with no fraction or exponent`. Before, it failed with the decoder's
+  error.
 - A run with a run key writes neutral values in its events: `dev.qory.run.started`
   has no `host`, `dir` of `dev.qory.session.started` is `/workspace`, `command` and
   `args` have `<run>`, `<home>` and `<inputs>` at each occurrence of the run
@@ -1571,6 +1609,10 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Added
 
+- `gateway.Config.MaskShapes`: the key shapes a deployment adds to the default ones. The
+  gateway replaces a match of either with `***` in the lines of an adapter and of a tool
+  that it reports. `gateway.Start` checks them with `mask.Merge` and returns its error,
+  such as `Rename key shape 1: a default shape has that name.`
 - The gateway reads OpenAI's limits for a key group of the format `openai-responses`
   (contract README §Credentials, Several model keys, and §The server, The model keys):
   - A ChatGPT subscription's `x-codex-primary-*` and `x-codex-secondary-*` headers:
@@ -2597,6 +2639,10 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Added
 
+- `session.OpenSpec.MaskShapes`: the key shapes a deployment adds to the default ones
+  for a run that makes its masker, which then replaces a match of either with `***`.
+  `session.Open` checks them with `mask.Merge` and returns its error, and refuses
+  `MaskShapes` beside a `Masker`: make that masker with `mask.NewWith`.
 - At the end of each launch of Codex the session reads the rollouts below the
   descriptor's `resume.prefix`: the launch's thread's, the one file `resume.path`
   matches, and every rollout of a child agent of it, found by `parent_thread_id` up to
