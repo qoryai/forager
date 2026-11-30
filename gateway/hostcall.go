@@ -88,6 +88,15 @@ func (c Config) hostCallTimeOf() time.Duration {
 	return server.HostCallTime
 }
 
+// edgeReadWaitOf is how long a request on the one address may take to arrive whole
+// under c.
+func (c Config) edgeReadWaitOf() time.Duration {
+	if c.edgeReadWait > 0 {
+		return c.edgeReadWait
+	}
+	return edgeReadWait
+}
+
 // serveHostCall serves the host call c of the run runID: it forwards the request's body
 // unread to Qory Apiary, c's method to <run.url>/<run_id> and c's path with its signed
 // client, within [server.HostCallTime], and writes what Qory Apiary returned. It sends a
@@ -189,14 +198,16 @@ func (g *Gateway) serveHostCall(s *side, w http.ResponseWriter, r *http.Request,
 	}
 	lr := g.linkRunOf(s, w, r, runID)
 	if lr == nil {
+		// The refusal is still buffered, so the caller gets it after the body.
+		if local {
+			drop()
+		}
 		return
 	}
 	if lr.isSuspended() {
 		// The gateway stops: the caller sends the request again to the gateway that
-		// starts again.
-		if local {
-			drop()
-		}
+		// starts again. Only a gateway with an address suspends a run, and it serves no
+		// local link, so the body is the one address's to read.
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}
@@ -208,7 +219,7 @@ func (g *Gateway) serveHostCall(s *side, w http.ResponseWriter, r *http.Request,
 	var readErr error
 	if c.method == http.MethodPost {
 		if s.remote && r.ContentLength != 0 {
-			rc.SetReadDeadline(time.Now().Add(edgeReadWait))
+			rc.SetReadDeadline(time.Now().Add(g.cfg.edgeReadWaitOf()))
 		}
 		var charged io.Reader
 		charged, release = g.runAPILimits.ChargeBody(io.LimitReader(r.Body, int64(c.request)+1))

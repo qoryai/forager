@@ -48,8 +48,8 @@ const HostCallTime = 60 * time.Second
 // a separate gateway, 6 minutes: up to 10 seconds for the request's head, up to 120
 // seconds for a reopen of the run (heldRun in gateway/remote.go), up to 60 seconds for
 // the body to arrive after it, [HostCallTime] at Qory Apiary, up to 60 seconds for the
-// answer's write, and 50 seconds for the connection. A wait that still ends can end as
-// the answer arrives, so read the findings before you send a POST findings again.
+// answer's write, and 50 seconds for the connection. The wait can end while the answer
+// arrives, so read the findings before you send a POST findings again.
 const hostCallWait = 6 * time.Minute
 
 // NextSession sends the next-session request of the run runID, a POST of body to

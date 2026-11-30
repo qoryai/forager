@@ -505,6 +505,29 @@ func TestAFullBudgetRefusesAFindingsCall(t *testing.T) {
 	})
 }
 
+// TestTheSignedCopyOfAnAnswerCounts pins the copy of a 2xx that the one address keeps
+// to sign it: with room in the memory budget for the answer's read alone, the one address
+// refuses the answer with 429 rate_limited from the gateway and drops it, and the local
+// link, which keeps no copy, passes it. The budget is free after each.
+func TestTheSignedCopyOfAnAnswerCounts(t *testing.T) {
+	const size = 2 * freeBytes
+	budgetWays(t, func(*gateway.Config) {}, func(t *testing.T, at *budgetAt) {
+		at.f.answers(func(w http.ResponseWriter, r *http.Request, _ []byte) {
+			at.f.sign(w, r, http.StatusOK, bytes.Repeat([]byte(" "), size))
+		})
+		release := fill(t, at.g, size-freeBytes)
+		status, code, message, from := at.call(http.MethodGet, nil)
+		release()
+		switch {
+		case at.remote && (status != http.StatusTooManyRequests || code != "rate_limited" || from != "gateway" || !strings.HasSuffix(message, "The gateway dropped the answer.")):
+			t.Errorf("an answer whose copy has no room: %d %s from %s: %s", status, code, from, message)
+		case !at.remote && status != http.StatusOK:
+			t.Errorf("an answer with room for its read: %d %s", status, code)
+		}
+		isFree(t, "after the answer", at.g)
+	})
+}
+
 // TestAFindingsBodyCountsBeforeItIsSigned pins the order on a POST findings: the body is
 // bounded and counted as it arrives, and only then signed and sent. A body over the
 // budget's room ends the count with nothing sent while its last bytes are still to come;
