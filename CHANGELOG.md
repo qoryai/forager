@@ -20,7 +20,8 @@ release may change what an existing document does, and says so under Upgrading.
   session, and signs nothing. `server.Client.RunAPI` takes the session. Behind a wall,
   every session of a run with a run API gets a proxy password, and the forwarder reads
   one request per connection. As in a run with a check, this touches only plain HTTP
-  through the forwarder: keep-alive ends and the head limits apply. HTTPS goes through
+  through the forwarder: keep-alive ends, the head limits apply, and a sender that ends
+  its side of the connection before the reply gets no reply. HTTPS goes through
   `CONNECT` and does not change.
 - Rename a variable to `AGENT_<name>` for the agent: walled agents get no other server,
   `--env` or `wall.env` value. The agent's container gets `AGENT_X` as `X`; the setup

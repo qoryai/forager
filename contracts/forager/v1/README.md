@@ -6003,8 +6003,10 @@ for none. It takes off every `Qory-Session` the program sent, in any case, and a
 Behind a wall, the forwarder of a run with a run API reads one request per connection,
 as with a check before the push (A check before the push, below): plain-HTTP
 keep-alive ends, a request's head must arrive within 10 seconds and stay within the
-head limits, and a plain request goes on as HTTP/1.1. This changes only plain HTTP
-through the forwarder: a `CONNECT` tunnel, which HTTPS uses, does not change.
+head limits, a plain request goes on as HTTP/1.1, and a sender that ends its side of
+the connection before the reply gets no reply. This changes only plain HTTP through the
+forwarder: a `CONNECT` tunnel, which HTTPS uses, does not change. A request whose
+sender's connection ended before the gateway sends it to Qory Apiary is not sent.
 
 The gateway takes exactly one `Qory-Session`: `0`, or the number of a session whose join
 it answered `200`, with no sign and no leading zero. Any other value, or none, gets
