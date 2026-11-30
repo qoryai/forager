@@ -341,6 +341,32 @@ On one machine the relay opens every connection with a hop token in the same way
 forwarder opens the gateway's proxy on loopback with the run's proxy secret, which the
 wall never gets, before what the relay sent.
 
+### Step containers and the engine
+
+A step container runs with `--security-opt seccomp=builtin`: the engine's built-in
+seccomp profile, whatever profile the daemon sets for other containers. With no
+capability, a process in it cannot call `mount` or `unshare`, so a step cannot mount
+over its read-only places. Before the first step of a run, the wall asks the engine with
+`docker info`. When the wall's command is not `docker`, such as `podman` or `nerdctl`,
+it refuses the step with `Use the docker command for a run with steps: the wall's command
+is podman.`, since the check reads Docker's engine information only. It refuses the step
+with `Run steps on an engine with seccomp on and a default runtime that steps support.`
+and the cause on a second line, when:
+
+- the engine reports no seccomp in `SecurityOptions`, as on a kernel without it, where
+  the engine runs the container with no profile;
+- the step's runtime, the run's or else the engine's `DefaultRuntime`, is not listed in
+  `wall/step-runtimes.json`: `runc`, `io.containerd.runc.v2` and `crun`. The second line
+  lists them. A runtime that applies the seccomp profile as these do joins the list
+  there, with no code change; the session checks a run's runtime against the same
+  list.
+
+The same `docker info` reads `DockerRootDir`, the folder where the engine keeps the
+containers' writable layers. When it is a folder on this machine, `StepDataDir` returns
+it, and the session keeps 1 GiB free on its disk while a step runs. On Docker Desktop and
+with a remote daemon, the folder is on the daemon's disk, not this machine's, and is
+missing here: `StepDataDir` returns `""` and that disk has no floor.
+
 ### Step containers and the relay's restart
 
 A step container of `(*session.Run).RunStep`, and a setup container started with
@@ -949,7 +975,8 @@ The case "a read-only file at /etc/codex/hooks.json stays as it is" of the
 [conformance suite](../e2e/docker_test.go) checks this against Docker, with the file
 at mode `0666` on the node, so the read-only bind alone stops a write. Under nested
 Docker this is unverified, as for every mount at a target
-([Mounts at a target](#no-bind-from-a-place-an-agent-can-change)).
+([Mounts at a target](#no-bind-from-a-place-an-agent-can-change)), and the agent can
+replace the file through the daemon ([Nested Docker](#nested-docker)).
 
 ### The measure of the enclosure
 
@@ -1166,8 +1193,8 @@ if err := run.RemoveSetup(ctx); err != nil {
   (`placeholder_conflict`), any other `QORY_` name, `QORY_RUN_ID`, `QORY_SESSION` and
   `QORY_RUN_SOCKET` among them, or a name the machine's credentials are read from
   (`variable_reserved`), and a name of `denied-variables.json`, such as `LD_PRELOAD`; for
-  a credential's name of that list, such as `GH_TOKEN`, the error starts with `Move
-  GH_TOKEN to the gateway's credentials in forager.yaml`.
+  a credential's name of that list, such as `GH_TOKEN`, the error starts with `Remove
+  GH_TOKEN from the setup's variables: the gateway gives the agent its forge token.`
 - It runs until the run closes, unless you call `RemoveSetup`. While it runs, the agent
   reaches a service that setup starts by the name `qory-setup`, such as
   `qory-setup:5432`, and that service can write the working folder. Send a service's
@@ -1231,6 +1258,13 @@ the mounts the run lists as the machine's root. It has not been verified. So:
 
 - the option may change;
 - a run that uses it mounts nothing the machine's root must protect.
+
+In a session with Docker, a read-only mount protects nothing from the agent. The agent
+reaches the daemon inside its container, and through it the agent can replace what is
+mounted read-only there. No test has tried this. The agent gets no secret and no network
+path from it: the relay's token and the session's table stay outside the container, and
+the network's limits sit outside it too. The files behind those mounts on the machine stay
+as they are.
 
 ## The details
 

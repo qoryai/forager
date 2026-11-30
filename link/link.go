@@ -99,7 +99,10 @@ const EnvQoryHost = "QORY_HOST_URL"
 const QoryHostURL = "http://" + QoryHost
 
 // QorySessionHeader is the header the route sets on each request it hands to the
-// handler: the number of the session that runs, whose programs sent the request.
+// handler: the number of the session that runs, whose programs sent the request. The
+// run's forwarder sets it on each request to [RunAPIHost] too, with the number of the
+// session that sent it, 0 for none, in place of any the program sent; the gateway
+// takes that number to Qory Apiary as ?session=<n>.
 const QorySessionHeader = "Qory-Session"
 
 // MaxQoryHostBody is the largest body, in bytes, of a request to the route and of the

@@ -1012,7 +1012,11 @@ func TestTheSettingsEnvSetsNoModelKeyVariable(t *testing.T) {
 		"GH_TOKEN":           "ghp_" + strings.Repeat("x", 36),
 	}
 	line := func(name, kind string) string {
-		return "Move " + name + " to the gateway's credentials in forager.yaml: the run leaves out the value that the env of --settings passes, since denied-variables.json lists it as a " + kind + "."
+		credential := "token"
+		if kind == "model key" {
+			credential = "key"
+		}
+		return "Remove " + name + " from the env of --settings: the gateway gives the agent its " + kind + ".\nWithout a run key, define the " + credential + " under gateway.credentials in forager.yaml."
 	}
 	for _, c := range []struct {
 		name  string
@@ -1027,7 +1031,7 @@ func TestTheSettingsEnvSetsNoModelKeyVariable(t *testing.T) {
 			sp, g := specGateway(t)
 			var reported []string
 			sp.Report = func(l string) {
-				if strings.HasPrefix(l, "Move ") {
+				if strings.HasPrefix(l, "Remove ") {
 					reported = append(reported, l)
 				}
 			}

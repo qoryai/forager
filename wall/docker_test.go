@@ -100,6 +100,12 @@ type recorder struct {
 	// stepState is what the inspect of the step container's state prints, "exited 0
 	// false" when empty.
 	stepState string
+	// stepSize is what docker inspect --size of the step container prints.
+	stepSize string
+	// info is what docker info prints for the step's engine check: the security options
+	// as JSON, then the default runtime; seccomp with the built-in profile and runc when
+	// empty.
+	info string
 }
 
 // statPath is the path inside of a docker cp that checks one, of the form docker cp
@@ -196,6 +202,13 @@ func (r *recorder) run(_ context.Context, argv, env []string) ([]byte, error) {
 			}
 			return []byte("Error response from daemon: Could not find the file " + inside + " in container " + strings.Split(strings.Fields(line)[2], ":")[0]), errors.New("exit status 1")
 		}
+	case strings.Contains(line, " --size --format "):
+		return []byte(r.stepSize), nil
+	case strings.Contains(line, " info --format "):
+		if r.info == "" {
+			return []byte(`["name=seccomp,profile=builtin","name=cgroupns"]` + "\nrunc\n"), nil
+		}
+		return []byte(r.info), nil
 	case strings.Contains(line, " version --format "):
 		if r.version == "" {
 			return []byte("28.0.0\n"), nil
@@ -1020,17 +1033,19 @@ func TestATargetThroughALinkInTheImageIsRefused(t *testing.T) {
 		read   []string
 	}{
 		"a parent that is a link": {map[string]tar.Header{"/var": dir, "/var/lib": link}, home,
-			`wall docker: make "/var/lib" a directory or file in the image, not a symbolic link: "/var/lib" is a symbolic link in the ` +
-				"image, which the engine follows, so the bind could resolve over another mount or over /qory", []string{"/var", "/var/lib"}},
+			"wall docker: replace the symbolic link in the image with a directory or file.\n" +
+				`"/var/lib" is a symbolic link in the image, on the way to the mount at "/var/lib/agent-home". The engine ` +
+				"follows it when it starts the agent's container, so the bind could land over another mount or over /qory.",
+			[]string{"/var", "/var/lib"}},
 		"the target is a link": {map[string]tar.Header{"/var": dir, "/var/lib": dir, "/var/lib/agent-home": link}, home,
-			`wall docker: make "/var/lib/agent-home" a directory or file in the image, not a symbolic link`, nil},
+			"wall docker: replace the symbolic link in the image with a directory or file.\n" + `"/var/lib/agent-home" is a symbolic link`, nil},
 		"a link inside another mount": {map[string]tar.Header{"/var": dir, "/var/lib": dir, "/var/lib/agent-home": dir,
 			"/var/lib/agent-home/hooks.json": link}, home, "", []string{"/var", "/var/lib", "/var/lib/agent-home"}},
 		"a link below a missing name": {map[string]tar.Header{"/var": dir, "/var/lib/agent-home": link}, home, "",
 			[]string{"/var", "/var/lib"}},
 		"a link at another mount's place": {map[string]tar.Header{"/work": link},
 			[]Mount{{Path: "/runs/r1/config", Target: "/work/.config"}},
-			`wall docker: make "/work" a directory or file in the image, not a symbolic link`, nil},
+			"wall docker: replace the symbolic link in the image with a directory or file.\n" + `"/work" is a symbolic link`, nil},
 		"a link inside the workspace": {map[string]tar.Header{"/work": dir, "/work/.config": link},
 			[]Mount{{Path: "/runs/r1/config", Target: "/work/.config"}}, "", []string{"/work"}},
 	} {
@@ -1085,9 +1100,10 @@ func TestADirectoryTheAgentWritesAboveAReadOnlyTargetIsRefused(t *testing.T) {
 		return tar.Header{Typeflag: tar.TypeDir, Mode: mode, Uid: uid, Gid: gid}
 	}
 	conf := []Mount{{Path: "/runs/r1/conf", ReadOnly: true, Target: "/x/y/conf"}}
-	refused := `wall docker: make "/x" in the image owned by root and writable by root alone, or show the mount ` +
-		`"/runs/r1/conf" at a place outside it: "/x" has mode %04o and owner %d:%d in the image, so the agent, 1000:1000, ` +
-		`can rename "/x/y" on the way to the read-only mount at "/x/y/conf", and the bind moves with it`
+	refused := "wall docker: give the folder in the image to root, writable by root alone, or move the mount.\n" +
+		`The folder "/x" has mode %04o and owner %d:%d in the image, so the agent's container, running as 1000:1000, ` +
+		`can rename "/x/y" on the way to the read-only mount "/runs/r1/conf" at "/x/y/conf", and the bind moves with it. ` +
+		`To move the mount, show it at a place outside "/x".`
 	for name, c := range map[string]struct {
 		user   string
 		heads  map[string]tar.Header
@@ -1104,13 +1120,13 @@ func TestADirectoryTheAgentWritesAboveAReadOnlyTargetIsRefused(t *testing.T) {
 			fmt.Sprintf(refused, 0o775, 0, 1000)},
 		"another group may write it": {"1000:1000", map[string]tar.Header{"/x": dir(0o775, 0, 50)}, conf, ""},
 		"a group may write it, no group given": {"1000", map[string]tar.Header{"/x": dir(0o775, 0, 50)}, conf,
-			`wall docker: make "/x" in the image owned by root and writable by root alone`},
+			"wall docker: give the folder in the image to root, writable by root alone, or move the mount.\n" + `The folder "/x" has mode 0775`},
 		"anyone may write it": {"1000:1000", map[string]tar.Header{"/x": dir(0o777, 0, 0)}, conf,
 			fmt.Sprintf(refused, 0o777, 0, 0)},
 		"a deeper one": {"1000:1000", map[string]tar.Header{"/x": root, "/x/y": dir(0o700, 1000, 0)},
 			[]Mount{{Path: "/runs/r1/conf", ReadOnly: true, Target: "/x/y/z/conf"}},
-			`wall docker: make "/x/y" in the image owned by root and writable by root alone, or show the mount ` +
-				`"/runs/r1/conf" at a place outside it: "/x/y" has mode 0700 and owner 1000:0 in the image, so the agent, ` +
+			"wall docker: give the folder in the image to root, writable by root alone, or move the mount.\n" +
+				`The folder "/x/y" has mode 0700 and owner 1000:0 in the image, so the agent's container, running as ` +
 				`1000:1000, can rename "/x/y/z" on the way`},
 		"sticky, the next name the agent's": {"1000:1000", map[string]tar.Header{"/x": dir(0o1777, 0, 0),
 			"/x/y": dir(0o755, 1000, 0)}, conf, fmt.Sprintf(refused, 0o1777, 0, 0)},
@@ -1126,17 +1142,17 @@ func TestADirectoryTheAgentWritesAboveAReadOnlyTargetIsRefused(t *testing.T) {
 			[]Mount{{Path: "/runs/r1/conf", Target: "/x/y/conf"}}, ""},
 		// A wall's user that is a name has ids the check does not know.
 		"a name's, a user other than root's": {"agent", map[string]tar.Header{"/x": dir(0o555, 1000, 1000)}, conf,
-			`wall docker: make "/x" in the image owned by root and writable by root alone, or show the mount "/runs/r1/conf" ` +
-				`at a place outside it: the agent runs as "agent", whose ids are not checked, and "/x" has mode 0555 and owner ` +
-				`1000:1000 in the image, owned by a user other than root, so the agent can rename "/x/y" on the way to the ` +
-				`read-only mount at "/x/y/conf", and the bind moves with it`},
+			"wall docker: give the folder in the image to root, writable by root alone, or move the mount.\n" +
+				`The agent's container runs as "agent", whose ids are not checked, and the folder "/x" has mode 0555 and owner ` +
+				`1000:1000 in the image, owned by a user other than root, so it can rename "/x/y" on the way to the ` +
+				`read-only mount "/runs/r1/conf" at "/x/y/conf", and the bind moves with it.`},
 		"a name's, a group may write it": {"agent", map[string]tar.Header{"/x": dir(0o775, 0, 50)}, conf,
-			`wall docker: make "/x" in the image owned by root and writable by root alone, or show the mount "/runs/r1/conf" ` +
-				`at a place outside it: the agent runs as "agent", whose ids are not checked, and "/x" has mode 0775 and owner ` +
-				`0:50 in the image, writable by its group or by other users, so the agent can rename "/x/y"`},
+			"wall docker: give the folder in the image to root, writable by root alone, or move the mount.\n" +
+				`The agent's container runs as "agent", whose ids are not checked, and the folder "/x" has mode 0775 and owner ` +
+				`0:50 in the image, writable by its group or by other users, so it can rename "/x/y"`},
 		"a name's, sticky, the next name root's": {"agent", map[string]tar.Header{"/x": dir(0o1777, 0, 0), "/x/y": root}, conf, ""},
 		"a name's, sticky, the next name another's": {"agent", map[string]tar.Header{"/x": dir(0o1777, 0, 0),
-			"/x/y": dir(0o755, 1000, 0)}, conf, `wall docker: make "/x" in the image owned by root and writable by root alone`},
+			"/x/y": dir(0o755, 1000, 0)}, conf, "wall docker: give the folder in the image to root, writable by root alone, or move the mount.\n" + `The agent's container runs as "agent"`},
 		"a name's, root's alone": {"agent", map[string]tar.Header{"/x": root, "/x/y": root}, conf, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -1179,10 +1195,10 @@ func TestADirectoryMadeForTheTranscriptAboveAReadOnlyTargetIsRefused(t *testing.
 	l.Socket = ""
 	l.Mounts = append(l.Mounts, Mount{Path: "/runs/r1/skill.md", ReadOnly: true, Target: "/home/agent/.claude/skills/x/SKILL.md"})
 	_, err = e.Wrap(context.Background(), l)
-	want := `wall docker: show the mount "/runs/r1/skill.md" at a place outside "/home/agent/.claude": the wall makes ` +
-		`"/home/agent/.claude" for the transcript directory, mode 0700 and owned by the agent, 1000:1000, so the agent can ` +
-		`rename "/home/agent/.claude/skills" on the way to the read-only mount at "/home/agent/.claude/skills/x/SKILL.md", ` +
-		`and the bind moves with it`
+	want := "wall docker: show the read-only mount at a place outside the transcript directory's folders.\n" +
+		`The wall makes "/home/agent/.claude" for the transcript directory, mode 0700 and owned by 1000:1000, so the ` +
+		`agent's container can rename "/home/agent/.claude/skills" on the way to the read-only mount "/runs/r1/skill.md" ` +
+		`at "/home/agent/.claude/skills/x/SKILL.md", and the bind moves with it.`
 	if err == nil || !strings.HasPrefix(err.Error(), want) {
 		t.Errorf("the wrap: %v; want an error that starts with %q", err, want)
 	}

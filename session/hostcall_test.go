@@ -324,7 +324,7 @@ func TestFindingsCallsInARunAPICheck(t *testing.T) {
 				return len(ofType(events(t, &session.Result{Dir: r.Dir()}), event.SessionStarted)) == 1
 			})
 			addr, token := r.WallProxy()
-			out := relayed(t, addr, token, fmt.Sprintf("POST %s/artifacts HTTP/1.1\r\nHost: %s\r\nContent-Length: 2\r\n\r\n{}", link.RunAPIURL(r.ID()), link.RunAPIHost))
+			out := relayed(t, addr, token, r.RelayPeer(), fmt.Sprintf("POST %s/artifacts HTTP/1.1\r\nHost: %s\r\nContent-Length: 2\r\n\r\n{}", link.RunAPIURL(r.ID()), link.RunAPIHost))
 			cancel()
 			<-done
 			if !strings.HasPrefix(out, "HTTP/1.1 422 ") {

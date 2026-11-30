@@ -1,6 +1,7 @@
 package session_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -35,6 +37,11 @@ type stepWall struct {
 	kept      []wall.KeptContainer
 	// hold, when set, keeps UnwrapStep from returning until it is closed.
 	hold chan struct{}
+	// size is what StepSize returns, and sizeErr its error.
+	size    atomic.Int64
+	sizeErr error
+	// dataDir is what StepDataDir returns.
+	dataDir string
 }
 
 func newStepWall(t *testing.T) *stepWall { return &stepWall{dir: t.TempDir()} }
@@ -107,6 +114,10 @@ func (w *stepWall) UnwrapStep(context.Context, time.Duration) (wall.StepExit, er
 	os.WriteFile(w.stops[len(w.stops)-1], nil, 0o600)
 	return w.exit, w.unwrapErr
 }
+
+func (w *stepWall) StepSize(context.Context) (int64, error) { return w.size.Load(), w.sizeErr }
+
+func (w *stepWall) StepDataDir() string { return w.dataDir }
 
 func (w *stepWall) Kept() []wall.KeptContainer {
 	w.mu.Lock()
@@ -187,8 +198,9 @@ func TestRunStepRunsTheCommandInAStepContainer(t *testing.T) {
 
 // TestRunStepEndsAsTheContainerEnded pins the end of a step from the step container's
 // exit: an exit status otherwise than 0 is failed, out of memory is failed with reason
-// out_of_memory, a time limit that passes is cancelled with reason timeout, and 128+N is
-// signal N; none of them is an error of RunStep.
+// out_of_memory, a time limit that passes is cancelled with reason timeout, 128+N is
+// signal N for N from 1 to 64, and a status above 192 is no signal; none of them is an
+// error of RunStep.
 func TestRunStepEndsAsTheContainerEnded(t *testing.T) {
 	for _, c := range []struct {
 		name    string
@@ -205,6 +217,10 @@ func TestRunStepEndsAsTheContainerEnded(t *testing.T) {
 		{"a program the image lacks", "exit 127", 0, wall.StepExit{Started: true, ExitCode: 127}, event.StateFailed, nil, 0},
 		{"out of memory", "true", 0, wall.StepExit{Started: true, ExitCode: 137, OOMKilled: true}, event.StateFailed, "out_of_memory", 9},
 		{"time limit", "sleep 30", 200 * time.Millisecond, wall.StepExit{Started: true, ExitCode: 143}, event.StateCancelled, "timeout", 15},
+		{"exit 137", "true", 0, wall.StepExit{Started: true, ExitCode: 137}, event.StateFailed, nil, 9},
+		{"exit 192, the last signal", "true", 0, wall.StepExit{Started: true, ExitCode: 192}, event.StateFailed, nil, 64},
+		{"exit 193, past the signals", "true", 0, wall.StepExit{Started: true, ExitCode: 193}, event.StateFailed, nil, 0},
+		{"exit 200", "true", 0, wall.StepExit{Started: true, ExitCode: 200}, event.StateFailed, nil, 0},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			w := newStepWall(t)
@@ -1037,5 +1053,168 @@ func TestAStepBindsItsPlacesUnderTheWorkspace(t *testing.T) {
 				t.Errorf("a refused step made a step container")
 			}
 		})
+	}
+}
+
+// TestRunStepRefusesAnImageWithARuntime pins the refusal of a step in a run whose image
+// starts with nested Docker, or under a container runtime that wall.StepRuntimes does not
+// list: no step container starts and nothing is written. The run's default image, and
+// an image under a listed runtime, run the step.
+func TestRunStepRefusesAnImageWithARuntime(t *testing.T) {
+	const fix = "Run steps in an image with a runtime that steps support and no nested Docker.\n"
+	const supported = " Steps run under the engine's default runtime or runc, io.containerd.runc.v2, crun, with no nested Docker."
+	defs := append(slices.Clone(images), session.Image{Name: "other-runtime", Ref: "example.com/agent:1-other", Runtime: "example-runc"},
+		session.Image{Name: "crun", Ref: "example.com/agent:1-crun", Runtime: "crun"})
+	for _, c := range []struct{ selected, want string }{
+		{"with-docker", fix + `The run's image example.com/agent:1-docker sets runtime sysbox-runc and nested Docker.` + supported},
+		{"other-runtime", fix + `The run's image example.com/agent:1-other sets runtime example-runc.` + supported},
+		{"crun", ""},
+		{"", ""},
+	} {
+		t.Run("image "+c.selected, func(t *testing.T) {
+			ctx := context.Background()
+			w := newStepWall(t)
+			w.exit = wall.StepExit{Started: true}
+			sp, g := specGateway(t, "FAKE_EXIT=0")
+			hasRunAPI(g)
+			selecting(g, c.selected)
+			sp.Wall, sp.Image, sp.Images = w, "base", defs
+			sp.RunID = event.NewRunID()
+			r, err := session.Open(ctx, opened(sp))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer r.Close(ctx, session.Outcome{State: event.StateSucceeded})
+			before := len(stepOrder(events(t, &session.Result{Dir: r.Dir()})))
+			_, err = r.RunStep(ctx, session.StepSpec{Name: "x", Command: []string{"true"}, Dir: sp.Dir})
+			switch {
+			case c.want == "" && (err != nil || w.started() != 1):
+				t.Fatalf("a step in the default image: %v, %d step containers", err, w.started())
+			case c.want != "" && (err == nil || err.Error() != c.want || w.started() != 0):
+				t.Fatalf("RunStep: %v, %d step containers; want %q", err, w.started(), c.want)
+			}
+			if n := len(stepOrder(events(t, &session.Result{Dir: r.Dir()}))); c.want != "" && n != before {
+				t.Errorf("the refusal wrote %d lines of the record", n-before)
+			}
+		})
+	}
+}
+
+// TestADiskCapStopsTheStep pins the disk cap of a step: once the writable layer that
+// StepSize reports and the files the step added to its writable places pass 10 GiB, the
+// step is stopped as by its time limit, ends cancelled with reason timeout, and RunStep
+// returns the fix with the step's time and folder, which the step's lines have too. A
+// size that stays under the cap, with or without files in Dir from before the step, or
+// that the wall cannot read, lets the step end with its command.
+func TestADiskCapStopsTheStep(t *testing.T) {
+	defer session.SetStepSizeEvery(20 * time.Millisecond)()
+	var free atomic.Int64
+	defer session.SetFreeSpace(func(string) (int64, error) { return free.Load(), nil })()
+	const over = "Make the step write less: it wrote more than 10 GiB."
+	const low = "Free disk space on the machine, or make the step write less: under 1 GiB was left."
+	for _, c := range []struct {
+		name    string
+		size    int64
+		sizeErr error
+		free    int64
+		command string
+		cause   string
+		// before is the bytes of a file in Dir before the step starts.
+		before int
+	}{
+		{"over the cap", 10<<30 + 1, nil, 100 << 30, "sleep 30", over, 0},
+		{"under the cap", 10 << 30, nil, 100 << 30, "sleep 0.3", "", 0},
+		{"the cap beside files from before", 10 << 30, nil, 100 << 30, "sleep 0.3", "", 64 << 10},
+		{"no size", 0, errors.New("engine down"), 100 << 30, "sleep 0.3", "", 0},
+		{"under 1 GiB free", 0, nil, 1<<30 - 1, "sleep 30", low, 0},
+		{"1 GiB free", 0, nil, 1 << 30, "sleep 0.3", "", 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			free.Store(c.free)
+			w := newStepWall(t)
+			w.exit = wall.StepExit{Started: true, ExitCode: 143}
+			if c.cause == "" {
+				w.exit.ExitCode = 0
+			}
+			w.size.Store(c.size)
+			w.sizeErr = c.sizeErr
+			sp, r := openStepRun(t, w)
+			if c.before > 0 {
+				if err := os.WriteFile(filepath.Join(sp.Dir, "clone.pack"), bytes.Repeat([]byte("clone"), c.before/5), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			begin := time.Now()
+			res, err := r.RunStep(context.Background(), session.StepSpec{Name: "x", Command: []string{"/bin/sh", "-c", c.command}, Dir: sp.Dir})
+			if time.Since(begin) > 10*time.Second {
+				t.Errorf("the step took %s", time.Since(begin))
+			}
+			d := stepExited(t, r, 1)
+			if c.cause == "" {
+				if err != nil || res.TimedOut || d["state"] != event.StateSucceeded {
+					t.Errorf("RunStep: %v, %+v, step_exited %v", err, res, d)
+				}
+				return
+			}
+			want := c.cause + "\nThe step was stopped after 0 s; its files stay in " + sp.Dir + "."
+			if err == nil || err.Error() != want || !res.TimedOut {
+				t.Errorf("RunStep: %v, %+v; want %q", err, res, want)
+			}
+			if d["state"] != event.StateCancelled || d["reason"] != "timeout" {
+				t.Errorf("step_exited %v", d)
+			}
+			if got := stepOrder(events(t, &session.Result{Dir: r.Dir()})); !slices.ContainsFunc(got, func(l string) bool {
+				return strings.Contains(l, c.cause)
+			}) {
+				t.Errorf("the record has no line with the fix:\n%q", got)
+			}
+		})
+	}
+}
+
+// TestTheFreeSpaceFloorChecksTheEnginesFolder pins the floor on the folder where the
+// engine keeps the step container's writable layer: with free space under 1 GiB there
+// alone, the step is stopped with the floor's fix.
+func TestTheFreeSpaceFloorChecksTheEnginesFolder(t *testing.T) {
+	defer session.SetStepSizeEvery(20 * time.Millisecond)()
+	root := t.TempDir()
+	defer session.SetFreeSpace(func(p string) (int64, error) {
+		if p == root {
+			return 1<<30 - 1, nil
+		}
+		return 100 << 30, nil
+	})()
+	w := newStepWall(t)
+	w.exit = wall.StepExit{Started: true, ExitCode: 143}
+	w.dataDir = root
+	sp, r := openStepRun(t, w)
+	res, err := r.RunStep(context.Background(), session.StepSpec{Name: "x", Dir: sp.Dir, Command: []string{"sleep", "30"}})
+	want := "Free disk space on the machine, or make the step write less: under 1 GiB was left.\n" +
+		"The step was stopped after 0 s; its files stay in " + sp.Dir + "."
+	if err == nil || err.Error() != want || !res.TimedOut {
+		t.Errorf("RunStep: %v, %+v; want %q", err, res, want)
+	}
+}
+
+// TestADiskCapReadsPastAnUnreadableFolder pins a folder of the step's working folder
+// that Forager cannot read, as one that the containers' user made with mode 0700: it
+// counts 0, and the step ends with its command.
+func TestADiskCapReadsPastAnUnreadableFolder(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads a folder of mode 0000")
+	}
+	defer session.SetStepSizeEvery(20 * time.Millisecond)()
+	defer session.SetFreeSpace(func(string) (int64, error) { return 100 << 30, nil })()
+	w := newStepWall(t)
+	w.exit = wall.StepExit{Started: true}
+	sp, r := openStepRun(t, w)
+	hidden := filepath.Join(sp.Dir, "hidden")
+	if err := os.Mkdir(hidden, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(hidden, 0o755) })
+	res, err := r.RunStep(context.Background(), session.StepSpec{Name: "x", Dir: sp.Dir, Command: []string{"sleep", "0.3"}})
+	if err != nil || res.TimedOut {
+		t.Errorf("RunStep: %v, %+v", err, res)
 	}
 }

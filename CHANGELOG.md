@@ -10,6 +10,19 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Upgrading
 
+- Read `session` in the query of each run API request that Qory Apiary gets,
+  `?session=<n>`: the number of the session that sent it, `0` for none, which the
+  signature covers as part of the target. The run's forwarder sets `Qory-Session` on
+  each run API request when it reads the head, in place of any the program sent, so a
+  push that waits while the next session starts keeps the session that sent it. Host
+  work sends the run's last session whose join the gateway answered `200`. The gateway
+  answers `400` `bad_request` to a request without one `Qory-Session` of `0` or of such a
+  session, and signs nothing. `server.Client.RunAPI` takes the session. Behind a wall,
+  every session of a run with a run API gets a proxy password, and the forwarder reads
+  one request per connection. As in a run with a check, this touches only plain HTTP
+  through the forwarder: keep-alive ends, the head limits apply, and a sender that ends
+  its side of the connection before the reply gets no reply. HTTPS goes through
+  `CONNECT` and does not change.
 - Read `mask.Shape.Name` as the shape's id, such as `github-personal-access-token`, and
   `mask.Shape.Alphabet` as ranges and single characters, such as `A-Za-z0-9`: before,
   `Name` was a phrase and `Alphabet` listed each character. `Shape` has the JSON tags of
@@ -63,8 +76,8 @@ release may change what an existing document does, and says so under Upgrading.
   credential with it, fail the schema. The API credentials with one `group` value are
   one key group, and a run can have several. Give the keys of one group one `format`,
   `endpoint` and `auth`: for others, `server.CheckCredentials` returns
-  `run_configuration_invalid`, such as `Give the keys of group "con_49cey7zrc2eb9qgn"
-  one format, endpoint and auth.` with the cause on a second line.
+  `run_configuration_invalid`, such as `Give all keys of a key group the same format,
+  endpoint and auth.` with the two credentials and the group on a second line.
   `server.KeyGroupDiffers` returns the member in which two keys differ. The run answer's
   `credential_hosts` entries of an API credential from the server have `group`
   (`server.LinkCredentialHosts.Group`), and `link.GroupPlaceholder` returns a key's
@@ -239,14 +252,15 @@ release may change what an existing document does, and says so under Upgrading.
   server's the run reports `Define <NAME> as a credential in the run configuration, not
   as a variable: the run leaves out the value that the server passes, since
   denied-variables.json lists it as a forge token.` (or `a model key`), and for the
-  node's sources `Move <NAME> to the gateway's credentials in forager.yaml: the run
-  leaves out the value that <SOURCE> passes, since denied-variables.json lists it as a
-  forge token.`; `<SOURCE>` is `wall.env`, `--env`, `the harness's defaults`, `the
-  harness` or `the env of --settings`. A credential's
+  node's sources `Remove <NAME> from <SOURCES>: the gateway gives the agent its forge
+  token.`, then `Without a run key, define the token under gateway.credentials in
+  forager.yaml.`; `<SOURCES>` is `wall.env`, `--env`, `the harness's defaults`, `the
+  harness` or `the env of --settings`, joined with ` and `. A credential's
   placeholder may still take one, and the session still sets a model key's variable to
-  its placeholder. `Run.Setup` refuses one with `Move <NAME> to the gateway's
-  credentials in forager.yaml: denied-variables.json lists it as a forge token or a model
-  key, which the setup's variables may not pass into the wall.`
+  its placeholder. `Run.Setup` refuses one with `Remove <NAME> from the setup's
+  variables: the gateway gives the agent its forge token.`, then `Without a run key,
+  define the token under gateway.credentials in forager.yaml.` (for a model key, `model
+  key` and `the key`).
   `contracts.ForgeTokenNames()` and `contracts.ModelKeyNames()` return the two lists, and
   `contracts.DeniedVariables()` the whole file. In 0.7.0, a model key or a forge token
   listed in `wall.env`, `--env` or the `env` of `--settings` reached the agent.
@@ -408,6 +422,23 @@ release may change what an existing document does, and says so under Upgrading.
   `${CODEX_HOME}/sessions/*/*/*/rollout-*.jsonl`, the rollouts of its child agents.
   Without `{session_id}`, a file created before the runtime's start does not count, and
   one that another session creates after the start counts too.
+- `dev.qory.session.resume`: whether a session restored the conversation of the paused
+  run its run continues, at most one per session, right before the launch starts, with
+  `session` and `state`, `restored`, `not_restored` or `not_asked`. `not_restored` has
+  `fix` and `cause`, the two parts of the stderr line of a failed resume, masked, at
+  most 2048 characters each. `not_asked` is every session of a run whose run
+  configuration has no `resume`. In a run with `resume`, a session after the one that
+  tried, and a session whose join fails, write none. A session
+  whose runtime has no `resume` gets `not_restored` and the two stderr lines, the
+  second `Use a runtime that can resume a conversation: the runtime <name> has no
+  resume`, and the next session whose runtime has `resume` tries. `event.SessionResume`,
+  `event.ResumeRestored`, `event.ResumeNotRestored` and `event.ResumeNotAsked` follow.
+- In `dev.qory.run.policy_applied`, a `lost` entry with `why` `not_agent` has an
+  optional `with_prefix` for a value of the server, `--env` or `wall.env` whose name
+  does not start with `AGENT_`: `applies`, or a value of `why`, what would happen to the
+  value if the same source passed it as `AGENT_` and the name. It is absent when the
+  same source passed `AGENT_` and the name too. `session.Loss.WithPrefix` and
+  `session.WithPrefixApplies` follow. The revision stays 1.
 - Add `steps: "read"` to a host credential so a step can download from a private
   package source, such as `npm ci` or `pip install` in a check. Without it a step gets
   no credential and the source answers `401`. On a step's connection, and an
@@ -454,8 +485,9 @@ release may change what an existing document does, and says so under Upgrading.
   container, a new container of the run's image on the wall's inside network, with no
   run secret, no `QORY_RUN_API`, no nested Docker daemon and no hook socket. It writes a
   step of the new kind `container` and returns a `session.StepResult` with the exit
-  status, the signal, `TimedOut`, `OOMKilled`, the first 1 MiB of the masked output and
-  the times. `Close` during a step stops it. The Docker wall implements it with
+  status, the signal, for an exit status from 129 to 192, which may also be a plain
+  exit, `TimedOut`, `OOMKilled`, the first 1 MiB of the masked output and the times.
+  `Close` during a step stops it. The Docker wall implements it with
   `wall.StepWrapper`, whose `Kept` lists each container whose removal failed as a
   `wall.KeptContainer` with the command that removes it, from the run's engine. A step
   container gets no helper: a program the image lacks comes in a read-only mount of
@@ -518,14 +550,18 @@ release may change what an existing document does, and says so under Upgrading.
   unread to Qory Apiary's run endpoint, signed with the gateway's access key. A POST's
   body is at most 8 MiB and its answer 64 KiB, and a GET's answer 16 MiB. The gateway
   matches a host call's method and its path, and sends a `GET` with no body and no
-  `Content-Type`. A GET findings with a body gets `400` `invalid_request`, and a POST
+  `Content-Type`. A GET findings with a body gets `400` `invalid_request`, and every
+  refusal of a GET findings with a body closes the connection right after it, with none
+  of the body read, on both links. A POST
   findings whose `Content-Length` is over 8 MiB gets `413` `payload_too_large` with none
   of the body counted. On the local link the gateway reads none of it; behind a separate
   gateway it reads up to 8 MiB and one byte, only to sign the `413`. Past 1 MiB, a body
   and an answer count in the gateway's 512 MiB:
   a POST findings body from its arrival, within 60 seconds, to the end of the call to Qory
-  Apiary, and a GET findings answer from its read to the end of its write, which has 60
-  seconds. Over the 512 MiB, the gateway's refusal is `429` `rate_limited`. A run has at
+  Apiary, and a GET findings answer from its arrival to the end of its write, which has 60
+  seconds; behind a separate gateway, the copy of the answer that the gateway signs counts
+  too. Behind a separate gateway, the body of a run that the gateway reopens is read only
+  after the reopen, so it counts nothing during it. Over the 512 MiB, the gateway's refusal is `429` `rate_limited`. A run has at
   most one of each in flight, and a second one gets the same code. The gateway reads no
   body until it checks the run id, the run's end, the request's head, and whether the run
   has one in flight. Behind a separate gateway, it also checks first whether the gateway's
@@ -539,7 +575,11 @@ release may change what an existing document does, and says so under Upgrading.
   body over 8 MiB `Run.PostFindings` returns an error that starts with the fix, with
   nothing sent. Read the findings before you send a POST findings again: Qory Apiary has
   no key for a repeated one, so the same raises make new findings.
-  `server.Client.HostCall` takes the method. No container reaches either call: they go
+  The session waits at most 6 minutes for a host call: behind a separate gateway, that
+  is the time for the request's head, a reopen of the run, the body, Qory Apiary's answer
+  and the answer's write, with 50 seconds for the connection.
+  `server.Client.HostCall` takes the method, and a func that it reads the answer through,
+  so the gateway counts the answer as it arrives. No container reaches either call: they go
   over the link alone, and the run API's route returns `404` for both (§The gateway's
   link, The host calls).
 - Two host calls of the gateway's link, `POST <run.url>/<run_id>/next-session` and
@@ -1294,11 +1334,57 @@ release may change what an existing document does, and says so under Upgrading.
   so a reader can leave a session with no runtime out of what it records as the run's
   runtime. A session whose runtime the caller sets has no `bare`, even a bare runtime.
   The command may still be an agent, because Forager does not inspect it.
+- In a run with no wall, the session writes a paused run's transcript itself before the
+  runtime starts, as behind a wall, and starts the runtime with the resume arguments.
+  It writes below `HOME` of the launch's environment, or below the user's home when
+  that is empty, where it reads the transcript, makes each missing directory mode
+  `0700` and replaces the file mode `0600`. A write that fails is known before the
+  launch: the stderr lines stay, and the session's `dev.qory.session.resume` is
+  `not_restored`, such as `Check that HOME of the runtime is writable: the write to
+  <resume.path> failed: not a directory`.
+- `RunStep` stops a step that writes more than 10 GiB into its writable places and its
+  container's writable layer, as its time limit stops it. It checks every 2 seconds,
+  from the disk space that the places took before the step started, so files already
+  there, such as a clone, do not count. A file counts its blocks, once for all its
+  names. The step ends `cancelled` with reason `timeout`, `StepResult.TimedOut` is true,
+  and `RunStep` returns `Make the step write less: it wrote more than 10 GiB.` with the
+  step's time and folder on a second line, also written as the step's last line. The
+  same check stops a step when the file system of a writable place has under 1 GiB free
+  (`Free disk space on the machine, or make the step write less: under 1 GiB was
+  left.`), which also covers files the step deleted but keeps open and folders that
+  Forager cannot read. The free space is read apart from the count of bytes, and also
+  on the disk of the engine's folder of writable layers when it is on this machine.
+  `wall.StepWrapper` has two new methods: `StepSize`, which the Docker wall answers
+  with `docker inspect --size`, and `StepDataDir`, Docker's `DockerRootDir` from the
+  engine check's `docker info`, or `""` when that folder is missing here, as on Docker
+  Desktop or with a remote daemon.
+- `RunStep` refuses a step in a run whose image starts with nested Docker, or under a
+  container runtime that `wall/step-runtimes.json` does not list, with `Run steps in an
+  image with a runtime that steps support and no nested Docker.` and the image, its
+  runtime and the listed runtimes on the second line. A runtime that lets a process
+  mount, such as `sysbox-runc`, would let the step mount over its read-only places.
+  `wall.StepRuntimes()` returns the list, which the wall checks the engine's default
+  runtime against too.
+- `HostProxy` returns `Call RemoveSetup before HostProxy: the setup container with
+  Unprivileged can write the run's binds.` while a setup container started with
+  `SetupSpec.Unprivileged` runs, so host work with the run's credentials does not read
+  the binds while commands with no credential can still change them. `PushProxy` waits
+  for every setup container. `StackProxy` returns `Call RemoveSetup before StackProxy:
+  the setup container with Unprivileged can write the run's binds.` in the same case,
+  since it sets the harness credentials.
+- `Setup` with `Unprivileged` and `RunStep` close every open host proxy and stack proxy
+  before the container starts, as they close the push proxies, so no host proxy takes
+  connections while that container can write the run's binds.
 
 #### Changed
 
 - A failed resume prints two lines: `This run starts without its earlier conversation,
   which could not be restored.`, then the fix, a colon and the cause.
+- For a forge token or a model key passed as a variable, such as `GH_TOKEN` in
+  `wall.env`, the fix is now to remove it, as the agent gets the credential from the
+  gateway, and to define it under `gateway.credentials` in `forager.yaml` only on a run
+  with no run key. Before, the fix was to move it to the gateway section of
+  `forager.yaml`, which qory refuses on a run with a run key.
 - Every session, with or without a wall, and every container the wall starts get
   NODE_USE_ENV_PROXY=1, so Node's fetch and https use the run's proxy (Node 24.0 and
   later, 22.21 and later). `link.ProxyEnv` returns it last, and
@@ -2127,6 +2213,12 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Fixed
 
+- On the one address, a request other than a `POST` that declares a body, such as a
+  `GET`, gets its refusal at once and its connection closes right after it, with none of
+  the body read: the signature covers no such body. Before, the gateway waited up to 10
+  seconds for that body, and closed a refused run key's request that declared over
+  64 KiB unanswered.
+
 - The CA key sweep removed the files kept to reopen a run whose open was in flight,
   `ca.key` among them, when its record had not changed for 15 minutes. The sweep now
   skips a run from the arrival of its run request until its run answer, as it skips a
@@ -2383,6 +2475,10 @@ release may change what an existing document does, and says so under Upgrading.
   change, rename or replace the file, or add a file beside it when the image has no
   `/etc/codex`. In an image with `/etc/codex`, give it to root, with no write for the
   group or others. The contract's wall section has the same in one sentence.
+- docs/wall.md, Nested Docker: in a session with Docker, a read-only mount protects
+  nothing from the agent, which can replace it through the daemon inside its container.
+  No test has tried this. The agent gets no secret and no network path from it, and the
+  files behind those mounts on the machine stay as they are.
 - `SessionSpec.Mounts[].Target`, `wall.Mount.Target` from a caller: the place inside
   where the wall shows a mount, such as a composed home at `/var/lib/agent-home` and a
   read-only `/var/lib/agent-home/hooks.json` inside it (docs/wall.md, No bind from a
@@ -2520,6 +2616,29 @@ release may change what an existing document does, and says so under Upgrading.
 - `wall.ErrNoContainerKept`, which `errors.Is` matches on an error of the Docker wall's
   `Close` when any other `docker network rm` or the removal of the private directory
   failed: no container runs because of it. The text of each error stays as it was.
+- The refusals of a mount's `Target` start with the fix on a first line of at most 100
+  characters. A link in the image is `wall docker: replace the symbolic link in the
+  image with a directory or file.`, a folder that the container's user can rename is
+  `wall docker: give the folder in the image to root, writable by root alone, or move
+  the mount.`, and a folder made for the transcript directory is `wall docker: show the
+  read-only mount at a place outside the transcript directory's folders.` Its second
+  line shows the container that starts (the agent's container, the setup container,
+  After's container or the step container), the link or folder, the mount and why.
+- The Docker wall starts a step container with `--security-opt seccomp=builtin`, so a
+  daemon set to `unconfined` or to a looser profile does not apply to it. Before a run's
+  first step it refuses an engine on which a step could mount over its read-only places.
+  It refuses `podman` and `nerdctl` with `Use the docker command for a run with steps:
+  the wall's command is podman.` It refuses a Docker engine that reports no seccomp, and
+  a step runtime, the run's or else the engine's default, that the data file
+  `wall/step-runtimes.json` does not list (`runc`, `io.containerd.runc.v2`, `crun`),
+  with `Run steps on an engine with seccomp on and a default runtime that steps
+  support.` and the cause on a second line, which lists the runtimes for the latter.
+- The Docker wall checks each mount's `Target` in the image before it starts the setup
+  container or After's container, as it does for the agent's container and a step
+  container: a name on the way to it that is a symbolic link in the image is refused,
+  since the engine follows such a link and the bind could land over another mount or
+  over `/qory`, and so is a read-only mount that the container's user can move by
+  renaming a folder above it.
 
 #### Changed
 

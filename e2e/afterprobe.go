@@ -16,7 +16,34 @@ import (
 const (
 	afterRouteFile   = "after-route.out"
 	afterInspectFile = "after-inspect.out"
+	// After's container writes into afterProcsFile a line for each process it sees in
+	// /proc: the PID, a space and the command line, its arguments joined by spaces.
+	afterProcsFile = "after-procs.out"
 )
+
+// afterProcesses is [modeAfterProcesses]'s program, After's command: it writes a line
+// into afterProcsFile for each process it sees in /proc, and exits 0.
+func afterProcesses() int {
+	ents, err := os.ReadDir("/proc")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "after-processes:", err)
+		return 1
+	}
+	var out strings.Builder
+	for _, e := range ents {
+		if _, err := strconv.Atoi(e.Name()); err != nil {
+			continue
+		}
+		cmdline, _ := os.ReadFile("/proc/" + e.Name() + "/cmdline")
+		args := strings.ReplaceAll(strings.TrimRight(string(cmdline), "\x00"), "\x00", " ")
+		fmt.Fprintf(&out, "%s %s\n", e.Name(), args)
+	}
+	if err := os.WriteFile(afterProcsFile, []byte(out.String()), 0o600); err != nil {
+		fmt.Fprintln(os.Stderr, "after-processes:", err)
+		return 1
+	}
+	return 0
+}
 
 // plantPassword is [modePlantPassword]'s program: the agent writes the password of its
 // proxy URL into routePasswordFile, as any program of its container could, and exits.

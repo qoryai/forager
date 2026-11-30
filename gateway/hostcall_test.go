@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -20,6 +21,7 @@ import (
 	"github.com/qoryai/forager/event"
 	"github.com/qoryai/forager/gateway"
 	"github.com/qoryai/forager/link"
+	"github.com/qoryai/forager/receiver"
 	"github.com/qoryai/forager/server"
 )
 
@@ -471,6 +473,9 @@ func sendTo(c *http.Client, method, u string) (*http.Response, error) {
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	// The run's forwarder sets Qory-Session on every request to the run API: 0 is a
+	// request of no session.
+	req.Header.Set(link.QorySessionHeader, "0")
 	return c.Do(req)
 }
 
@@ -813,6 +818,143 @@ func TestAHostCallReopensItsRun(t *testing.T) {
 	if seen := f.requests(); len(seen) != 1 || seen[0].target != "/v1/runs/"+e.a.RunID+"/next-session" || !bytes.Equal(seen[0].body, notJSON) {
 		t.Errorf("the control plane got %+v", seen)
 	}
+}
+
+// TestAHostCallBodyCountsNothingWhileItsRunReopens pins that a host call's body that
+// reaches a separate gateway that started again counts nothing in the memory budget
+// while its run reopens: the gateway reads the body once the reopen ends, and the call
+// then reaches the control plane with the whole body.
+func TestAHostCallBodyCountsNothingWhileItsRunReopens(t *testing.T) {
+	c := gatewayControl(t)
+	f := runAPIOf(c)
+	f.passAttach.Store(true)
+	serveHostCalls(f)
+	cfg := gateway.Config{Dir: t.TempDir()}
+	gateway.SetOpenTries(&cfg, []time.Duration{50 * time.Millisecond}, time.Minute)
+	before := startRemote(t, c, cfg)
+	e := before.open(t, runKeyFor(t, event.NewRunID(), nil), server.LinkRunRequest{})
+	c.attachRefusal.Store(&receiver.Refusal{Status: http.StatusServiceUnavailable, Code: "unavailable"})
+	after := before.restart(t, cfg)
+	f.reset()
+	attaches := len(c.attached())
+	const size = 3 << 20
+	b, err := after.bind(t, gatewayKeys())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	got := make(chan answer, 1)
+	go func() {
+		got <- b.do(t, e.key, http.MethodPost, "/qory-link/run-configuration/"+e.a.RunID+"/findings", make([]byte, size))
+	}()
+	eventually(t, "the reopen's tries", func() bool { return len(c.attached()) > attaches+2 })
+	for end := time.Now().Add(500 * time.Millisecond); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+		if used := gateway.UsedRunAPI(after.g); used != 0 {
+			t.Fatalf("%d bytes of the body count while the run reopens", used)
+		}
+	}
+	c.attachRefusal.Store(nil)
+	select {
+	case a := <-got:
+		if a.status != http.StatusOK {
+			t.Errorf("the POST findings once the run reopened: %d %s", a.status, a.body)
+		}
+	case <-time.After(time.Minute):
+		t.Fatal("no answer once the run reopened")
+	}
+	if seen := f.requests(); len(seen) != 1 || len(seen[0].body) != size {
+		t.Errorf("the control plane got %d requests", len(seen))
+	}
+	isFree(t, "after the answer", after.g)
+}
+
+// TestAHostCallBodyHasItsTimeAfterAReopen pins the time a host call's body has on a
+// separate gateway that started again: the time a request has to arrive, here 1 second
+// for the test, starts again once the run reopens. A body that waits for a reopen longer
+// than that time reaches the control plane whole. A body that comes slower than that
+// time closes the connection unanswered, once the gateway waited RefusedWait more for
+// the rest of the body that a signed refusal would cover.
+func TestAHostCallBodyHasItsTimeAfterAReopen(t *testing.T) {
+	const wait = time.Second
+	c := gatewayControl(t)
+	f := runAPIOf(c)
+	f.passAttach.Store(true)
+	serveHostCalls(f)
+	cfg := gateway.Config{Dir: t.TempDir()}
+	gateway.SetOpenTries(&cfg, []time.Duration{50 * time.Millisecond}, time.Minute)
+	before := startRemote(t, c, cfg)
+	e := before.open(t, runKeyFor(t, event.NewRunID(), nil), server.LinkRunRequest{})
+	gateway.SetEdgeReadWait(&cfg, wait)
+	path := "/qory-link/run-configuration/" + e.a.RunID + "/findings"
+
+	c.attachRefusal.Store(&receiver.Refusal{Status: http.StatusServiceUnavailable, Code: "unavailable"})
+	after := before.restart(t, cfg)
+	f.reset()
+	b, err := after.bind(t, gatewayKeys())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	const size = 3 << 20
+	got := make(chan answer, 1)
+	go func() { got <- b.do(t, e.key, http.MethodPost, path, make([]byte, size)) }()
+	time.Sleep(2 * wait)
+	c.attachRefusal.Store(nil)
+	select {
+	case a := <-got:
+		if a.status != http.StatusOK {
+			t.Errorf("a body that waited %s for the reopen: %d %s", 2*wait, a.status, a.body)
+		}
+	case <-time.After(time.Minute):
+		t.Fatal("no answer once the run reopened")
+	}
+	if seen := f.requests(); len(seen) != 1 || len(seen[0].body) != size {
+		t.Errorf("the control plane got %d requests", len(seen))
+	}
+
+	// A body that comes slower than the time, once the run is open again.
+	f.reset()
+	conn, err := after.bind(t, gatewayKeys())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	fmt.Fprintf(conn, "POST %s HTTP/1.1\r\nHost: gateway.example:8443\r\nAuthorization: Bearer %s\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n", path, e.key, size)
+	conn.Write(make([]byte, size/2))
+	conn.SetReadDeadline(time.Now().Add(wait + gateway.RefusedWait + 10*time.Second))
+	if resp, err := http.ReadResponse(bufio.NewReader(conn), nil); err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Errorf("a body slower than %s: %v, %v; want the connection closed", wait, resp, err)
+	}
+	if seen := f.requests(); len(seen) != 0 {
+		t.Errorf("the control plane got %d requests", len(seen))
+	}
+	isFree(t, "after the calls", after.g)
+}
+
+// TestAHostCallBodyOfARunThatDoesNotReopenCountsNothing pins a host call whose run's
+// reopen fails on a separate gateway that started again: the 503 with no body comes
+// before the gateway reads the body, which the gateway then reads only to sign the 503
+// over it, and which counts nothing.
+func TestAHostCallBodyOfARunThatDoesNotReopenCountsNothing(t *testing.T) {
+	c := gatewayControl(t)
+	f := runAPIOf(c)
+	f.passAttach.Store(true)
+	serveHostCalls(f)
+	cfg := gateway.Config{Dir: t.TempDir()}
+	gateway.SetOpenTries(&cfg, []time.Duration{20 * time.Millisecond}, 100*time.Millisecond)
+	before := startRemote(t, c, cfg)
+	e := before.open(t, runKeyFor(t, event.NewRunID(), nil), server.LinkRunRequest{})
+	c.attachRefusal.Store(&receiver.Refusal{Status: http.StatusServiceUnavailable, Code: "unavailable"})
+	after := before.restart(t, cfg)
+	f.reset()
+	// do checks the answer's signature over the whole body.
+	if a := after.do(t, e.key, http.MethodPost, "/qory-link/run-configuration/"+e.a.RunID+"/findings", make([]byte, 3<<20)); a.status != http.StatusServiceUnavailable || len(a.body) != 0 || !a.close {
+		t.Errorf("a POST findings whose run does not reopen: %d close=%v %s", a.status, a.close, a.body)
+	}
+	if seen := f.requests(); len(seen) != 0 {
+		t.Errorf("the control plane got %d requests", len(seen))
+	}
+	isFree(t, "after the 503", after.g)
 }
 
 // TestAHostCallAdmitsItsConnection pins admission on the one address: a connection

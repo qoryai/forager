@@ -13,7 +13,9 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -108,9 +110,37 @@ func probeRunAPI() *runAPIReport {
 	return r
 }
 
+// runAPIPush is the program of a session that sends one POST of artifacts to the run
+// API at QORY_RUN_API through the proxy and reports its status and body.
+func runAPIPush() int {
+	r := &runAPIReport{Base: os.Getenv(link.EnvRunAPI)}
+	if proxyURL, err := url.Parse(os.Getenv("HTTP_PROXY")); err == nil && proxyURL.Host != "" && r.Base != "" {
+		client := &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(proxyURL), DisableKeepAlives: true}, Timeout: 30 * time.Second}
+		if resp, err := client.Post(r.Base+"/artifacts", "application/json", strings.NewReader(`{"artifacts":[]}`)); err == nil {
+			body, _ := io.ReadAll(resp.Body)
+			resp.Body.Close()
+			r.Push, r.PushBody = resp.StatusCode, string(body)
+		}
+	}
+	b, _ := json.Marshal(report{RunAPI: r})
+	fmt.Println(probePrefix + string(b))
+	return 0
+}
+
+// runAPIPushed is the body of the fake control plane's 201 to a POST of artifacts.
+const runAPIPushed = `{"artifact":{"version_id":"v1"}}`
+
+// runAPIPushes are the values of session in the query of each POST of artifacts the fake
+// control plane got, by run id, in the order they came.
+var runAPIPushes = struct {
+	sync.Mutex
+	of map[string][]string
+}{of: map[string][]string{}}
+
 // startRunAPIControl starts a fake control plane in front of the reference receiver: a
-// run's registration and its events, and the paths the probe reads under the run. Its
-// server document is what a gateway takes.
+// run's registration and its events, and the paths the probe reads under the run, with
+// the session of each POST of artifacts kept in runAPIPushes. Its server document is
+// what a gateway takes.
 func startRunAPIControl(t *testing.T) *gateway.Server {
 	t.Helper()
 	key, err := accesskey.Generate()
@@ -145,7 +175,7 @@ func startRunAPIControl(t *testing.T) *gateway.Server {
 	}
 	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		rest, _ := strings.CutPrefix(r.URL.Path, receiver.DefaultRunPath+"/")
-		_, path, _ := strings.Cut(rest, "/")
+		runID, path, _ := strings.Cut(rest, "/")
 		sig := r.Header.Get(server.HeaderSignature)
 		file := func(digest []byte) {
 			sum := sha256.Sum256(digest)
@@ -153,14 +183,22 @@ func startRunAPIControl(t *testing.T) *gateway.Server {
 			w.Header().Set(server.HeaderSignature, signer.SignAnswer(accesskey.Answer{Status: http.StatusOK, RequestSignature: sig, Digest: hex.EncodeToString(sum[:])}))
 			w.Write(runAPIFile)
 		}
-		switch path {
-		case "work-item":
+		switch {
+		case path == "artifacts" && r.Method == http.MethodPost:
+			runAPIPushes.Lock()
+			runAPIPushes.of[runID] = append(runAPIPushes.of[runID], r.URL.Query().Get("session"))
+			runAPIPushes.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set(server.HeaderSignature, signer.SignAnswer(accesskey.Answer{Status: http.StatusCreated, RequestSignature: sig, Body: []byte(runAPIPushed)}))
+			w.WriteHeader(http.StatusCreated)
+			io.WriteString(w, runAPIPushed)
+		case path == "work-item":
 			w.Header().Set("Content-Type", "application/json")
 			w.Header().Set(server.HeaderSignature, signer.SignAnswer(accesskey.Answer{Status: http.StatusOK, RequestSignature: sig, Body: []byte(runAPIWorkItem)}))
 			io.WriteString(w, runAPIWorkItem)
-		case "artifacts/" + runAPIGood + "/files/report.md":
+		case path == "artifacts/"+runAPIGood+"/files/report.md":
 			file(runAPIFile)
-		case "artifacts/" + runAPIBad + "/files/report.md":
+		case path == "artifacts/"+runAPIBad+"/files/report.md":
 			file([]byte("other bytes"))
 		default:
 			h.ServeHTTP(w, r)
@@ -176,7 +214,9 @@ func startRunAPIControl(t *testing.T) *gateway.Server {
 // through the proxy; a request outside the five shapes and another run's get 404; a
 // file ends cleanly when its bytes match its digest and in a read error when they do
 // not; the POST gets the check's 422 and never reaches the gateway; no tunnel opens to
-// the host; and the record has the requests.
+// the host; and the record has the requests. In a second run, whose check lets each POST
+// pass, the push of the first session and of a second one reach the fake control plane
+// with ?session=1 and ?session=2.
 func runAPIThroughTheWall(t *testing.T, o Options, h hosts, outside string) {
 	t.Run("the run API is reached from inside the wall", func(t *testing.T) {
 		runID := event.NewRunID()
@@ -230,6 +270,51 @@ func runAPIThroughTheWall(t *testing.T, o Options, h hosts, outside string) {
 		want := fmt.Sprint([]string{"GET 200" + rule, "GET 404" + rule, "GET 404" + rule, "GET 200" + rule, "GET 502" + rule})
 		if fmt.Sprint(got) != want {
 			t.Errorf("the record has %v, want %s", got, want)
+		}
+	})
+	t.Run("each session's push reaches Qory Apiary with its session", func(t *testing.T) {
+		runID := event.NewRunID()
+		pass := func(context.Context, session.RunAPIRequest) (*session.RunAPIRefusal, error) { return nil, nil }
+		var second *runAPIReport
+		afterSession := func(run *session.Run, workspace string) {
+			var out, errs bytes.Buffer
+			res, err := run.Join(t.Context(), session.SessionSpec{
+				Command: o.Probe,
+				Args:    []string{modeRunAPIPush},
+				Env:     []string{"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"},
+				Dir:     workspace,
+				Stdin:   strings.NewReader(""),
+				Stdout:  &out,
+				Stderr:  &errs,
+				Exec:    o.Exec,
+			})
+			if err != nil || res.ExitCode != 0 {
+				t.Errorf("the second session: %v, %+v\nstdout:\n%s\nstderr:\n%s", err, res, out.String(), errs.String())
+				return
+			}
+			for _, line := range strings.Split(out.String(), "\n") {
+				if rest, ok := strings.CutPrefix(strings.TrimSpace(line), probePrefix); ok {
+					var rep report
+					if json.Unmarshal([]byte(rest), &rep) == nil {
+						second = rep.RunAPI
+					}
+				}
+			}
+		}
+		r, err := runIn(t, o, variant{runID: runID, server: startRunAPIControl(t), mode: modeRunAPIPush, runAPICheck: pass, afterSession: afterSession}, false, h, outside)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, p := range []*runAPIReport{r.probe.RunAPI, second} {
+			if p == nil || p.Push != http.StatusCreated || p.PushBody != runAPIPushed {
+				t.Errorf("the push of session %d: %+v", i+1, p)
+			}
+		}
+		runAPIPushes.Lock()
+		got := slices.Clone(runAPIPushes.of[runID])
+		runAPIPushes.Unlock()
+		if want := []string{"1", "2"}; !slices.Equal(got, want) {
+			t.Errorf("Qory Apiary got the pushes with the sessions %q, want %q", got, want)
 		}
 	})
 }

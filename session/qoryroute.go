@@ -12,9 +12,7 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/netip"
 	"net/url"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -75,183 +73,39 @@ var (
 
 // qoryRoute is a run's route to OpenSpec.QoryRoute, which the run's forwarders share:
 // the run's wall forwarder, and the forwarder of each unwalled session. It holds the
-// session that runs, the passwords of the walled sessions' proxy URLs, the run's
-// limits, and how a request is recorded.
+// run's limits and how a request is recorded, and reads the run's session table for
+// the session that runs and the passwords of the walled sessions' proxy URLs.
 type qoryRoute struct {
 	handler http.Handler
+	// sessions is the run's session table.
+	sessions *sessionTable
 	// record writes a decision of the route, a dev.qory.run.egress, which it completes
 	// with the policy's mode.
 	record func(data map[string]any)
-	// report gets two lines for a handler that panicked and for a failed call of agent:
-	// the fix, then the panic's value or the cause.
+	// report gets two lines for a handler that panicked: the fix, then the panic's
+	// value.
 	report func(string)
-	// done ends when the run closes.
-	done context.Context
 	// wait and now, when set, replace [qoryHostWait] and the clock of the rate limit.
 	// Tests set them.
 	wait time.Duration
 	now  func() time.Time
 
 	mu sync.Mutex
-	// session is the number of the session whose launch runs, 0 for none, and ctx ends
-	// when that session ends.
-	session int
-	ctx     context.Context
-	// passwords are the passwords of the proxy URLs of the run's walled sessions with a
-	// route, by session number: behind a wall the forwarder serves a request only with
-	// one of them.
-	passwords map[int]string
-	// agent, behind a wall, returns the addresses of the agent's container of the
-	// session that runs, wall.AgentAddresser; addrs are what it returned for that
-	// session, by session number, until the session ends. Behind a wall the forwarder
-	// serves a request of the session that runs only from one of them, so a program
-	// outside the agent's container that holds the password, such as one in the setup
-	// container, never reaches the handler. lookup lets one call of agent run at a time.
-	agent  func(context.Context) ([]netip.Addr, error)
-	addrs  map[int][]netip.Addr
-	lookup sync.Mutex
 	// inFlight counts the handler's calls that have not returned.
 	inFlight int
 	tokens   float64
 	at       time.Time
 	// recorded is when a refusal of each status, 400, 429 and 503, was last recorded.
 	recorded map[int]time.Time
-	// lookupReported is when a failed call of agent was last reported.
-	lookupReported time.Time
 }
 
-// newQoryRoute is the route to handler of a run that closes with done.
-func newQoryRoute(handler http.Handler, done context.Context, record func(map[string]any), report func(string)) *qoryRoute {
-	return &qoryRoute{handler: handler, done: done, record: record, report: report}
-}
+// routeLookupLine is the second Report line of a failed call for the agent's addresses
+// of a request to the route.
+var routeLookupLine = fmt.Sprintf("The request to %s went to the gateway's proxy, which denies that host.", link.QoryHost)
 
-// open opens the route to session n, whose launch starts, and returns what closes it
-// again, before the session's end is written. password, behind a wall, is the password
-// of the session's proxy URL, which a request to the route must carry; without a wall it
-// is empty, since the session's forwarder serves that session alone. A nil route opens
-// nothing.
-func (q *qoryRoute) open(n int, password string) (closeRoute func()) {
-	if q == nil {
-		return func() {}
-	}
-	ctx, cancel := context.WithCancel(q.done)
-	q.mu.Lock()
-	q.session, q.ctx = n, ctx
-	if password != "" {
-		if q.passwords == nil {
-			q.passwords = map[int]string{}
-		}
-		q.passwords[n] = password
-	}
-	q.mu.Unlock()
-	return sync.OnceFunc(func() {
-		q.mu.Lock()
-		if q.session == n {
-			q.session, q.ctx = 0, nil
-		}
-		delete(q.addrs, n)
-		q.mu.Unlock()
-		cancel()
-	})
-}
-
-// current is the session whose launch runs, 0 for none, with the context that ends
-// with it.
-func (q *qoryRoute) current() (int, context.Context) {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	return q.session, q.ctx
-}
-
-// sessionOf is the walled session whose proxy URL's password logins, the values of a
-// request's Proxy-Authorization headers, carry: exactly one, Basic, compared in
-// constant time with each session's. For the session that runs, peer, the address the
-// relay wrote for the connection, must also be an address of that session's agent's
-// container ([qoryRoute.fromAgent]). It is 0 for none, so the request goes to the
-// gateway's proxy, which denies the route's host, as in a run with no route. A
-// password of a session that has ended passes without the address, since
-// [qoryRoute.serve] answers 503 to it and calls no handler.
-func (q *qoryRoute) sessionOf(ctx context.Context, logins []string, peer netip.Addr) int {
-	if len(logins) != 1 {
-		return 0
-	}
-	q.mu.Lock()
-	found := 0
-	for n, password := range q.passwords {
-		if proxyLogin(logins[0], password) {
-			found = n
-		}
-	}
-	current := q.session
-	q.mu.Unlock()
-	if found == 0 || found != current {
-		return found
-	}
-	if !q.fromAgent(ctx, found, peer) {
-		return 0
-	}
-	return found
-}
-
-// fromAgent reports whether peer is an address of the agent's container of session n,
-// which [qoryRoute.agent] returns: once per session, kept until the session ends. A
-// route with no agent, an invalid peer and a failed call are false, and a failed call
-// is made again for the next request and reported, [qoryRoute.reportLookup].
-func (q *qoryRoute) fromAgent(ctx context.Context, n int, peer netip.Addr) bool {
-	if q.agent == nil || !peer.IsValid() {
-		return false
-	}
-	q.lookup.Lock()
-	defer q.lookup.Unlock()
-	q.mu.Lock()
-	addrs, ok := q.addrs[n]
-	q.mu.Unlock()
-	if !ok {
-		lookupCtx, cancel := context.WithTimeout(ctx, qoryHostAgentWait)
-		got, err := q.agent(lookupCtx)
-		cancel()
-		if err != nil {
-			if ctx.Err() == nil {
-				q.reportLookup(n, err)
-			}
-			return false
-		}
-		q.mu.Lock()
-		if q.session == n {
-			if q.addrs == nil {
-				q.addrs = map[int][]netip.Addr{}
-			}
-			q.addrs[n] = got
-		}
-		q.mu.Unlock()
-		addrs = got
-	}
-	return slices.Contains(addrs, peer.Unmap())
-}
-
-// reportLookup writes two Report lines for a failed call of [qoryRoute.agent] for
-// session n, the fix and then the cause, at most once in [qoryHostRecordEvery], as
-// [qoryRoute.recordRefusal] limits its records. The lines have no text of err, which
-// can contain an address of the enclosure.
-func (q *qoryRoute) reportLookup(n int, err error) {
-	if q.report == nil {
-		return
-	}
-	q.mu.Lock()
-	now := q.clock()
-	last := q.lookupReported
-	if !last.IsZero() && now.Sub(last) < qoryHostRecordEvery && !now.Before(last) {
-		q.mu.Unlock()
-		return
-	}
-	q.lookupReported = now
-	q.mu.Unlock()
-	within := ""
-	if errors.Is(err, context.DeadlineExceeded) {
-		within = fmt.Sprintf(" within %s", qoryHostAgentWait)
-	}
-	q.report(fmt.Sprintf("Check that the agent's container of session %d runs: the wall returned no address%s.", n, within))
-	q.report(fmt.Sprintf("The request to %s went to the gateway's proxy, which denies that host.", link.QoryHost))
+// newQoryRoute is the route to handler of a run whose session table is sessions.
+func newQoryRoute(handler http.Handler, sessions *sessionTable, record func(map[string]any), report func(string)) *qoryRoute {
+	return &qoryRoute{handler: handler, sessions: sessions, record: record, report: report}
 }
 
 // clock is the time the rate limit and the records' limit read.
@@ -503,7 +357,7 @@ func (q *qoryRoute) serve(c net.Conn, head []byte, from *bufio.Reader, n int) {
 	}
 	noBody = p.req.Method == http.MethodHead
 	d["request_method"], d["path"] = shownQoryMethod(p.req.Method), shownQoryPath(p.req.URL)
-	current, sessionCtx := q.current()
+	current, sessionCtx := q.sessions.routedSession()
 	if current == 0 || current != n {
 		refuse(http.StatusServiceUnavailable, qoryHostNoSession, qoryHostNoRun, p.length)
 		return

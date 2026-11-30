@@ -232,9 +232,10 @@ jobs:
         # TestDockerHarnessCredentialThroughTheStackProxy need Docker and are not subtests
         # of TestDockerConforms, so their names are in this -run too.
         # The tests of several model keys, the walled resume,
-        # TestDockerClaudeCodeResumesAPausedRunUnderAnotherKey, and the hook check,
-        # TestDockerClaudeCodeHooksReachTheSessionBehindTheWall, need Docker, the image
-        # for Claude Code and the folder Claude Code is installed in, and the tests of
+        # TestDockerClaudeCodeResumesAPausedRunUnderAnotherKey, the hook check,
+        # TestDockerClaudeCodeHooksReachTheSessionBehindTheWall, and the runs of Claude
+        # Code with each credential, TestDockerClaudeCodeThroughTheWall, need Docker, the
+        # image for Claude Code and the folder Claude Code is installed in, and the tests of
         # Codex need Docker and the image of Codex, and TestDockerNodeUsesTheRunsProxy and
         # TestDockerAStepDownloadsFromAPrivateSource Docker and the image with Node; they
         # are listed for the same reason.
@@ -243,7 +244,7 @@ jobs:
         env:
           CGO_ENABLED: "0"
           QORY_WALL_REQUIRE: "1"
-        run: go test ./e2e -count=1 -v -run '^(TestDockerConforms|TestAnUnwalledRunsValueReachesTheOriginThroughTheProxy|TestTheGatewaySetsTheCredentialOnAHostProxyRequest|TestAHarnessCredentialReachesItsOriginThroughTheStackProxy|TestDockerSealedCredentialThroughTheWall|TestDockerHarnessCredentialThroughTheStackProxy|TestDockerClaudeCodeHooksReachTheSessionBehindTheWall|TestDockerModelKeySwitchesOnACapAndSendsTheRequestAgain|TestDockerModelKeySwitchesWhenAStreamEndsInARateLimitError|TestDockerModelKeysAllCoolingStopTheSession|TestDockerModelKeysAtTheirUseUpToPercentPauseTheRun|TestDockerModelKeysReportAndTakeTheControlPlanesCooldown|TestDockerClaudeCodeResumesAPausedRunUnderAnotherKey|TestUnwalledClaudeCodeResumesAPausedRunUnderAnotherKey|TestDockerCodexThroughTheWall|TestDockerCodexPausesOnAUsageLimit|TestDockerCodexEndsOrSwitchesOnARejectedKey|TestDockerCodexRefusesAnArgumentThatSetsASessionSetting|TestDockerCodexResumesAPausedRunUnderAnotherKey|TestDockerCodexCountsItsChildAgentsInTheResult|TestDockerNodeUsesTheRunsProxy|TestDockerAStepDownloadsFromAPrivateSource)$'
+        run: go test ./e2e -count=1 -v -run '^(TestDockerConforms|TestAnUnwalledRunsValueReachesTheOriginThroughTheProxy|TestTheGatewaySetsTheCredentialOnAHostProxyRequest|TestAHarnessCredentialReachesItsOriginThroughTheStackProxy|TestDockerSealedCredentialThroughTheWall|TestDockerHarnessCredentialThroughTheStackProxy|TestDockerClaudeCodeHooksReachTheSessionBehindTheWall|TestDockerClaudeCodeThroughTheWall|TestDockerModelKeySwitchesOnACapAndSendsTheRequestAgain|TestDockerModelKeySwitchesWhenAStreamEndsInARateLimitError|TestDockerModelKeysAllCoolingStopTheSession|TestDockerModelKeysAtTheirUseUpToPercentPauseTheRun|TestDockerModelKeysReportAndTakeTheControlPlanesCooldown|TestDockerClaudeCodeResumesAPausedRunUnderAnotherKey|TestUnwalledClaudeCodeResumesAPausedRunUnderAnotherKey|TestDockerCodexThroughTheWall|TestDockerCodexPausesOnAUsageLimit|TestDockerCodexEndsOrSwitchesOnARejectedKey|TestDockerCodexRefusesAnArgumentThatSetsASessionSetting|TestDockerCodexResumesAPausedRunUnderAnotherKey|TestDockerCodexCountsItsChildAgentsInTheResult|TestDockerNodeUsesTheRunsProxy|TestDockerAStepDownloadsFromAPrivateSource)$'
 
       - name: Read the qory commit
         # The tests of qory's transcript link run qory's agent-env verb behind the wall.
@@ -415,9 +416,10 @@ jobs:
         # TestDockerHarnessCredentialThroughTheStackProxy need Docker and are not subtests
         # of TestDockerConforms, so their names are in this -run too.
         # The tests of several model keys, the walled resume,
-        # TestDockerClaudeCodeResumesAPausedRunUnderAnotherKey, and the hook check,
-        # TestDockerClaudeCodeHooksReachTheSessionBehindTheWall, need Docker, the image
-        # for Claude Code and the folder Claude Code is installed in, and the tests of
+        # TestDockerClaudeCodeResumesAPausedRunUnderAnotherKey, the hook check,
+        # TestDockerClaudeCodeHooksReachTheSessionBehindTheWall, and the runs of Claude
+        # Code with each credential, TestDockerClaudeCodeThroughTheWall, need Docker, the
+        # image for Claude Code and the folder Claude Code is installed in, and the tests of
         # Codex need Docker and the image of Codex, and TestDockerNodeUsesTheRunsProxy and
         # TestDockerAStepDownloadsFromAPrivateSource Docker and the image with Node; they
         # are listed for the same reason.
@@ -426,7 +428,7 @@ jobs:
         env:
           CGO_ENABLED: "0"
           QORY_WALL_REQUIRE: "1"
-        run: go test ./e2e -count=1 -v -run '^(TestDockerConforms|TestAnUnwalledRunsValueReachesTheOriginThroughTheProxy|TestTheGatewaySetsTheCredentialOnAHostProxyRequest|TestAHarnessCredentialReachesItsOriginThroughTheStackProxy|TestDockerSealedCredentialThroughTheWall|TestDockerHarnessCredentialThroughTheStackProxy|TestDockerClaudeCodeHooksReachTheSessionBehindTheWall|TestDockerModelKeySwitchesOnACapAndSendsTheRequestAgain|TestDockerModelKeySwitchesWhenAStreamEndsInARateLimitError|TestDockerModelKeysAllCoolingStopTheSession|TestDockerModelKeysAtTheirUseUpToPercentPauseTheRun|TestDockerModelKeysReportAndTakeTheControlPlanesCooldown|TestDockerClaudeCodeResumesAPausedRunUnderAnotherKey|TestUnwalledClaudeCodeResumesAPausedRunUnderAnotherKey|TestDockerCodexThroughTheWall|TestDockerCodexPausesOnAUsageLimit|TestDockerCodexEndsOrSwitchesOnARejectedKey|TestDockerCodexRefusesAnArgumentThatSetsASessionSetting|TestDockerCodexResumesAPausedRunUnderAnotherKey|TestDockerCodexCountsItsChildAgentsInTheResult|TestDockerNodeUsesTheRunsProxy|TestDockerAStepDownloadsFromAPrivateSource)$'
+        run: go test ./e2e -count=1 -v -run '^(TestDockerConforms|TestAnUnwalledRunsValueReachesTheOriginThroughTheProxy|TestTheGatewaySetsTheCredentialOnAHostProxyRequest|TestAHarnessCredentialReachesItsOriginThroughTheStackProxy|TestDockerSealedCredentialThroughTheWall|TestDockerHarnessCredentialThroughTheStackProxy|TestDockerClaudeCodeHooksReachTheSessionBehindTheWall|TestDockerClaudeCodeThroughTheWall|TestDockerModelKeySwitchesOnACapAndSendsTheRequestAgain|TestDockerModelKeySwitchesWhenAStreamEndsInARateLimitError|TestDockerModelKeysAllCoolingStopTheSession|TestDockerModelKeysAtTheirUseUpToPercentPauseTheRun|TestDockerModelKeysReportAndTakeTheControlPlanesCooldown|TestDockerClaudeCodeResumesAPausedRunUnderAnotherKey|TestUnwalledClaudeCodeResumesAPausedRunUnderAnotherKey|TestDockerCodexThroughTheWall|TestDockerCodexPausesOnAUsageLimit|TestDockerCodexEndsOrSwitchesOnARejectedKey|TestDockerCodexRefusesAnArgumentThatSetsASessionSetting|TestDockerCodexResumesAPausedRunUnderAnotherKey|TestDockerCodexCountsItsChildAgentsInTheResult|TestDockerNodeUsesTheRunsProxy|TestDockerAStepDownloadsFromAPrivateSource)$'
 
   e2e-docker:
     name: Wall conformance, nested Docker

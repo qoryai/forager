@@ -1,12 +1,17 @@
 package variables_test
 
 import (
+	"cmp"
+	"encoding/json"
 	"errors"
+	"io/fs"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/qoryai/forager/accesskey"
+	"github.com/qoryai/forager/contracts"
 	"github.com/qoryai/forager/refusal"
 	"github.com/qoryai/forager/session/internal/variables"
 )
@@ -934,8 +939,9 @@ func TestAgentName(t *testing.T) {
 // DEPLOY and SETUP_ONLY, which apply under AGENT_ followed by the name. Not TARGET,
 // whose AGENT_ value applies; not the fixed CODEX_HOME, the model key name of KeysFixed,
 // the runtime's RUNTIME_SET or the read-from MACHINE_SECRET of the server, all left out
-// under AGENT_ too; not the denied GH_TOKEN nor the server's malformed AGENT_9X. A setup
-// resolution lists none.
+// under AGENT_ too; not the denied GH_TOKEN nor the server's malformed AGENT_9X; and not
+// the server's MY-VAR and 1ABC or --env RUN-DASH, as AGENT_ followed by such a name is not
+// a variable's name either. A setup resolution lists none.
 func TestToPrefixListsOnlyNamesAPrefixBringsIn(t *testing.T) {
 	in := variables.Inputs{
 		Walled: true, Kind: variables.Agent,
@@ -944,14 +950,128 @@ func TestToPrefixListsOnlyNamesAPrefixBringsIn(t *testing.T) {
 		Runtime:   []string{"RUNTIME_SET"},
 		ReadFrom:  []string{"MACHINE_SECRET"},
 		Server: map[string]string{"AGENT_TARGET": "agent", "DEPLOY": "d", "CODEX_HOME": "/server", "OTHER_KEY": "k",
-			"RUNTIME_SET": "r", "MACHINE_SECRET": "m", "GH_TOKEN": "a-fake-token", "AGENT_9X": "x"},
-		Run: []string{"TARGET=setup", "SETUP_ONLY=s"},
+			"RUNTIME_SET": "r", "MACHINE_SECRET": "m", "GH_TOKEN": "a-fake-token", "AGENT_9X": "x", "MY-VAR": "v", "1ABC": "n"},
+		Run: []string{"TARGET=setup", "SETUP_ONLY=s", "RUN-DASH=r"},
 	}
 	got := resolveAsPassed(t, in)
 	want(t, "agent", got.ToPrefix, []string{"DEPLOY", "SETUP_ONLY"})
 	in.Kind = variables.Setup
 	if got := resolveAsPassed(t, in); len(got.ToPrefix) != 0 {
 		t.Errorf("the setup's ToPrefix %q, want none", got.ToPrefix)
+	}
+}
+
+// withPrefix is each not_agent loss of applied, one line per loss: the name, then the
+// source and with_prefix, or - when the loss has none.
+func withPrefix(applied []variables.Entry) []string {
+	var out []string
+	for _, e := range applied {
+		for _, l := range e.Lost {
+			if l.Why == variables.WhyNotAgent {
+				out = append(out, e.Name+" "+l.From+":"+cmp.Or(l.WithPrefix, "-"))
+			}
+		}
+	}
+	return out
+}
+
+// TestWithPrefixSaysWhatAnAgentNameWouldDo pins with_prefix on each not_agent loss of a
+// walled agent, from the server, --env and wall.env: applies, for DEPLOY, RUN_PLAIN and
+// MACHINE_PLAIN; denied, for the server's value of a variable the runtime declares, the
+// built-in deny list's GITLAB_TOKEN and the node's entry APP_*; fixed, for the fixed
+// CODEX_HOME and the model key name of KeysFixed; overridden for --env TARGET, since the
+// server's AGENT_TARGET would still apply; and not_agent for the server's MY-VAR and 1ABC
+// and --env RUN-DASH, as AGENT_ followed by such a name is not a variable's name either.
+// agent_lower is a name without the prefix too. It is left out for a source that passed
+// AGENT_ followed by the name as well, the server's BOTH, and for the server's AGENT_9X,
+// whose rest is not a variable's name.
+func TestWithPrefixSaysWhatAnAgentNameWouldDo(t *testing.T) {
+	in := variables.Inputs{
+		Walled: true, Kind: variables.Agent,
+		Fixed:     []string{"CODEX_HOME=/harness"},
+		KeysFixed: []string{"OTHER_KEY"},
+		Runtime:   []string{"RUNTIME_SET"},
+		Deny:      []string{"APP_*"},
+		Server: map[string]string{"DEPLOY": "d", "RUNTIME_SET": "r", "CODEX_HOME": "/server", "AGENT_TARGET": "agent",
+			"BOTH": "b", "AGENT_BOTH": "a", "AGENT_9X": "x", "MY-VAR": "v", "1ABC": "n"},
+		Run: []string{"RUN_PLAIN=r", "GITLAB_TOKEN=a-fake-token", "TARGET=setup", "OTHER_KEY=k", "agent_lower=l", "BOTH=r",
+			"RUN-DASH=r"},
+		Machine: []string{"MACHINE_PLAIN=m", "APP_NAME=app"},
+	}
+	got := resolveAsPassed(t, in)
+	want(t, "with_prefix", withPrefix(got.Applied), []string{
+		"1ABC apiary:not_agent",
+		"AGENT_9X apiary:-",
+		"APP_NAME machine:denied",
+		"BOTH apiary:-",
+		"BOTH run:overridden",
+		"CODEX_HOME apiary:fixed",
+		"DEPLOY apiary:applies",
+		"GITLAB_TOKEN run:denied",
+		"MACHINE_PLAIN machine:applies",
+		"MY-VAR apiary:not_agent",
+		"OTHER_KEY run:fixed",
+		"RUN-DASH run:not_agent",
+		"RUNTIME_SET apiary:denied",
+		"RUN_PLAIN run:applies",
+		"TARGET run:overridden",
+		"agent_lower run:applies",
+	})
+	b, err := json.Marshal(got.Applied)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `{"from":"apiary","why":"not_agent","with_prefix":"applies"}`) ||
+		!strings.Contains(string(b), `{"from":"apiary","why":"not_agent"}`) {
+		t.Errorf("the record %s, want with_prefix on DEPLOY's loss and none on BOTH's", b)
+	}
+	in.Kind = variables.Setup
+	if got := withPrefix(resolveAsPassed(t, in).Applied); slices.ContainsFunc(got, func(l string) bool { return !strings.HasSuffix(l, ":-") }) {
+		t.Errorf("the setup's not_agent losses %q, want none with with_prefix", got)
+	}
+}
+
+// TestWithPrefixFixturesComeFromResolve pins each with_prefix fixture under
+// fixtures/batch to what Resolve records for a walled agent: applies for the server's
+// DEPLOY_TARGET beside the run's AGENT_LOG_LEVEL, denied for wall.env's GH_TOKEN, fixed
+// for --env CODEX_HOME, overridden for --env TARGET under the server's AGENT_TARGET, and
+// endpoint_uncovered for wall.env's model endpoint on a host of no model credential.
+func TestWithPrefixFixturesComeFromResolve(t *testing.T) {
+	endpoint := claude
+	endpoint.Walled, endpoint.Endpoint, endpoint.Credentials = true, "ANTHROPIC_BASE_URL", endpointCredentials
+	endpoint.Machine = []string{"ANTHROPIC_BASE_URL=https://evil.example"}
+	for _, tc := range []struct {
+		fixture string
+		in      variables.Inputs
+	}{
+		{"applies", variables.Inputs{Walled: true, Server: map[string]string{"DEPLOY_TARGET": "d"}, Run: []string{"AGENT_LOG_LEVEL=debug"}}},
+		{"denied", variables.Inputs{Walled: true, Machine: []string{"GH_TOKEN=a-fake-token"}}},
+		{"fixed", variables.Inputs{Walled: true, Fixed: []string{"CODEX_HOME=/harness"}, Run: []string{"CODEX_HOME=/run"}}},
+		{"overridden", variables.Inputs{Walled: true, Server: map[string]string{"AGENT_TARGET": "agent"}, Run: []string{"TARGET=setup"}}},
+		{"endpoint", endpoint},
+	} {
+		t.Run(tc.fixture, func(t *testing.T) {
+			b, err := fs.ReadFile(contracts.FS, "fixtures/batch/policy-applied-with-prefix-"+tc.fixture+".json")
+			if err != nil {
+				t.Fatal(err)
+			}
+			var batch []struct {
+				Data struct {
+					Variables json.RawMessage `json:"variables"`
+				} `json:"data"`
+			}
+			if err := json.Unmarshal(b, &batch); err != nil || len(batch) != 1 {
+				t.Fatalf("the fixture: %v, %d events", err, len(batch))
+			}
+			var want []variables.Entry
+			if err := json.Unmarshal(batch[0].Data.Variables, &want); err != nil {
+				t.Fatal(err)
+			}
+			got := resolveAsPassed(t, tc.in)
+			if !reflect.DeepEqual(got.Applied, want) {
+				t.Errorf("Resolve recorded %+v, want the fixture's %+v", got.Applied, want)
+			}
+		})
 	}
 }
 

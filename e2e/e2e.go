@@ -114,12 +114,18 @@ const (
 	// modeAfterInspect is After's command that tries to read and trace the helper of
 	// After's container and to take its descriptors.
 	modeAfterInspect = "after-inspect"
+	// modeAfterProcesses is After's command that writes the processes it sees into the
+	// workspace.
+	modeAfterProcesses = "after-processes"
 	// modeBlock is a runtime that prints an empty report and waits for a stop signal.
 	modeBlock = "block"
 	// modeSetupRoute is the program a setup command starts in the setup container that
 	// sends requests to the route to link.QoryHost with the session's proxy password
 	// once the agent wrote it into the workspace, [setupRoute].
 	modeSetupRoute = "setup-route"
+	// modeRunAPIPush is the program of a session that sends one POST of artifacts to the
+	// run API, [runAPIPush].
+	modeRunAPIPush = "run-api-push"
 )
 
 // HoldArgs are the arguments that make the helper keep the setup container running.
@@ -290,8 +296,12 @@ func Main() {
 		os.Exit(afterRoute())
 	case modeAfterInspect:
 		os.Exit(afterInspect())
+	case modeAfterProcesses:
+		os.Exit(afterProcesses())
 	case modeSetupRoute:
 		os.Exit(setupRoute())
+	case modeRunAPIPush:
+		os.Exit(runAPIPush())
 	case modeStep:
 		os.Exit(stepProbe(os.Args[2:]))
 	case modeStepBinds:

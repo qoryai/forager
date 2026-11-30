@@ -165,10 +165,11 @@ func afterStartTime(events []map[string]any) (time.Duration, error) {
 // jobFile does not exist by then, so the job did not outlive the agent's container into
 // After's. A second run's After writes afterOut, then outlives AfterTimeout and does not
 // write it again. A process of After's command that sends records to After's socket
-// changes none of the after step's, and with nested Docker what the agent writes with
-// the enclosure's root is not in After's container. The after step's records reach the
-// session only where the socket crosses into the enclosure: After does not run
-// without it, so each of these checks needs Options.Hooks.
+// changes none of the after step's, a process the agent left writes nothing into After's
+// output, since After's container has a separate PID namespace, and with nested Docker what
+// the agent writes with the enclosure's root is not in After's container. The after
+// step's records reach the session only where the socket crosses into the enclosure:
+// After does not run without it, so each of these checks needs Options.Hooks.
 func afterStep(t *testing.T, o Options, h hosts, outside string) {
 	t.Run("After runs once every process the runtime left is gone", func(t *testing.T) {
 		if !o.Hooks {
@@ -366,6 +367,42 @@ func afterStep(t *testing.T, o Options, h hosts, outside string) {
 		}
 		if a := r.res.After; a == nil || a.ExitCode != 3 {
 			t.Errorf("Result.After %+v; want the command's 3, not the forged success", a)
+		}
+	})
+	t.Run("After's container has a PID namespace with After's processes alone", func(t *testing.T) {
+		if !o.Hooks {
+			t.Skip("the adapter does not bind the hook socket into the enclosure on this machine, so the after step's records do not reach the session")
+		}
+		r, err := runIn(t, o, variant{mode: modeLeaveJob, after: []string{wall.HelperPath, modeAfterProcesses}, afterTimeout: time.Minute}, false, h, outside)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if a := r.res.After; a == nil || a.State != event.StateSucceeded || a.ExitCode != 0 {
+			t.Fatalf("Result.After %+v; want succeeded, 0\nstderr:\n%s", a, r.errs)
+		}
+		// The session removes the agent's container before After's starts, and a new
+		// namespace can get the number of one that ended, so the two numbers can be equal
+		// with no namespace shared. What After sees in /proc shows its namespace:
+		// PID 1 is the init of After's container, with the helper's --after-only in its
+		// command line, and every other process runs the helper. A namespace of the
+		// machine's or of another container's shows other processes.
+		b, err := os.ReadFile(filepath.Join(r.dir, afterProcsFile))
+		if err != nil {
+			t.Fatalf("the probe wrote no %s: %v\nstderr:\n%s", afterProcsFile, err, r.errs)
+		}
+		helperInit := false
+		for _, line := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+			pid, args, _ := strings.Cut(line, " ")
+			words := " " + args + " "
+			if pid == "1" {
+				helperInit = strings.Contains(words, " "+wall.HelperPath+" ") && strings.Contains(words, " --after-only ")
+			}
+			if !strings.Contains(words, " "+wall.HelperPath+" ") {
+				t.Errorf("After's container sees process %s, which does not run the helper:\n%s", pid, b)
+			}
+		}
+		if !helperInit {
+			t.Errorf("PID 1 in After's container is not the init of After's helper:\n%s", b)
 		}
 	})
 	t.Run("what the agent writes with the enclosure's root is not in After's container", func(t *testing.T) {

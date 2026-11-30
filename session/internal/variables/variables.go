@@ -29,6 +29,7 @@
 package variables
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"regexp"
@@ -239,12 +240,21 @@ type Kept struct {
 }
 
 // Loss is one source's value that lost, and why. Given is the name the value was
-// passed by, set only when it differs from the entry's name.
+// passed by, set only when it differs from the entry's name. WithPrefix is
+// [WithPrefixApplies], or a value of Why: what would happen to a value lost as
+// [WhyNotAgent], whose name does not start with [AgentPrefix], if the same source passed
+// it as AGENT_ followed by the name, empty when that source passed AGENT_ followed by
+// the name too, and on every other loss.
 type Loss struct {
-	From  string `json:"from"`
-	Why   string `json:"why"`
-	Given string `json:"given,omitempty"`
+	From       string `json:"from"`
+	Why        string `json:"why"`
+	Given      string `json:"given,omitempty"`
+	WithPrefix string `json:"with_prefix,omitempty"`
 }
+
+// WithPrefixApplies is [Loss.WithPrefix] for a value the agent would get if it were
+// passed by AGENT_ followed by the name.
+const WithPrefixApplies = "applies"
 
 // value is one source's value of a name: the value, the name it was passed by, and why
 // it loses before any rule applies, empty when no such reason applies.
@@ -456,12 +466,13 @@ func Resolve(in Inputs) (Resolved, error) {
 	machinePlain, machineAgent := split(in.Kind, in.Walled, false, byName(in.Machine))
 	defaults, shell := byName(in.Defaults), byName(in.Shell)
 	rungs := []struct {
-		from string
-		m    map[string]value
+		from  string
+		m     map[string]value
+		agent bool
 	}{
-		{FromApiary, serverPlain}, {FromRun, runPlain}, {FromMachine, machinePlain},
-		{FromApiary, serverAgent}, {FromRun, runAgent}, {FromMachine, machineAgent},
-		{FromHarness, unsplit(defaults)},
+		{FromApiary, serverPlain, false}, {FromRun, runPlain, false}, {FromMachine, machinePlain, false},
+		{FromApiary, serverAgent, true}, {FromRun, runAgent, true}, {FromMachine, machineAgent, true},
+		{FromHarness, unsplit(defaults), false},
 	}
 	names := map[string]bool{}
 	for name := range deniedFixed {
@@ -490,6 +501,9 @@ func Resolve(in Inputs) (Resolved, error) {
 			}
 		}
 		applies, prefixable := "", false
+		// named is false when AGENT_ followed by name is not a name that the split takes
+		// in, such as AGENT_MY-VAR: a value passed by it would reach no container either.
+		_, _, named := AgentName(AgentPrefix + name)
 		// given is the name a value was passed by when it differs from name.
 		given := func(v value) string {
 			if v.given == name {
@@ -497,53 +511,89 @@ func Resolve(in Inputs) (Resolved, error) {
 			}
 			return v.given
 		}
-		take := func(from string, v value, ok bool, why, credential string) {
+		// lose is why v loses to the values taken so far, with why the reason its rules
+		// leave it out, or empty when it applies.
+		lose := func(v value, why string) string {
 			switch {
-			case !ok:
 			case v.why != "":
-				e.Lost = append(e.Lost, Loss{from, v.why, given(v)})
+				return v.why
 			case slices.Contains(in.KeysFixed, name):
-				e.Lost = append(e.Lost, Loss{from, WhyFixed, given(v)})
+				return WhyFixed
 			case why != "":
-				e.Lost = append(e.Lost, Loss{from, why, given(v)})
+				return why
 			case fixed[name]:
-				e.Lost = append(e.Lost, Loss{from, WhyFixed, given(v)})
+				return WhyFixed
 			case e.From != "":
-				e.Lost = append(e.Lost, Loss{from, WhyOverridden, given(v)})
-			default:
-				e.From, e.Given, applies = from, given(v), v.v
-				if credential != "" {
-					e.Kept = &Kept{KeptEndpointCovered, credential}
-				}
+				return WhyOverridden
+			}
+			return ""
+		}
+		take := func(from string, v value, ok bool, why, credential string) {
+			if !ok {
+				return
+			}
+			if lost := lose(v, why); lost != "" {
+				e.Lost = append(e.Lost, Loss{From: from, Why: lost, Given: given(v)})
+				return
+			}
+			e.From, e.Given, applies = from, given(v), v.v
+			if credential != "" {
+				e.Kept = &Kept{KeptEndpointCovered, credential}
 			}
 		}
-		for _, r := range rungs {
-			v, ok := r.m[name]
-			why, credential := "", ""
+		// rule is why the rules for a value of from leave v out, and the model
+		// credential whose hosts include a kept endpoint's host.
+		rule := func(from string, v value) (why, credential string) {
 			switch {
-			case !ok:
-			case r.from != FromApiary:
-				why, credential = left(name, v.v)
+			case from != FromApiary:
+				return left(name, v.v)
 			case !in.Walled && in.Unwalled != Accept:
-				why = WhyUnwalled
+				return WhyUnwalled, ""
 			case slices.Contains(setOtherwise, name):
-				why = WhyDenied
+				return WhyDenied, ""
 			case v.given == envRunSystem || v.given == envRunRepositories:
 				// The exemption holds for the names as the server passes them: an
 				// AGENT_ name whose rest is one of them is held to the rules of any
 				// QORY_ name.
 				if serverDeny.Matches(name) {
-					why = WhyDenied
+					return WhyDenied, ""
 				}
-			default:
-				why, credential = left(name, v.v)
+				return "", ""
+			}
+			return left(name, v.v)
+		}
+		// unprefixed is, by source, a value passed by name that the split left out as
+		// not_agent, and the index of its loss. On the source's rung of AGENT_ names,
+		// when the source passed no value of AGENT_ followed by name, the loss gets
+		// what the rules would do with the value passed by that name.
+		type pending struct {
+			v value
+			i int
+		}
+		unprefixed := map[string]pending{}
+		for _, r := range rungs {
+			v, ok := r.m[name]
+			why, credential := "", ""
+			if ok {
+				why, credential = rule(r.from, v)
 			}
 			// The rule for the value under AGENT_ followed by name is the rule for it here,
 			// as the split leaves out only a value passed by name.
-			if ok && v.why == WhyNotAgent && v.given == name && why == "" && !fixed[name] && !slices.Contains(in.KeysFixed, name) {
+			if ok && named && v.why == WhyNotAgent && v.given == name && why == "" && !fixed[name] && !slices.Contains(in.KeysFixed, name) {
 				prefixable = true
 			}
+			if p, waits := unprefixed[r.from]; waits && r.agent && !ok {
+				p.v.given, p.v.why = AgentPrefix+name, ""
+				if !named {
+					p.v.why = WhyNotAgent
+				}
+				prefixedWhy, _ := rule(r.from, p.v)
+				e.Lost[p.i].WithPrefix = cmp.Or(lose(p.v, prefixedWhy), WithPrefixApplies)
+			}
 			take(r.from, v, ok, why, credential)
+			if _, prefixed, _ := AgentName(v.given); ok && !r.agent && v.why == WhyNotAgent && !prefixed {
+				unprefixed[r.from] = pending{v, len(e.Lost) - 1}
+			}
 		}
 		if _, _, valid := AgentName(name); prefixable && valid && e.Given == "" {
 			out.ToPrefix = append(out.ToPrefix, name)

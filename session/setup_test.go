@@ -1558,7 +1558,11 @@ func TestASetupVariableTheAgentCannotGetIsRefused(t *testing.T) {
 			t.Errorf("Setup: %v\nwant %s", err, want)
 		}
 	})
-	for _, name := range []string{"ANTHROPIC_API_KEY", "GH_TOKEN"} {
+	for _, c := range []struct{ name, kind, credential string }{
+		{"ANTHROPIC_API_KEY", "model key", "key"},
+		{"GH_TOKEN", "forge token", "token"},
+	} {
+		name := c.name
 		t.Run(name+" from wall.env", func(t *testing.T) {
 			sp := spec(t)
 			w := &setupWall{}
@@ -1578,7 +1582,7 @@ func TestASetupVariableTheAgentCannotGetIsRefused(t *testing.T) {
 			}
 			w.got.Dir = sp.Dir
 			err = setupRefused(t, r, w, append(env, strings.ToLower(name)+"=fake-credential-value"))
-			want := "Move " + strings.ToLower(name) + " to the gateway's credentials in forager.yaml: denied-variables.json lists it as a forge token or a model key, which the setup's variables may not pass into the wall."
+			want := "Remove " + strings.ToLower(name) + " from the setup's variables: the gateway gives the agent its " + c.kind + ".\nWithout a run key, define the " + c.credential + " under gateway.credentials in forager.yaml."
 			if err == nil || err.Error() != want {
 				t.Errorf("Setup: %v\nwant %s", err, want)
 			}

@@ -33,6 +33,16 @@ type StepWrapper interface {
 	// gone is not an error, and returns the zero StepExit. A failed removal matches
 	// [ErrContainerKept]: the container may still run, and Close tries again.
 	UnwrapStep(ctx context.Context, grace time.Duration) (StepExit, error)
+	// StepSize is the bytes the step container wrote to its writable layer, outside its
+	// binds, as the engine reports them; 0 when the engine reports none. The session
+	// reads it while the step runs to stop a step that writes too much.
+	StepSize(ctx context.Context) (int64, error)
+	// StepDataDir is the folder on this machine where the engine keeps the step
+	// container's writable layer, after WrapStep; "" when the engine's disk is not this
+	// machine's, as on Docker Desktop or with a remote daemon. The session checks the free
+	// space there too, since a file the step deletes and keeps open in its writable layer
+	// is in no count of bytes.
+	StepDataDir() string
 	// Kept lists the run's containers whose last removal failed and that may still run:
 	// the agent's, After's, the setup container or the step container. The relay, which
 	// binds the helper alone, is not listed.
@@ -72,12 +82,17 @@ func (e *dockerEnclosure) step() string { return e.base + "-step" }
 // proxy variables, set to the relay's address with no password, and, with l.CA, the variables
 // that point at the bundle. It has no --rm, so UnwrapStep reads its exit before it
 // removes it, and no hook socket. With nested Docker it runs under the same runtime,
-// with no root, no daemon, no store volume and no IPv6 sysctl. The entrypoint is
-// l.Command. It refuses a mount whose Target goes through a symbolic link in the image
-// before anything starts, [dockerEnclosure.targetLinks], as Wrap does. It starts the
+// with no root, no daemon, no store volume and no IPv6 sysctl. It pins the engine's
+// built-in seccomp profile. The entrypoint is l.Command. Before anything starts, it
+// refuses an engine on which a step could mount, [dockerEnclosure.stepEngine], and a
+// mount whose Target goes through a symbolic link in the image,
+// [dockerEnclosure.targetLinks], as Wrap does. It starts the
 // relay and runs the run's first use of the enclosure when neither ran, as Wrap does,
 // and returns docker start --attach of the container.
 func (e *dockerEnclosure) WrapStep(ctx context.Context, l Launch) (Launch, error) {
+	if err := e.stepEngine(ctx); err != nil {
+		return Launch{}, err
+	}
 	l.Socket = ""
 	mounts, dir, err := e.mounts(l)
 	if err != nil {
@@ -85,7 +100,7 @@ func (e *dockerEnclosure) WrapStep(ctx context.Context, l Launch) (Launch, error
 	}
 	// As for the agent's container: a Target through a symbolic link in the image could
 	// put the bind over another mount.
-	if err := e.targetLinks(ctx, l); err != nil {
+	if err := e.targetLinks(ctx, l, "the step container"); err != nil {
 		return Launch{}, err
 	}
 	limits, err := limits(l.Limits)
@@ -115,7 +130,10 @@ func (e *dockerEnclosure) WrapStep(ctx context.Context, l Launch) (Launch, error
 		create = append(create, "--runtime", e.req.Runtime)
 	}
 	create = append(create, e.hardening()...)
-	create = append(create, "--no-healthcheck")
+	// The engine's built-in seccomp profile, whatever profile the daemon sets for other
+	// containers: it refuses mount and unshare to a process with no capability, so the
+	// step cannot mount over its read-only places.
+	create = append(create, "--security-opt", "seccomp=builtin", "--no-healthcheck")
 	if !e.req.Docker {
 		// As After's container, which follows the agent's.
 		create = append(create, "--sysctl", "net.ipv6.conf.default.disable_ipv6=1")
@@ -176,6 +194,20 @@ func (e *dockerEnclosure) UnwrapStep(ctx context.Context, grace time.Duration) (
 		return exit, err
 	}
 	return exit, readErr
+}
+
+// StepSize reads the step container's SizeRw with docker inspect --size: the bytes in
+// its writable layer. An engine that prints no number for it reports 0.
+func (e *dockerEnclosure) StepSize(ctx context.Context) (int64, error) {
+	out, err := e.docker(ctx, "inspect", "--type", "container", "--size", "--format", "{{.SizeRw}}", e.step())
+	if err != nil {
+		return 0, err
+	}
+	n, err := strconv.ParseInt(strings.TrimSpace(string(out)), 10, 64)
+	if err != nil || n < 0 {
+		return 0, nil
+	}
+	return n, nil
 }
 
 // stepExit reads docker inspect's status, exit code and OOMKilled of the step container.
