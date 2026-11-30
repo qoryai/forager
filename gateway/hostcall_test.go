@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -867,8 +868,9 @@ func TestAHostCallBodyCountsNothingWhileItsRunReopens(t *testing.T) {
 // TestAHostCallBodyHasItsTimeAfterAReopen pins the time a host call's body has on a
 // separate gateway that started again: the time a request has to arrive, here 1 second
 // for the test, starts again once the run reopens. A body that waits for a reopen longer
-// than that time reaches the control plane whole, and a body that comes slower than that
-// time after the reopen closes the connection unanswered.
+// than that time reaches the control plane whole. A body that comes slower than that
+// time closes the connection unanswered, once the gateway waited RefusedWait more for
+// the rest of the body that a signed refusal would cover.
 func TestAHostCallBodyHasItsTimeAfterAReopen(t *testing.T) {
 	const wait = time.Second
 	c := gatewayControl(t)
@@ -916,9 +918,9 @@ func TestAHostCallBodyHasItsTimeAfterAReopen(t *testing.T) {
 	defer conn.Close()
 	fmt.Fprintf(conn, "POST %s HTTP/1.1\r\nHost: gateway.example:8443\r\nAuthorization: Bearer %s\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n", path, e.key, size)
 	conn.Write(make([]byte, size/2))
-	conn.SetReadDeadline(time.Now().Add(10 * wait))
-	if resp, err := http.ReadResponse(bufio.NewReader(conn), nil); err == nil {
-		t.Errorf("a body slower than %s got %d", wait, resp.StatusCode)
+	conn.SetReadDeadline(time.Now().Add(wait + gateway.RefusedWait + 10*time.Second))
+	if resp, err := http.ReadResponse(bufio.NewReader(conn), nil); err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Errorf("a body slower than %s: %v, %v; want the connection closed", wait, resp, err)
 	}
 	if seen := f.requests(); len(seen) != 0 {
 		t.Errorf("the control plane got %d requests", len(seen))

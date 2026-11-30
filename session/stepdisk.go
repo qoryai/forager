@@ -56,8 +56,8 @@ func isUnder(dir, p string) bool {
 
 // bytesUpTo adds the disk space that the regular files in paths take to from, and stops
 // counting once the total passes limit or ctx ends, so a walk of a large tree ends
-// early. A file takes the blocks it has, so a sparse file counts what it holds, and a
-// file with several names counts once ([fileUsage]). A name that cannot be read counts
+// early. A file counts its blocks on the disk, so a sparse file counts only its written
+// blocks, and a file with several names counts once ([fileUsage]). A name that cannot be read counts
 // 0: one that is gone, and a folder that the containers' user can read and Forager
 // cannot, such as a folder of mode 0700 when the wall runs the containers as another
 // uid. The free-space floor, stepFreeFloor, stops a step that hides bytes that way.

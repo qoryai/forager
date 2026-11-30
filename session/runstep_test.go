@@ -1,6 +1,7 @@
 package session_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -1096,10 +1097,11 @@ func TestRunStepRefusesAnImageWithARuntime(t *testing.T) {
 }
 
 // TestADiskCapStopsTheStep pins the disk cap of a step: once the writable layer that
-// StepSize reports and the files in the step's writable places pass 10 GiB, the step is
-// stopped as by its time limit, ends cancelled with reason timeout, and RunStep returns
-// the fix with the step's time and folder, which the step's lines have too. A size that
-// stays under the cap, or that the wall cannot read, lets the step end with its command.
+// StepSize reports and the files the step added to its writable places pass 10 GiB, the
+// step is stopped as by its time limit, ends cancelled with reason timeout, and RunStep
+// returns the fix with the step's time and folder, which the step's lines have too. A
+// size that stays under the cap, with or without files in Dir from before the step, or
+// that the wall cannot read, lets the step end with its command.
 func TestADiskCapStopsTheStep(t *testing.T) {
 	defer session.SetStepSizeEvery(20 * time.Millisecond)()
 	var free atomic.Int64
@@ -1113,12 +1115,15 @@ func TestADiskCapStopsTheStep(t *testing.T) {
 		free    int64
 		command string
 		cause   string
+		// before is the bytes of a file in Dir before the step starts.
+		before int
 	}{
-		{"over the cap", 10<<30 + 1, nil, 100 << 30, "sleep 30", over},
-		{"under the cap", 10 << 30, nil, 100 << 30, "sleep 0.3", ""},
-		{"no size", 0, errors.New("engine down"), 100 << 30, "sleep 0.3", ""},
-		{"under 1 GiB free", 0, nil, 1<<30 - 1, "sleep 30", low},
-		{"1 GiB free", 0, nil, 1 << 30, "sleep 0.3", ""},
+		{"over the cap", 10<<30 + 1, nil, 100 << 30, "sleep 30", over, 0},
+		{"under the cap", 10 << 30, nil, 100 << 30, "sleep 0.3", "", 0},
+		{"the cap beside files from before", 10 << 30, nil, 100 << 30, "sleep 0.3", "", 64 << 10},
+		{"no size", 0, errors.New("engine down"), 100 << 30, "sleep 0.3", "", 0},
+		{"under 1 GiB free", 0, nil, 1<<30 - 1, "sleep 30", low, 0},
+		{"1 GiB free", 0, nil, 1 << 30, "sleep 0.3", "", 0},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			free.Store(c.free)
@@ -1130,6 +1135,11 @@ func TestADiskCapStopsTheStep(t *testing.T) {
 			w.size.Store(c.size)
 			w.sizeErr = c.sizeErr
 			sp, r := openStepRun(t, w)
+			if c.before > 0 {
+				if err := os.WriteFile(filepath.Join(sp.Dir, "clone.pack"), bytes.Repeat([]byte("clone"), c.before/5), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
 			begin := time.Now()
 			res, err := r.RunStep(context.Background(), session.StepSpec{Name: "x", Command: []string{"/bin/sh", "-c", c.command}, Dir: sp.Dir})
 			if time.Since(begin) > 10*time.Second {

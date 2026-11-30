@@ -665,8 +665,8 @@ the step write less: it wrote more than 10 GiB.`, with `The step was stopped aft
 s; its files stay in <Dir>.` on its second line, and the step's last line on `stderr`
 has the same text. The step can pass the cap by up to what it writes in 2 seconds.
 
-A file counts the blocks it takes on the disk, so a sparse file counts what it holds,
-and a file with several names counts once. The count stops at the cap, so a large folder
+A file counts the blocks it takes on the disk, so a sparse file counts only its written
+blocks, and a file with several names counts once. The count stops at the cap, so a large folder
 is not read to its end. A folder that Forager cannot read counts 0: when the wall runs
 the containers as a user other than this machine's, a folder of mode `0700` that a test
 makes is such a folder.
