@@ -383,7 +383,8 @@ release may change what an existing document does, and says so under Upgrading.
   unprivileged setup container's, the run's proxy sets the credential only on an exact
   `GET` or `HEAD` to its hosts and paths, with no `X-HTTP-Method-Override`,
   `X-HTTP-Method` or `X-Method-Override` header. Any other method from a step to its
-  hosts, and a request with one of those headers, gets `403` with the rule
+  hosts but `TRACE` and `TRACK`, which get `405` as on every credential's host, and a
+  request with one of those headers, gets `403` with the rule
   `wall:steps-read`, first line `qory: run this from the
   session: steps send only GET or HEAD here, with no method-override header.` Every
   `apply` item needs `paths`. Store a token that can only read packages: a step can do

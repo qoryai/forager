@@ -667,7 +667,8 @@ gateway:
   step sent. The step's environment and files contain no value and no placeholder.
 - Any other method from a step to the credential's hosts, and a `GET` or `HEAD` with one
   of those override headers, gets a `403`, and never reaches the host, with the rule
-  `wall:steps-read`:
+  `wall:steps-read`. `TRACE` and `TRACK` get the `405` of every credential's host
+  instead, with the rule `wall:echo-method`. The `403`:
 
   ```text
   qory: run this from the session: steps send only GET or HEAD here, with no method-override header.
