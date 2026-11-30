@@ -291,8 +291,8 @@ func TestAStepRefusesAnEngineThatAllowsMounts(t *testing.T) {
 		"no seccomp":                {"", "", `["name=cgroupns"]` + "\nrunc\n", fix + "The engine reports no seccomp, so a step could mount over its read-only places."},
 		"another default runtime":   {"", "", seccomp + "\nsysbox-runc\n", fix + `The engine's default runtime is "sysbox-runc"; steps run only under runc, io.containerd.runc.v2, crun.`},
 		"the run's runtime":         {"", "runsc", seccomp + "\nrunc\n", fix + `The run's runtime is "runsc"; steps run only under runc, io.containerd.runc.v2, crun.`},
-		"podman":                    {"/usr/bin/podman", "", "", fix + "Steps run only with the docker command; the wall's command is podman."},
-		"nerdctl":                   {"nerdctl", "", "", fix + "Steps run only with the docker command; the wall's command is nerdctl."},
+		"podman":                    {"/usr/bin/podman", "", "", "Use the docker command for a run with steps: the wall's command is podman."},
+		"nerdctl":                   {"nerdctl", "", "", "Use the docker command for a run with steps: the wall's command is nerdctl."},
 	} {
 		t.Run(name, func(t *testing.T) {
 			rec := &recorder{t: t, gateway: "172.30.0.1", uid: 1000, info: c.info}

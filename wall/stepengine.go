@@ -34,7 +34,8 @@ var stepRuntimes = func() []string {
 	return f.DefaultRuntimes
 }()
 
-// stepEngineFix is the first line of each refusal of [dockerEnclosure.stepEngine].
+// stepEngineFix is the first line of the refusals of [dockerEnclosure.stepEngine] that
+// docker info answers.
 const stepEngineFix = "Run steps on an engine with seccomp on and a default runtime that steps support."
 
 // stepEngineInfo is the format that makes docker info print the engine's security
@@ -52,7 +53,7 @@ func (e *dockerEnclosure) stepEngine(ctx context.Context) error {
 		return nil
 	}
 	if name := e.d.Name(); name != "docker" {
-		return fmt.Errorf("%s\nSteps run only with the docker command; the wall's command is %s.", stepEngineFix, accesskey.ShownValue(name, false))
+		return fmt.Errorf("Use the docker command for a run with steps: the wall's command is %s.", accesskey.ShownValue(name, false))
 	}
 	out, err := e.sys.run(ctx, []string{e.command(), "info", "--format", stepEngineInfo}, e.env)
 	if err != nil {

@@ -2529,13 +2529,13 @@ release may change what an existing document does, and says so under Upgrading.
   After's container or the step container), the link or folder, the mount and why.
 - The Docker wall starts a step container with `--security-opt seccomp=builtin`, so a
   daemon set to `unconfined` or to a looser profile does not apply to it. Before a run's
-  first step it refuses an engine on which a step could mount over its read-only places:
-  `Run steps on an engine with seccomp on and a default runtime that steps support.`,
-  with the cause on a second line. It refuses `podman` and `nerdctl` (`Steps run only
-  with the docker command; the wall's command is podman.`), a Docker engine that reports
-  no seccomp, and a step runtime, the run's or else the engine's default, that the data
-  file `wall/step-runtimes.json` does not list (`runc`, `io.containerd.runc.v2`,
-  `crun`); the second line lists them.
+  first step it refuses an engine on which a step could mount over its read-only places.
+  It refuses `podman` and `nerdctl` with `Use the docker command for a run with steps:
+  the wall's command is podman.` It refuses a Docker engine that reports no seccomp, and
+  a step runtime, the run's or else the engine's default, that the data file
+  `wall/step-runtimes.json` does not list (`runc`, `io.containerd.runc.v2`, `crun`),
+  with `Run steps on an engine with seccomp on and a default runtime that steps
+  support.` and the cause on a second line, which lists the runtimes for the latter.
 - The Docker wall checks each mount's `Target` in the image before it starts the setup
   container or After's container, as it does for the agent's container and a step
   container: a name on the way to it that is a symbolic link in the image is refused,
