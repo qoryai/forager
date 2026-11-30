@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -892,12 +893,28 @@ func TestTheRouteBehindASeparateGateway(t *testing.T) {
 
 // TestTheRunAPIGetsTheSession pins the session in what Qory Apiary gets: a request with
 // Qory-Session: 1 after the gateway answered session 1's join 200 reaches it with
-// ?session=1, one with 0 with ?session=0, and one with session 2, which the gateway did
-// not answer, gets 400 bad_request and reaches nothing.
+// ?session=1, one with 0 with ?session=0, and one with session 2, whose join the gateway
+// answered 403, gets 400 bad_request and reaches nothing.
 func TestTheRunAPIGetsTheSession(t *testing.T) {
-	o := openRunAPIRun(t)
+	t.Setenv("GATEWAY_TEST_SECRET", "s3cret-value-of-the-test")
+	c := newControl(t)
+	f := runAPIOf(c)
+	h := start(t, gateway.Config{
+		Server:      c.server(),
+		Credentials: []gateway.Credential{{Name: "api", Env: "GATEWAY_TEST_SECRET", Hosts: []string{"api.example"}, Scheme: "bearer", Placeholders: []string{"API_TOKEN"}}},
+		Policy:      &gateway.Policy{Version: 1, Egress: gateway.PolicyEgress{Mode: "enforce", Allow: []string{"api.example"}}, Credentials: []gateway.PolicyCredential{{Name: "api"}}},
+	})
+	h.secrets = append(h.secrets, "s3cret-value-of-the-test")
+	o := startRunAPIRun(t, h, f)
 	if n := o.h.joined(o.a.RunID); n != 1 {
 		t.Fatalf("the join got session %d", n)
+	}
+	o.h.post(sessionStarted(o.a.RunID, 1), sessionExited(o.a.RunID, 1))
+	// Session 2's join gets the gateway's 403, so 2 is a number the gateway never
+	// answered 200.
+	var ref *accesskey.Refusal
+	if _, err := o.h.join(o.a.RunID, "API_TOKEN"); !errors.As(err, &ref) || ref.Status != http.StatusForbidden {
+		t.Fatalf("the second join: %v, want a 403", err)
 	}
 	for _, n := range []string{"1", "0"} {
 		o.f.reset()
