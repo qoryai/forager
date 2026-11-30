@@ -109,9 +109,12 @@ func TestAHostCallHasItsMethod(t *testing.T) {
 		serveHostCalls(o.f)
 		o.f.reset()
 		base := "/v1/run-configuration/" + o.a.RunID
-		for method, body := range map[string][]byte{http.MethodGet: nil, http.MethodPost: []byte(`{"a":1}`)} {
-			if status, _ := sendRaw(t, o.h, method, base+"/findings", body); status != http.StatusOK {
-				t.Errorf("%s findings: %d", method, status)
+		for _, c := range []struct {
+			method string
+			body   []byte
+		}{{http.MethodGet, nil}, {http.MethodPost, []byte(`{"a":1}`)}} {
+			if status, _ := sendRaw(t, o.h, c.method, base+"/findings", c.body); status != http.StatusOK {
+				t.Errorf("%s findings: %d", c.method, status)
 			}
 		}
 		for _, path := range []string{"/next-session", "/pushed-commits"} {

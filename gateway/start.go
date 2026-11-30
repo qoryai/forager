@@ -26,6 +26,7 @@ import (
 	"github.com/qoryai/forager/gateway/internal/stream"
 	"github.com/qoryai/forager/gateway/internal/tool"
 	"github.com/qoryai/forager/link"
+	"github.com/qoryai/forager/mask"
 	"github.com/qoryai/forager/policy"
 	"github.com/qoryai/forager/program"
 	"github.com/qoryai/forager/server"
@@ -89,6 +90,9 @@ type Gateway struct {
 	report   func(string)
 	interval int
 	quiet    time.Duration
+	// shapes are the key shapes of each run: the default shapes and cfg.MaskShapes, as
+	// mask.Merge returns them.
+	shapes []mask.Shape
 
 	// client is the server's, nil without one; conf and confDigest are its
 	// configuration document and its digest, under confMu: read again when an answer
@@ -232,6 +236,11 @@ func Start(ctx context.Context, cfg Config) (*Gateway, error) {
 	if err := checkStackHosts(cfg.StackHosts); err != nil {
 		return nil, err
 	}
+	cfg.MaskShapes = slices.Clone(cfg.MaskShapes)
+	shapes, err := mask.Merge(cfg.MaskShapes)
+	if err != nil {
+		return nil, err
+	}
 	if cfg.Policy != nil {
 		b, _ := json.Marshal(cfg.Policy)
 		if _, err := policy.Read("policy", b); err != nil {
@@ -261,7 +270,7 @@ func Start(ctx context.Context, cfg Config) (*Gateway, error) {
 	if report == nil {
 		report = func(line string) { fmt.Fprintln(os.Stderr, "qory run:", line) }
 	}
-	g := &Gateway{cfg: cfg, report: report, interval: int(cfg.Heartbeat / time.Second), used: map[string]bool{}, runs: map[string]*linkRun{}, opening: map[string]*http.Request{}, reopening: map[string]*reopenCall{}, sweeping: map[string]bool{}, closed: make(chan struct{}),
+	g := &Gateway{cfg: cfg, report: report, shapes: shapes, interval: int(cfg.Heartbeat / time.Second), used: map[string]bool{}, runs: map[string]*linkRun{}, opening: map[string]*http.Request{}, reopening: map[string]*reopenCall{}, sweeping: map[string]bool{}, closed: make(chan struct{}),
 		spent: map[string]spentRun{}}
 	g.quiet = 3 * cfg.Heartbeat
 	if cfg.quiet != 0 {

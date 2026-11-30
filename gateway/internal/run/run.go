@@ -32,6 +32,7 @@ import (
 	"github.com/qoryai/forager/gateway/internal/routine"
 	"github.com/qoryai/forager/gateway/internal/tool"
 	"github.com/qoryai/forager/link"
+	"github.com/qoryai/forager/mask"
 	"github.com/qoryai/forager/policy"
 	"github.com/qoryai/forager/refusal"
 	"github.com/qoryai/forager/sealed"
@@ -112,6 +113,10 @@ type Config struct {
 	// allows beside the run configuration's stack_hosts: each host of a harness
 	// credential must be one of the two lists allows ([Run.StackAllows]).
 	StackHosts []string
+	// MaskShapes are the key shapes replaced with *** in the lines of an adapter and of
+	// a tool that the run reports: the default shapes and the gateway's
+	// Config.MaskShapes, as mask.Merge returns them. Nil is mask.Shapes.
+	MaskShapes []mask.Shape
 }
 
 // Fetched is one run configuration as the server answered it.
@@ -758,7 +763,7 @@ func (r *Run) ToolEnv() []string {
 
 // StartTools starts the run's tools with [Run.ToolEnv], and waits until each listens.
 func (r *Run) StartTools(ctx context.Context) (*tool.Set, error) {
-	return tool.Start(ctx, r.chosen, r.cfg.RunID, r.ToolEnv(), r.cfg.Report)
+	return tool.Start(ctx, r.chosen, r.cfg.RunID, r.ToolEnv(), r.cfg.Report, r.cfg.MaskShapes)
 }
 
 // Read reads a run configuration the server answered: the policy it puts in force,
@@ -1210,7 +1215,7 @@ func (r *Run) hold(ctx context.Context, pol *policy.Loaded) (*credential.Held, e
 	if err := r.checkPushHosts(pol); err != nil {
 		return nil, err
 	}
-	held, err := credential.ResolveWith(ctx, r.defs, pol.Policy.Credentials, r.storedUses(), r.storedDefault, pol.Policy.Egress.Mode, pol.Policy.Egress.Listed(), r.cfg.Report)
+	held, err := credential.ResolveWith(ctx, r.defs, pol.Policy.Credentials, r.storedUses(), r.storedDefault, pol.Policy.Egress.Mode, pol.Policy.Egress.Listed(), r.cfg.Report, r.cfg.MaskShapes)
 	if err != nil {
 		return nil, err
 	}
@@ -1336,7 +1341,7 @@ func (r *Run) storedUses() []credential.Stored {
 			continue
 		}
 		name := c.Name
-		out = append(out, credential.Stored{Name: name, Apply: r.applyOf(name), Placeholders: c.Placeholders, Format: c.Format, Endpoint: c.Endpoint, OAuth: c.Auth.OAuth,
+		out = append(out, credential.Stored{Name: name, Apply: r.applyOf(name), Placeholders: c.Placeholders, Steps: c.Steps, Format: c.Format, Endpoint: c.Endpoint, OAuth: c.Auth.OAuth,
 			AccountHeader: c.Auth.AccountHeader, AccountClaim: c.Auth.AccountClaim, Entry: keyEntry(c), Rejected: r.renew.rejected(name), Value: func() []byte {
 				r.mu.Lock()
 				defer r.mu.Unlock()
@@ -1394,7 +1399,8 @@ func ProxyUses(held *credential.Held) []proxy.Credential {
 	keys := GroupKeys(held)
 	uses := make([]proxy.Credential, 0, len(held.Uses))
 	for _, u := range held.Uses {
-		c := proxy.Credential{Name: u.Name, Hosts: u.Hosts, Scheme: u.Scheme, Username: u.Username, Header: u.Header, Paths: u.Paths, PushRef: u.PushRef}
+		c := proxy.Credential{Name: u.Name, Hosts: u.Hosts, Scheme: u.Scheme, Username: u.Username, Header: u.Header, Paths: u.Paths, PushRef: u.PushRef,
+			StepRead: u.Steps == server.StepsRead}
 		if u.Format != "" {
 			c.Placeholder = link.GroupPlaceholder(keys, u.Name)
 		}

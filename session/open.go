@@ -202,10 +202,18 @@ type Run struct {
 func Open(ctx context.Context, spec OpenSpec) (*Run, error) {
 	// The run's masker has the caller's values before the first line is written, and
 	// every Report line and the error pass through it. A run with no masker from the
-	// caller makes one, and overwrites its copies at the close.
+	// caller makes one with the default key shapes and MaskShapes, and overwrites its
+	// copies at the close.
+	shapes, err := mask.Merge(spec.MaskShapes)
+	if err != nil {
+		return nil, err
+	}
 	masker, made := spec.Masker, false
-	if masker == nil {
-		masker, made = mask.New(), true
+	switch {
+	case masker != nil && len(spec.MaskShapes) > 0:
+		return nil, errors.New("Leave OpenSpec.MaskShapes empty beside a Masker, or make the Masker with mask.NewWith.")
+	case masker == nil:
+		masker, made = mask.NewWith(shapes), true
 	}
 	spec.Masker = nil
 	r, err := open(ctx, spec, masker, made)

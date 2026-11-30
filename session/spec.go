@@ -181,6 +181,13 @@ type OpenSpec struct {
 	// QORY_RUN_REPOSITORIES', and the forwarders' passwords, and which [Run.Close]
 	// overwrites.
 	Masker *mask.Masker
+	// MaskShapes are the key shapes the deployment adds to the default ones,
+	// mask.Shapes, for a run that makes its masker: with a nil Masker, the run makes
+	// one with mask.NewWith and the list mask.Merge returns, so it replaces a match of
+	// either with ***. [Open] refuses a shape that Merge refuses, such as one with a name
+	// of a default shape, and MaskShapes beside a Masker: make that masker with
+	// mask.NewWith. Empty adds none.
+	MaskShapes []mask.Shape
 	// QoryRoute, when not nil, serves the plain HTTP requests that a session's programs
 	// send to http://host.qory.invalid/ (link.QoryHostURL), any method and any path,
 	// while the launch of a session with a runtime runs: the runtime, and the setup

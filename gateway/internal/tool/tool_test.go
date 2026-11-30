@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/qoryai/forager/link"
+	"github.com/qoryai/forager/mask"
 	"github.com/qoryai/forager/policy"
 )
 
@@ -146,7 +147,7 @@ func TestStartRunsATool(t *testing.T) {
 	var mu sync.Mutex
 	var lines []string
 	report := func(l string) { mu.Lock(); lines = append(lines, l); mu.Unlock() }
-	set, err := Start(context.Background(), chosen, "the-run", os.Environ(), report)
+	set, err := Start(context.Background(), chosen, "the-run", os.Environ(), report, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -195,14 +196,14 @@ func TestStartRunsATool(t *testing.T) {
 func TestStartRefusesAToolThatDoesNotListen(t *testing.T) {
 	chosen, _ := Choose([]Definition{def("files", "", "files.tools.internal")}, []policy.Selected{{Name: "files"}})
 	t.Setenv(envMode, "fail")
-	_, err := Start(context.Background(), chosen, "the-run", os.Environ(), func(string) {})
+	_, err := Start(context.Background(), chosen, "the-run", os.Environ(), func(string) {}, nil)
 	if err == nil || !strings.Contains(err.Error(), "exited before it listened") || !strings.Contains(err.Error(), "no key for the store") {
 		t.Errorf("a tool that exits: %v", err)
 	}
 	// A tool that leaves a child holding its standard error is seen to exit all the same.
 	chosen[0].Command = []string{"/bin/sh", "-c", "sleep 30 & echo no key for the store >&2; exit 4"}
 	start := time.Now()
-	_, err = Start(context.Background(), chosen, "the-run", os.Environ(), func(string) {})
+	_, err = Start(context.Background(), chosen, "the-run", os.Environ(), func(string) {}, nil)
 	if err == nil || !strings.Contains(err.Error(), "exited before it listened") || !strings.Contains(err.Error(), "no key for the store") || time.Since(start) > 5*time.Second {
 		t.Errorf("a tool whose child holds its standard error: %v after %s", err, time.Since(start))
 	}
@@ -212,7 +213,7 @@ func TestStartRefusesAToolThatDoesNotListen(t *testing.T) {
 	listenWait = 300 * time.Millisecond
 	defer func() { listenWait = was }()
 	start = time.Now()
-	_, err = Start(context.Background(), chosen, "the-run", os.Environ(), func(string) {})
+	_, err = Start(context.Background(), chosen, "the-run", os.Environ(), func(string) {}, nil)
 	if err == nil || !strings.Contains(err.Error(), "did not listen") {
 		t.Errorf("a tool that stalls: %v", err)
 	}
@@ -449,7 +450,7 @@ func TestARunningToolsReportPrintsAPhraseForASecretInAName(t *testing.T) {
 		var mu sync.Mutex
 		var lines []string
 		report := func(l string) { mu.Lock(); lines = append(lines, l); mu.Unlock() }
-		set, err := Start(context.Background(), chosen, "the-run", os.Environ(), report)
+		set, err := Start(context.Background(), chosen, "the-run", os.Environ(), report, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -485,7 +486,7 @@ func TestARunningToolsReportPrintsAPhraseForASecretInAName(t *testing.T) {
 		set.Close()
 
 		t.Setenv(envMode, "fail")
-		_, err = Start(context.Background(), chosen, "the-run", os.Environ(), func(string) {})
+		_, err = Start(context.Background(), chosen, "the-run", os.Environ(), func(string) {}, nil)
 		if err == nil || !strings.HasPrefix(err.Error(), "tool "+shown+": ") {
 			t.Errorf("%s: a tool that exits before it listens: %v", name, err)
 		} else {
@@ -521,7 +522,8 @@ func TestAToolsArgumentPatternErrorPrintsAPhraseForASecret(t *testing.T) {
 // TestAToolsProgramAndOutputPrintAPhraseForASecret pins the messages that print a
 // tool's program, what it writes to standard error and a host it serves: a value that
 // contains qak_ or qrk_ in any case prints the value's phrase in its place, and a clean
-// value prints as it is.
+// value prints as it is. A key of a default shape in a line is ***, and a key of a
+// shape added to Start's shapes is *** with those shapes alone.
 func TestAToolsProgramAndOutputPrintAPhraseForASecret(t *testing.T) {
 	const ak, rk = "(a value that contains an access key secret)", "(a value that contains a run key)"
 	exe, err := os.Executable()
@@ -545,12 +547,12 @@ func TestAToolsProgramAndOutputPrintAPhraseForASecret(t *testing.T) {
 
 	t.Setenv(envMode, "fail")
 	t.Setenv(envLine, "no store for QRK_y")
-	_, err = Start(context.Background(), chosen(program), "the-run", os.Environ(), func(string) {})
+	_, err = Start(context.Background(), chosen(program), "the-run", os.Environ(), func(string) {}, nil)
 	if want := "tool files: " + ak + " exited before it listened: exit status 2: " + rk; err == nil || err.Error() != want {
 		t.Errorf("a tool that exits:\n got %v\nwant %s", err, want)
 	}
 	t.Setenv(envLine, "no key for the store")
-	_, err = Start(context.Background(), chosen(exe), "the-run", os.Environ(), func(string) {})
+	_, err = Start(context.Background(), chosen(exe), "the-run", os.Environ(), func(string) {}, nil)
 	if want := "tool files: " + exe + " exited before it listened: exit status 2: no key for the store"; err == nil || err.Error() != want {
 		t.Errorf("a clean tool that exits:\n got %v\nwant %s", err, want)
 	}
@@ -558,7 +560,7 @@ func TestAToolsProgramAndOutputPrintAPhraseForASecret(t *testing.T) {
 	t.Setenv(envMode, "stall")
 	was := listenWait
 	listenWait = 300 * time.Millisecond
-	_, err = Start(context.Background(), chosen(program), "the-run", os.Environ(), func(string) {})
+	_, err = Start(context.Background(), chosen(program), "the-run", os.Environ(), func(string) {}, nil)
 	listenWait = was
 	if want := "tool files: " + ak + " did not listen on "; err == nil || !strings.HasPrefix(err.Error(), want) {
 		t.Errorf("a tool that stalls:\n got %v\nwant %s…", err, want)
@@ -566,7 +568,7 @@ func TestAToolsProgramAndOutputPrintAPhraseForASecret(t *testing.T) {
 		noSecretPrefix(t, "a tool that stalls", err.Error())
 	}
 
-	_, err = Start(context.Background(), chosen(filepath.Join(dir, "qrk_none")), "the-run", os.Environ(), func(string) {})
+	_, err = Start(context.Background(), chosen(filepath.Join(dir, "qrk_none")), "the-run", os.Environ(), func(string) {}, nil)
 	if want := "tool files: " + rk; err == nil || err.Error() != want {
 		t.Errorf("a tool that does not start:\n got %v\nwant %s", err, want)
 	}
@@ -576,7 +578,7 @@ func TestAToolsProgramAndOutputPrintAPhraseForASecret(t *testing.T) {
 		t.Setenv(envLine, line)
 		var mu sync.Mutex
 		var lines []string
-		set, err := Start(context.Background(), chosen(exe), "the-run", os.Environ(), func(l string) { mu.Lock(); lines = append(lines, l); mu.Unlock() })
+		set, err := Start(context.Background(), chosen(exe), "the-run", os.Environ(), func(l string) { mu.Lock(); lines = append(lines, l); mu.Unlock() }, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -595,7 +597,7 @@ func TestAToolsProgramAndOutputPrintAPhraseForASecret(t *testing.T) {
 	t.Setenv(envLine, "the store key is "+key)
 	var shaped []string
 	var shapedMu sync.Mutex
-	set, err := Start(context.Background(), chosen(exe), "the-run", os.Environ(), func(l string) { shapedMu.Lock(); shaped = append(shaped, l); shapedMu.Unlock() })
+	set, err := Start(context.Background(), chosen(exe), "the-run", os.Environ(), func(l string) { shapedMu.Lock(); shaped = append(shaped, l); shapedMu.Unlock() }, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -606,9 +608,25 @@ func TestAToolsProgramAndOutputPrintAPhraseForASecret(t *testing.T) {
 	}
 	shapedMu.Unlock()
 	t.Setenv(envMode, "fail")
-	_, err = Start(context.Background(), chosen(exe), "the-run", os.Environ(), func(string) {})
+	_, err = Start(context.Background(), chosen(exe), "the-run", os.Environ(), func(string) {}, nil)
 	if want := "tool files: " + exe + " exited before it listened: exit status 2: the store key is ***"; err == nil || err.Error() != want {
 		t.Errorf("a tool that exits with a key in its line:\n got %v\nwant %s", err, want)
+	}
+	// A shape the gateway adds has *** in its place too, and only with the shapes that
+	// add it.
+	shapes, err := mask.Merge([]mask.Shape{{Name: "example-token", Prefix: "exk_", Alphabet: "A-Za-z0-9", Min: 20, Max: 64}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	addedKey := "exk_" + strings.Repeat("Q", 20)
+	t.Setenv(envLine, "the store key is "+addedKey)
+	_, err = Start(context.Background(), chosen(exe), "the-run", os.Environ(), func(string) {}, shapes)
+	if want := "tool files: " + exe + " exited before it listened: exit status 2: the store key is ***"; err == nil || err.Error() != want {
+		t.Errorf("a tool that exits with a key of an added shape in its line:\n got %v\nwant %s", err, want)
+	}
+	_, err = Start(context.Background(), chosen(exe), "the-run", os.Environ(), func(string) {}, nil)
+	if want := "tool files: " + exe + " exited before it listened: exit status 2: the store key is " + addedKey; err == nil || err.Error() != want {
+		t.Errorf("the default shapes and a key of an added shape:\n got %v\nwant %s", err, want)
 	}
 
 	for host, want := range map[string]string{"qak_x.example": ak, "a.QRK_x": rk, "Files.example": `"Files.example"`} {
