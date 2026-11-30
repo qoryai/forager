@@ -28,6 +28,10 @@ const (
 	stepProbeDir  = "/opt/step-probe"
 )
 
+// stepRefusal is the first line of RunStep's refusal of a run whose image starts nested
+// Docker.
+const stepRefusal = "Run steps in an image with a runtime that steps support and no nested Docker.\n"
+
 // stepReport is what the program of a step container found: the status of its request
 // inside the suite's credential's paths, and the status and the body of its POST of
 // artifacts to the run API.
@@ -115,7 +119,8 @@ func stepBindsProbe() int {
 // write it whatever its ids. It mounts the folder checks there, writable, and
 // checks/check.txt read-only: a write of check.txt fails with "read-only file system",
 // the rename of checks with "device or resource busy", and the step writes other.txt
-// beside them and renames the folder plain, which is no mount.
+// beside them and renames the folder plain, which is no mount. With nested Docker,
+// RunStep refuses both steps with stepRefusal and the run goes on.
 func stepContainer(t *testing.T, o Options, h hosts, outside string) {
 	const name = "a step container gets no credential and no run API"
 	if !o.Setup {
@@ -158,6 +163,18 @@ func stepContainer(t *testing.T, o Options, h hosts, outside string) {
 			})
 		}
 		r, err := runIn(t, o, variant{runID: runID, server: startRunAPIControl(t), beforeJoin: step}, false, h, outside)
+		if o.Docker {
+			// RunStep starts no step container in a run whose image starts nested Docker.
+			if err != nil {
+				t.Fatalf("the run: %v", err)
+			}
+			for _, e := range []error{stepErr, bindsErr} {
+				if e == nil || !strings.HasPrefix(e.Error(), stepRefusal) {
+					t.Errorf("RunStep with nested Docker: %v; want the refusal %q", e, stepRefusal)
+				}
+			}
+			return
+		}
 		if err != nil || stepErr != nil {
 			t.Fatalf("the step: %v; the run: %v", stepErr, err)
 		}
