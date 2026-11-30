@@ -279,7 +279,7 @@ func TestShellWord(t *testing.T) {
 // the run's or else the engine's default, are refused with the fix first; seccomp with
 // a listed runtime passes, and the engine is asked once per run.
 func TestAStepRefusesAnEngineThatAllowsMounts(t *testing.T) {
-	const fix = "Run steps on an engine with seccomp on and runc or crun as its default runtime.\n"
+	const fix = "Run steps on an engine with seccomp on and a default runtime that steps support.\n"
 	const seccomp = `["name=apparmor","name=seccomp,profile=unconfined"]`
 	for name, c := range map[string]struct {
 		command, runtime, info, want string
@@ -291,8 +291,8 @@ func TestAStepRefusesAnEngineThatAllowsMounts(t *testing.T) {
 		"no seccomp":                {"", "", `["name=cgroupns"]` + "\nrunc\n", fix + "The engine reports no seccomp, so a step could mount over its read-only places."},
 		"another default runtime":   {"", "", seccomp + "\nsysbox-runc\n", fix + `The engine's default runtime is "sysbox-runc"; steps run only under runc, io.containerd.runc.v2, crun.`},
 		"the run's runtime":         {"", "runsc", seccomp + "\nrunc\n", fix + `The run's runtime is "runsc"; steps run only under runc, io.containerd.runc.v2, crun.`},
-		"podman":                    {"/usr/bin/podman", "", "", fix + "Forager checks this on Docker only, and the wall's command is podman."},
-		"nerdctl":                   {"nerdctl", "", "", fix + "Forager checks this on Docker only, and the wall's command is nerdctl."},
+		"podman":                    {"/usr/bin/podman", "", "", fix + "Steps run only with the docker command; the wall's command is podman."},
+		"nerdctl":                   {"nerdctl", "", "", fix + "Steps run only with the docker command; the wall's command is nerdctl."},
 	} {
 		t.Run(name, func(t *testing.T) {
 			rec := &recorder{t: t, gateway: "172.30.0.1", uid: 1000, info: c.info}

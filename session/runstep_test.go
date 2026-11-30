@@ -1052,15 +1052,18 @@ func TestAStepBindsItsPlacesUnderTheWorkspace(t *testing.T) {
 }
 
 // TestRunStepRefusesAnImageWithARuntime pins the refusal of a step in a run whose image
-// starts under a container runtime other than the engine's default, with or without
-// nested Docker: no step container starts and nothing is written. The run's default image
-// runs the step.
+// starts with nested Docker, or under a container runtime that wall.StepRuntimes does not
+// list: no step container starts and nothing is written. The run's default image, and
+// an image under a listed runtime, run the step.
 func TestRunStepRefusesAnImageWithARuntime(t *testing.T) {
-	const fix = "Run steps in an image with the engine's default runtime and no nested Docker.\n"
-	defs := append(slices.Clone(images), session.Image{Name: "other-runtime", Ref: "example.com/agent:1-other", Runtime: "example-runc"})
+	const fix = "Run steps in an image with a runtime that steps support and no nested Docker.\n"
+	const supported = " Steps run under the engine's default runtime or runc, io.containerd.runc.v2, crun, with no nested Docker."
+	defs := append(slices.Clone(images), session.Image{Name: "other-runtime", Ref: "example.com/agent:1-other", Runtime: "example-runc"},
+		session.Image{Name: "crun", Ref: "example.com/agent:1-crun", Runtime: "crun"})
 	for _, c := range []struct{ selected, want string }{
-		{"with-docker", fix + `The run's image example.com/agent:1-docker sets runtime sysbox-runc and nested Docker, under which a step could mount over its read-only places.`},
-		{"other-runtime", fix + `The run's image example.com/agent:1-other sets runtime example-runc, under which a step could mount over its read-only places.`},
+		{"with-docker", fix + `The run's image example.com/agent:1-docker sets runtime sysbox-runc and nested Docker.` + supported},
+		{"other-runtime", fix + `The run's image example.com/agent:1-other sets runtime example-runc.` + supported},
+		{"crun", ""},
 		{"", ""},
 	} {
 		t.Run("image "+c.selected, func(t *testing.T) {

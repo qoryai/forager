@@ -347,16 +347,19 @@ A step container runs with `--security-opt seccomp=builtin`: the engine's built-
 seccomp profile, whatever profile the daemon sets for other containers. With no
 capability, a process in it cannot call `mount` or `unshare`, so a step cannot mount
 over its read-only places. Before the first step of a run, the wall asks the engine with
-`docker info` and refuses the step, with `Run steps on an engine with seccomp on and runc
-or crun as its default runtime.` and the cause on a second line, when:
+`docker info` and refuses the step, with `Run steps on an engine with seccomp on and a
+default runtime that steps support.` and the cause on a second line, when:
 
-- the wall's command is not `docker`, such as `podman` or `nerdctl`: Forager checks
-  Docker's engine information only;
+- the wall's command is not `docker`, such as `podman` or `nerdctl`: `Steps run only
+  with the docker command; the wall's command is podman.` The check reads Docker's
+  engine information only;
 - the engine reports no seccomp in `SecurityOptions`, as on a kernel without it, where
   the engine runs the container with no profile;
 - the step's runtime, the run's or else the engine's `DefaultRuntime`, is not listed in
-  `wall/step-runtimes.json`: `runc`, `io.containerd.runc.v2` and `crun`. A runtime that
-  applies the seccomp profile as these do joins the list there, with no code change.
+  `wall/step-runtimes.json`: `runc`, `io.containerd.runc.v2` and `crun`. The second line
+  lists them. A runtime that applies the seccomp profile as these do joins the list
+  there, with no code change; the session checks a run's runtime against the same
+  list.
 
 ### Step containers and the relay's restart
 

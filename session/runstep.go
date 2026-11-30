@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/qoryai/forager/accesskey"
@@ -126,8 +127,8 @@ type runningStep struct {
 // authority, the bundle. The paths of the working folder in spec.Command are written as
 // /workspace. Its environment is the relay's proxy variables and the
 // bundle's: no run secret, no placeholder and no QORY_RUN_API. It has no nested Docker
-// daemon, no hook socket and no home. A run whose image starts under a container
-// runtime other than the engine's default, or with nested Docker, runs no step. While a
+// daemon, no hook socket and no home. A run whose image starts with nested Docker, or
+// under a container runtime that [wall.StepRuntimes] does not list, runs no step. While a
 // step container may run, every connection of the wall's relay is unprivileged: the
 // gateway's proxy applies the run's allow list to its requests and records them, sets
 // no credential on them, sends none of them to a tool and returns 403 for each run API
@@ -161,8 +162,8 @@ type runningStep struct {
 // after it; a join whose restart fails returns an error, and the next join tries again.
 //
 // An error before the step means nothing is written: the run has no wall, or one that
-// does not implement step containers; the run's image sets a container runtime or
-// nested Docker; another call of the run runs; a host step is
+// does not implement step containers; the run's image sets nested Docker or a container
+// runtime that steps do not support; another call of the run runs; a host step is
 // open; the run is closed; the setup failed; the setup container runs without
 // Unprivileged; a container of the run may still run (ContainerKept); the run's image
 // by reference was not fetched; spec is refused; a place fails a check; or a place
@@ -423,21 +424,26 @@ func (r *Run) checkStep(spec StepSpec) error {
 	return r.stepRuntime()
 }
 
-// stepRuntime refuses a step in a run whose image starts under a container runtime
-// other than the engine's default, or with nested Docker: such a runtime, such as
+// stepRuntime refuses a step in a run whose image starts with nested Docker, or under
+// a container runtime that [wall.StepRuntimes] does not list: such a runtime, such as
 // sysbox-runc, lets a process in the container mount, so a step could mount over its
-// read-only places.
+// read-only places. The wall checks the engine's default runtime against the same list.
 func (r *Run) stepRuntime() error {
-	if r.img.Runtime == "" && !r.img.Docker {
+	allowed := wall.StepRuntimes()
+	badRuntime := r.img.Runtime != "" && !slices.Contains(allowed, r.img.Runtime)
+	if !badRuntime && !r.img.Docker {
 		return nil
 	}
-	sets := "runtime " + accesskey.ShownName(r.img.Runtime, false)
-	if r.img.Docker {
-		sets += " and nested Docker"
+	var sets []string
+	if badRuntime {
+		sets = append(sets, "runtime "+accesskey.ShownName(r.img.Runtime, false))
 	}
-	return fmt.Errorf("Run steps in an image with the engine's default runtime and no nested Docker.\n"+
-		"The run's image %s sets %s, under which a step could mount over its read-only places.",
-		accesskey.ShownName(r.imageShown(), false), sets)
+	if r.img.Docker {
+		sets = append(sets, "nested Docker")
+	}
+	return fmt.Errorf("Run steps in an image with a runtime that steps support and no nested Docker.\n"+
+		"The run's image %s sets %s. Steps run under the engine's default runtime or %s, with no nested Docker.",
+		accesskey.ShownName(r.imageShown(), false), strings.Join(sets, " and "), strings.Join(allowed, ", "))
 }
 
 // besideSetup fails a step whose place bound over its working folder's bind is, contains

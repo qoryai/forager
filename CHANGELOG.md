@@ -1491,11 +1491,13 @@ release may change what an existing document does, and says so under Upgrading.
   left.`), which also covers files the step deleted but keeps open and folders that
   Forager cannot read. `wall.StepWrapper` has a new method, `StepSize`, which the
   Docker wall answers with `docker inspect --size`.
-- `RunStep` refuses a step in a run whose image starts under a container runtime other
-  than the engine's default, or with nested Docker, with `Run steps in an image with the
-  engine's default runtime and no nested Docker.` and the image and runtime on the
-  second line. Before, a step ran under the run's runtime, and a runtime that lets a
-  process mount, such as `sysbox-runc`, let the step mount over its read-only places.
+- `RunStep` refuses a step in a run whose image starts with nested Docker, or under a
+  container runtime that `wall/step-runtimes.json` does not list, with `Run steps in an
+  image with a runtime that steps support and no nested Docker.` and the image, its
+  runtime and the listed runtimes on the second line. A runtime that lets a process
+  mount, such as `sysbox-runc`, would let the step mount over its read-only places.
+  `wall.StepRuntimes()` returns the list, which the wall checks the engine's default
+  runtime against too.
 - `HostProxy` returns `Call RemoveSetup before HostProxy: the setup container with
   Unprivileged can write the run's binds.` while a setup container started with
   `SetupSpec.Unprivileged` runs. Before, host work with the run's credentials could
@@ -2577,14 +2579,15 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Security
 
-- The Docker wall starts a step container with `--security-opt seccomp=builtin`, and
-  before a run's first step it refuses an engine on which a step could mount over its
-  read-only places: `Run steps on an engine with seccomp on and runc or crun as its
-  default runtime.`, with the cause on a second line. It refuses `podman` and `nerdctl`,
-  a Docker engine that reports no seccomp, and a step runtime, the run's or else the
-  engine's default, that the new data file `wall/step-runtimes.json` does not list
-  (`runc`, `io.containerd.runc.v2`, `crun`). Before, a daemon set to `unconfined` or to a
-  looser profile, or a default runtime that allows mounts, let a step mount over them.
+- The Docker wall starts a step container with `--security-opt seccomp=builtin`, so a
+  daemon set to `unconfined` or to a looser profile does not apply to it. Before a run's
+  first step it refuses an engine on which a step could mount over its read-only places:
+  `Run steps on an engine with seccomp on and a default runtime that steps support.`,
+  with the cause on a second line. It refuses `podman` and `nerdctl` (`Steps run only
+  with the docker command; the wall's command is podman.`), a Docker engine that reports
+  no seccomp, and a step runtime, the run's or else the engine's default, that the data
+  file `wall/step-runtimes.json` does not list (`runc`, `io.containerd.runc.v2`,
+  `crun`); the second line lists them.
 - The Docker wall checks each mount's `Target` in the image before it starts the setup
   container or After's container, as it does for the agent's container and a step
   container: a name on the way to it that is a symbolic link in the image is refused,

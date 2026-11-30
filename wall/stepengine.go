@@ -12,12 +12,16 @@ import (
 	"github.com/qoryai/forager/accesskey"
 )
 
-// stepRuntimesJSON is step-runtimes.json: the engine default runtimes under which a step
-// container's binds hold, since each applies the seccomp profile the wall pins. A
+// stepRuntimesJSON is step-runtimes.json: the runtimes under which the binds of a step
+// container stay in place, since each applies the seccomp profile the wall pins. A
 // runtime joins the list as data, with no change to the code.
 //
 //go:embed step-runtimes.json
 var stepRuntimesJSON []byte
+
+// StepRuntimes are the runtimes a step container may run under, step-runtimes.json's
+// default_runtimes, which the session checks a run's runtime against too.
+func StepRuntimes() []string { return slices.Clone(stepRuntimes) }
 
 // stepRuntimes are the names of step-runtimes.json's default_runtimes.
 var stepRuntimes = func() []string {
@@ -31,7 +35,7 @@ var stepRuntimes = func() []string {
 }()
 
 // stepEngineFix is the first line of each refusal of [dockerEnclosure.stepEngine].
-const stepEngineFix = "Run steps on an engine with seccomp on and runc or crun as its default runtime."
+const stepEngineFix = "Run steps on an engine with seccomp on and a default runtime that steps support."
 
 // stepEngineInfo is the format that makes docker info print the engine's security
 // options as JSON on one line and its default runtime on the next.
@@ -41,14 +45,14 @@ const stepEngineInfo = `{{json .SecurityOptions}}{{"\n"}}{{.DefaultRuntime}}`
 // a command other than docker, whose engine information is not checked yet; a Docker
 // engine that reports no seccomp, where the pinned profile does not apply; and one whose
 // runtime for the step, the run's or else the engine's default, step-runtimes.json does
-// not list. It asks the engine once per run, and
-// runs before anything of the step is made.
+// not list. It asks the engine once per run, and runs before anything of the step is
+// made.
 func (e *dockerEnclosure) stepEngine(ctx context.Context) error {
 	if e.stepEngineOK {
 		return nil
 	}
 	if name := e.d.Name(); name != "docker" {
-		return fmt.Errorf("%s\nForager checks this on Docker only, and the wall's command is %s.", stepEngineFix, accesskey.ShownValue(name, false))
+		return fmt.Errorf("%s\nSteps run only with the docker command; the wall's command is %s.", stepEngineFix, accesskey.ShownValue(name, false))
 	}
 	out, err := e.sys.run(ctx, []string{e.command(), "info", "--format", stepEngineInfo}, e.env)
 	if err != nil {
