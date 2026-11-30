@@ -944,6 +944,11 @@ follows no redirect.
 `RunAPI` returns an error that starts with the fix in a closed run and in a run with no
 control plane. A request of the client fails once the run is closed.
 
+Qory Apiary gets the number of the session that sent each request, as `?session=<n>`.
+A request of the client has the run's last session whose join the gateway answered
+`200`, and `0` before the first. A request from inside a session has that session's
+number; the contract's README, §The run API, The session, lists who gets which.
+
 Qory Apiary serves only a run of a work item through a gateway's access key. Any other run gets a `404`, and a POST body over 64 KiB on a node's key gets `502` `answer_unverified`.
 
 Inside a session, read the same base URL from `session.EnvRunAPI`, `QORY_RUN_API`, and
@@ -1014,13 +1019,13 @@ err := run.SetRunAPICheck(func(ctx context.Context, req session.RunAPIRequest) (
 })
 ```
 
-If you do not call it, the run's forwarder passes every connection of the wall's relay
-through the wall as it arrives, byte for byte, with keep-alive, and no request gets a
-`400` or `431` from the forwarder. The call returns an error, and changes nothing, when
+If you do not call it, the run's forwarder passes every POST on unchecked. It reads one
+request per connection either way, to set the session on each request to the run API:
+plain-HTTP keep-alive ends, and a head over the limits gets `431`. The call returns an error, and changes nothing, when
 the check is nil; the run has no wall or no control plane; the run is closed or closing;
 the check is set already; `Setup` or a `Join` passed its checks; or a connection with
 the relay's preamble reached the forwarder before the call, since the forwarder passed
-that connection's requests on unread. A connection without the preamble is closed and
+that connection's requests on unchecked. A connection without the preamble is closed and
 changes nothing. A connection that shows the preamble during the call shows it either
 before the check is set, and the call returns that error, or after it, and every
 request on it is checked. You may call it beside `Setup`, `Join` or `Close`: whichever
@@ -1031,7 +1036,8 @@ run would otherwise carry its programs' POSTs to the run API unchecked.
 
 The run's forwarder calls the check for every POST to `run-api.qory.invalid` under
 `/v1/runs/<run id>/`, with the path after the run's id, such as `/artifacts`, the
-header without hop-by-hop and `Proxy-` headers, and the whole body. GETs, other methods,
+header without hop-by-hop and `Proxy-` headers, and the whole body. The header has
+`Qory-Session`, the number of the session that sent the POST, `0` for none. GETs, other methods,
 other hosts and CONNECTs pass unchecked.
 
 | The check returns | The program gets | The gateway gets |
@@ -1147,7 +1153,8 @@ answers these itself, with `{"error":<code>,"message":<text>}`:
 | `502` `bad_answer` | the answer is over 1 MiB, its status is outside 200 to 599 or is `407`, or the handler panics |
 
 Behind a wall, with `QoryRoute` set, the forwarder reads one plain request per
-connection, as it does with a check set: plain-HTTP keep-alive ends after each request.
+connection, as it does in a run with a run API: plain-HTTP keep-alive ends after each
+request.
 Each request is one `dev.qory.run.egress` with `channel: qory_host` and
 `rule: wall:qory-host`; of the refusals with `400`, `429` and `503`, at most one each a
 second is recorded. The gateway's proxy denies every other request to the host, a
