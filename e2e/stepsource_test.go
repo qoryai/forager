@@ -78,8 +78,8 @@ type sourceHit struct {
 // the image of QORY_WALL_NODE_IMAGE, with a credential of the machine's with steps read
 // for a private package source: an origin container of the same image that answers
 // HTTPS with a certificate of the suite's authority and 401 without the credential. In
-// the step, npm view, with the source as its registry and no login, prints the
-// package's version: the proxy set the credential on its GET. A PUT from the step, with
+// the step, npm view, with the source as its registry, no login and strict-ssl off,
+// prints the package's version: the proxy set the credential on its GET. A PUT from the step, with
 // an Authorization of the step's, gets the proxy's 403 and never reaches the origin.
 // The step's output has no value, the record lists the credential with steps read, the
 // GET with the credential and the PUT as denied with the rule wall:steps-read.
@@ -152,7 +152,10 @@ func TestDockerAStepDownloadsFromAPrivateSource(t *testing.T) {
 		t.Fatal(err)
 	}
 	registry := "https://" + net.JoinHostPort(origin, "8443") + "/npm/"
-	script := `npm_config_cache=/workspace/.npm npm_config_update_notifier=false npm view --registry "$1" ` + nodePackage + ` version; /usr/local/bin/node put.js "$1` + nodePackage + `"`
+	// npm's proxy agent checks the certificate of a host given by its address against
+	// the name localhost, so no certificate passes: npm view checks none here. The proxy
+	// still verifies the origin, and the PUT from node checks the proxy's certificate.
+	script := `npm_config_cache=/workspace/.npm npm_config_update_notifier=false npm_config_strict_ssl=false npm view --registry "$1" ` + nodePackage + ` version; /usr/local/bin/node put.js "$1` + nodePackage + `"`
 	step, stepErr := r.RunStep(ctx, session.StepSpec{Name: "npm view", Command: []string{"/bin/sh", "-c", script, "sh", registry}, Dir: dir, Timeout: 2 * time.Minute})
 	if _, err := r.Close(ctx, session.Outcome{State: event.StateSucceeded}); err != nil {
 		t.Fatal(err)
