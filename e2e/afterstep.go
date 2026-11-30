@@ -12,7 +12,6 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -39,9 +38,6 @@ const (
 	// root.
 	markerFile = "/after-marker"
 )
-
-// pidNamespace is the shape of a PID namespace as the link /proc/self/ns/pid reads.
-var pidNamespace = regexp.MustCompile(`^pid:\[[0-9]+\]$`)
 
 // afterSocket is where After's container has its socket: the hook socket's directory
 // of the Docker wall, and the name the session gives the socket.
@@ -373,29 +369,40 @@ func afterStep(t *testing.T, o Options, h hosts, outside string) {
 			t.Errorf("Result.After %+v; want the command's 3, not the forged success", a)
 		}
 	})
-	t.Run("After's container and the agent's have separate PID namespaces", func(t *testing.T) {
+	t.Run("After's container has a PID namespace with After's processes alone", func(t *testing.T) {
 		if !o.Hooks {
 			t.Skip("the adapter does not bind the hook socket into the enclosure on this machine, so the after step's records do not reach the session")
 		}
-		r, err := runIn(t, o, variant{mode: modeAgentNamespace, after: []string{wall.HelperPath, modeAfterNamespace}, afterTimeout: time.Minute}, false, h, outside)
+		r, err := runIn(t, o, variant{mode: modeLeaveJob, after: []string{wall.HelperPath, modeAfterProcesses}, afterTimeout: time.Minute}, false, h, outside)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if a := r.res.After; a == nil || a.State != event.StateSucceeded || a.ExitCode != 0 {
 			t.Fatalf("Result.After %+v; want succeeded, 0\nstderr:\n%s", a, r.errs)
 		}
-		// Two well-formed namespaces that differ: After's container has a separate PID
-		// namespace, so no process of the agent's sees After's processes in /proc.
-		var spaces [2]string
-		for i, name := range []string{agentPIDFile, afterPIDFile} {
-			b, err := os.ReadFile(filepath.Join(r.dir, name))
-			if err != nil || !pidNamespace.Match(b) {
-				t.Fatalf("%s on this machine: %q, %v; want pid:[<inode>]", name, b, err)
-			}
-			spaces[i] = string(b)
+		// The session removes the agent's container before After's starts, and the kernel
+		// gives a new namespace the number of one that ended, so the two numbers can be
+		// equal with no namespace shared. What After sees in /proc shows its namespace:
+		// PID 1 is the init of After's container, with the helper's --after-only in its
+		// command line, and every other process runs the helper. A namespace of the
+		// machine's or of another container's shows other processes.
+		b, err := os.ReadFile(filepath.Join(r.dir, afterProcsFile))
+		if err != nil {
+			t.Fatalf("the probe wrote no %s: %v\nstderr:\n%s", afterProcsFile, err, r.errs)
 		}
-		if spaces[0] == spaces[1] {
-			t.Errorf("the agent's container and After's share the PID namespace %s", spaces[0])
+		helperInit := false
+		for _, line := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+			pid, args, _ := strings.Cut(line, " ")
+			words := " " + args + " "
+			if pid == "1" {
+				helperInit = strings.Contains(words, " "+wall.HelperPath+" ") && strings.Contains(words, " --after-only ")
+			}
+			if !strings.Contains(words, " "+wall.HelperPath+" ") {
+				t.Errorf("After's container sees process %s, which does not run the helper:\n%s", pid, b)
+			}
+		}
+		if !helperInit {
+			t.Errorf("PID 1 in After's container is not the init of After's helper:\n%s", b)
 		}
 	})
 	t.Run("what the agent writes with the enclosure's root is not in After's container", func(t *testing.T) {

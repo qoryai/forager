@@ -114,11 +114,9 @@ const (
 	// modeAfterInspect is After's command that tries to read and trace the helper of
 	// After's container and to take its descriptors.
 	modeAfterInspect = "after-inspect"
-	// modeAgentNamespace is a runtime that writes its PID namespace into the workspace.
-	modeAgentNamespace = "agent-namespace"
-	// modeAfterNamespace is After's command that writes its PID namespace into the
+	// modeAfterProcesses is After's command that writes the processes it sees into the
 	// workspace.
-	modeAfterNamespace = "after-namespace"
+	modeAfterProcesses = "after-processes"
 	// modeBlock is a runtime that prints an empty report and waits for a stop signal.
 	modeBlock = "block"
 	// modeSetupRoute is the program a setup command starts in the setup container that
@@ -298,10 +296,8 @@ func Main() {
 		os.Exit(afterRoute())
 	case modeAfterInspect:
 		os.Exit(afterInspect())
-	case modeAgentNamespace:
-		os.Exit(agentNamespace())
-	case modeAfterNamespace:
-		os.Exit(afterNamespace())
+	case modeAfterProcesses:
+		os.Exit(afterProcesses())
 	case modeSetupRoute:
 		os.Exit(setupRoute())
 	case modeRunAPIPush:

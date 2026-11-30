@@ -16,38 +16,30 @@ import (
 const (
 	afterRouteFile   = "after-route.out"
 	afterInspectFile = "after-inspect.out"
-	// The agent's container writes its PID namespace into agentPIDFile, and After's
-	// container into afterPIDFile, as the link /proc/self/ns/pid reads, such as
-	// pid:[4026532123].
-	agentPIDFile = "agent-pidns.out"
-	afterPIDFile = "after-pidns.out"
+	// After's container writes into afterProcsFile a line for each process it sees in
+	// /proc: the PID, a space and the command line, its arguments joined by spaces.
+	afterProcsFile = "after-procs.out"
 )
 
-// writePIDNamespace writes the PID namespace of this process into the file name.
-func writePIDNamespace(name string) error {
-	ns, err := os.Readlink("/proc/self/ns/pid")
+// afterProcesses is [modeAfterProcesses]'s program, After's command: it writes a line
+// into afterProcsFile for each process it sees in /proc, and exits 0.
+func afterProcesses() int {
+	ents, err := os.ReadDir("/proc")
 	if err != nil {
-		return err
-	}
-	return os.WriteFile(name, []byte(ns), 0o600)
-}
-
-// agentNamespace is [modeAgentNamespace]'s program: it writes its PID namespace into
-// agentPIDFile, prints an empty report and exits 0.
-func agentNamespace() int {
-	if err := writePIDNamespace(agentPIDFile); err != nil {
-		fmt.Fprintln(os.Stderr, "agent-namespace:", err)
+		fmt.Fprintln(os.Stderr, "after-processes:", err)
 		return 1
 	}
-	fmt.Println(probePrefix + "{}")
-	return 0
-}
-
-// afterNamespace is [modeAfterNamespace]'s program, After's command: it writes its PID
-// namespace into afterPIDFile and exits 0.
-func afterNamespace() int {
-	if err := writePIDNamespace(afterPIDFile); err != nil {
-		fmt.Fprintln(os.Stderr, "after-namespace:", err)
+	var out strings.Builder
+	for _, e := range ents {
+		if _, err := strconv.Atoi(e.Name()); err != nil {
+			continue
+		}
+		cmdline, _ := os.ReadFile("/proc/" + e.Name() + "/cmdline")
+		args := strings.ReplaceAll(strings.TrimRight(string(cmdline), "\x00"), "\x00", " ")
+		fmt.Fprintf(&out, "%s %s\n", e.Name(), args)
+	}
+	if err := os.WriteFile(afterProcsFile, []byte(out.String()), 0o600); err != nil {
+		fmt.Fprintln(os.Stderr, "after-processes:", err)
 		return 1
 	}
 	return 0
