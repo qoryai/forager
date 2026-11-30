@@ -975,7 +975,8 @@ The case "a read-only file at /etc/codex/hooks.json stays as it is" of the
 [conformance suite](../e2e/docker_test.go) checks this against Docker, with the file
 at mode `0666` on the node, so the read-only bind alone stops a write. Under nested
 Docker this is unverified, as for every mount at a target
-([Mounts at a target](#no-bind-from-a-place-an-agent-can-change)).
+([Mounts at a target](#no-bind-from-a-place-an-agent-can-change)), and the agent can
+replace the file through the daemon ([Nested Docker](#nested-docker)).
 
 ### The measure of the enclosure
 
@@ -1257,6 +1258,12 @@ the mounts the run lists as the machine's root. It has not been verified. So:
 
 - the option may change;
 - a run that uses it mounts nothing the machine's root must protect.
+
+In a session with Docker, a read-only mount protects nothing from the agent. The agent
+reaches the daemon inside its container, and through it the agent can replace what is
+mounted read-only there. No test has tried this. The agent gets no secret and no network
+path from it: the relay's token and the session's table stay outside the container, and
+the network's limits sit outside it too. The files on the machine stay as they are.
 
 ## The details
 

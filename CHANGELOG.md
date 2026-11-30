@@ -2459,6 +2459,10 @@ release may change what an existing document does, and says so under Upgrading.
   change, rename or replace the file, or add a file beside it when the image has no
   `/etc/codex`. In an image with `/etc/codex`, give it to root, with no write for the
   group or others. The contract's wall section has the same in one sentence.
+- docs/wall.md, Nested Docker: in a session with Docker, a read-only mount protects
+  nothing from the agent, which can replace it through the daemon inside its container.
+  No test has tried this. The agent gets no secret and no network path from it, and the
+  files on the machine stay as they are.
 - `SessionSpec.Mounts[].Target`, `wall.Mount.Target` from a caller: the place inside
   where the wall shows a mount, such as a composed home at `/var/lib/agent-home` and a
   read-only `/var/lib/agent-home/hooks.json` inside it (docs/wall.md, No bind from a
