@@ -5997,6 +5997,9 @@ for none. It takes off every `Qory-Session` the program sent, in any case, and a
 - Without a wall, `n` is the session that the forwarder serves.
 - In host work, `Run.RunAPI`'s client sends the run's last session whose join the
   gateway answered `200`, `0` before the first.
+- A request through `Run.HostProxy` gets `0`.
+- After's container gets `0`: it starts after its session ended, and it has no proxy
+  password.
 - A step container and a setup with `Unprivileged` get no number: the gateway answers
   their requests `403` before it reads the header.
 
