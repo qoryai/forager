@@ -667,9 +667,9 @@ has the same text. The step can pass the cap by up to what it writes in 2 second
 
 A file counts the blocks it takes on the disk, so a sparse file counts only its written
 blocks, and a file with several names counts once. The count stops at the cap, so a
-large folder is not read to its end. A folder that Forager cannot read counts 0: when the wall runs
-the containers as a user other than this machine's, a folder of mode `0700` that a test
-makes is such a folder.
+large folder is not read to its end. A folder that Forager cannot read counts 0: when
+the wall runs the containers as a user other than this machine's, a folder of mode
+`0700` that a test makes is such a folder.
 
 The same check also stops the step, with the same second line, when the file system of a
 writable place, or of the engine's folder of writable layers (`StepDataDir`), has under
@@ -1028,24 +1028,25 @@ err := run.SetRunAPICheck(func(ctx context.Context, req session.RunAPIRequest) (
 
 If you do not call it, the run's forwarder passes every POST on unchecked. It reads one
 request per connection either way, to set the session on each request to the run API:
-plain-HTTP keep-alive ends, and a head over the limits gets `431`. The call returns an error, and changes nothing, when
-the check is nil; the run has no wall or no control plane; the run is closed or closing;
-the check is set already; `Setup` or a `Join` passed its checks; or a connection with
-the relay's preamble reached the forwarder before the call, since the forwarder passed
-that connection's requests on unchecked. A connection without the preamble is closed and
-changes nothing. A connection that shows the preamble during the call shows it either
-before the check is set, and the call returns that error, or after it, and every
-request on it is checked. You may call it beside `Setup`, `Join` or `Close`: whichever
-begins first wins, and `Close` waits for the call.
+plain-HTTP keep-alive ends, and a head over the limits gets `431`. The call returns an
+error, and changes nothing, when the check is nil; the run has no wall or no control
+plane; the run is closed or closing; the check is set already; `Setup` or a `Join`
+passed its checks; or a connection with the relay's preamble reached the forwarder
+before the call, since the forwarder passed that connection's requests on unchecked. A
+connection without the preamble is closed and changes nothing. A connection that shows
+the preamble during the call shows it either before the check is set, and the call
+returns that error, or after it, and every request on it is checked. You may call it
+beside `Setup`, `Join` or `Close`: whichever begins first wins, and `Close` waits for
+the call.
 
 Close the run when `SetRunAPICheck` returns an error for a run that needs the check: the
 run would otherwise carry its programs' POSTs to the run API unchecked.
 
 The run's forwarder calls the check for every POST to `run-api.qory.invalid` under
-`/v1/runs/<run id>/`, with the path after the run's id, such as `/artifacts`, the
-header without hop-by-hop and `Proxy-` headers, and the whole body. The header has
-`Qory-Session`, the number of the session that sent the POST, `0` for none. GETs, other methods,
-other hosts and CONNECTs pass unchecked.
+`/v1/runs/<run id>/`, with the path after the run's id, such as `/artifacts`, the header
+without hop-by-hop and `Proxy-` headers, and the whole body. The header has
+`Qory-Session`, the number of the session that sent the POST, `0` for none. GETs, other
+methods, other hosts and CONNECTs pass unchecked.
 
 | The check returns | The program gets | The gateway gets |
 |---|---|---|

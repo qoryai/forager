@@ -39,7 +39,7 @@ type sessionTable struct {
 	// session that runs, wall.AgentAddresser; addrs are what it returned for that
 	// session, by session number, until the session ends. Behind a wall a request of the
 	// session that runs counts only from one of them, so a program outside the agent's
-	// container that holds the password, such as one in the setup container, never
+	// container that read the password, such as one in the setup container, never
 	// counts as the session. lookup lets one call of agent run at a time.
 	agent  func(context.Context) ([]netip.Addr, error)
 	addrs  map[int][]netip.Addr

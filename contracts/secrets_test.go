@@ -449,9 +449,9 @@ func signs(t *testing.T, what string, priv ed25519.PrivateKey, m []byte, sig str
 
 // TestRequestSignatures pins the request strings and their known answers under the
 // fixture access key: a GET's six lines with the timestamp, the same with a query, a
-// registration's POST, whose sixth line is its raw body, the file the vector names,
-// and which is the request of fixtures/signed/register-valid.json, and a run API POST
-// whose target has ?session=<n>, with its body on the sixth line.
+// registration's POST, whose sixth line is its raw body, the file in the vector's
+// body field, and which is the request of fixtures/signed/register-valid.json, and a
+// run API POST whose target has ?session=<n>, with its body on the sixth line.
 func TestRequestSignatures(t *testing.T) {
 	k := loadKeys(t)
 	priv := k.accessKey(t)
