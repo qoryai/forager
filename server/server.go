@@ -350,7 +350,7 @@ type RunConfiguration struct {
 
 // RunCredential is one entry of a run configuration's credentials, with no value. An
 // API credential, a model key, has Format, Endpoint, Auth, Paths and KeyPrefixes; a
-// host credential has Apply, Placeholders and Purpose.
+// host credential has Apply, Placeholders, Purpose and Steps.
 type RunCredential struct {
 	Name string `json:"name"`
 	// Group is an API credential's key group, the public id of the provider of the
@@ -394,7 +394,13 @@ type RunCredential struct {
 	// sets for qory's push, and [PurposeWork] or empty for one the run's proxy sets for
 	// the run's sessions, host work and setup. Empty for an API credential.
 	Purpose string `json:"purpose,omitzero"`
+	// Steps is a host credential's steps: [StepsRead] for one the run's proxy also sets
+	// on a step's GET and HEAD to its hosts and paths; empty for one no step gets.
+	Steps string `json:"steps,omitzero"`
 }
+
+// StepsRead is run-configuration.schema.json's one value of a host credential's steps.
+const StepsRead = "read"
 
 // The purposes of a host credential, run-configuration.schema.json's purpose.
 const (
