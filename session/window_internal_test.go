@@ -154,6 +154,27 @@ func TestAnUnprivilegedConnectionSkipsTheCheck(t *testing.T) {
 	}
 }
 
+// TestAnUnprivilegedConnectionPassesUnstamped pins that the requests to the run API on an
+// unprivileged connection of a run with a run API go on as they arrive, after
+// link.UnprivilegedPreamble, with their Proxy-Authorization and with no Qory-Session of
+// the forwarder's, also with the password of the session that runs.
+func TestAnUnprivilegedConnectionPassesUnstamped(t *testing.T) {
+	up := startUpstream(t)
+	s, _ := stampTable()
+	s.agent = nil
+	f, err := listenForwarding("127.0.0.1:0", forwarding{dial: dialListener(up.ln), hop: windowHop, secret: windowSecret, sessions: s})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	f.mark()
+	get := toRunAPI(http.MethodGet, "/work-item", "", loginOf(routePassword))
+	finish(accepted(t, f), link.RelayLine(windowHop)+get+get)
+	if got := received(t, up, 1); got[0] != link.UnprivilegedLine(windowSecret)+get+get {
+		t.Errorf("the proxy got %q", got)
+	}
+}
+
 // TestAnUnprivilegedConnectionDialsItsWayBehindAGateway pins the forwarder behind a
 // separate gateway: an unprivileged connection goes through dialUnprivileged, and any
 // other through dial.
