@@ -666,8 +666,8 @@ s; its files stay in <Dir>.` on its second line, and the step's last line on `st
 has the same text. The step can pass the cap by up to what it writes in 2 seconds.
 
 A file counts the blocks it takes on the disk, so a sparse file counts only its written
-blocks, and a file with several names counts once. The count stops at the cap, so a large folder
-is not read to its end. A folder that Forager cannot read counts 0: when the wall runs
+blocks, and a file with several names counts once. The count stops at the cap, so a
+large folder is not read to its end. A folder that Forager cannot read counts 0: when the wall runs
 the containers as a user other than this machine's, a folder of mode `0700` that a test
 makes is such a folder.
 
@@ -676,7 +676,9 @@ writable place has under 1 GiB free, as `statfs` reports it on Linux and macOS: 
 disk space on the machine, or make the step write less: under 1 GiB was left.` This
 stops a step that fills the disk where no count of files sees it: in a folder that
 Forager cannot read, or through files it deleted but keeps open. The step stops also when
-other programs of the machine took the space.
+other programs of the machine took the space. The free space is read every 2 seconds
+apart from the count of files, so a count that takes long, as in a folder of millions of
+files, does not hold the check up.
 
 `Output` is the first 1 MiB of the masked output of both streams, in the order the bytes
 arrived. `OutputCut` is true when the command wrote more. A stop sends `SIGTERM`, then

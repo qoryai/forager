@@ -158,6 +158,45 @@ func TestTheDiskWatchCountsTheStepsGrowth(t *testing.T) {
 	}
 }
 
+// blockedStepper is a step wrapper whose StepSize blocks until its context ends, as a
+// size pass that a walk of millions of files holds up.
+type blockedStepper struct{ wall.StepWrapper }
+
+func (blockedStepper) StepSize(ctx context.Context) (int64, error) {
+	<-ctx.Done()
+	return 0, ctx.Err()
+}
+
+// TestTheFreeSpaceFloorDoesNotWaitForTheWalk pins the floor in a loop apart from the
+// size pass: while the size pass blocks, free space under the floor still stops the
+// step, and the size pass ends with it.
+func TestTheFreeSpaceFloorDoesNotWaitForTheWalk(t *testing.T) {
+	defer func(d time.Duration) { stepSizeEvery = d }(stepSizeEvery)
+	stepSizeEvery = 5 * time.Millisecond
+	defer func(f func(string) (int64, error)) { freeSpace = f }(freeSpace)
+	var free atomic.Int64
+	free.Store(100 << 30)
+	freeSpace = func(string) (int64, error) { return free.Load(), nil }
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	low, done := watchStepDisk(ctx, blockedStepper{}, []string{t.TempDir()}, 0)
+	time.Sleep(50 * time.Millisecond)
+	free.Store(stepFreeFloor - 1)
+	select {
+	case isLow := <-low:
+		if !isLow {
+			t.Error("the watch stopped for the cap, not the floor")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the floor waited for the blocked size pass")
+	}
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the size pass did not end with the floor's stop")
+	}
+}
+
 // TestWritablePlacesCountsEachByteOnce pins the places the disk cap counts: the
 // writable places the caller lists, by their resolved paths, with none inside another,
 // and no read-only place or place of Forager's.

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/qoryai/forager/wall"
@@ -118,40 +119,70 @@ func stepBaseline(ctx context.Context, places []string) int64 {
 	return bytesUpTo(ctx, places, 0, math.MaxInt64)
 }
 
-// watchStepDisk checks the step every stepSizeEvery until ctx ends: the free space on
-// the file system of each of places, then the container's writable layer that stepper
-// reports added to the files in places, less baseline. It sends on the returned channel,
-// and stops, once free space drops under stepFreeFloor, true, or the step added more
-// than stepDiskCap, false. A free space or a size that cannot be read is not counted, as
-// before the container starts. The caller ends ctx and waits for done before it removes
-// the container.
+// watchStepDisk checks the step every stepSizeEvery until ctx ends, in two loops that
+// never wait for each other: the free space on the file system of each of places, and
+// the container's writable layer that stepper reports added to the files in places,
+// less baseline. A walk of millions of files can take long, and the free space is read
+// meanwhile, so a step that fills the disk through a file it deleted but keeps open is
+// stopped on time. It sends on the returned channel once, and stops both loops, once
+// free space drops under stepFreeFloor, true, or the step added more than stepDiskCap,
+// false. A free space or a size that cannot be read is not counted, as before the
+// container starts. The caller ends ctx and waits for done before it removes the
+// container.
 func watchStepDisk(ctx context.Context, stepper wall.StepWrapper, places []string, baseline int64) (low <-chan bool, done <-chan struct{}) {
 	o, d := make(chan bool, 1), make(chan struct{})
-	go func() {
-		defer close(d)
-		t := time.NewTicker(stepSizeEvery)
-		defer t.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-t.C:
-			}
-			for _, p := range places {
-				if free, err := freeSpace(p); err == nil && free < stepFreeFloor {
-					o <- true
+	ctx, cancel := context.WithCancel(ctx)
+	stop := func(low bool) {
+		select {
+		case o <- low:
+		default:
+		}
+		cancel()
+	}
+	every := func(check func() bool) func() {
+		return func() {
+			t := time.NewTicker(stepSizeEvery)
+			defer t.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-t.C:
+				}
+				if check() {
 					return
 				}
 			}
-			layer, err := stepper.StepSize(ctx)
-			if err != nil {
-				layer = 0
-			}
-			if bytesUpTo(ctx, places, layer, baseline+stepDiskCap)-baseline > stepDiskCap {
-				o <- false
-				return
+		}
+	}
+	floor := every(func() bool {
+		for _, p := range places {
+			if free, err := freeSpace(p); err == nil && free < stepFreeFloor {
+				stop(true)
+				return true
 			}
 		}
+		return false
+	})
+	size := every(func() bool {
+		layer, err := stepper.StepSize(ctx)
+		if err != nil {
+			layer = 0
+		}
+		if bytesUpTo(ctx, places, layer, baseline+stepDiskCap)-baseline > stepDiskCap && ctx.Err() == nil {
+			stop(false)
+			return true
+		}
+		return false
+	})
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() { defer wg.Done(); floor() }()
+	go func() { defer wg.Done(); size() }()
+	go func() {
+		wg.Wait()
+		cancel()
+		close(d)
 	}()
 	return o, d
 }
