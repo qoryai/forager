@@ -90,9 +90,10 @@ func TestANegativeInactivityIsRefused(t *testing.T) {
 }
 
 // TestProgressResetsTheInactivityLimit pins each sign of progress: output, a record on
-// the run socket, the main transcript's growth and a subagent transcript's growth each
-// keep a runtime that makes progress every 100 ms for 1.2 s running past a limit of
-// 600 ms, to its exit 0.
+// the run socket, the main transcript's growth, also after the session's reads of it
+// ended, and a subagent transcript's growth, under another working directory's slug
+// too, as after a resume, each keep a runtime that makes progress every 100 ms for
+// 1.2 s running past a limit of 600 ms, to its exit 0.
 func TestProgressResetsTheInactivityLimit(t *testing.T) {
 	// The hook case prints lines until the sender of the hooks has started, which may
 	// take longer than the limit, then makes progress with hooks alone for 1.2 s. Its
@@ -101,11 +102,18 @@ func TestProgressResetsTheInactivityLimit(t *testing.T) {
 	hooks := shellSpec(t, `GORACE=atexit_sleep_ms=0 FAKE_HOOK_TICKS=hooks-started `+shellQuote(os.Args[0])+` & `+
 		`while [ ! -f hooks-started ]; do echo waiting; sleep 0.05; done; wait $!`)
 	hooks.Runtime, hooks.RuntimeInstall = nil, nil
+	// The main transcript became shorter once, which ends the session's reads of it; its
+	// growth after that still counts.
+	shorter := resumerStart + `f="$HOME/.resumer/$SLUG/` + resumeID + `.jsonl"; mkdir -p "${f%/*}"; ` +
+		`echo '{"line":1}' >> "$f"; echo '{"line":2}' >> "$f"; sleep 0.2; echo '{}' > "$f"; ` +
+		progressLoop(`echo '{"line":1}' >> "$f"`)
 	for name, sp := range map[string]runSpec{
-		"output":                shellSpec(t, progressLoop("echo tick")),
-		"a hook":                hooks,
-		"the main transcript":   transcriptSpec(t, mainGrows),
-		"a subagent transcript": transcriptSpec(t, subagentGrows),
+		"output":                               shellSpec(t, progressLoop("echo tick")),
+		"a hook":                               hooks,
+		"the main transcript":                  transcriptSpec(t, mainGrows),
+		"the main transcript after its reads":  transcriptSpec(t, shorter),
+		"a subagent transcript":                transcriptSpec(t, subagentGrows),
+		"a subagent transcript of another dir": transcriptSpec(t, strings.ReplaceAll(subagentGrows, "$SLUG", "-another-dir")),
 	} {
 		t.Run(name, func(t *testing.T) {
 			sp.Inactivity = inactivity

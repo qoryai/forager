@@ -119,6 +119,13 @@ type transcript struct {
 	progress        func()
 	sizes           map[string]int64
 	subagentsBefore map[string]rolloutState
+	// quiet, when not nil, reports whether half of the inactivity limit passed with no
+	// progress; it is set with progress. uncapped is true once a watch listed more than
+	// [maxFindEntries] entries, and watchWrote once a watch wrote its line; only the
+	// goroutine of start reads and writes them.
+	quiet      func() bool
+	uncapped   bool
+	watchWrote bool
 }
 
 // maxTranscriptLine is the longest line of a transcript the session sends, 8 MiB: the

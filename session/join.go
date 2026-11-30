@@ -1215,7 +1215,7 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 	endTranscript := func() {}
 	if tr != nil {
 		if activity != nil {
-			tr.progress = activity.progress
+			tr.progress, tr.quiet = activity.progress, activity.quiet
 			tr.subagentBaseline()
 		}
 		shared.Store(tr)

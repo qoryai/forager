@@ -1,10 +1,13 @@
 package session
 
 import (
+	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -90,21 +93,22 @@ func TestSizesBelow(t *testing.T) {
 	if err := os.Symlink(filepath.Join(base, "outside", "secret.jsonl"), filepath.Join(base, "s", "linked.jsonl")); err != nil {
 		t.Fatal(err)
 	}
-	for _, follow := range []bool{false, true} {
-		got, err := sizesBelow(base, "s", follow)
-		if err != nil {
-			t.Fatal(err)
-		}
-		want := map[string]int64{"main.jsonl": 3, "a/subagents/agent-1.jsonl": 6, "1/2/3/4/5/6/7/8/deep.jsonl": 1}
-		if !maps.Equal(got, want) {
-			t.Errorf("follow %v: sizes %v, want %v", follow, got, want)
-		}
+	got, err := sizesBelow(base, "s", 0)
+	if err != nil {
+		t.Fatal(err)
 	}
-	got, err := sizesBelow(base, "missing/s", false)
+	want := map[string]int64{"main.jsonl": 3, "a/subagents/agent-1.jsonl": 6, "1/2/3/4/5/6/7/8/deep.jsonl": 1}
+	if !maps.Equal(got, want) {
+		t.Errorf("sizes %v, want %v", got, want)
+	}
+	if _, err := sizesBelow(base, "s", 5); !errors.Is(err, errTooManyEntries) {
+		t.Errorf("a limit of 5 entries: %v, want errTooManyEntries", err)
+	}
+	got, err = sizesBelow(base, "missing/s", 0)
 	if err != nil || got == nil || len(got) != 0 {
 		t.Errorf("a missing start: %v %v, want no files", got, err)
 	}
-	if _, err := sizesBelow(base, "s/linked", false); err == nil {
+	if _, err := sizesBelow(base, "s/linked", 0); err == nil {
 		t.Error("a start through a symbolic link was measured")
 	}
 }
@@ -141,5 +145,101 @@ func TestASearchOpensLiteralNames(t *testing.T) {
 		if err := s.run(base, "p", false); err != nil || len(s.found) != 0 {
 			t.Errorf("session id %q: found %v, %v", id, s.found, err)
 		}
+	}
+}
+
+// watchedTranscript is a transcript of rolloutResume with a resume.subagent_path of
+// Codex's shape, with a wall or without one, whose watch counts its progress in n and
+// whose quiet is quiet. It returns the transcript, its lines and the directory of the
+// rollouts.
+func watchedTranscript(t *testing.T, walled bool, n *int, quiet *bool) (*transcript, *sentTranscript, string) {
+	t.Helper()
+	rs := rolloutResume
+	rs.SubagentPath = "~/.rollouts/sessions/*/*/*/rollout-*.jsonl"
+	dir, s := t.TempDir(), &sentTranscript{}
+	send, line := func(m map[string]any) { s.events = append(s.events, m) }, func(l string) { s.lines = append(s.lines, l) }
+	tr, at := newTranscript(rs, dir, "/workspace", func(l string) string { return l }, send, line), filepath.Join(dir, ".rollouts/sessions")
+	if walled {
+		tr, at = newWalledTranscript(rs, dir, "", "/workspace", func(l string) string { return l }, send, line), dir
+	}
+	makeDir(t, at)
+	tr.progress, tr.quiet = func() { *n++ }, func() bool { return *quiet }
+	return tr, s, at
+}
+
+// TestAWatchPastTheEntryCapListsEveryEntry pins a watch whose folders hold more than
+// maxFindEntries entries, with a wall and without one: one line, and the watches go on
+// with no cap, so a new rollout still counts at its first growth.
+func TestAWatchPastTheEntryCapListsEveryEntry(t *testing.T) {
+	for _, walled := range []bool{false, true} {
+		t.Run(fmt.Sprint("walled ", walled), func(t *testing.T) {
+			n, quiet := 0, true
+			tr, s, at := watchedTranscript(t, walled, &n, &quiet)
+			for i := range maxFindEntries + 1 {
+				f, err := os.Create(filepath.Join(at, fmt.Sprintf("e%05d", i)))
+				if err != nil {
+					t.Fatal(err)
+				}
+				f.Close()
+			}
+			tr.watch()
+			tr.watch()
+			if n != 0 {
+				t.Errorf("%d progress with no growth", n)
+			}
+			appendTo(t, at, rolloutRel, []byte("{}\n"))
+			tr.watch()
+			want := "Keep at most 10000 entries in the directories below ~/.rollouts/sessions/ where the runtime writes transcripts. To check the inactivity limit, the session now lists every entry there each time it checks"
+			if n != 1 || !slices.Equal(s.lines, []string{want}) {
+				t.Errorf("%d progress, lines %q; want 1 and %q", n, s.lines, want)
+			}
+		})
+	}
+}
+
+// TestAFailedWatchIsProgress pins a watch that cannot measure: the main transcript
+// replaced by a symbolic link. Each such watch counts as progress, so the limit never
+// stops the runtime for it, and the first writes one line.
+func TestAFailedWatchIsProgress(t *testing.T) {
+	n, quiet := 0, true
+	tr, s, at := watchedTranscript(t, false, &n, &quiet)
+	if err := os.Symlink("elsewhere", filepath.Join(at, "main.jsonl")); err != nil {
+		t.Fatal(err)
+	}
+	tr.rel = ".rollouts/sessions/main.jsonl"
+	tr.watch()
+	tr.watch()
+	if n != 2 || len(s.lines) != 1 || !strings.HasPrefix(s.lines[0], "Check that the session can read the directories below ~/.rollouts/sessions/ where the runtime writes transcripts. The inactivity limit does not stop the runtime while they cannot be read: ") {
+		t.Errorf("%d progress, lines %q", n, s.lines)
+	}
+}
+
+// TestAWatchMeasuresOnlyWhenQuiet pins the watch's measures: the first only measures,
+// so a file that existed before it does not count; then no measure while quiet is
+// false; and growth from before a measure that quiet allows still counts, the main
+// transcript's too, whatever the reads of it came to.
+func TestAWatchMeasuresOnlyWhenQuiet(t *testing.T) {
+	n, quiet := 0, true
+	tr, _, at := watchedTranscript(t, false, &n, &quiet)
+	appendTo(t, at, rolloutRel, []byte("{}\n"))
+	appendTo(t, at, "main.jsonl", []byte("{}\n"))
+	tr.rel, tr.ended = ".rollouts/sessions/main.jsonl", true
+	tr.watch()
+	tr.watch()
+	if n != 0 {
+		t.Fatalf("%d progress for files from before the first watch", n)
+	}
+	quiet = false
+	appendTo(t, at, rolloutRel, []byte("{}\n"))
+	tr.watch()
+	if n != 0 {
+		t.Fatalf("%d progress while not quiet", n)
+	}
+	quiet = true
+	tr.watch()
+	appendTo(t, at, "main.jsonl", []byte("{}\n"))
+	tr.watch()
+	if n != 2 {
+		t.Errorf("%d progress, want 2", n)
 	}
 }

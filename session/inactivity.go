@@ -42,6 +42,12 @@ func (w *idle) progress() {
 	w.last.Store(int64(w.now().Sub(w.start)))
 }
 
+// quiet reports whether half of the limit passed since the last progress. It may be
+// called from any goroutine.
+func (w *idle) quiet() bool {
+	return w.now().Sub(w.start)-time.Duration(w.last.Load()) >= w.limit/2
+}
+
 // arm counts the limit from now on, and calls fire once, from the timer's goroutine,
 // when it passes with no progress.
 func (w *idle) arm(fire func()) {
