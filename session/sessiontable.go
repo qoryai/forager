@@ -42,8 +42,9 @@ type sessionTable struct {
 	agent  func(context.Context) ([]netip.Addr, error)
 	addrs  map[int][]netip.Addr
 	lookup sync.Mutex
-	// lookupReported is when a failed call of agent was last reported.
-	lookupReported time.Time
+	// lookupReported is when a failed call of agent was last reported, by the report's
+	// second line, so the route and the stamp each have their limit.
+	lookupReported map[string]time.Time
 }
 
 // sessionPassword is the password of a walled session's proxy URL, and routed is true
@@ -163,9 +164,9 @@ func (s *sessionTable) fromAgent(ctx context.Context, n int, peer netip.Addr, th
 }
 
 // reportLookup writes two Report lines for a failed call of [sessionTable.agent] for
-// session n, the fix and then the cause, then, at most once in [qoryHostRecordEvery],
-// as [qoryRoute.recordRefusal] limits its records. The lines have no text of err,
-// which can contain an address of the enclosure.
+// session n, the fix and then the cause, then, at most once in [qoryHostRecordEvery] for
+// each then, as [qoryRoute.recordRefusal] limits its records. The lines have no text of
+// err, which can contain an address of the enclosure.
 func (s *sessionTable) reportLookup(n int, err error, then string) {
 	if s.report == nil {
 		return
@@ -175,12 +176,15 @@ func (s *sessionTable) reportLookup(n int, err error, then string) {
 	if s.now != nil {
 		now = s.now()
 	}
-	last := s.lookupReported
+	last := s.lookupReported[then]
 	if !last.IsZero() && now.Sub(last) < qoryHostRecordEvery && !now.Before(last) {
 		s.mu.Unlock()
 		return
 	}
-	s.lookupReported = now
+	if s.lookupReported == nil {
+		s.lookupReported = map[string]time.Time{}
+	}
+	s.lookupReported[then] = now
 	s.mu.Unlock()
 	within := ""
 	if errors.Is(err, context.DeadlineExceeded) {

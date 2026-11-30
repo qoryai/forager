@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -283,5 +284,28 @@ func TestASessionTheRouteWasNotOpenToMissesTheRoute(t *testing.T) {
 	}
 	if got := s.stampOf(context.Background(), []string{loginOf(routePassword2)[len("Proxy-Authorization: "):]}, agentAddr); got != 2 {
 		t.Errorf("the stamp of session 2: %d", got)
+	}
+}
+
+// TestAFailedLookupStampsZero pins the stamp after a failed call for the agent's
+// addresses: the request gets 0, and the report has the fix and the stamp's line, within
+// the same second as the route's report of a failed call, which keeps its line.
+func TestAFailedLookupStampsZero(t *testing.T) {
+	var lines []string
+	s := newSessionTable(context.Background(), func(l string) { lines = append(lines, l) })
+	now := time.Unix(1000, 0)
+	s.now = func() time.Time { return now }
+	s.agent = func(context.Context) ([]netip.Addr, error) { return nil, errors.New("no address") }
+	s.open(1, routePassword, true)
+	if s.fromAgent(context.Background(), 1, agentAddr, routeLookupLine) {
+		t.Fatal("a failed call let the route's request through")
+	}
+	if n := s.stampOf(context.Background(), []string{loginOf(routePassword)[len("Proxy-Authorization: "):]}, agentAddr); n != 0 {
+		t.Errorf("the stamp after a failed call is %d, want 0", n)
+	}
+	fix := "Check that the agent's container of session 1 runs: the wall returned no address."
+	want := []string{fix, routeLookupLine, fix, "The request to " + link.RunAPIHost + " went on with session 0, the number for no session."}
+	if !slices.Equal(lines, want) {
+		t.Errorf("the report has %q, want %q", lines, want)
 	}
 }
