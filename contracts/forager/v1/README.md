@@ -4651,7 +4651,7 @@ unanswered. A request other than a `POST`, such as a `GET`, that declares a body
 answered with none of the body read, since the signature covers no such body, and the
 connection closes right after the answer. No request without a run key the gateway takes
 keeps a connection open, `OPTIONS *` among them. An answer other than a `2xx` to a
-request whose run key passes, a `409` or a `410` among them, carries `Connection: close`
+request whose run key passes, a `409` or a `410` among them, has `Connection: close`
 too, and the gateway closes the connection after it. A `POST` answered other than `2xx`
 whose body does not come whole within 10 seconds of the answer closes the connection
 unanswered; the body of any other request is not read.

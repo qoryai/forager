@@ -1248,18 +1248,46 @@ release may change what an existing document does, and says so under Upgrading.
   so a reader can leave a session with no runtime out of what it records as the run's
   runtime. A session whose runtime the caller sets has no `bare`, even a bare runtime.
   The command may still be an agent, because Forager does not inspect it.
-
-#### Changed
-
 - In a run with no wall, the session writes a paused run's transcript itself before the
   runtime starts, as behind a wall, and starts the runtime with the resume arguments.
   It writes below `HOME` of the launch's environment, or below the user's home when
   that is empty, where it reads the transcript, makes each missing directory mode
-  `0700` and replaces the file mode `0600`. Before, a script in the session's directory
-  copied the file as the runtime started, and an empty `HOME` failed the copy. A write
-  that fails is now known before the launch: the stderr lines stay, and the session's
-  `dev.qory.session.resume` is `not_restored`, such as `Check that HOME of the runtime
-  is writable: the write to <resume.path> failed: not a directory`.
+  `0700` and replaces the file mode `0600`. A write that fails is known before the
+  launch: the stderr lines stay, and the session's `dev.qory.session.resume` is
+  `not_restored`, such as `Check that HOME of the runtime is writable: the write to
+  <resume.path> failed: not a directory`.
+- `RunStep` stops a step that writes more than 10 GiB into its writable places and its
+  container's writable layer, as its time limit stops it. It checks every 2 seconds,
+  from the disk space that the places took before the step started, so files already
+  there, such as a clone, do not count. A file counts its blocks, once for all its
+  names. The step ends `cancelled` with reason `timeout`, `StepResult.TimedOut` is true,
+  and `RunStep` returns `Make the step write less: it wrote more than 10 GiB.` with the
+  step's time and folder on a second line, also written as the step's last line. The
+  same check stops a step when the file system of a writable place has under 1 GiB free
+  (`Free disk space on the machine, or make the step write less: under 1 GiB was
+  left.`), which also covers files the step deleted but keeps open and folders that
+  Forager cannot read. `wall.StepWrapper` has a new method, `StepSize`, which the
+  Docker wall answers with `docker inspect --size`.
+- `RunStep` refuses a step in a run whose image starts with nested Docker, or under a
+  container runtime that `wall/step-runtimes.json` does not list, with `Run steps in an
+  image with a runtime that steps support and no nested Docker.` and the image, its
+  runtime and the listed runtimes on the second line. A runtime that lets a process
+  mount, such as `sysbox-runc`, would let the step mount over its read-only places.
+  `wall.StepRuntimes()` returns the list, which the wall checks the engine's default
+  runtime against too.
+- `HostProxy` returns `Call RemoveSetup before HostProxy: the setup container with
+  Unprivileged can write the run's binds.` while a setup container started with
+  `SetupSpec.Unprivileged` runs, so host work with the run's credentials does not read
+  the binds while commands with no credential can still change them. `PushProxy` waits
+  for every setup container. `StackProxy` returns `Call RemoveSetup before StackProxy:
+  the setup container with Unprivileged can write the run's binds.` in the same case,
+  since it sets the harness credentials.
+- `Setup` with `Unprivileged` and `RunStep` close every open host proxy and stack proxy
+  before the container starts, as they close the push proxies, so no host proxy takes
+  connections while that container can write the run's binds.
+
+#### Changed
+
 - A failed resume prints two lines: `This run starts without its earlier conversation,
   which could not be restored.`, then the fix, a colon and the cause.
 - For a forge token or a model key passed as a variable, such as `GH_TOKEN` in
@@ -1420,8 +1448,6 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Removed
 
-- `session.ResumeScript` and `session.ResumeTranscript`: a session with no wall writes
-  no `resume.sh` and no `resume.jsonl` in its directory.
 - `runtime_version` of a runtime descriptor: a descriptor pins no version, since the
   session starts the runtime the caller installed. The descriptor schema refuses a
   descriptor that sets it, so remove it from a descriptor of yours. The Claude Code
@@ -1479,36 +1505,6 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Security
 
-- `RunStep` stops a step that writes more than 10 GiB into its writable places and its
-  container's writable layer, as its time limit stops it. It checks every 2 seconds,
-  from the disk space that the places took before the step started, so files already
-  there, such as a clone, do not count. A file counts its blocks, once for all its
-  names. The step ends `cancelled` with reason `timeout`, `StepResult.TimedOut` is true,
-  and `RunStep` returns `Make the step write less: it wrote more than 10 GiB.` with the
-  step's time and folder on a second line, also written as the step's last line. The
-  same check stops a step when the file system of a writable place has under 1 GiB free
-  (`Free disk space on the machine, or make the step write less: under 1 GiB was
-  left.`), which also covers files the step deleted but keeps open and folders that
-  Forager cannot read. `wall.StepWrapper` has a new method, `StepSize`, which the
-  Docker wall answers with `docker inspect --size`.
-- `RunStep` refuses a step in a run whose image starts with nested Docker, or under a
-  container runtime that `wall/step-runtimes.json` does not list, with `Run steps in an
-  image with a runtime that steps support and no nested Docker.` and the image, its
-  runtime and the listed runtimes on the second line. A runtime that lets a process
-  mount, such as `sysbox-runc`, would let the step mount over its read-only places.
-  `wall.StepRuntimes()` returns the list, which the wall checks the engine's default
-  runtime against too.
-- `HostProxy` returns `Call RemoveSetup before HostProxy: the setup container with
-  Unprivileged can write the run's binds.` while a setup container started with
-  `SetupSpec.Unprivileged` runs. Before, host work with the run's credentials could
-  read the binds while commands with no credential could still change them.
-  `PushProxy` already waited for every setup container. `StackProxy` returns `Call
-  RemoveSetup before StackProxy: the setup container with Unprivileged can write the
-  run's binds.` in the same case, since it sets the harness credentials.
-- `Setup` with `Unprivileged` and `RunStep` close every open host proxy and stack proxy
-  before the container starts, as they close the push proxies. Before, a host proxy
-  opened earlier still took connections while that container could write the run's
-  binds.
 - The Claude Code descriptor denies 10 more variables, so no value of the server's, the
   run's or the machine's reaches Claude Code, and a walled run has them unset.
   `CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD`, `ANTHROPIC_GOOGLE_CLOUD_BASE_URL`,
@@ -2523,18 +2519,32 @@ release may change what an existing document does, and says so under Upgrading.
 - `wall.ErrNoContainerKept`, which `errors.Is` matches on an error of the Docker wall's
   `Close` when any other `docker network rm` or the removal of the private directory
   failed: no container runs because of it. The text of each error stays as it was.
+- The refusals of a mount's `Target` start with the fix on a first line of at most 100
+  characters. A link in the image is `wall docker: replace the symbolic link in the
+  image with a directory or file.`, a folder that the container's user can rename is
+  `wall docker: give the folder in the image to root, writable by root alone, or move
+  the mount.`, and a folder made for the transcript directory is `wall docker: show the
+  read-only mount at a place outside the transcript directory's folders.` Its second
+  line shows the container that starts (the agent's container, the setup container,
+  After's container or the step container), the link or folder, the mount and why.
+- The Docker wall starts a step container with `--security-opt seccomp=builtin`, so a
+  daemon set to `unconfined` or to a looser profile does not apply to it. Before a run's
+  first step it refuses an engine on which a step could mount over its read-only places:
+  `Run steps on an engine with seccomp on and a default runtime that steps support.`,
+  with the cause on a second line. It refuses `podman` and `nerdctl` (`Steps run only
+  with the docker command; the wall's command is podman.`), a Docker engine that reports
+  no seccomp, and a step runtime, the run's or else the engine's default, that the data
+  file `wall/step-runtimes.json` does not list (`runc`, `io.containerd.runc.v2`,
+  `crun`); the second line lists them.
+- The Docker wall checks each mount's `Target` in the image before it starts the setup
+  container or After's container, as it does for the agent's container and a step
+  container: a name on the way to it that is a symbolic link in the image is refused,
+  since the engine follows such a link and the bind could land over another mount or
+  over `/qory`, and so is a read-only mount that the container's user can move by
+  renaming a folder above it.
 
 #### Changed
 
-- The refusals of a mount's `Target` start with the fix on a first line of at most 100
-  characters and name the container that starts: the agent's container, the setup
-  container, After's container or the step container. A link in the image is
-  `wall docker: replace the symbolic link in the image with a directory or file.`, a
-  folder that the container's user can rename is `wall docker: give the folder in the
-  image to root, writable by root alone, or move the mount.`, and a folder made for the
-  transcript directory is `wall docker: show the read-only mount at a place outside the
-  transcript directory's folders.` The second line names the link or folder, the mount
-  and why.
 - The internal network, the relay and the run's forwarder start when the run opens and
   end when it closes; each session starts and removes only the agent's container.
 - The relay now starts from the machine's default image, never from the run's, when the
@@ -2576,24 +2586,6 @@ release may change what an existing document does, and says so under Upgrading.
   `session.Closed.WallKept`. Before, `no such file or directory` counted as gone while
   the containers might still run. A failed `docker network rm` still counts `no such`
   and `not found` as gone.
-
-#### Security
-
-- The Docker wall starts a step container with `--security-opt seccomp=builtin`, so a
-  daemon set to `unconfined` or to a looser profile does not apply to it. Before a run's
-  first step it refuses an engine on which a step could mount over its read-only places:
-  `Run steps on an engine with seccomp on and a default runtime that steps support.`,
-  with the cause on a second line. It refuses `podman` and `nerdctl` (`Steps run only
-  with the docker command; the wall's command is podman.`), a Docker engine that reports
-  no seccomp, and a step runtime, the run's or else the engine's default, that the data
-  file `wall/step-runtimes.json` does not list (`runc`, `io.containerd.runc.v2`,
-  `crun`); the second line lists them.
-- The Docker wall checks each mount's `Target` in the image before it starts the setup
-  container or After's container, as it does for the agent's container and a step
-  container: a name on the way to it that is a symbolic link in the image is refused,
-  and so is a read-only mount that the container's user can move by renaming a folder
-  above it. Before, the engine followed such a link, so the bind could land over another
-  mount or over `/qory`.
 
 ### Session
 
