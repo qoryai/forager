@@ -27,10 +27,11 @@ const maxWatchDepth = 8
 // transcript directory ([sizesBelow]). Without a wall it measures the main transcript
 // and the files that resume.subagent_path matches ([transcript.files]).
 //
-// A measure lists at most [maxFindEntries] entries. One that lists more writes one
-// line, and the watches from then on list every entry. A measure that fails counts as
-// progress, so a session is never stopped because its transcripts could not be
-// measured, and writes one line.
+// A measure lists at most [maxFindEntries] entries. One that lists more reports the
+// fix, to remove old transcripts, and the watches from then on list every entry. A
+// measure that fails counts as progress, so a session is never stopped because its
+// transcripts could not be measured, and reports the fix, to make them readable. Each
+// is reported once, the fix on the first line and the path on the second.
 func (t *transcript) watch() {
 	if t.sizes != nil && t.quiet != nil && !t.quiet() {
 		return
@@ -45,11 +46,11 @@ func (t *transcript) watch() {
 	sizes, err := t.measure(root, under, id, rel, limit)
 	if errors.Is(err, errTooManyEntries) {
 		t.uncapped = true
-		t.watchLine(fmt.Sprintf("Keep at most %d entries in the directories below %s where the runtime writes transcripts. To check the inactivity limit, the session now lists every entry there each time it checks", maxFindEntries, t.resume.Prefix))
+		t.watchLine(fmt.Sprintf("Remove old transcripts of the runtime: over %d entries slow the inactivity check.\nThey are in the directories below %s.", maxFindEntries, t.resume.Prefix))
 		sizes, err = t.measure(root, under, id, rel, 0)
 	}
 	if err != nil {
-		t.watchLine(fmt.Sprintf("Check that the session can read the directories below %s where the runtime writes transcripts. The inactivity limit does not stop the runtime while they cannot be read: %s", t.resume.Prefix, accesskey.ShownError(err).Error()))
+		t.watchLine(fmt.Sprintf("Make the runtime's transcript directories readable to the session.\nWhile %s cannot be read, the inactivity limit does not stop the runtime: %s", t.resume.Prefix, accesskey.ShownError(err).Error()))
 		t.progress()
 		return
 	}

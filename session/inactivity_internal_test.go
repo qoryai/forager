@@ -204,7 +204,7 @@ func TestAWatchPastTheEntryCapListsEveryEntry(t *testing.T) {
 			}
 			appendTo(t, at, rolloutRel, []byte("{}\n"))
 			tr.watch()
-			want := "Keep at most 10000 entries in the directories below ~/.rollouts/sessions/ where the runtime writes transcripts. To check the inactivity limit, the session now lists every entry there each time it checks"
+			want := "Remove old transcripts of the runtime: over 10000 entries slow the inactivity check.\nThey are in the directories below ~/.rollouts/sessions/."
 			if n != 1 || !slices.Equal(s.lines, []string{want}) {
 				t.Errorf("%d progress, lines %q; want 1 and %q", n, s.lines, want)
 			}
@@ -224,7 +224,7 @@ func TestAFailedWatchIsProgress(t *testing.T) {
 	tr.rel = ".rollouts/sessions/main.jsonl"
 	tr.watch()
 	tr.watch()
-	if n != 2 || len(s.lines) != 1 || !strings.HasPrefix(s.lines[0], "Check that the session can read the directories below ~/.rollouts/sessions/ where the runtime writes transcripts. The inactivity limit does not stop the runtime while they cannot be read: ") {
+	if n != 2 || len(s.lines) != 1 || !strings.HasPrefix(s.lines[0], "Make the runtime's transcript directories readable to the session.\nWhile ~/.rollouts/sessions/ cannot be read, the inactivity limit does not stop the runtime: ") {
 		t.Errorf("%d progress, lines %q", n, s.lines)
 	}
 }

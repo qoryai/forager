@@ -6687,7 +6687,8 @@ another session creates after the start counts too. Behind a wall, every file of
 session's transcript directory counts, at most 8 directories down, with or without
 `subagent_path`; for an absolute `prefix` in a writable mount, every file below
 `prefix` in that mount, other sessions' files too. Past 10000 entries, the session
-writes one line and lists every entry from then on. Absent, a session with no wall
+reports once that old transcripts should be removed, and lists every entry from then
+on. Absent, a session with no wall
 counts the main transcript alone. None of the three contains a `$` anywhere else: a
 descriptor with one fails the schema, and one whose `prefix`, `path` or
 `subagent_path` starts with another variable fails to load with `resume: start "${OTHER}/s/"

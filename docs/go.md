@@ -2026,9 +2026,10 @@ credential the join request asks the gateway for, for this session.
   Once half of the limit passed with no other progress, the session measures every
   second, and growth since the last measure counts: progress in a transcript may count
   up to a second late, never early. A measure lists at most 10000 entries; past that,
-  the session writes one line and from then on lists every entry. A measure that fails
-  counts as progress, with one line, so the limit never stops a runtime because its
-  transcripts could not be measured.
+  the session reports once that old transcripts should be removed, and from then on
+  lists every entry. A measure that fails counts as progress, and the session reports
+  once that the transcript directories should be made readable, so the limit never
+  stops a runtime because its transcripts could not be measured.
   See [the descriptor](../contracts/forager/v1/README.md#the-descriptor).
 - `SocketGrace` is how long the run socket keeps accepting after the runtime exits, so
   a hook on its last event is still read. Zero or less means 200 ms. It is for tests:
