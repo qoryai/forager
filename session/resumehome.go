@@ -63,6 +63,9 @@ func resumeOf(rt runtimes.Runtime, env []string) *sessionResume {
 	home := strings.TrimSuffix(value, "/") + "/"
 	s.Prefix = home + s.tail
 	s.Path = home + strings.TrimPrefix(rs.Path, lead)
+	if rs.SubagentPath != "" {
+		s.SubagentPath = home + strings.TrimPrefix(rs.SubagentPath, lead)
+	}
 	return s
 }
 

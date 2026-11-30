@@ -259,8 +259,8 @@ func (r *Run) checkSession(spec SessionSpec) (runSpec, runtimes.Runtime, error) 
 	if s.StopGrace == 0 {
 		s.StopGrace = DefaultStopGrace
 	}
-	if s.Timeout < 0 || s.StopGrace < 0 {
-		return runSpec{}, nil, errors.New("the timeout or the stop grace is negative")
+	if s.Timeout < 0 || s.Inactivity < 0 || s.StopGrace < 0 {
+		return runSpec{}, nil, errors.New("the timeout, the inactivity limit or the stop grace is negative")
 	}
 	if err := CheckStopSignal(s.StopSignal); err != nil {
 		return runSpec{}, nil, err
@@ -1015,6 +1015,9 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 	summaries, _ := rt.(runtimes.Summaries)
 	// tr sends the runtime's transcript, for a runtime with resume; nil otherwise.
 	var tr *transcript
+	// shared is tr for the goroutines of the socket and the output, which start before
+	// tr is set: it is stored once tr is ready, before the launch starts.
+	var shared atomic.Pointer[transcript]
 	// resumedID is the restored session id, a string, once the launch keeps the resume
 	// arguments the session added. The runtime's first dev.qory.runtime.started then
 	// has source resume where its rule sets startup, as Codex's thread.started does
@@ -1033,8 +1036,10 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 				e.Data = maps.Clone(e.Data)
 				e.Data["source"] = "resume"
 			}
-			if id, ok := e.Data["session_id"].(string); ok && tr != nil {
-				tr.started(id)
+			if t, id := shared.Load(), e.Data["session_id"]; t != nil {
+				if id, ok := id.(string); ok {
+					t.started(id)
+				}
 			}
 			if id, ok := e.Data["session_id"].(string); ok && e.Data["agent_id"] == nil {
 				launchThread.Store(id)
@@ -1050,9 +1055,21 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 	// is drained counts, and only behind a wall: without one there is no enclosure.
 	var measureMu sync.Mutex
 	var measure map[string]any
+	// activity is the timer of SessionSpec.Inactivity, nil for none: a record of the
+	// run socket other than the measure, each read of the runtime's output and the
+	// growth of a transcript are progress. It starts with the runtime, beside the time
+	// limit.
+	clock := spec.idleClock
+	if clock == nil {
+		clock = time.Now
+	}
+	activity := newIdle(spec.Inactivity, clock)
 	// records returns an error for a setup record that is not recorded; Serve counts it
 	// against the cap on a connection's bad lines.
 	records := func(rec runtimes.Record) error {
+		if rec.Source != runtimes.SourceMeasure {
+			activity.progress()
+		}
 		switch rec.Source {
 		case runtimes.SourceSetup:
 			return setupSteps.handle(rec)
@@ -1064,8 +1081,8 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 			}
 			return nil
 		}
-		if tr != nil {
-			tr.record(rec)
+		if t := shared.Load(); t != nil {
+			t.record(rec)
 		}
 		mapper.Handle(rec)
 		return nil
@@ -1212,10 +1229,15 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 	// the runtime below, and a panic in between.
 	endTranscript := func() {}
 	if tr != nil {
+		if activity != nil {
+			tr.progress, tr.quiet = activity.progress, activity.quiet
+			tr.subagentBaseline()
+		}
+		shared.Store(tr)
 		endTranscript = tr.start(cmp.Or(spec.transcriptPoll, transcriptPoll))
 	}
 	defer endTranscript()
-	proc := &process{stop: runtimes.StopSignal(spec.StopSignal), grace: spec.StopGrace, command: launch.Command, args: launch.Args, env: launch.Env, dir: launch.Dir, stdin: spec.Stdin, stdout: stdout, stderr: stderr, logs: logs, masker: masker, harness: hidden, output: output, cols: cols, rows: rows, resized: resized}
+	proc := &process{progress: activity.progressFunc(), stop: runtimes.StopSignal(spec.StopSignal), grace: spec.StopGrace, command: launch.Command, args: launch.Args, env: launch.Env, dir: launch.Dir, stdin: spec.Stdin, stdout: stdout, stderr: stderr, logs: logs, masker: masker, harness: hidden, output: output, cols: cols, rows: rows, resized: resized}
 	// The limit ends the runtime and nothing else: the wall is closed on the caller's
 	// context, as after any exit. The run being closed from outside ends it the same
 	// way.
@@ -1232,16 +1254,18 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 		stopLimit = func() { limit.Stop() }
 	}
 	defer stopLimit()
+	activity.arm(func() { cancelLimitCause(errInactive) })
+	defer activity.stop()
 	r.stops.arm(stopRuntime)
-	// Whether the session was cancelled, and whether it timed out, is decided the moment
-	// the runtime's exit is observed. Cancelled: the caller's context had ended by then,
-	// and neither the limit nor the gateway's close had ended the runtime's context
-	// first; the first end is the cause. Timed out: the limit ended it first, and its
-	// stop signal reached the runtime before the exit was observed; a runtime that
-	// exited by itself before that signal, whatever its status, is decided by its exit.
-	// What ends the context later changes nothing. A stop in the gateway's answer to a
-	// batch is decided after the exit, below.
-	var cancelled, timedOut bool
+	// Whether the session was cancelled, and whether it timed out or was inactive, is
+	// decided the moment the runtime's exit is observed. Cancelled: the caller's context
+	// had ended by then, and neither a limit nor the gateway's close had ended the
+	// runtime's context first; the first end is the cause. Timed out, or inactive: that
+	// limit ended it first, and its stop signal reached the runtime before the exit was
+	// observed; a runtime that exited by itself before that signal, whatever its status,
+	// is decided by its exit. What ends the context later changes nothing. A stop in the
+	// gateway's answer to a batch is decided after the exit, below.
+	var cancelled, timedOut, inactive bool
 	// postingAtExit is the count of events on the link in batches whose post began when
 	// the runtime's exit was observed, -1 until then.
 	var postingAtExit atomic.Int64
@@ -1249,8 +1273,9 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 	decide := sync.OnceFunc(func() {
 		postingAtExit.Store(int64(r.posts.Posting()))
 		cause := context.Cause(limited)
-		cancelled = ctx.Err() != nil && !errors.Is(cause, errTimeout) && !errors.Is(cause, errRunClosed) && !errors.Is(cause, errModelKeyStop)
+		cancelled = ctx.Err() != nil && !errors.Is(cause, errTimeout) && !errors.Is(cause, errInactive) && !errors.Is(cause, errRunClosed) && !errors.Is(cause, errModelKeyStop)
 		timedOut = errors.Is(cause, errTimeout) && proc.stopped.Load()
+		inactive = errors.Is(cause, errInactive) && proc.stopped.Load()
 	})
 	proc.exited = func() {
 		decide()
@@ -1259,12 +1284,12 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 		}
 	}
 	// The setup's records are recorded once the launch starts; a command that exits
-	// otherwise than 0 once the session stops the launch, at the limit, the context's
+	// otherwise than 0 once the session stops the launch, at a limit, the context's
 	// end or the run's close, was cancelled. The end of limited once the launch exited
 	// is no stop.
 	setupSteps.start(func() bool {
 		cause := context.Cause(limited)
-		return errors.Is(cause, errTimeout) || errors.Is(cause, errModelKeyStop) || ctx.Err() != nil || errors.Is(context.Cause(runCtx), errRunClosed)
+		return errors.Is(cause, errTimeout) || errors.Is(cause, errInactive) || errors.Is(cause, errModelKeyStop) || ctx.Err() != nil || errors.Is(context.Cause(runCtx), errRunClosed)
 	})
 	afterSteps.start(func() bool { return false })
 	var exit exitStatus
@@ -1279,6 +1304,7 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 		exit, err = proc.runPipes(limited)
 	}
 	closeRoute()
+	activity.stop()
 	// A run closed from outside has nothing further posted, whatever the runtime's
 	// status.
 	closed := errors.Is(context.Cause(runCtx), errRunClosed)
@@ -1306,7 +1332,7 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 		codexUsage = tr.codexUsage(codexThread)
 	}
 	// A setup step still open when the launch ended has no exit status.
-	setupSteps.finish(closed || timedOut || cancelled)
+	setupSteps.finish(closed || timedOut || inactive || cancelled)
 	if err != nil && !closed {
 		r.stops.end()
 		if writesResult {
@@ -1329,7 +1355,7 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 	// event queued so far was in a batch whose post began before the exit, the session
 	// writes a heartbeat for that batch. The gateway takes a stop back once it accepts
 	// dev.qory.session.exited, so the answer is read before that event is written.
-	if !closed && !timedOut && !cancelled {
+	if !closed && !timedOut && !inactive && !cancelled {
 		if at := postingAtExit.Load(); at < 0 || int64(r.posts.Queued()) == at {
 			r.beat()
 		}
@@ -1339,11 +1365,11 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 	}
 	stopReason := r.stops.end()
 	// After runs in a new container once the runtime exited, whatever ended it: its exit
-	// with any status, 125 included, the time limit, a stop in a batch's answer (a pause,
-	// or model_key_unauthorized), or a stop from outside. Only a run closed from outside
-	// starts none. When the launch failed before any container existed, After still
-	// starts, on the unchanged workspace. The step ends before the session's
-	// dev.qory.session.exited.
+	// with any status, 125 included, the time limit, the inactivity limit, a stop in a
+	// batch's answer (a pause, or model_key_unauthorized), or a stop from outside. Only
+	// a run closed from outside starts none. When the launch failed before any
+	// container existed, After still starts, on the unchanged workspace. The step ends
+	// before the session's dev.qory.session.exited.
 	if len(spec.After) > 0 && !closed {
 		r.runAfter(afterRun{
 			ctx: ctx, runCtx: runCtx, spec: spec, enclosure: enclosure, unwrapAgent: unwrapAgent,
@@ -1359,6 +1385,12 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 	case timedOut:
 		// The time limit stopped the runtime before it said how it went.
 		state, reason = event.StateCancelled, event.ReasonTimeout
+	case inactive:
+		// The inactivity limit stopped the runtime. No reason on the wire stands for
+		// this stop: the runtime's exit decides, before a stop in a batch's answer.
+		if exit.code == 0 {
+			state = event.StateSucceeded
+		}
 	case cancelled:
 		// It was stopped from where it was started, a Ctrl-C, before it said how it went.
 		state, reason = event.StateCancelled, event.ReasonInterrupted
@@ -1370,7 +1402,8 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 	case exit.code == 0:
 		state = event.StateSucceeded
 	}
-	exited := map[string]any{"session": n, "state": state, "exit_code": exit.code, "duration_ms": time.Since(start).Milliseconds()}
+	elapsed := time.Since(start)
+	exited := map[string]any{"session": n, "state": state, "exit_code": exit.code, "duration_ms": elapsed.Milliseconds()}
 	if exit.signal != "" {
 		exited["signal"] = exit.signal
 	}
@@ -1393,7 +1426,7 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 	if writesResult && !closed {
 		r.writeCodexResult(n, codexThread, state, codexUsage, masker, hidden, neutralText)
 	}
-	res := &Result{RunID: r.id, Dir: dir, SessionDir: sessionDir, Session: n, ExitCode: exit.code, Signal: exit.signal, State: state, Reason: reason, TimedOut: timedOut && !closed, Cancelled: cancelled, RunClosed: closed, After: afterSteps.result()}
+	res := &Result{RunID: r.id, Dir: dir, SessionDir: sessionDir, Session: n, ExitCode: exit.code, Signal: exit.signal, State: state, Reason: reason, TimedOut: timedOut && !closed, Inactive: inactive && !closed, Cancelled: cancelled, RunClosed: closed, Duration: elapsed, After: afterSteps.result()}
 	switch {
 	case closed:
 		// The gateway wrote the session's dev.qory.session.exited in its stream when it
@@ -1405,6 +1438,10 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 		r.own(event.SessionExited, exited)
 	case timedOut:
 		r.open.Report(fmt.Sprintf("the runtime was stopped at the limit of %s", spec.Timeout))
+		r.write(event.SessionExited, exited)
+	case inactive:
+		// The inactivity limit came first: a stop in a batch's answer during the grace
+		// set neither the state nor a report.
 		r.write(event.SessionExited, exited)
 	case stopReason != "":
 		r.open.Report(stopReports[stopReason])

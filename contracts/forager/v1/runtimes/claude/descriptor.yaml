@@ -175,6 +175,9 @@ resume:
   path_from: transcript_path
   path: ~/.claude/projects/{cwd_slug}/{session_id}.jsonl
   prefix: ~/.claude/projects/
+  # A subagent's transcript lies in a folder named after the main transcript, as the
+  # agent_transcript_path of SubagentStop's hook input shows (fixture subagent).
+  subagent_path: ~/.claude/projects/{cwd_slug}/{session_id}/subagents/agent-*.jsonl
   args: ["--resume", "{session_id}"]
 # A subagent's message has its agent_id and, in parent_tool_use_id, the id of the Agent
 # or Skill tool call that started the subagent.

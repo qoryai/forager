@@ -104,6 +104,9 @@ resume:
   home_var: CODEX_HOME
   path: ${CODEX_HOME}/sessions/*/*/*/rollout-*-{session_id}.jsonl
   prefix: ${CODEX_HOME}/sessions/
+  # A child agent writes the rollout of its thread beside the launch's rollout, with
+  # the child's thread id in the name: the rollouts the launch's usage sums.
+  subagent_path: ${CODEX_HOME}/sessions/*/*/*/rollout-*.jsonl
   args: [resume, "{session_id}"]
   after: exec
   place: before_last

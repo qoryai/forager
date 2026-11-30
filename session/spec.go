@@ -534,13 +534,14 @@ type SessionSpec struct {
 	// with -1 and the reason as its line. A removal that the context's end cuts is tried
 	// again as the session ends. The step ends before the session's
 	// dev.qory.session.exited, whose state and exit status stay the runtime's;
-	// Result.After is the step's outcome. A runtime stopped at the Timeout, a pause and
-	// a runtime stopped by the context's end all get After. The step, the agent's
-	// container's removal and After's start included, is cut off at AfterTimeout, 5 s
-	// from SIGTERM to SIGKILL, 1 s for After's last output and 1 minute for the removal
-	// and the start; after the context's end it gets StopGrace from that moment, and its
-	// step then ends cancelled with -1. A run closed from outside before After starts gets
-	// none, and one closed while After runs ends the step cancelled with -1. After runs
+	// Result.After is the step's outcome. A runtime stopped at the Timeout or the
+	// Inactivity, a pause and a runtime stopped by the context's end all get After. The
+	// step, the agent's container's removal and After's start included, is cut off at
+	// AfterTimeout, 5 s from SIGTERM to SIGKILL, 1 s for After's last output and 1
+	// minute for the removal and the start; after the context's end it gets StopGrace
+	// from that moment, and its step then ends cancelled with -1. A run closed from
+	// outside before After starts gets none, and one closed while After runs ends the
+	// step cancelled with -1. After runs
 	// after every other exit, 125 included: when the launch failed before any container
 	// existed, such as a docker run that exited 125 with no container, After still starts
 	// on the unchanged workspace, and when its container cannot start for the same cause,
@@ -559,10 +560,19 @@ type SessionSpec struct {
 	// stops it, and dev.qory.session.exited contains the reason. qory passes the time
 	// left of the run's limit.
 	Timeout time.Duration
+	// Inactivity is how long the runtime may run with no progress, from its start; zero
+	// means no limit. Progress is any of these: a transcript of the session grows, the
+	// main one or a subagent's, measured every second; the runtime writes output, any
+	// bytes of it, or a setup command a line; a record other than the measure reaches
+	// the run socket, such as a hook's. At the limit the runtime is stopped as at the Timeout,
+	// and Result.Inactive is true. dev.qory.session.exited has no reason for it: the
+	// runtime's exit decides, failed for a runtime the stop killed. A Timeout that falls
+	// first wins.
+	Inactivity time.Duration
 	// StopSignal is the signal that asks the runtime to leave when the session stops it,
-	// at the Timeout or the context's end: one CheckStopSignal passes. A runtime may
-	// close a session on one signal and drop it on another, and which is the runtime's
-	// to say, not the session's. Empty means the Runtime's, and DefaultStopSignal when it
+	// at the Timeout, the Inactivity or the context's end: one CheckStopSignal passes. A
+	// runtime may close a session on one signal and drop it on another, and which is the
+	// runtime's to say, not the session's. Empty means the Runtime's, and DefaultStopSignal when it
 	// names none.
 	StopSignal string
 	// StopGrace is how long the runtime gets between the stop signal and SIGKILL: the
@@ -579,6 +589,9 @@ type SessionSpec struct {
 	// transcriptPoll is how often the session reads the runtime's transcript; zero
 	// means [transcriptPoll]. A test sets it.
 	transcriptPoll time.Duration
+	// idleClock is the clock of the Inactivity limit; nil means time.Now. A test sets
+	// it.
+	idleClock func() time.Time
 }
 
 // RuntimeInstall is a runtime's program as the caller installed it on this machine.
@@ -744,7 +757,8 @@ type Result struct {
 	// dev.qory.session.exited: succeeded, failed, cancelled or paused, and the reason, empty
 	// when there is none. When the runtime exits by itself, its exit decides, succeeded
 	// on 0 and failed otherwise, with no reason. At the spec's Timeout, TimedOut, they
-	// are cancelled and timeout. When the session was stopped from where it was started,
+	// are cancelled and timeout. At the spec's Inactivity, Inactive, the runtime's exit
+	// decides, with no reason. When the session was stopped from where it was started,
 	// Cancelled, they are cancelled and interrupted. After the gateway's answer to a
 	// batch had stop, up to the answer to the batch the session posts once the runtime
 	// exited, they are paused and model_key_limit: the run pauses, and the caller
@@ -758,14 +772,21 @@ type Result struct {
 	// signal reached it at the limit before its exit was observed. A runtime that exited
 	// by itself before that signal is decided by its exit, and TimedOut is false.
 	TimedOut bool
+	// Inactive is true when the session stopped the runtime at the spec's Inactivity:
+	// its stop signal reached the runtime after no progress for that long, before the
+	// runtime's exit was observed. A runtime that exited by itself before that signal is
+	// decided by its exit, and Inactive is false. TimedOut and Cancelled are false with
+	// Inactive.
+	Inactive bool
 	// Cancelled says the join's context had ended when the session observed the
 	// runtime's exit, whatever the exit status or the signal, and whoever stopped the
 	// runtime: the session at the context's end, or the runtime itself, at a Ctrl-C
 	// that reached both. In a race it is whichever the session saw first: a context
 	// that had ended when the exit was observed makes it true. A context that ends
-	// later leaves it false, as do the time limit, which is TimedOut, a run the gateway
-	// closed before the context ended, which is RunClosed, and a signal from elsewhere
-	// while the context lasts: Cancelled is never true with TimedOut or with RunClosed.
+	// later leaves it false, as do the time limit, which is TimedOut, the inactivity
+	// limit, which is Inactive, a run the gateway closed before the context ended, which
+	// is RunClosed, and a signal from elsewhere while the context lasts: Cancelled is
+	// never true with TimedOut, Inactive or RunClosed.
 	// When it is true, dev.qory.session.exited is cancelled with interrupted.
 	Cancelled bool
 	// RunClosed says the gateway closed the run, a 410 on the gateway's link, or the
@@ -779,6 +800,11 @@ type Result struct {
 	// session_lost when it heard nothing from the session for three heartbeat
 	// intervals, and batch_refused when it refused a batch from the run's session.
 	ClosedReason string
+	// Duration is how long the session ran: duration_ms of its dev.qory.session.exited,
+	// to the nanosecond. It counts from dev.qory.session.started, so the wall's start
+	// and the setup commands are in it, and ends once the runtime exited and After, when
+	// the spec has one, ended.
+	Duration time.Duration
 	// After is the outcome of the session's after step, SessionSpec.After's: nil when
 	// the spec has no After, and when the run was closed from outside before After
 	// started; a run closed while After runs has it cancelled with ExitCode -1. Join
