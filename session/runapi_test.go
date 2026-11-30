@@ -1045,3 +1045,50 @@ func TestAWalledRunWithARunAPIStampsTheSession(t *testing.T) {
 		t.Errorf("the launch's password %q, the proxy URL's %q", w.got.ProxyPassword, password)
 	}
 }
+
+// TestHostWorkSendsTheLastAcceptedSession pins the session of a request of Run.RunAPI's
+// client: 0 before the first join, 1 after session 1, and 1 still after a second join
+// the gateway refused with 403, whose number the gateway never answered 200.
+func TestHostWorkSendsTheLastAcceptedSession(t *testing.T) {
+	sp, g := specGateway(t, "FAKE_EXIT=0")
+	hasRunAPI(g)
+	joins := 0
+	g.OnJoin(func(linktest.Join) linktest.Reply {
+		joins++
+		if joins == 2 {
+			return linktest.Reply{Status: 403, Body: linktest.Refusal("placeholder_conflict", "gateway", "HOME")}
+		}
+		return linktest.Reply{Status: 200, Body: map[string]any{"version": 1, "session": joins}}
+	})
+	ctx := context.Background()
+	r, err := session.Open(ctx, opened(sp))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close(ctx, session.Outcome{State: event.StateSucceeded})
+	client, base, err := r.RunAPI()
+	if err != nil {
+		t.Fatal(err)
+	}
+	get := func() {
+		t.Helper()
+		resp, err := client.Get(base + "/work-item")
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+	}
+	get()
+	if _, err := r.Join(ctx, sp.SessionSpec); err != nil {
+		t.Fatal(err)
+	}
+	get()
+	var ref *session.Refusal
+	if _, err := r.Join(ctx, sp.SessionSpec); !errors.As(err, &ref) || ref.Code != "placeholder_conflict" {
+		t.Fatalf("the second join: %v, want the 403", err)
+	}
+	get()
+	if got, want := g.Sessions(), []string{"0", "1", "1"}; !slices.Equal(got, want) {
+		t.Errorf("the proxy got Qory-Session %q, want %q", got, want)
+	}
+}
