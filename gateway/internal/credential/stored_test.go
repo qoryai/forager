@@ -349,7 +349,7 @@ func TestStepsGoOnEveryUseOfTheCredential(t *testing.T) {
 		{Hosts: []string{"pypi.example.com"}, Scheme: "basic", Username: "reader", Paths: []string{"/simple/*"}},
 		{Hosts: []string{"files.pypi.example.com"}, Scheme: "basic", Username: "reader", Paths: []string{"/packages/*"}},
 	}}
-	held, err := ResolveWith(context.Background(), defs, []policy.Selected{{Name: "npm-source"}, {Name: "plain"}}, []Stored{stored}, "", policy.Observe, nil, func(l string) { t.Log(l) })
+	held, err := ResolveWith(context.Background(), defs, []policy.Selected{{Name: "npm-source"}, {Name: "plain"}}, []Stored{stored}, "", policy.Observe, nil, func(l string) { t.Log(l) }, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

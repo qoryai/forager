@@ -273,7 +273,7 @@ func TestAppliedCredentialsListSteps(t *testing.T) {
 		{Name: "npm-source", Steps: "read", Value: func() []byte { return []byte("fake-src-0001") }, Apply: []credential.StoredApply{{Hosts: []string{"npm.example.com"}, Scheme: "bearer", Paths: []string{"/npm/*"}}}},
 		{Name: "work-1", Value: func() []byte { return []byte("fake-work-0001") }, Apply: []credential.StoredApply{{Hosts: []string{"git.example"}, Scheme: "bearer"}}},
 	}
-	held, err := credential.ResolveWith(context.Background(), nil, nil, stored, "", policy.Observe, nil, func(l string) { t.Log(l) })
+	held, err := credential.ResolveWith(context.Background(), nil, nil, stored, "", policy.Observe, nil, func(l string) { t.Log(l) }, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
