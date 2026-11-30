@@ -27,8 +27,8 @@ const StepReadRule = "wall:steps-read"
 // credential with [Credential.StepRead] for an unprivileged connection.
 var stepReadMethods = []string{http.MethodGet, http.MethodHead}
 
-// methodOverrides are the headers some servers read as the request's method in place
-// of the request's method: an unprivileged connection's request to a host of a credential with
+// methodOverrides are the headers that some servers read in place of the request's
+// method: an unprivileged connection's request to a host of a credential with
 // [Credential.StepRead] that has any of them gets a 403.
 var methodOverrides = []string{"X-HTTP-Method-Override", "X-HTTP-Method", "X-Method-Override"}
 

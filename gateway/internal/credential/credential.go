@@ -847,7 +847,8 @@ func (d Definition) Check() error {
 
 // checkSteps refuses steps on a model key, a value other than read, and steps on a
 // definition without paths: an adapter's answer then claims paths within them, so the
-// proxy sets the token on a step's request only on paths the machine gives.
+// proxy sets the token on a step's request only on the paths of the machine's
+// definition.
 func (d Definition) checkSteps() error {
 	name := accesskey.ShownName(d.Name, false)
 	switch {

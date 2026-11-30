@@ -78,8 +78,9 @@ type Credential struct {
 	PushRef string
 	// StepRead makes the proxy set the credential on a request of an unprivileged
 	// connection too, but only on an exact GET or HEAD with no method-override header
-	// ([stepRead]); every other request of such a connection to its hosts, one with a
-	// method-override header too, gets a 403 with [StepReadRule]. False: no request of an unprivileged connection gets it.
+	// ([stepRead]). Every other request of such a connection to its hosts gets a 403
+	// with [StepReadRule], but TRACE and TRACK, which get the 405 of [EchoMethod].
+	// False: no request of an unprivileged connection gets the credential.
 	StepRead bool
 }
 
