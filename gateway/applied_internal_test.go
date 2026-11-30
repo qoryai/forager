@@ -13,6 +13,7 @@ import (
 	"github.com/qoryai/forager/accesskey"
 	"github.com/qoryai/forager/contracts"
 	"github.com/qoryai/forager/gateway/internal/credential"
+	"github.com/qoryai/forager/gateway/internal/run"
 	"github.com/qoryai/forager/gateway/internal/tool"
 	"github.com/qoryai/forager/policy"
 	"github.com/qoryai/forager/refusal"
@@ -259,6 +260,46 @@ func TestALinkRefusalSendsNoSecret(t *testing.T) {
 		}
 		if err := schema.Validate(doc); err != nil {
 			t.Errorf("%v: link-refusal.schema.json refuses %s: %v", c.err, w.Body, err)
+		}
+	}
+}
+
+// TestAppliedCredentialsListSteps pins steps on run.policy_applied's credentials: a
+// credential from the server with steps read is listed with steps read on each item,
+// which validates against the event's schema, a credential without steps with none, and
+// run.ProxyUses sets StepRead on each use with steps read alone. No entry has the value.
+func TestAppliedCredentialsListSteps(t *testing.T) {
+	stored := []credential.Stored{
+		{Name: "npm-source", Steps: "read", Value: func() []byte { return []byte("fake-src-0001") }, Apply: []credential.StoredApply{{Hosts: []string{"npm.example.com"}, Scheme: "bearer", Paths: []string{"/npm/*"}}}},
+		{Name: "work-1", Value: func() []byte { return []byte("fake-work-0001") }, Apply: []credential.StoredApply{{Hosts: []string{"git.example"}, Scheme: "bearer"}}},
+	}
+	held, err := credential.ResolveWith(context.Background(), nil, nil, stored, "", policy.Observe, nil, func(l string) { t.Log(l) }, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Close()
+	pol := &policy.Loaded{Policy: policy.Policy{Version: 1, Egress: policy.Egress{Mode: policy.Observe}}, Source: "none"}
+	a := appliedOf(pol, nil, held, nil, nil)
+	schema, err := contracts.Compile("events/run.policy_applied.schema.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := schema.Validate(a); err != nil {
+		t.Errorf("the members do not validate: %v", err)
+	}
+	want := []any{
+		map[string]any{"name": "npm-source", "hosts": []any{"npm.example.com"}, "scheme": "bearer", "paths": []any{"/npm/*"}, "steps": "read"},
+		map[string]any{"name": "work-1", "hosts": []any{"git.example"}, "scheme": "bearer"},
+	}
+	if got := a["credentials"]; !reflect.DeepEqual(got, want) {
+		t.Errorf("credentials %v, want %v", got, want)
+	}
+	if s := stringOf(a); strings.Contains(s, "fake-src-0001") || strings.Contains(s, "fake-work-0001") {
+		t.Errorf("a value in the members: %s", s)
+	}
+	for _, u := range run.ProxyUses(held) {
+		if u.StepRead != (u.Name == "npm-source") {
+			t.Errorf("the proxy's use of %s has StepRead %v", u.Name, u.StepRead)
 		}
 	}
 }

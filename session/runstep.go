@@ -122,13 +122,16 @@ type runningStep struct {
 // the run's inside network, as the wall's user with the flags of the setup container,
 // with the working folder writable at /workspace, spec.Mounts and, for a run with an
 // authority, the bundle. The paths of the working folder in spec.Command are written as
-// /workspace. Its environment is the relay's proxy variables and the
-// bundle's: no run secret, no placeholder and no QORY_RUN_API. It has no nested Docker
-// daemon, no hook socket and no home. While a step container may run, every connection
-// of the wall's relay is unprivileged: the gateway's proxy applies the run's allow list
-// to its requests and records them, sets no credential on them, sends none of them to
-// a tool and returns 403 for each run API request. A service that an unprivileged
-// setup container runs is reached by the name qory-setup, as from a session.
+// /workspace. Its environment is the relay's proxy variables and the bundle's: no run
+// secret, no placeholder and no QORY_RUN_API. It has no nested Docker daemon, no hook
+// socket and no home. While a step container may run, every connection of the wall's
+// relay is unprivileged: the gateway's proxy applies the run's allow list to its
+// requests and records them, and sets no credential on them but one with steps read on
+// an exact GET or HEAD to its hosts and paths. It returns 403 for any other method but
+// TRACE and TRACK, and for a method-override header, to that credential's hosts, sends
+// none of the requests to a tool and returns 403 for each run API request. A service
+// that an unprivileged setup container runs is reached by the name qory-setup, as from
+// a session.
 //
 // RunStep writes one step, numbered on from the run's last step, of kind
 // event.StepContainer, with the run's masker applied to spec.Name, the command's output

@@ -333,3 +333,64 @@ func TestAValueThatExpiresIsRenewedOnA401(t *testing.T) {
 		t.Errorf("forge's Rejected was called %d times, want once per use", calls)
 	}
 }
+
+// TestStepsGoOnEveryUseOfTheCredential pins steps: a definition with steps read and
+// paths, and a credential from the server with steps read, give it to each of their
+// uses, and a credential without steps to none. Check refuses steps on a model key,
+// steps other than read, and steps without paths, for env and for an adapter, each
+// with the fix first.
+func TestStepsGoOnEveryUseOfTheCredential(t *testing.T) {
+	t.Setenv("SRC_TOKEN", "a-token")
+	defs := []Definition{
+		{Name: "npm-source", Env: "SRC_TOKEN", Hosts: []string{"npm.example.com"}, Scheme: "bearer", Paths: []string{"/npm/*"}, Steps: "read"},
+		{Name: "plain", Env: "SRC_TOKEN", Hosts: []string{"plain.example"}, Scheme: "bearer"},
+	}
+	stored := Stored{Name: "pypi-source", Steps: "read", Value: func() []byte { return []byte("v") }, Apply: []StoredApply{
+		{Hosts: []string{"pypi.example.com"}, Scheme: "basic", Username: "reader", Paths: []string{"/simple/*"}},
+		{Hosts: []string{"files.pypi.example.com"}, Scheme: "basic", Username: "reader", Paths: []string{"/packages/*"}},
+	}}
+	held, err := ResolveWith(context.Background(), defs, []policy.Selected{{Name: "npm-source"}, {Name: "plain"}}, []Stored{stored}, "", policy.Observe, nil, func(l string) { t.Log(l) }, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Close()
+	want := map[string]string{"npm-source": "read", "plain": "", "pypi-source": "read"}
+	if len(held.Uses) != 4 {
+		t.Fatalf("uses %+v", held.Uses)
+	}
+	for _, u := range held.Uses {
+		if u.Steps != want[u.Name] {
+			t.Errorf("the use of %s has steps %q, want %q", u.Name, u.Steps, want[u.Name])
+		}
+	}
+	// A name of 64 characters, the most a definition's name has, so each first line is
+	// checked at its longest.
+	long := "src-" + strings.Repeat("a", 60)
+	for _, c := range []struct {
+		def  Definition
+		want string
+	}{
+		{Definition{Name: long, Env: "SRC_TOKEN", Format: "anthropic-messages", Endpoint: "https://api.model.example", Scheme: "bearer", Steps: "read"},
+			"credential " + long + ": remove steps\na model key never reaches a step"},
+		{Definition{Name: long, Env: "SRC_TOKEN", Hosts: []string{"npm.example.com"}, Scheme: "bearer", Paths: []string{"/npm/*"}, Steps: "write"},
+			"credential " + long + ": set steps to read\nread is the one value of steps; or remove steps"},
+		{Definition{Name: long, Env: "SRC_TOKEN", Hosts: []string{"npm.example.com"}, Scheme: "bearer", Steps: "read"},
+			"credential " + long + ": add paths\na step gets the credential only on its paths; or remove steps"},
+		{Definition{Name: long, Adapter: []string{"/bin/true"}, Steps: "read"},
+			"credential " + long + ": add paths\na step gets the credential only on its paths; or remove steps"},
+		{Definition{Name: long, Adapter: []string{"/bin/true"}, Paths: []string{"/npm/*"}, Steps: "read"}, ""},
+	} {
+		err := c.def.Check()
+		switch {
+		case c.want == "" && err != nil:
+			t.Errorf("%+v: %v", c.def, err)
+		case c.want != "" && (err == nil || err.Error() != c.want):
+			t.Errorf("%+v: %v; want %q", c.def, err, c.want)
+		}
+		if err != nil {
+			if first, _, _ := strings.Cut(err.Error(), "\n"); len(first) > 100 {
+				t.Errorf("%q: the first line has %d characters", first, len(first))
+			}
+		}
+	}
+}

@@ -592,9 +592,10 @@ the case of names, as on Linux, when a step must not change its read-only mounts
 
 While a step container may run, the run's forwarder marks every connection of the wall's
 relay as unprivileged. The gateway's proxy applies the run's allow list to each request
-and records it, sets no credential on it, sends none to a tool, which gets `403` with
-the rule `wall:unprivileged`, and returns `403` `unprivileged` for each run API
-request. A setup container started with `SetupSpec.Unprivileged` gets the same
+and records it, sets no credential on it but one with `steps: "read"` on an exact `GET`
+or `HEAD` ([package sources for steps](credentials.md#package-sources-for-steps)), sends
+none to a tool, which gets `403` with the rule `wall:unprivileged`, and returns `403`
+`unprivileged` for each run API request. A setup container started with `SetupSpec.Unprivileged` gets the same
 treatment, and `RunStep` runs beside it; beside a setup container without it, `RunStep`
 returns `Start the setup with Unprivileged to run steps: the setup container gets
 credentials.` A `Join` beside an unprivileged setup container returns `Call RemoveSetup

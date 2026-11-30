@@ -1341,7 +1341,7 @@ func (r *Run) storedUses() []credential.Stored {
 			continue
 		}
 		name := c.Name
-		out = append(out, credential.Stored{Name: name, Apply: r.applyOf(name), Placeholders: c.Placeholders, Format: c.Format, Endpoint: c.Endpoint, OAuth: c.Auth.OAuth,
+		out = append(out, credential.Stored{Name: name, Apply: r.applyOf(name), Placeholders: c.Placeholders, Steps: c.Steps, Format: c.Format, Endpoint: c.Endpoint, OAuth: c.Auth.OAuth,
 			AccountHeader: c.Auth.AccountHeader, AccountClaim: c.Auth.AccountClaim, Entry: keyEntry(c), Rejected: r.renew.rejected(name), Value: func() []byte {
 				r.mu.Lock()
 				defer r.mu.Unlock()
@@ -1399,7 +1399,8 @@ func ProxyUses(held *credential.Held) []proxy.Credential {
 	keys := GroupKeys(held)
 	uses := make([]proxy.Credential, 0, len(held.Uses))
 	for _, u := range held.Uses {
-		c := proxy.Credential{Name: u.Name, Hosts: u.Hosts, Scheme: u.Scheme, Username: u.Username, Header: u.Header, Paths: u.Paths, PushRef: u.PushRef}
+		c := proxy.Credential{Name: u.Name, Hosts: u.Hosts, Scheme: u.Scheme, Username: u.Username, Header: u.Header, Paths: u.Paths, PushRef: u.PushRef,
+			StepRead: u.Steps == server.StepsRead}
 		if u.Format != "" {
 			c.Placeholder = link.GroupPlaceholder(keys, u.Name)
 		}

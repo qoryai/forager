@@ -1649,6 +1649,9 @@ func appliedOf(pol *policy.Loaded, beside []map[string][]string, held *credentia
 			if u.Paths != nil {
 				uses[i]["paths"] = shownValues(u.Paths)
 			}
+			if u.Steps != "" {
+				uses[i]["steps"] = u.Steps
+			}
 		}
 		a["credentials"] = uses
 	}

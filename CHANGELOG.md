@@ -392,6 +392,24 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Added
 
+- Add `steps: "read"` to a host credential so a step can download from a private
+  package source, such as `npm ci` or `pip install` in a check. Without it a step gets
+  no credential and the source answers `401`. On a step's connection, and an
+  unprivileged setup container's, the run's proxy sets the credential only on an exact
+  `GET` or `HEAD` to its hosts and paths, with no `X-HTTP-Method-Override`,
+  `X-HTTP-Method` or `X-Method-Override` header. Any other method from a step to its
+  hosts but `TRACE` and `TRACK`, which get `405` as on every credential's host, and a
+  request with one of those headers, gets `403` with the rule
+  `wall:steps-read`, first line `qory: run this from the
+  session: steps send only GET or HEAD here, with no method-override header.` Every
+  `apply` item needs `paths`. Store a token that can only read packages: a step can do
+  everything the token allows with a `GET`. `steps` on a harness or push credential,
+  on a model key, a value other than `read`, and an item without `paths` are
+  `run_configuration_invalid`. A machine's credential takes `steps: read`
+  (`gateway.Credential.Steps`) and needs `paths`. `dev.qory.run.policy_applied` lists
+  `steps: "read"` on each use. Sessions get the credential as before. A gateway built
+  before this change refuses a run configuration with `steps`
+  (`run_configuration_invalid`).
 - `key-shapes.json` and `key-shapes.schema.json`: the default key shapes that a masker
   replaces with `***` are a data file, which `mask.Shapes()` reads. Each shape has a
   `name`, a `prefix`, `any_case`, `blank`, an `alphabet` of ranges and single

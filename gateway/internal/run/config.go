@@ -253,6 +253,10 @@ type Credential struct {
 	Format, Endpoint string
 	OAuth            bool
 	KeyPrefixes      []string
+	// Steps, read, makes the proxy also set the secret on a step's GET and HEAD to
+	// Hosts and Paths, which it then needs; empty means no step gets it. A model key
+	// has none.
+	Steps string
 }
 
 // Check refuses a definition that cannot be one, so a command reading the machine's
