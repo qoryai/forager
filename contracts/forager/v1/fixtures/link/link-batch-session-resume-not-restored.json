@@ -10,7 +10,7 @@
     "data": {
       "session": 1,
       "state": "not_restored",
-      "fix": "Check that the control plane has the transcript of run 0b6f2c1e-4d5a-4b8e-9c3f-2a7d1e5b9f60",
+      "fix": "Check that Qory Apiary has the transcript of run 0b6f2c1e-4d5a-4b8e-9c3f-2a7d1e5b9f60",
       "cause": "the gateway returned 404 not_found to the transcript request"
     }
   }

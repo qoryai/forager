@@ -6034,12 +6034,13 @@ request of a run with a run API (The session, below). Only a request of a step
 container or of a setup with `Unprivileged` reaches the proxy as sent, and it gets the
 `403` first.
 
-**The session.** Qory Apiary gets the number of the session that sent each request, so a
-push that waits in the forwarder while the next session starts is stored under the
-session that sent it. The run's forwarder reads the number when it reads the request's
-head, before any wait, and sets `Qory-Session: <n>` on the request, a decimal number, `0`
-for none. It takes off every `Qory-Session` the program sent, in any case, and a
-`Connection` that lists the header takes off nothing of the forwarder's.
+**The session.** Every request that reaches Qory Apiary carries the number of the session
+that sent it, also when the next session has started by then. Such a push came from a
+session that ended before its answer, so that agent never got a reply. The run's
+forwarder reads the number when it reads the request's head, before any wait, and sets
+`Qory-Session: <n>` on the request, a decimal number, `0` for none. It takes off every
+`Qory-Session` the program sent, in any case, and a `Connection` that lists the header
+takes off nothing of the forwarder's.
 
 - Behind a wall, every session of a run with a run API gets a proxy URL with a password
   of that session alone, as with a route (§The route to the caller, Which program
@@ -6170,7 +6171,7 @@ would read it as an option`. When the read or the write
 fails, the session starts the runtime without a resume and writes two lines of the
 session to `dev.qory.run.log`, with `stream: stderr`: `This run starts without its
 earlier conversation, which could not be restored.`, then `<fix>: <cause>`, with a fix
-such as `Check that the control plane has the transcript of run <run id>` for a read
+such as `Check that Qory Apiary has the transcript of run <run id>` for a read
 that failed.
 
 The session writes the outcome as `dev.qory.session.resume`, after its

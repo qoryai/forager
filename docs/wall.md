@@ -1263,7 +1263,8 @@ In a session with Docker, a read-only mount protects nothing from the agent. The
 reaches the daemon inside its container, and through it the agent can replace what is
 mounted read-only there. No test has tried this. The agent gets no secret and no network
 path from it: the relay's token and the session's table stay outside the container, and
-the network's limits sit outside it too. The files on the machine stay as they are.
+the network's limits sit outside it too. The files behind those mounts on the machine stay
+as they are.
 
 ## The details
 

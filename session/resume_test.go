@@ -153,7 +153,7 @@ func TestAResumeThatFailsStartsTheRuntimeWithoutIt(t *testing.T) {
 	if strings.Contains(out, "restored: ok") || !strings.Contains(out, "args: \n") {
 		t.Errorf("the runtime's output %q", out)
 	}
-	want := "This run starts without its earlier conversation, which could not be restored.\nCheck that the control plane has the transcript of run 0192f0c1-7d4e-7a2b-8c3d-4e5f6a7b8c9d: the gateway returned 404 not_found to the transcript request\n"
+	want := "This run starts without its earlier conversation, which could not be restored.\nCheck that Qory Apiary has the transcript of run 0192f0c1-7d4e-7a2b-8c3d-4e5f6a7b8c9d: the gateway returned 404 not_found to the transcript request\n"
 	if !strings.Contains(out, want) {
 		t.Errorf("no line %q in %q", want, out)
 	}
@@ -825,7 +825,7 @@ func TestTheSessionResumeEventHasEachState(t *testing.T) {
 	}{
 		{"restored", "ok\n", true, map[string]any{"session": 1.0, "state": "restored"}},
 		{"not restored", "", true, map[string]any{"session": 1.0, "state": "not_restored",
-			"fix":   "Check that the control plane has the transcript of run 0192f0c1-7d4e-7a2b-8c3d-4e5f6a7b8c9d",
+			"fix":   "Check that Qory Apiary has the transcript of run 0192f0c1-7d4e-7a2b-8c3d-4e5f6a7b8c9d",
 			"cause": "the gateway returned 404 not_found to the transcript request"}},
 		{"not asked", "ok\n", false, map[string]any{"session": 1.0, "state": "not_asked"}},
 	} {

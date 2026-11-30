@@ -240,7 +240,7 @@ func resumePlace(args []string, r runtimes.Resume) (int, bool) {
 
 // fetchFix is the fix of a resume whose read of the transcript of run runID failed.
 func fetchFix(runID string) string {
-	return "Check that the control plane has the transcript of run " + runID
+	return "Check that Qory Apiary has the transcript of run " + runID
 }
 
 // resumeOutcome is what a session's resume came to, the data of its
