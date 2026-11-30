@@ -214,18 +214,66 @@ func configModes(dir string) []string {
 	}
 	var out []string
 	for _, p := range []string{filepath.Dir(dir), dir, filepath.Join(dir, "config.json")} {
-		info, err := os.Stat(p)
-		if err != nil {
-			out = append(out, err.Error())
-			continue
-		}
-		owner := ""
-		if st, ok := info.Sys().(*syscall.Stat_t); ok {
-			owner = fmt.Sprintf(" %d:%d", st.Uid, st.Gid)
-		}
-		out = append(out, fmt.Sprintf("%s %v%s", p, info.Mode(), owner))
+		out = append(out, modeAndOwner(p))
 	}
 	return out
+}
+
+// modeAndOwner is the path p with its mode and its owner, uid:gid, as the user that
+// runs the probe sees them, or the error that user gets.
+func modeAndOwner(p string) string {
+	info, err := os.Stat(p)
+	if err != nil {
+		return err.Error()
+	}
+	owner := ""
+	if st, ok := info.Sys().(*syscall.Stat_t); ok {
+		owner = fmt.Sprintf(" %d:%d", st.Uid, st.Gid)
+	}
+	return fmt.Sprintf("%s %v%s", p, info.Mode(), owner)
+}
+
+// modeOwner is the helper as the agent of an enclosure with nested Docker, [ownerProbe].
+const modeOwner = "owner-check"
+
+// OwnerArgs are the arguments that make the helper run [ownerProbe].
+var OwnerArgs = []string{modeOwner}
+
+// The files [ownerProbe] writes into the working folder. A container the agent starts
+// writes OwnerInnerFile, as the user that container runs as by default. The agent
+// writes OwnerAgentFile.
+const (
+	OwnerInnerFile = "owner-check"
+	OwnerAgentFile = "owner-check-agent"
+)
+
+// ownerProbe is [modeOwner]'s program. It starts a container of the inner daemon with
+// the working folder bound at the same path, and that container writes OwnerInnerFile
+// there. Then it writes OwnerAgentFile there with no container. It prints the
+// container's exit status and output, the agent's uid and gid, and the mode and owner
+// of the folder and of each file as the agent sees them. It exits 1 when a write
+// failed.
+func ownerProbe() int {
+	wd, err := os.Getwd()
+	if err != nil {
+		fmt.Println("owner-check:", err)
+		return 1
+	}
+	status := 0
+	code, out := innerWrite(false, wd, OwnerInnerFile)
+	fmt.Printf("owner-check: the inner container exited %d: %s\n", code, out)
+	if code != 0 {
+		status = 1
+	}
+	if err := os.WriteFile(filepath.Join(wd, OwnerAgentFile), []byte("agent\n"), 0o644); err != nil {
+		fmt.Println("owner-check: the agent's write:", err)
+		status = 1
+	}
+	fmt.Printf("owner-check: the agent runs as %d:%d\n", os.Getuid(), os.Getgid())
+	for _, p := range []string{wd, filepath.Join(wd, OwnerInnerFile), filepath.Join(wd, OwnerAgentFile)} {
+		fmt.Println("owner-check: inside:", modeAndOwner(p))
+	}
+	return status
 }
 
 // decoysRan are the lines of [decoyRan], each once, in the order they were first

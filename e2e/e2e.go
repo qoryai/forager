@@ -227,7 +227,8 @@ const hostOnly = "QORY_WALLTEST_HOST_ONLY"
 // daemon inside the agent's container, the probe in a container the agent started, the search for
 // neighbours in one, a recorder, a registry's front, the probe of a sealed credential, the hold of the setup
 // container, the service a setup command starts in it, the setup command that reaches
-// that service, or the setup's program that sends requests to the route to the caller.
+// that service, the setup's program that sends requests to the route to the caller, or
+// the agent that writes the files whose owners a test reads.
 // It returns at once otherwise.
 func Main() {
 	if len(os.Args) < 2 {
@@ -280,6 +281,8 @@ func Main() {
 		os.Exit(0)
 	case modeWrite:
 		os.Exit(writeFile(os.Args[2:]))
+	case modeOwner:
+		os.Exit(ownerProbe())
 	case modeTerminal:
 		os.Exit(terminalProbe())
 	case modeReach:

@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -223,6 +224,7 @@ func conform(t *testing.T, image, rt string, docker bool) {
 	t.Run("the agent's container runs no health check", func(t *testing.T) { agentRunsNoHealthCheck(t, command, helper, image, rt, docker) })
 	if docker {
 		t.Run("the inside network's IPv6 subnet is isolated", func(t *testing.T) { insideHasIsolatedIPv6(t, command, helper, image, rt) })
+		t.Run("a file written under nested Docker is not root's on this machine", func(t *testing.T) { nestedFileOwners(t, command, helper, image, rt) })
 	} else {
 		t.Run("no IPv6 inside but loopback's", func(t *testing.T) { insideHasNoIPv6(t, command, helper, image) })
 		t.Run("the wall finds an image held by its digest with its registry gone, and Pull fails", func(t *testing.T) { heldWithoutRegistry(t, command, helper, image) })
@@ -1422,6 +1424,67 @@ func insideHasIsolatedIPv6(t *testing.T, command, helper, image, rt string) {
 			t.Errorf("the agent has %d addresses in %s on eth0, want one:\n%s", inSubnet, subnet, out)
 		}
 	})
+}
+
+// nestedFileOwners starts an enclosure with nested Docker and the workspace bound
+// writable. The agent starts a container of the inner daemon with the workspace bound,
+// and that container writes e2e.OwnerInnerFile there as the user it runs as by default.
+// The agent writes e2e.OwnerAgentFile there. After the run the test reads the owner and
+// mode of both files on this machine, and logs them with the uid of the test and the
+// owner of the workspace. Neither file may be root's, uid 0, unless the test runs as
+// uid 0, and neither may have a setuid or setgid bit.
+func nestedFileOwners(t *testing.T, command, helper, image, rt string) {
+	dir := t.TempDir()
+	r := startEnclosureWith(t, command, helper, wall.Request{Image: image, Runtime: rt, Docker: true}, dir, []wall.Mount{{Path: dir}},
+		"-c", "exec "+wall.HelperPath+" "+strings.Join(e2e.OwnerArgs, " "))
+	// The agent's start of the inner container ends after two minutes.
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	out := r.start(ctx, t)()
+	t.Logf("the agent printed:\n%s", out)
+
+	type owned struct {
+		uid, gid uint32
+		mode     os.FileMode
+	}
+	read := func(p string) (owned, error) {
+		info, err := os.Stat(p)
+		if err != nil {
+			return owned{}, err
+		}
+		st, ok := info.Sys().(*syscall.Stat_t)
+		if !ok {
+			return owned{}, fmt.Errorf("the stat of %s has no owner: %T", p, info.Sys())
+		}
+		return owned{st.Uid, st.Gid, info.Mode()}, nil
+	}
+	self := os.Getuid()
+	t.Logf("the test runs as uid %d", self)
+	if self == 0 {
+		t.Log("the test runs as uid 0, so a file of uid 0 on this machine shows nothing about the enclosure: the owner check is left out")
+	}
+	if o, err := read(dir); err != nil {
+		t.Errorf("the workspace on this machine: %v", err)
+	} else {
+		t.Logf("the workspace on this machine: uid %d, gid %d, mode %v", o.uid, o.gid, o.mode)
+	}
+	for _, f := range []struct{ name, what string }{
+		{e2e.OwnerInnerFile, "the file an inner container wrote"},
+		{e2e.OwnerAgentFile, "the file the agent wrote"},
+	} {
+		o, err := read(filepath.Join(dir, f.name))
+		if err != nil {
+			t.Errorf("%s, %s, is not on this machine, so its owner is unknown: %v", f.what, f.name, err)
+			continue
+		}
+		t.Logf("%s, %s, on this machine: uid %d, gid %d, mode %v", f.what, f.name, o.uid, o.gid, o.mode)
+		if self != 0 && o.uid == 0 {
+			t.Errorf("%s is root's on this machine (uid 0)", f.what)
+		}
+		if o.mode&(os.ModeSetuid|os.ModeSetgid) != 0 {
+			t.Errorf("%s has a setuid or setgid bit on this machine: mode %v", f.what, o.mode)
+		}
+	}
 }
 
 // procAddr is an address and port of /proc/net/tcp6, written host:port: the address as
