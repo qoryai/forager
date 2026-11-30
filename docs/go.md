@@ -674,17 +674,17 @@ the wall runs the containers as a user other than this machine's, a folder of mo
 
 The same check also stops the step, with the same second line, when the file system of a
 writable place, or of the engine's folder of writable layers (`StepDataDir`), has under
-1 GiB free, as `statfs` reports it on Linux and macOS: `Free
-disk space on the machine, or make the step write less: under 1 GiB was left.` This
-stops a step that fills the disk where no count of files sees it: in a folder that
-Forager cannot read, or through files it deleted but keeps open. The step stops also when
-other programs of the machine took the space. The free space is read every 2 seconds
-apart from the count of files, so a count that takes long, as in a folder of millions of
-files, does not hold the check up. The engine's folder is Docker's `DockerRootDir`, which
-the wall reads in its engine check; a step that deletes a file in its writable layer
-and keeps it open fills that disk, and no count of bytes sees it. On Docker Desktop and
-with a remote daemon, that folder is on the daemon's disk, not this machine's, and is
-missing here: the check skips it, and the daemon's disk has no floor.
+1 GiB free, as `statfs` reports it on Linux and macOS: `Free disk space on the machine,
+or make the step write less: under 1 GiB was left.` This stops a step that fills the
+disk where no count of files sees it: in a folder that Forager cannot read, or through
+files it deleted but keeps open. The step stops also when other programs of the machine
+took the space. The free space is read every 2 seconds apart from the count of files, so
+a count that takes long, as in a folder of millions of files, does not hold the check
+up. The engine's folder is Docker's `DockerRootDir`, which the wall reads in its engine
+check; a step that deletes a file in its writable layer and keeps it open fills that
+disk, and no count of bytes sees it. On Docker Desktop and with a remote daemon, that
+folder is on the daemon's disk, not this machine's, and is missing here: the check skips
+it, and the daemon's disk has no floor.
 
 `Output` is the first 1 MiB of the masked output of both streams, in the order the bytes
 arrived. `OutputCut` is true when the command wrote more. A stop sends `SIGTERM`, then
