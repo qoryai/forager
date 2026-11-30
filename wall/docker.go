@@ -468,6 +468,9 @@ type dockerEnclosure struct {
 	env []string
 	// stepEngineOK is true once [dockerEnclosure.stepEngine] passed for the run.
 	stepEngineOK bool
+	// stepDataDir is the engine's DockerRootDir when it is a folder on this machine,
+	// which [dockerEnclosure.stepEngine] reads.
+	stepDataDir string
 	// created is true once the never-started container of the run's image exists, which
 	// the image's files are read out of.
 	created bool

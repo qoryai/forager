@@ -40,6 +40,8 @@ type stepWall struct {
 	// size is what StepSize returns, and sizeErr its error.
 	size    atomic.Int64
 	sizeErr error
+	// dataDir is what StepDataDir returns.
+	dataDir string
 }
 
 func newStepWall(t *testing.T) *stepWall { return &stepWall{dir: t.TempDir()} }
@@ -114,6 +116,8 @@ func (w *stepWall) UnwrapStep(context.Context, time.Duration) (wall.StepExit, er
 }
 
 func (w *stepWall) StepSize(context.Context) (int64, error) { return w.size.Load(), w.sizeErr }
+
+func (w *stepWall) StepDataDir() string { return w.dataDir }
 
 func (w *stepWall) Kept() []wall.KeptContainer {
 	w.mu.Lock()
@@ -1165,6 +1169,30 @@ func TestADiskCapStopsTheStep(t *testing.T) {
 				t.Errorf("the record has no line with the fix:\n%q", got)
 			}
 		})
+	}
+}
+
+// TestTheFreeSpaceFloorChecksTheEnginesFolder pins the floor on the folder where the
+// engine keeps the step container's writable layer: with free space under 1 GiB there
+// alone, the step is stopped with the floor's fix.
+func TestTheFreeSpaceFloorChecksTheEnginesFolder(t *testing.T) {
+	defer session.SetStepSizeEvery(20 * time.Millisecond)()
+	root := t.TempDir()
+	defer session.SetFreeSpace(func(p string) (int64, error) {
+		if p == root {
+			return 1<<30 - 1, nil
+		}
+		return 100 << 30, nil
+	})()
+	w := newStepWall(t)
+	w.exit = wall.StepExit{Started: true, ExitCode: 143}
+	w.dataDir = root
+	sp, r := openStepRun(t, w)
+	res, err := r.RunStep(context.Background(), session.StepSpec{Name: "x", Dir: sp.Dir, Command: []string{"sleep", "30"}})
+	want := "Free disk space on the machine, or make the step write less: under 1 GiB was left.\n" +
+		"The step was stopped after 0 s; its files stay in " + sp.Dir + "."
+	if err == nil || err.Error() != want || !res.TimedOut {
+		t.Errorf("RunStep: %v, %+v; want %q", err, res, want)
 	}
 }
 

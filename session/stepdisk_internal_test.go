@@ -123,6 +123,8 @@ type sizeStepper struct {
 
 func (s *sizeStepper) StepSize(context.Context) (int64, error) { return s.layer.Load(), nil }
 
+func (s *sizeStepper) StepDataDir() string { return "" }
+
 // TestTheDiskWatchCountsTheStepsGrowth pins the watch's cap on what the step adds:
 // with the places' files in the baseline, a layer of exactly the cap does not stop the
 // step, and one byte more does.
@@ -166,6 +168,8 @@ func (blockedStepper) StepSize(ctx context.Context) (int64, error) {
 	<-ctx.Done()
 	return 0, ctx.Err()
 }
+
+func (blockedStepper) StepDataDir() string { return "" }
 
 // TestTheFreeSpaceFloorDoesNotWaitForTheWalk pins the floor in a loop apart from the
 // size pass: while the size pass blocks, free space under the floor still stops the

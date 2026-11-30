@@ -1279,8 +1279,12 @@ release may change what an existing document does, and says so under Upgrading.
   same check stops a step when the file system of a writable place has under 1 GiB free
   (`Free disk space on the machine, or make the step write less: under 1 GiB was
   left.`), which also covers files the step deleted but keeps open and folders that
-  Forager cannot read. `wall.StepWrapper` has a new method, `StepSize`, which the
-  Docker wall answers with `docker inspect --size`.
+  Forager cannot read. The free space is read apart from the count of bytes, and also
+  on the disk of the engine's folder of writable layers when it is on this machine.
+  `wall.StepWrapper` has two new methods: `StepSize`, which the Docker wall answers
+  with `docker inspect --size`, and `StepDataDir`, Docker's `DockerRootDir` from the
+  engine check's `docker info`, or `""` when that folder is missing here, as on Docker
+  Desktop or with a remote daemon.
 - `RunStep` refuses a step in a run whose image starts with nested Docker, or under a
   container runtime that `wall/step-runtimes.json` does not list, with `Run steps in an
   image with a runtime that steps support and no nested Docker.` and the image, its

@@ -6,6 +6,8 @@ import (
 	_ "embed" // step-runtimes.json
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -39,8 +41,9 @@ var stepRuntimes = func() []string {
 const stepEngineFix = "Run steps on an engine with seccomp on and a default runtime that steps support."
 
 // stepEngineInfo is the format that makes docker info print the engine's security
-// options as JSON on one line and its default runtime on the next.
-const stepEngineInfo = `{{json .SecurityOptions}}{{"\n"}}{{.DefaultRuntime}}`
+// options as JSON on one line, its default runtime on the next, and the folder where it
+// keeps containers' writable layers, DockerRootDir, on the third.
+const stepEngineInfo = `{{json .SecurityOptions}}{{"\n"}}{{.DefaultRuntime}}{{"\n"}}{{.DockerRootDir}}`
 
 // stepEngine refuses an engine on which a step could mount over its read-only places:
 // a command other than docker, whose engine information is not checked yet; a Docker
@@ -62,7 +65,8 @@ func (e *dockerEnclosure) stepEngine(ctx context.Context) error {
 		}
 		return fmt.Errorf("wall docker: docker info: %w", accesskey.ShownError(err))
 	}
-	options, runtime, _ := strings.Cut(strings.TrimSpace(string(out)), "\n")
+	options, rest, _ := strings.Cut(strings.TrimSpace(string(out)), "\n")
+	runtime, dataDir, _ := strings.Cut(rest, "\n")
 	var opts []string
 	if err := json.Unmarshal([]byte(options), &opts); err != nil {
 		return fmt.Errorf("wall docker: docker info printed security options that are not a JSON list: %s", accesskey.ShownValue(options, false))
@@ -83,5 +87,17 @@ func (e *dockerEnclosure) stepEngine(ctx context.Context) error {
 			accesskey.ShownValue(runtime, true), strings.Join(stepRuntimes, ", "))
 	}
 	e.stepEngineOK = true
+	// On Docker Desktop and with a remote daemon, the folder is on the daemon's disk, not
+	// on this machine's, where it is then missing as a rule, and is skipped.
+	if dataDir = strings.TrimSpace(dataDir); filepath.IsAbs(dataDir) {
+		if info, err := os.Stat(dataDir); err == nil && info.IsDir() {
+			e.stepDataDir = dataDir
+		}
+	}
 	return nil
 }
+
+// StepDataDir is the folder where the engine keeps the step container's writable layer,
+// DockerRootDir as docker info reports it, once WrapStep checked the engine; "" when this
+// machine has no such folder, as on Docker Desktop or with a remote daemon.
+func (e *dockerEnclosure) StepDataDir() string { return e.stepDataDir }

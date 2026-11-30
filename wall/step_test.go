@@ -330,6 +330,38 @@ func TestAStepRefusesAnEngineThatAllowsMounts(t *testing.T) {
 	}
 }
 
+// TestStepDataDirIsOnThisMachine pins StepDataDir: the engine's DockerRootDir from the
+// engine check's docker info, when it is a folder on this machine, and "" when it is
+// missing here, as on Docker Desktop or with a remote daemon, or not reported.
+func TestStepDataDirIsOnThisMachine(t *testing.T) {
+	const seccomp = `["name=seccomp,profile=builtin"]` + "\nrunc\n"
+	root := t.TempDir()
+	for name, c := range map[string]struct{ info, want string }{
+		"on this machine": {seccomp + root + "\n", root},
+		"missing here":    {seccomp + "/var/lib/no-such-docker\n", ""},
+		"not reported":    {seccomp, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rec := &recorder{t: t, gateway: "172.30.0.1", uid: 1000, info: c.info}
+			d := &Docker{Helper: "/opt/qory/qory-linux", RelayArgs: []string{"relay"}, sys: rec}
+			enc, err := d.Prepare(context.Background(), Request{RunID: runID, Image: "example.com/agent:1"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer enc.Close(context.Background())
+			e := enc.(*dockerEnclosure)
+			l := stepLaunch()
+			l.CA = nil
+			if _, err := e.WrapStep(context.Background(), l); err != nil {
+				t.Fatal(err)
+			}
+			if got := e.StepDataDir(); got != c.want {
+				t.Errorf("StepDataDir %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
 // TestStepSizeReadsTheWritableLayer pins StepSize: docker inspect --size of the step
 // container, its SizeRw as a number, and 0 for an engine that prints none.
 func TestStepSizeReadsTheWritableLayer(t *testing.T) {

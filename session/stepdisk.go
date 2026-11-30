@@ -120,7 +120,8 @@ func stepBaseline(ctx context.Context, places []string) int64 {
 }
 
 // watchStepDisk checks the step every stepSizeEvery until ctx ends, in two loops that
-// never wait for each other: the free space on the file system of each of places, and
+// never wait for each other: the free space on the file system of each of places and of
+// the engine's folder of writable layers ([wall.StepWrapper.StepDataDir]), and
 // the container's writable layer that stepper reports added to the files in places,
 // less baseline. A walk of millions of files can take long, and the free space is read
 // meanwhile, so a step that fills the disk through a file it deleted but keeps open is
@@ -155,8 +156,12 @@ func watchStepDisk(ctx context.Context, stepper wall.StepWrapper, places []strin
 			}
 		}
 	}
+	floors := places
+	if dir := stepper.StepDataDir(); dir != "" {
+		floors = append(slices.Clone(places), dir)
+	}
 	floor := every(func() bool {
-		for _, p := range places {
+		for _, p := range floors {
 			if free, err := freeSpace(p); err == nil && free < stepFreeFloor {
 				stop(true)
 				return true

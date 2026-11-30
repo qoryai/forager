@@ -361,6 +361,12 @@ and the cause on a second line, when:
   there, with no code change; the session checks a run's runtime against the same
   list.
 
+The same `docker info` reads `DockerRootDir`, the folder where the engine keeps the
+containers' writable layers. When it is a folder on this machine, `StepDataDir` returns
+it, and the session keeps 1 GiB free on its disk while a step runs. On Docker Desktop and
+with a remote daemon, the folder is on the daemon's disk, not this machine's, and is
+missing here: `StepDataDir` returns `""` and that disk has no floor.
+
 ### Step containers and the relay's restart
 
 A step container of `(*session.Run).RunStep`, and a setup container started with

@@ -36,6 +36,12 @@ type StepWrapper interface {
 	// binds, as the engine reports them; 0 when the engine reports none. The session
 	// reads it while the step runs to stop a step that writes too much.
 	StepSize(ctx context.Context) (int64, error)
+	// StepDataDir is the folder on this machine where the engine keeps the step
+	// container's writable layer, after WrapStep; "" when the engine's disk is not this
+	// machine's, as on Docker Desktop or with a remote daemon. The session checks the free
+	// space there too, since a file the step deletes and keeps open in its writable layer
+	// is in no count of bytes.
+	StepDataDir() string
 	// Kept lists the run's containers whose last removal failed and that may still run:
 	// the agent's, After's, the setup container or the step container. The relay, which
 	// binds the helper alone, is not listed.
