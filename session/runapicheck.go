@@ -30,8 +30,8 @@ type RunAPIRequest struct {
 	// Header is the request's header as the program sent it, without the hop-by-hop
 	// headers, the headers its Connection lists and every Proxy- header. It has the
 	// forwarder's link.QorySessionHeader in place of any the program sent, the number of
-	// the session that sent the POST, 0 for none, unless the program's Connection lists
-	// that header.
+	// the session that sent the POST, 0 for none, also when the program's Connection
+	// lists that header.
 	Header http.Header
 	// Body is the whole body. The forwarder keeps a copy of it, so a change to Body
 	// changes nothing that the gateway gets.
@@ -352,6 +352,11 @@ func readRunAPIPost(head []byte, runID string) (runAPIPost, error) {
 		return runAPIPost{}, errors.New(runAPIBadLength)
 	}
 	p.header = withoutHopHeaders(req.Header)
+	// The head has the forwarder's link.QorySessionHeader alone, and the gateway's proxy
+	// gets it whatever the program's Connection lists, so the check gets it too.
+	if v := req.Header.Values(link.QorySessionHeader); len(v) > 0 {
+		p.header[link.QorySessionHeader] = v
+	}
 	p.path = runAPIPath(target[len(runAPIPrefix)-1:], runID)
 	p.limit = link.MaxRunAPIArtifacts
 	if p.path == "/verdict" {

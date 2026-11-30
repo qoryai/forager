@@ -162,10 +162,11 @@ func TestTheAgentsSessionHeaderIsDropped(t *testing.T) {
 
 // TestAConnectionHeaderKeepsTheStamp pins that a program's Connection: Qory-Session
 // takes off nothing of the forwarder's: a GET and a checked POST to the run API reach
-// the proxy with Qory-Session: 1.
+// the proxy with Qory-Session: 1, and the check gets the POST with it too.
 func TestAConnectionHeaderKeepsTheStamp(t *testing.T) {
 	s, _ := stampTable()
-	f, st, _ := stampedForwarder(t, s, &runAPICheck{check: (&checkCalls{}).check, runID: checkRunID})
+	calls := &checkCalls{}
+	f, st, _ := stampedForwarder(t, s, &runAPICheck{check: calls.check, runID: checkRunID})
 	header := []string{loginOf(routePassword), "Connection: Qory-Session", "Qory-Session: 7"}
 	readAllOf(relayFrom(t, f, agentAddr, toRunAPI("GET", "/work-item", "", header...)))
 	readAllOf(relayFrom(t, f, agentAddr, toRunAPI("POST", "/verdict", "{}", header...)))
@@ -173,6 +174,9 @@ func TestAConnectionHeaderKeepsTheStamp(t *testing.T) {
 		if got := st.of(stampPath(path)); !slices.Equal(got, []string{"1"}) {
 			t.Errorf("%s: Qory-Session %q, want 1", path, got)
 		}
+	}
+	if got := calls.got(); len(got) != 1 || !slices.Equal(got[0].Header.Values(link.QorySessionHeader), []string{"1"}) {
+		t.Errorf("the check got %+v, want the POST with Qory-Session: 1", got)
 	}
 }
 
