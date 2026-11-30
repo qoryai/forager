@@ -2004,17 +2004,31 @@ credential the join request asks the gateway for, for this session.
 - `Inactivity` is how long the runtime may run with no progress, counted from its
   start. Zero means no limit. Each of these is progress:
   - a transcript of the session grows: the main one, or a subagent's, which the session
-    reads every second;
-  - the runtime or a setup command writes output, which goes to the session's
-    `output.log`;
-  - a record reaches the run socket, such as a hook's.
+    measures every second;
+  - the runtime writes output, any bytes of it, a part of a line too, or a setup
+    command writes a line;
+  - a record other than the measure reaches the run socket, such as a hook's.
 
   At the limit, the session stops the runtime as at `Timeout`, with `StopSignal` and
   `StopGrace`, and sets `Inactive` in the result. Set it longer than the longest single
   shell call of the harness: during one shell call, nothing shows progress. A `Timeout`
-  that falls first wins. Without a wall, the session measures each subagent's transcript
-  that the descriptor's `resume.subagent_path` matches; with none, the main transcript
-  alone. Behind a wall it measures every file in the session's transcript directory.
+  that falls first wins.
+
+  Without a wall, the session measures the main transcript and each file that the
+  descriptor's `resume.subagent_path` matches. With `{session_id}` in it, a file under
+  another working directory's slug counts too, as after a resume. Without
+  `{session_id}`, a file that existed before the runtime's start does not count, and
+  one that another session creates after the start does. Behind a wall, the session
+  measures every file in the session's transcript directory, at most 8 directories
+  down; for an absolute `resume.prefix` in a writable mount, every file below the
+  prefix in that mount, other sessions' files too.
+
+  Once half of the limit passed with no other progress, the session measures every
+  second, and growth since the last measure counts: progress in a transcript may count
+  up to a second late, never early. A measure lists at most 10000 entries; past that,
+  the session writes one line and from then on lists every entry. A measure that fails
+  counts as progress, with one line, so the limit never stops a runtime because its
+  transcripts could not be measured.
   See [the descriptor](../contracts/forager/v1/README.md#the-descriptor).
 - `SocketGrace` is how long the run socket keeps accepting after the runtime exits, so
   a hook on its last event is still read. Zero or less means 200 ms. It is for tests:
@@ -2084,11 +2098,11 @@ credential the join request asks the gateway for, for this session.
   runtime's exit, whatever the exit status or the signal, and whoever stopped the
   runtime: the session at the context's end, or the runtime itself at a Ctrl-C that
   reached both. In a race it is whichever the session saw first. A context that ends
-  after the exit, while the sinks close, leaves it false, as do the time limit, which is `TimedOut`, the inactivity limit,
-  which is `Inactive`, a run the gateway closed before
-  the context ended, which is `RunClosed`, and a signal from elsewhere while the
-  context lasts: `Cancelled` is never true with `TimedOut`, `Inactive` or `RunClosed`. On
-  pipes, the exit is observed when the runtime's standard output and standard error
+  after the exit, while the sinks close, leaves it false, as do the time limit, which
+  is `TimedOut`, the inactivity limit, which is `Inactive`, a run the gateway closed
+  before the context ended, which is `RunClosed`, and a signal from elsewhere while the
+  context lasts: `Cancelled` is never true with `TimedOut`, `Inactive` or `RunClosed`.
+  On pipes, the exit is observed when the runtime's standard output and standard error
   close: a descendant that holds them open delays it by up to the stop grace, and what
   it writes after the grace is not kept. When it is true, `dev.qory.session.exited` is
   `cancelled` with `interrupted`.

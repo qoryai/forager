@@ -114,9 +114,11 @@ type Resume struct {
 	Prefix string `yaml:"prefix" json:"prefix"`
 	// SubagentPath is the path of each subagent's transcript, a template as Path is,
 	// such as ~/.claude/projects/{cwd_slug}/{session_id}/subagents/agent-*.jsonl. It
-	// starts with Prefix. Without {session_id}, it may match other sessions' files, and
-	// only a file created after the launch's start counts. Empty when the runtime writes
-	// no transcript of a subagent apart from the main one.
+	// starts with Prefix. With {session_id}, {cwd_slug} matches any slug, as after a
+	// resume. Without {session_id}, it may match other sessions' files: a file created
+	// before the launch's start does not count, and one that another session creates
+	// after the start counts too. Empty when the runtime writes no transcript of a
+	// subagent apart from the main one.
 	SubagentPath string `yaml:"subagent_path" json:"subagent_path,omitempty"`
 	// Args are the arguments the session adds when it resumes, with {session_id} in
 	// place of the runtime's session id.

@@ -731,7 +731,9 @@ const findBatch = 256
 // maxFindEntries is the most directory entries one search of a pattern behind a wall
 // lists, 10000: a search runs at each read until the file is found, and the agent can
 // make entries in the transcript directory. A walled search that lists more ends the
-// transcript with one line. A search without a wall lists every entry.
+// transcript with one line. A search for the transcript without a wall lists every
+// entry. The inactivity limit's watch lists at most this many until one watch lists
+// more ([transcript.watch]).
 const maxFindEntries = 10000
 
 // errTooManyEntries is the error of a search that listed more than [maxFindEntries]

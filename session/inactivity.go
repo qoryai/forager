@@ -89,7 +89,8 @@ func (w *idle) check() {
 	fire()
 }
 
-// stop ends the timer: fire is not called after stop returns, unless it already runs.
+// stop ends the timer: fire is not called after stop returns, unless check already
+// decided to call it.
 func (w *idle) stop() {
 	if w == nil {
 		return

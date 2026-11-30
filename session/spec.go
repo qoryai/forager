@@ -527,13 +527,14 @@ type SessionSpec struct {
 	// with -1 and the reason as its line. A removal that the context's end cuts is tried
 	// again as the session ends. The step ends before the session's
 	// dev.qory.session.exited, whose state and exit status stay the runtime's;
-	// Result.After is the step's outcome. A runtime stopped at the Timeout, a pause and
-	// a runtime stopped by the context's end all get After. The step, the agent's
-	// container's removal and After's start included, is cut off at AfterTimeout, 5 s
-	// from SIGTERM to SIGKILL, 1 s for After's last output and 1 minute for the removal
-	// and the start; after the context's end it gets StopGrace from that moment, and its
-	// step then ends cancelled with -1. A run closed from outside before After starts gets
-	// none, and one closed while After runs ends the step cancelled with -1. After runs
+	// Result.After is the step's outcome. A runtime stopped at the Timeout or the
+	// Inactivity, a pause and a runtime stopped by the context's end all get After. The
+	// step, the agent's container's removal and After's start included, is cut off at
+	// AfterTimeout, 5 s from SIGTERM to SIGKILL, 1 s for After's last output and 1
+	// minute for the removal and the start; after the context's end it gets StopGrace
+	// from that moment, and its step then ends cancelled with -1. A run closed from
+	// outside before After starts gets none, and one closed while After runs ends the
+	// step cancelled with -1. After runs
 	// after every other exit, 125 included: when the launch failed before any container
 	// existed, such as a docker run that exited 125 with no container, After still starts
 	// on the unchanged workspace, and when its container cannot start for the same cause,
@@ -554,17 +555,17 @@ type SessionSpec struct {
 	Timeout time.Duration
 	// Inactivity is how long the runtime may run with no progress, from its start; zero
 	// means no limit. Progress is any of these: a transcript of the session grows, the
-	// main one or a subagent's, read every second; the runtime or a setup command
-	// writes output, which goes to the session's output.log; a record reaches the run
-	// socket, such as a hook's. At the limit the runtime is stopped as at the Timeout,
+	// main one or a subagent's, measured every second; the runtime writes output, any
+	// bytes of it, or a setup command a line; a record other than the measure reaches
+	// the run socket, such as a hook's. At the limit the runtime is stopped as at the Timeout,
 	// and Result.Inactive is true. dev.qory.session.exited has no reason for it: the
 	// runtime's exit decides, failed for a runtime the stop killed. A Timeout that falls
 	// first wins.
 	Inactivity time.Duration
 	// StopSignal is the signal that asks the runtime to leave when the session stops it,
-	// at the Timeout, the Inactivity or the context's end: one CheckStopSignal passes. A runtime may
-	// close a session on one signal and drop it on another, and which is the runtime's
-	// to say, not the session's. Empty means the Runtime's, and DefaultStopSignal when it
+	// at the Timeout, the Inactivity or the context's end: one CheckStopSignal passes. A
+	// runtime may close a session on one signal and drop it on another, and which is the
+	// runtime's to say, not the session's. Empty means the Runtime's, and DefaultStopSignal when it
 	// names none.
 	StopSignal string
 	// StopGrace is how long the runtime gets between the stop signal and SIGKILL: the
@@ -766,8 +767,9 @@ type Result struct {
 	TimedOut bool
 	// Inactive is true when the session stopped the runtime at the spec's Inactivity:
 	// its stop signal reached the runtime after no progress for that long, before the
-	// runtime's exit was observed. A runtime that exited by itself before that signal is decided by its
-	// exit, and Inactive is false. TimedOut and Cancelled are false with Inactive.
+	// runtime's exit was observed. A runtime that exited by itself before that signal is
+	// decided by its exit, and Inactive is false. TimedOut and Cancelled are false with
+	// Inactive.
 	Inactive bool
 	// Cancelled says the join's context had ended when the session observed the
 	// runtime's exit, whatever the exit status or the signal, and whoever stopped the
