@@ -48,3 +48,27 @@ func TestTheResumeCheckRefusesAPlaceItCannotUse(t *testing.T) {
 		t.Errorf("%+v: %v", ok, err)
 	}
 }
+
+// TestTheResumeCheckOfSubagentPath pins the Go check of resume.subagent_path: outside
+// prefix, with a .. segment, or with another variable, each returns an error that
+// starts with the fix; under prefix it passes.
+func TestTheResumeCheckOfSubagentPath(t *testing.T) {
+	base := Resume{HomeVar: "AMP_HOME", Prefix: "${AMP_HOME}/s/", Path: "${AMP_HOME}/s/{session_id}.jsonl"}
+	for want, sub := range map[string]string{
+		"resume: start subagent_path ":  "${AMP_HOME}/other/*.jsonl",
+		"resume: remove the .. segment": "${AMP_HOME}/s/../*.jsonl",
+		"resume: start ":                "~/.amp/s/*.jsonl",
+		"resume: remove the $ from ":    "${AMP_HOME}/s/$x/*.jsonl",
+	} {
+		r := base
+		r.SubagentPath = sub
+		if err := r.check(); err == nil || !strings.HasPrefix(err.Error(), want) {
+			t.Errorf("%s: %v; want an error that starts with %q", sub, err, want)
+		}
+	}
+	ok := base
+	ok.SubagentPath = "${AMP_HOME}/s/{session_id}/*.jsonl"
+	if err := ok.check(); err != nil {
+		t.Errorf("%+v: %v", ok, err)
+	}
+}

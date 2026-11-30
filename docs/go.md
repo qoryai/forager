@@ -2012,10 +2012,10 @@ credential the join request asks the gateway for, for this session.
   At the limit, the session stops the runtime as at `Timeout`, with `StopSignal` and
   `StopGrace`, and sets `Inactive` in the result. Set it longer than the longest single
   shell call of the harness: during one shell call, nothing shows progress. A `Timeout`
-  that falls first wins. Without a wall, the session measures a subagent's transcript
-  only below the folder named after the main transcript, as Claude Code writes them:
-  `<session_id>/subagents/agent-<id>.jsonl`. Behind a wall it measures every file in the
-  session's transcript directory.
+  that falls first wins. Without a wall, the session measures each subagent's transcript
+  that the descriptor's `resume.subagent_path` matches; with none, the main transcript
+  alone. Behind a wall it measures every file in the session's transcript directory.
+  See [the descriptor](../contracts/forager/v1/README.md#the-descriptor).
 - `SocketGrace` is how long the run socket keeps accepting after the runtime exits, so
   a hook on its last event is still read. Zero or less means 200 ms. It is for tests:
   production leaves it zero.

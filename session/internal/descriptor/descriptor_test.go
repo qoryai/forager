@@ -985,7 +985,7 @@ func TestResumeDecodes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := (&descriptor.Resume{PathFrom: "transcript_path", Path: "~/.claude/projects/{cwd_slug}/{session_id}.jsonl", Prefix: "~/.claude/projects/", Args: []string{"--resume", "{session_id}"}}); !reflect.DeepEqual(claude.Resume, want) {
+	if want := (&descriptor.Resume{PathFrom: "transcript_path", Path: "~/.claude/projects/{cwd_slug}/{session_id}.jsonl", Prefix: "~/.claude/projects/", SubagentPath: "~/.claude/projects/{cwd_slug}/{session_id}/subagents/agent-*.jsonl", Args: []string{"--resume", "{session_id}"}}); !reflect.DeepEqual(claude.Resume, want) {
 		t.Errorf("the claude descriptor's resume = %+v; want %+v", claude.Resume, want)
 	}
 	for name, doc := range map[string]string{

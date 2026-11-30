@@ -1216,6 +1216,7 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 	if tr != nil {
 		if activity != nil {
 			tr.progress = activity.progress
+			tr.subagentBaseline()
 		}
 		shared.Store(tr)
 		endTranscript = tr.start(cmp.Or(spec.transcriptPoll, transcriptPoll))

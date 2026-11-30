@@ -3,44 +3,38 @@ package session
 import (
 	"errors"
 	"io"
+	"math"
 	"os"
 	"path"
-	"path/filepath"
 	"strings"
 
 	"golang.org/x/sys/unix"
 )
 
 // maxWatchDepth is how many directories below its start [sizesBelow] goes down: 8.
-// A subagent's transcript of Claude Code lies 2 below the folder named after the main
-// transcript, and 4 below a walled session's transcript directory, as Codex's rollouts
-// do.
+// A subagent's transcript of Claude Code lies 4 below a walled session's transcript
+// directory, as Codex's rollouts do.
 const maxWatchDepth = 8
 
 // watch calls progress when another transcript of the session grew since the last
-// watch: a regular file that is longer, or a new one that is not empty. The first
-// watch only measures. Behind a wall it measures every regular file below the
-// session's transcript directory, which no other session writes to: the main
-// transcript, each subagent's, and each child agent's rollout. Without a wall it
-// measures the files below the folder with the main transcript's path without its
-// extension, where Claude Code writes each subagent's transcript, as
-// <session_id>/subagents/agent-<id>.jsonl. The names of that folder contain the session
-// id, so no other session's files are measured there. A watch that fails, or that
-// lists more than [maxFindEntries] entries, changes nothing.
+// watch: a file that is longer, or a new one that is not empty. The first watch only
+// measures. Behind a wall it measures every regular file below the session's
+// transcript directory, which no other session writes to: the main transcript, each
+// subagent's, and each child agent's. Without a wall it measures the files that
+// resume.subagent_path matches ([transcript.subagentFiles]). A watch that fails, or
+// that lists more than [maxFindEntries] entries, changes nothing.
 func (t *transcript) watch() {
 	t.mu.Lock()
-	base, start, follow := t.root, t.under, false
-	if t.root == "" {
-		rel := strings.TrimPrefix(t.rel, t.prefix())
-		base, start, follow = filepath.Join(t.home, t.prefix()), strings.TrimSuffix(rel, path.Ext(rel)), true
-		if t.rel == "" || start == "" {
-			t.mu.Unlock()
-			return
-		}
-	}
+	root, under, id := t.root, t.under, t.sessionID
 	t.mu.Unlock()
-	sizes, err := sizesBelow(base, start, follow)
-	if err != nil {
+	var sizes map[string]int64
+	var err error
+	if root != "" {
+		sizes, err = sizesBelow(root, under, false)
+	} else {
+		sizes, err = t.subagentFiles(id)
+	}
+	if err != nil || sizes == nil {
 		return
 	}
 	grew := false
@@ -56,6 +50,56 @@ func (t *transcript) watch() {
 	if grew {
 		t.progress()
 	}
+}
+
+// subagentFiles returns the size of each file below resume.prefix that
+// resume.subagent_path matches, with id as {session_id}, by its path below the prefix.
+// It searches as [transcript.find] does without a wall. A subagent_path without
+// {session_id} may match other sessions' files: a file that [transcript.subagentBaseline]
+// found before the launch is left out. It returns nil with no subagent_path, with
+// {session_id} and no id yet, and without {session_id} when the baseline failed.
+func (t *transcript) subagentFiles(id string) (map[string]int64, error) {
+	tmpl := t.resume.SubagentPath
+	shared := !strings.Contains(tmpl, "{session_id}")
+	if tmpl == "" || !shared && id == "" || shared && t.subagentsBefore == nil {
+		return nil, nil
+	}
+	states, err := t.searchSubagents(id)
+	if err != nil {
+		return nil, err
+	}
+	sizes := map[string]int64{}
+	for rel, st := range states {
+		if b, ok := t.subagentsBefore[rel]; ok && b.dev == st.dev && b.ino == st.ino {
+			continue
+		}
+		sizes[rel] = st.size
+	}
+	return sizes, nil
+}
+
+// subagentBaseline records the files that a resume.subagent_path without {session_id}
+// matches before the launch starts, which [transcript.subagentFiles] leaves out. Call it
+// before start, without a wall.
+func (t *transcript) subagentBaseline() {
+	if t.root != "" || t.resume.SubagentPath == "" || strings.Contains(t.resume.SubagentPath, "{session_id}") {
+		return
+	}
+	if states, err := t.searchSubagents(""); err == nil {
+		t.subagentsBefore = states
+	}
+}
+
+// searchSubagents returns the [rolloutState] of each file below resume.prefix that
+// resume.subagent_path matches, with id as {session_id}, listing at most
+// [maxFindEntries] entries.
+func (t *transcript) searchSubagents(id string) (map[string]rolloutState, error) {
+	p := newPathPattern(strings.TrimPrefix(t.resume.SubagentPath, t.resume.Prefix), id, t.slug, false)
+	s := &search{pattern: p, limit: maxFindEntries, stop: math.MaxInt, states: map[string]rolloutState{}}
+	if err := s.run(t.home, t.prefix(), true); err != nil {
+		return nil, err
+	}
+	return s.states, nil
 }
 
 // sizesBelow returns the size of each regular file below start, below base, by its

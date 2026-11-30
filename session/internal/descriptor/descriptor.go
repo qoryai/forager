@@ -112,6 +112,12 @@ type Resume struct {
 	Path string `yaml:"path" json:"path"`
 	// Prefix is the directory the transcript must lie under, ending in /, with no *.
 	Prefix string `yaml:"prefix" json:"prefix"`
+	// SubagentPath is the path of each subagent's transcript, a template as Path is,
+	// such as ~/.claude/projects/{cwd_slug}/{session_id}/subagents/agent-*.jsonl. It
+	// starts with Prefix. Without {session_id}, it may match other sessions' files, and
+	// only a file created after the launch's start counts. Empty when the runtime writes
+	// no transcript of a subagent apart from the main one.
+	SubagentPath string `yaml:"subagent_path" json:"subagent_path,omitempty"`
 	// Args are the arguments the session adds when it resumes, with {session_id} in
 	// place of the runtime's session id.
 	Args []string `yaml:"args" json:"args"`
@@ -587,8 +593,8 @@ func (d *Descriptor) checkConfig() error {
 	return nil
 }
 
-// check checks what the schema cannot express of resume: path starts with prefix,
-// neither has a .. segment, and the only variable either has is home_var's, as
+// check checks what the schema cannot express of resume: path and subagent_path start
+// with prefix, none has a .. segment, and the only variable each has is home_var's, as
 // ${<home_var>}/ at its start, which each has when home_var is set. It also checks
 // place, which the schema checks too: before_last or empty, and with after. A nil
 // Resume passes.
@@ -596,7 +602,10 @@ func (r *Resume) check() error {
 	if r == nil {
 		return nil
 	}
-	for _, p := range []string{r.Prefix, r.Path} {
+	for _, p := range []string{r.Prefix, r.Path, r.SubagentPath} {
+		if p == "" {
+			continue
+		}
 		if slices.Contains(strings.Split(p, "/"), "..") {
 			return fmt.Errorf("resume: remove the .. segment from %s: the transcript lies under resume.prefix", accesskey.ShownValue(p, true))
 		}
@@ -610,12 +619,15 @@ func (r *Resume) check() error {
 			}
 		}
 		if strings.Contains(rest, "$") {
-			return fmt.Errorf("resume: remove the $ from %s: resume.prefix and resume.path take no variable other than home_var, as ${<home_var>}/ at their start",
+			return fmt.Errorf("resume: remove the $ from %s: resume.prefix, resume.path and resume.subagent_path take no variable other than home_var, as ${<home_var>}/ at their start",
 				accesskey.ShownValue(p, true))
 		}
 	}
 	if !strings.HasPrefix(r.Path, r.Prefix) {
 		return fmt.Errorf("resume: start path %s with prefix %s: the transcript lies under prefix", accesskey.ShownValue(r.Path, true), accesskey.ShownValue(r.Prefix, true))
+	}
+	if r.SubagentPath != "" && !strings.HasPrefix(r.SubagentPath, r.Prefix) {
+		return fmt.Errorf("resume: start subagent_path %s with prefix %s: each transcript lies under prefix", accesskey.ShownValue(r.SubagentPath, true), accesskey.ShownValue(r.Prefix, true))
 	}
 	switch {
 	case r.Place != "" && r.Place != PlaceBeforeLast:

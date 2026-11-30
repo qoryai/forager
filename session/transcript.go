@@ -113,8 +113,12 @@ type transcript struct {
 	// each read that finds another transcript of the session grown ([transcript.watch]).
 	// It is set before start. sizes is the size of each file the last watch found, nil
 	// before the first; only the goroutine of start reads and writes it.
-	progress func()
-	sizes    map[string]int64
+	// subagentsBefore is the state of each file a resume.subagent_path without
+	// {session_id} matched before the launch, nil for none or when that search failed;
+	// it is set before start.
+	progress        func()
+	sizes           map[string]int64
+	subagentsBefore map[string]rolloutState
 }
 
 // maxTranscriptLine is the longest line of a transcript the session sends, 8 MiB: the

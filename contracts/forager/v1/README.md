@@ -6674,7 +6674,16 @@ whose home is at a fixed place, `/var/lib/qory-codex-home/sessions/`, or below t
 value of `home_var`, `${CODEX_HOME}/sessions/`. `path` starts with `prefix`.
 `home_var`, optional, is the variable of the launch's environment that contains the
 runtime's home, `CODEX_HOME` for Codex. With it, `prefix` and `path` start with exactly
-`${<home_var>}/`; without it, they start with `~/` or `/`. Neither contains a `$`
+`${<home_var>}/`; without it, they start with `~/` or `/`.
+`subagent_path`, optional, is the path of each subagent's transcript, a template as
+`path` is, and starts with `prefix`: Claude Code's is
+`~/.claude/projects/{cwd_slug}/{session_id}/subagents/agent-*.jsonl`, and Codex's,
+for the rollouts of its child agents, `${CODEX_HOME}/sessions/*/*/*/rollout-*.jsonl`.
+A session with `SessionSpec.Inactivity` and no wall counts the growth of each file it
+matches as progress. Without `{session_id}`, other sessions' files may match too, so
+only a file created after the runtime's start counts. Behind a wall, every file of the
+session's transcript directory counts, with or without `subagent_path`. Absent, a
+session with no wall counts the main transcript alone. None of the three contains a `$`
 anywhere else: a descriptor with one fails the schema, and one whose `prefix` or
 `path` starts with another variable fails to load with `resume: start "${OTHER}/s/"
 with "${CODEX_HOME}/": home_var is CODEX_HOME, and the transcript lies below its

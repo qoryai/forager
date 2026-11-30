@@ -385,6 +385,12 @@ release may change what an existing document does, and says so under Upgrading.
   runtime or a setup command, and any record on the run socket, such as a hook's. Zero
   means no limit. Nothing on the wire changes: the runtime's exit decides
   `dev.qory.session.exited`, with no reason, and `TimedOut` and `Cancelled` stay false.
+- `resume.subagent_path` in a runtime descriptor: where the runtime writes each
+  subagent's transcript, which a session with no wall measures for
+  `SessionSpec.Inactivity`. Claude Code's descriptor sets
+  `~/.claude/projects/{cwd_slug}/{session_id}/subagents/agent-*.jsonl`, and Codex's
+  `${CODEX_HOME}/sessions/*/*/*/rollout-*.jsonl`, the rollouts of its child agents.
+  Without `{session_id}`, only a file created after the runtime's start counts.
 - `(*session.Run).RunStep` and `session.StepSpec`: one command of the caller's in a step
   container, a new container of the run's image on the wall's inside network, with no
   run secret, no `QORY_RUN_API`, no nested Docker daemon and no hook socket. It writes a

@@ -28,11 +28,12 @@ func progressLoop(step string) string {
 // SessionSpec.Inactivity: the session stops it as at the time limit, Result.Inactive is
 // true, TimedOut and Cancelled are false, and the runtime's exit decides
 // dev.qory.session.exited, with no reason: failed for one the stop killed, succeeded for
-// one that exits 0 at the stop.
+// one that exits 0 at the stop. That runtime prints a line once its trap is set, which
+// starts the limit again, so the stop never comes before the trap.
 func TestSilenceStopsTheRuntimeAtTheInactivityLimit(t *testing.T) {
 	for name, c := range map[string]struct{ script, state string }{
 		"killed by the stop": {"sleep 30", "failed"},
-		"exit 0 at the stop": {`trap 'exit 0' TERM; while :; do sleep 0.05; done`, "succeeded"},
+		"exit 0 at the stop": {`trap 'exit 0' TERM; echo trapped; while :; do sleep 0.05; done`, "succeeded"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			sp := shellSpec(t, c.script)
@@ -179,6 +180,41 @@ func TestTheInactivityLimitIsNoCancel(t *testing.T) {
 	}
 }
 
+// TestASharedSubagentPathCountsOnlyNewFiles pins a resume.subagent_path without
+// {session_id}, without a wall: a matching file that existed before the runtime's
+// start, such as another session's, does not count when it grows, and a new one does.
+func TestASharedSubagentPathCountsOnlyNewFiles(t *testing.T) {
+	grow := func(name string) string {
+		return resumerStart + `f="$HOME/.resumer/$SLUG/` + name + `"; ` + progressLoop(`echo '{"line":1}' >> "$f"`)
+	}
+	for name, c := range map[string]struct {
+		file     string
+		inactive bool
+	}{
+		"a file from before the start": {"child-old.jsonl", true},
+		"a new file":                   {"child-new.jsonl", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			sp := describedSpec(t, sharedResumer, grow(c.file))
+			old := filepath.Join(homeOf(sp), ".resumer", cwdSlugOf(sp.Dir), "child-old.jsonl")
+			if err := os.MkdirAll(filepath.Dir(old), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(old, []byte("{}\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			sp.Inactivity = inactivity
+			res, err := run(context.Background(), sp)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res.Inactive != c.inactive {
+				t.Errorf("result %+v, want Inactive %v", res, c.inactive)
+			}
+		})
+	}
+}
+
 // resumeID is the session id of the transcript cases.
 const resumeID = "0b5f4c1e-2d3a-4b6c-8d7e-9f0a1b2c3d4e"
 
@@ -205,12 +241,29 @@ func homeOf(sp runSpec) string {
 	return ""
 }
 
-// transcriptSpec is a session of the resumer runtime, whose transcript lies under
-// ~/.resumer/, running script with a home no other session has, read every 50 ms.
+// subagentResumer is the resumer with resume.subagent_path: a subagent's transcript
+// lies in the folder named after the main one, as Claude Code writes it.
+var subagentResumer = strings.Replace(resumer, "  prefix: ~/.resumer/\n",
+	"  prefix: ~/.resumer/\n  subagent_path: ~/.resumer/{cwd_slug}/{session_id}/subagents/agent-*.jsonl\n", 1)
+
+// sharedResumer is the resumer with a resume.subagent_path without {session_id}, as
+// Codex's: every file of the slug's folder whose name starts with child-.
+var sharedResumer = strings.Replace(resumer, "  prefix: ~/.resumer/\n",
+	"  prefix: ~/.resumer/\n  subagent_path: ~/.resumer/{cwd_slug}/child-*.jsonl\n", 1)
+
+// transcriptSpec is a session of the resumer runtime with resume.subagent_path, whose
+// transcript lies under ~/.resumer/, running script with a home no other session has,
+// read every 50 ms.
 func transcriptSpec(t *testing.T, script string) runSpec {
 	t.Helper()
+	return describedSpec(t, subagentResumer, script)
+}
+
+// describedSpec is transcriptSpec with the runtime of the descriptor doc.
+func describedSpec(t *testing.T, doc, script string) runSpec {
+	t.Helper()
 	sp := spec(t)
-	rt, err := runtimes.Described("resumer.yaml", []byte(resumer), nil)
+	rt, err := runtimes.Described("resumer.yaml", []byte(doc), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
