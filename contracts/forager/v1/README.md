@@ -1706,10 +1706,11 @@ run's policy allows it, with no credential. Every request of the mark to the
 credential's hosts with another method, or with one of those override headers, on any
 path, gets a `403` from the proxy and never reaches the host, so a header the step set
 itself, such as a token in `Authorization`, never reaches the host on a write; the rule
-is `wall:steps-read`, and the first line is `qory: run this from the session: steps send only GET or HEAD
-here, with no method-override header.` A `TRACE` or `TRACK` gets the `405` of every
-credential's host instead, with the rule `wall:echo-method` (The answer). Sessions, host work and the setup without
-`Unprivileged` get the credential as without `steps`.
+is `wall:steps-read`, and the first line is `qory: run this from the session: steps send
+only GET or HEAD here, with no method-override header.` A `TRACE` or `TRACK` gets the
+`405` of every credential's host instead, with the rule `wall:echo-method`
+(§Credentials, The answer). Sessions, host work and the setup without `Unprivileged` get
+the credential as without `steps`.
 
 The token's scope is the limit: a step can do everything the token allows with a `GET`
 on the credential's hosts and paths, and a `GET` of a token endpoint can return a new
@@ -1724,12 +1725,12 @@ paths to every apply item of a credential with steps: a step gets it only on tho
 paths.`, for empty `paths` too; and `steps` on a harness or a push credential, `Remove
 steps from push credentials: only a work credential reaches a step.`, and `Remove steps
 from harness credentials: only a work credential reaches a step.` Each of these texts
-has a second line with the credential's name. A credential of the machine's takes `steps: read` too: one without `paths`
-is refused with `credential npm-source: give the credential paths, or remove steps: a
-step gets it only on those paths`, and a model key with it with `credential model:
-remove steps: a model key never reaches a step`. `dev.qory.run.policy_applied` lists
-each use of such a credential with `steps: "read"`, and a step's request that got it is
-a `dev.qory.run.egress` with `credential` set to its name.
+has a second line with the credential's name. A credential of the machine's takes
+`steps: read` too: one without `paths` is refused with `credential npm-source: add
+paths`, and a model key with it with `credential model: remove steps`, each with the
+reason on a second line. `dev.qory.run.policy_applied` lists each use of such a
+credential with `steps: "read"`, and a step's request that got it is a
+`dev.qory.run.egress` with `credential` set to its name.
 
 ## Tools
 

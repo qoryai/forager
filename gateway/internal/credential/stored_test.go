@@ -363,19 +363,22 @@ func TestStepsGoOnEveryUseOfTheCredential(t *testing.T) {
 			t.Errorf("the use of %s has steps %q, want %q", u.Name, u.Steps, want[u.Name])
 		}
 	}
+	// A name of 64 characters, the most a definition's name has, so each first line is
+	// checked at its longest.
+	long := "src-" + strings.Repeat("a", 60)
 	for _, c := range []struct {
 		def  Definition
 		want string
 	}{
-		{Definition{Name: "model", Env: "SRC_TOKEN", Format: "anthropic-messages", Endpoint: "https://api.model.example", Scheme: "bearer", Steps: "read"},
-			"credential model: remove steps: a model key never reaches a step"},
-		{Definition{Name: "src", Env: "SRC_TOKEN", Hosts: []string{"npm.example.com"}, Scheme: "bearer", Paths: []string{"/npm/*"}, Steps: "write"},
-			"credential src: set steps to read, or remove steps: read is the one value"},
-		{Definition{Name: "src", Env: "SRC_TOKEN", Hosts: []string{"npm.example.com"}, Scheme: "bearer", Steps: "read"},
-			"credential src: give the credential paths, or remove steps: a step gets it only on those paths"},
-		{Definition{Name: "src", Adapter: []string{"/bin/true"}, Steps: "read"},
-			"credential src: give the credential paths, or remove steps: a step gets it only on those paths"},
-		{Definition{Name: "src", Adapter: []string{"/bin/true"}, Paths: []string{"/npm/*"}, Steps: "read"}, ""},
+		{Definition{Name: long, Env: "SRC_TOKEN", Format: "anthropic-messages", Endpoint: "https://api.model.example", Scheme: "bearer", Steps: "read"},
+			"credential " + long + ": remove steps\na model key never reaches a step"},
+		{Definition{Name: long, Env: "SRC_TOKEN", Hosts: []string{"npm.example.com"}, Scheme: "bearer", Paths: []string{"/npm/*"}, Steps: "write"},
+			"credential " + long + ": set steps to read\nread is the one value of steps; or remove steps"},
+		{Definition{Name: long, Env: "SRC_TOKEN", Hosts: []string{"npm.example.com"}, Scheme: "bearer", Steps: "read"},
+			"credential " + long + ": add paths\na step gets the credential only on its paths; or remove steps"},
+		{Definition{Name: long, Adapter: []string{"/bin/true"}, Steps: "read"},
+			"credential " + long + ": add paths\na step gets the credential only on its paths; or remove steps"},
+		{Definition{Name: long, Adapter: []string{"/bin/true"}, Paths: []string{"/npm/*"}, Steps: "read"}, ""},
 	} {
 		err := c.def.Check()
 		switch {
@@ -384,8 +387,10 @@ func TestStepsGoOnEveryUseOfTheCredential(t *testing.T) {
 		case c.want != "" && (err == nil || err.Error() != c.want):
 			t.Errorf("%+v: %v; want %q", c.def, err, c.want)
 		}
-		if len(c.want) > 100 {
-			t.Errorf("%q has %d characters", c.want, len(c.want))
+		if err != nil {
+			if first, _, _ := strings.Cut(err.Error(), "\n"); len(first) > 100 {
+				t.Errorf("%q: the first line has %d characters", first, len(first))
+			}
 		}
 	}
 }

@@ -687,9 +687,9 @@ gateway:
 
   Each has a second line with the credential's name.
 
-  In forager.yaml, a model key with `steps` gets "credential model: remove steps: a
-  model key never reaches a step", and one without paths "credential npm-source: give
-  the credential paths, or remove steps: a step gets it only on those paths".
+  In forager.yaml, a model key with `steps` gets "credential model: remove steps", and
+  one without paths "credential npm-source: add paths", each with the reason on a
+  second line.
 - `dev.qory.run.policy_applied` lists each use of the credential with `steps: "read"`.
   A step's download is a `dev.qory.run.egress` with the credential's name.
 

@@ -848,18 +848,19 @@ func (d Definition) Check() error {
 // checkSteps refuses steps on a model key, a value other than read, and steps on a
 // definition without paths: an adapter's answer then claims paths within them, so the
 // proxy sets the token on a step's request only on the paths of the machine's
-// definition.
+// definition. Each refusal has the fix alone on its first line, which stays within 100
+// characters with a name of 64 characters, and the reason on a second line.
 func (d Definition) checkSteps() error {
 	name := accesskey.ShownName(d.Name, false)
 	switch {
 	case d.Steps == "":
 		return nil
 	case d.Format != "":
-		return fmt.Errorf("credential %s: remove steps: a model key never reaches a step", name)
+		return fmt.Errorf("credential %s: remove steps\na model key never reaches a step", name)
 	case d.Steps != "read":
-		return fmt.Errorf("credential %s: set steps to read, or remove steps: read is the one value", name)
+		return fmt.Errorf("credential %s: set steps to read\nread is the one value of steps; or remove steps", name)
 	case len(d.Paths) == 0:
-		return fmt.Errorf("credential %s: give the credential paths, or remove steps: a step gets it only on those paths", name)
+		return fmt.Errorf("credential %s: add paths\na step gets the credential only on its paths; or remove steps", name)
 	}
 	return nil
 }
