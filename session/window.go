@@ -47,7 +47,7 @@ func (r *Run) endWindow(ctx context.Context, call string) error {
 	}
 	r.wallFwd.swap(hop)
 	r.relayToken = hop
-	if err := restarter.RestartRelay(ctx, wall.Launch{Proxy: r.wallFwd.Addr(), ProxyToken: hop, ProxyPeer: r.route != nil}); err != nil {
+	if err := restarter.RestartRelay(ctx, wall.Launch{Proxy: r.wallFwd.Addr(), ProxyToken: hop, ProxyPeer: r.relayPeer}); err != nil {
 		return fmt.Errorf("Run the %s again, or close the run: the relay did not start again after the steps.\n%w", call, accesskey.ShownError(err))
 	}
 	r.windowed = false

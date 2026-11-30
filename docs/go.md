@@ -240,7 +240,10 @@ for every run, walled or not, and returns a `session.HostProxy`:
   Forager reads"; a run without a wall does not open.
 - `Close()` ends it: its port takes no connection, and every connection through it
   closes. `Join` closes every open host proxy before its join request, and `Close` does
-  too, so the password opens nothing while a session runs. `HostProxy` returns an error
+  too, so the password opens nothing while a session runs. `Setup` with `Unprivileged`
+  and `RunStep` close every open host proxy and stack proxy before the container starts,
+  so no host work with the run's credentials runs while that container can write the
+  run's binds. `HostProxy` returns an error
   while a `Join` runs, after `Close`, for a walled run with no bundle, and when the port
   cannot be opened. During a `copy` step it returns "exit step 1 before you start the
   host proxy: a join during a copy step closes the host proxy". It also returns an
@@ -531,6 +534,18 @@ not have comes in a read-only mount of `Mounts`. `Image` is empty or the run's i
 its name or reference: the node's policy sets the image, so any other is refused. Its environment
 has the relay's proxy variables and the bundle's variables: no run secret, no
 placeholder and no `QORY_RUN_API`. It has no nested Docker daemon and no hook socket.
+The Docker wall pins the engine's built-in seccomp profile on it and refuses a step on an
+engine where a step could mount ([the wall's docs](wall.md#step-containers-and-the-engine)).
+
+A run whose image starts with nested Docker, or under a container runtime that
+`wall/step-runtimes.json` does not list, runs no step: such a runtime, such as
+`sysbox-runc`, lets a process in the container mount, so a step could mount over its
+read-only places. The session and the wall read the same list, `wall.StepRuntimes()`.
+`RunStep` then returns `Run steps in an image with a runtime that steps support and no
+nested Docker.` and, on its second line, `The run's image <image> sets runtime
+<runtime>. Steps run under the engine's default runtime or <the list>, with no nested
+Docker.` Select an image with no runtime, or a listed one, for a run with steps, in the
+node's policy or the machine's default image.
 
 `Mounts` differ from a session's in one way: a mount with no `Target` whose path lies
 below `Dir` is bound over the bind it lies in, at its names below `/workspace`, read-only
@@ -599,7 +614,11 @@ none to a tool, which gets `403` with the rule `wall:unprivileged`, and returns 
 treatment, and `RunStep` runs beside it; beside a setup container without it, `RunStep`
 returns `Start the setup with Unprivileged to run steps: the setup container gets
 credentials.` A `Join` beside an unprivileged setup container returns `Call RemoveSetup
-before the join: the setup container runs with Unprivileged.`
+before the join: the setup container runs with Unprivileged.`, and `HostProxy` returns
+`Call RemoveSetup before HostProxy: the setup container with Unprivileged can write the
+run's binds.`, so no host work with the run's credentials reads the binds while that
+container can still change them. `StackProxy` returns the same text with `StackProxy` in
+place of `HostProxy`. `PushProxy` waits for every setup container.
 
 The first `Join`, or `Setup` without `Unprivileged`, after one or more steps or an
 unprivileged setup sets a new hop token in the forwarder and stops the marking, then
@@ -618,17 +637,54 @@ applied, the command's output as its lines on `stdout` and `stderr`, and its end
 | The command | `step_exited` | `StepResult` |
 |---|---|---|
 | exits 0 | `succeeded`, 0 | `ExitCode` 0 |
-| exits with N | `failed`, N | `ExitCode` N; for N above 128, `Signal` N-128 |
+| exits with N | `failed`, N | `ExitCode` N; for N from 129 to 192, `Signal` N-128 |
 | ends at the memory limit | `failed`, reason `out_of_memory` | `OOMKilled` |
 | runs past `Timeout` | `cancelled`, reason `timeout` | `TimedOut` |
+| adds more than 10 GiB, or leaves under 1 GiB free | `cancelled`, reason `timeout` | `TimedOut`, and the error below |
 | is stopped by `ctx` or `Close` | `cancelled` | the stop's cause as the error |
 | never starts in the container | `failed`, -1 | the error below |
+
+`Signal` is a signal or an exit. Under the step container's init, a command that
+signal N ends exits with 128+N, and a command that exits with 128+N itself looks the
+same: an exit of 137 may be `SIGKILL` or `exit 137`. So `Signal` is set only for 129 to
+192, the Linux signals 1 to 64, and stays 0 for 193 to 255.
 
 A program that the image does not have is the command's failure: the init of the Docker
 wall's step container exits 127, and the step ends `failed`, 127. When the engine starts
 nothing in the container, `RunStep` returns `Check the step's command and the run's
 image: the step container did not start.`, and the engine's message is in the step's
 lines and in `Output`.
+
+Before a step starts, `RunStep` adds up the disk space that the files in the step's
+writable places take, `Dir` and each writable mount: the baseline. Every 2 seconds while
+the step runs, it adds up that disk space again and adds the bytes in the step
+container's writable layer, as the engine reports them with `docker inspect --size`.
+When the total passes the baseline by more than 10 GiB, the step is stopped as at
+`Timeout`, so a step cannot fill the machine's disk. Files that were there before the
+step, such as a clone, do not count. `RunStep` returns the result and the error `Make
+the step write less: it wrote more than 10 GiB.`, with `The step was stopped after <n>
+s; its files stay in <Dir>.` on its second line, and the step's last line on `stderr`
+has the same text. The step can pass the cap by up to what it writes in 2 seconds.
+
+A file counts the blocks it takes on the disk, so a sparse file counts only its written
+blocks, and a file with several names counts once. The count stops at the cap, so a
+large folder is not read to its end. A folder that Forager cannot read counts 0: when
+the wall runs the containers as a user other than this machine's, a folder of mode
+`0700` that a test makes is such a folder.
+
+The same check also stops the step, with the same second line, when the file system of a
+writable place, or of the engine's folder of writable layers (`StepDataDir`), has under
+1 GiB free, as `statfs` reports it on Linux and macOS: `Free disk space on the machine,
+or make the step write less: under 1 GiB was left.` This stops a step that fills the
+disk where no count of files sees it: in a folder that Forager cannot read, or through
+files it deleted but keeps open. The step stops also when other programs of the machine
+took the space. The free space is read every 2 seconds apart from the count of files, so
+a count that takes long, as in a folder of millions of files, does not hold the check
+up. The engine's folder is Docker's `DockerRootDir`, which the wall reads in its engine
+check; a step that deletes a file in its writable layer and keeps it open fills that
+disk, and no count of bytes sees it. On Docker Desktop and with a remote daemon, that
+folder is on the daemon's disk, not this machine's, and is missing here: the check skips
+it, and the daemon's disk has no floor.
 
 `Output` is the first 1 MiB of the masked output of both streams, in the order the bytes
 arrived. `OutputCut` is true when the command wrote more. A stop sends `SIGTERM`, then
@@ -825,9 +881,9 @@ answers. A body is at most 4 KiB for next-session, 64 KiB for pushed-commits and
 for POST findings; GET findings has none, and its answer is at most 16 MiB.
 `PostFindings` returns an error for a body over 8 MiB, with nothing sent. Call each at
 any time from `Open` to `Close`, from any goroutine, while a `Join` runs too, and from
-the check of `Run.SetRunAPICheck`. A call waits at most 4 minutes; in the check, it ends
+the check of `Run.SetRunAPICheck`. A call waits at most 6 minutes; in the check, it ends
 with the check's context, after 90 seconds at most. If `PostFindings` returns an error
-after 4 minutes, read the findings before you send it again.
+after 6 minutes, read the findings before you send it again.
 
 No container reaches any of the calls. On one machine, only a gateway started with
 `gateway.Config.NoLinkSocket` keeps them to the process that holds the link in memory:
@@ -895,6 +951,11 @@ follows no redirect.
 
 `RunAPI` returns an error that starts with the fix in a closed run and in a run with no
 control plane. A request of the client fails once the run is closed.
+
+Qory Apiary gets the number of the session that sent each request, as `?session=<n>`.
+A request of the client has the run's last session whose join the gateway answered
+`200`, and `0` before the first. A request from inside a session has that session's
+number; the contract's README, §The run API, The session, lists who gets which.
 
 Qory Apiary serves only a run of a work item through a gateway's access key. Any other run gets a `404`, and a POST body over 64 KiB on a node's key gets `502` `answer_unverified`.
 
@@ -966,25 +1027,27 @@ err := run.SetRunAPICheck(func(ctx context.Context, req session.RunAPIRequest) (
 })
 ```
 
-If you do not call it, the run's forwarder passes every connection of the wall's relay
-through the wall as it arrives, byte for byte, with keep-alive, and no request gets a
-`400` or `431` from the forwarder. The call returns an error, and changes nothing, when
-the check is nil; the run has no wall or no control plane; the run is closed or closing;
-the check is set already; `Setup` or a `Join` passed its checks; or a connection with
-the relay's preamble reached the forwarder before the call, since the forwarder passed
-that connection's requests on unread. A connection without the preamble is closed and
-changes nothing. A connection that shows the preamble during the call shows it either
-before the check is set, and the call returns that error, or after it, and every
-request on it is checked. You may call it beside `Setup`, `Join` or `Close`: whichever
-begins first wins, and `Close` waits for the call.
+If you do not call it, the run's forwarder passes every POST on unchecked. It reads one
+request per connection either way, to set the session on each request to the run API:
+plain-HTTP keep-alive ends, and a head over the limits gets `431`. The call returns an
+error, and changes nothing, when the check is nil; the run has no wall or no control
+plane; the run is closed or closing; the check is set already; `Setup` or a `Join`
+passed its checks; or a connection with the relay's preamble reached the forwarder
+before the call, since the forwarder passed that connection's requests on unchecked. A
+connection without the preamble is closed and changes nothing. A connection that shows
+the preamble during the call shows it either before the check is set, and the call
+returns that error, or after it, and every request on it is checked. You may call it
+beside `Setup`, `Join` or `Close`: whichever begins first wins, and `Close` waits for
+the call.
 
 Close the run when `SetRunAPICheck` returns an error for a run that needs the check: the
 run would otherwise carry its programs' POSTs to the run API unchecked.
 
 The run's forwarder calls the check for every POST to `run-api.qory.invalid` under
-`/v1/runs/<run id>/`, with the path after the run's id, such as `/artifacts`, the
-header without hop-by-hop and `Proxy-` headers, and the whole body. GETs, other methods,
-other hosts and CONNECTs pass unchecked.
+`/v1/runs/<run id>/`, with the path after the run's id, such as `/artifacts`, the header
+without hop-by-hop and `Proxy-` headers, and the whole body. The header has
+`Qory-Session`, the number of the session that sent the POST, `0` for none. GETs, other
+methods, other hosts and CONNECTs pass unchecked.
 
 | The check returns | The program gets | The gateway gets |
 |---|---|---|
@@ -1099,7 +1162,8 @@ answers these itself, with `{"error":<code>,"message":<text>}`:
 | `502` `bad_answer` | the answer is over 1 MiB, its status is outside 200 to 599 or is `407`, or the handler panics |
 
 Behind a wall, with `QoryRoute` set, the forwarder reads one plain request per
-connection, as it does with a check set: plain-HTTP keep-alive ends after each request.
+connection, as it does in a run with a run API: plain-HTTP keep-alive ends after each
+request.
 Each request is one `dev.qory.run.egress` with `channel: qory_host` and
 `rule: wall:qory-host`; of the refusals with `400`, `429` and `503`, at most one each a
 second is recorded. The gateway's proxy denies every other request to the host, a

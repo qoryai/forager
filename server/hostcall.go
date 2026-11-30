@@ -45,11 +45,12 @@ const (
 const HostCallTime = 60 * time.Second
 
 // hostCallWait is the most time the session waits for the answer to one host call behind
-// a separate gateway: up to 60 seconds for the body to arrive, up to 120 seconds for a
-// reopen of the run (heldRun in gateway/remote.go), and [HostCallTime], 4 minutes in all.
-// No time is left for the answer's write. The wait can end as the answer arrives, so read
-// the findings before you send a POST findings again.
-const hostCallWait = 4 * time.Minute
+// a separate gateway, 6 minutes: up to 10 seconds for the request's head, up to 120
+// seconds for a reopen of the run (heldRun in gateway/remote.go), up to 60 seconds for
+// the body to arrive after it, [HostCallTime] at Qory Apiary, up to 60 seconds for the
+// answer's write, and 50 seconds for the connection. The wait can end while the answer
+// arrives, so read the findings before you send a POST findings again.
+const hostCallWait = 6 * time.Minute
 
 // NextSession sends the next-session request of the run runID, a POST of body to
 // <runURL>/<runID>/next-session with Content-Type: application/json, and returns the
@@ -58,7 +59,7 @@ const hostCallWait = 4 * time.Minute
 // Qory Apiary's 200 unread, at most [MaxNextSessionAnswer] bytes.
 //
 // It returns an error for a run URL that is not on the link and a run id of another
-// form, with nothing sent; for a transport failure or no answer within 4 minutes; and
+// form, with nothing sent; for a transport failure or no answer within 6 minutes; and
 // for every answer other than a 2xx: a 410 is the end of the run, [Ended]; a coded
 // refusal is an [*accesskey.Refusal] whose From is apiary for Qory Apiary's code, which
 // the gateway passes on with its status and, in RetryAfter, the wait of its

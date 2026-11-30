@@ -92,6 +92,10 @@ type Run struct {
 	joining     sync.Mutex
 	numbered    int
 	maybeJoined bool
+	// accepted is the number of the run's last session whose join the gateway answered
+	// 200, 0 before the first: the session [Run.RunAPI]'s client stamps on its requests.
+	// It is read without the joining lock.
+	accepted atomic.Int64
 	// unflushed is true when the flush at the end of the last join returned before the
 	// gateway accepted the session's last events: behind a separate gateway the next
 	// join is sent only once they are accepted, [Run.tryJoin].
@@ -148,6 +152,10 @@ type Run struct {
 	enclosure  wall.Enclosure
 	wallFwd    *forwarder
 	relayToken string
+	// relayPeer is true when the wall's relay writes the peer line, the address each
+	// connection comes from: for a run with a route or a run API behind a wall that
+	// reports the agent's address.
+	relayPeer bool
 	// windowed is true from [Run.openWindow] to the [Run.endWindow] that restarted the
 	// relay: a step container or an unprivileged setup container ran since the last end.
 	windowed bool
@@ -169,6 +177,8 @@ type Run struct {
 	stepMu   sync.Mutex
 	stepping *runningStep
 	stepKept bool
+	// sessions is the run's session table, which its forwarders read.
+	sessions *sessionTable
 	// route is the run's route to OpenSpec.QoryRoute, nil for a run with none.
 	route *qoryRoute
 	// setupEnvReported is true once a [Run.SetupEnv] of a walled run reported its lines:
@@ -275,8 +285,9 @@ func open(ctx context.Context, spec OpenSpec, masker *mask.Masker, made bool) (*
 	spec.Report = func(line string) { report(masker.Replace(line)) }
 	r := &Run{open: spec, local: local, remote: remote, id: runID, dir: filepath.Join(spec.RunsDir, runID), lastExit: -1, masker: masker, madeMasker: made, passwords: &mask.Masker{}}
 	r.closing, r.markClosed = context.WithCancelCause(context.Background())
+	r.sessions = newSessionTable(r.closing, spec.Report)
 	if spec.QoryRoute != nil {
-		r.route = newQoryRoute(spec.QoryRoute, r.closing, r.writeRouteEgress, spec.Report)
+		r.route = newQoryRoute(spec.QoryRoute, r.sessions, r.writeRouteEgress, spec.Report)
 	}
 	if err := r.start(ctx); err != nil {
 		r.markClosed(nil)

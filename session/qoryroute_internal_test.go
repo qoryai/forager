@@ -154,9 +154,9 @@ var agentAddr = netip.MustParseAddr("127.0.0.1")
 func loopbackAgent(context.Context) ([]netip.Addr, error) { return []netip.Addr{agentAddr}, nil }
 
 // peerLineOf is the line the wall's relay writes after its preamble on a connection
-// from agentAddr to f: the peer line for a forwarder with the route, none without.
+// from agentAddr to f: the peer line for a forwarder that reads one, none otherwise.
 func peerLineOf(f *forwarder) string {
-	if f.way.route == nil {
+	if !f.way.peer {
 		return ""
 	}
 	return link.RelayPeerLine(agentAddr)
@@ -167,9 +167,10 @@ func peerLineOf(f *forwarder) string {
 func routeFor(t *testing.T, h http.Handler) (*qoryRoute, *routeRecords, func()) {
 	t.Helper()
 	recs := &routeRecords{}
-	q := newQoryRoute(h, context.Background(), recs.record, func(l string) { t.Log("report:", l) })
-	q.agent = loopbackAgent
-	return q, recs, q.open(1, routePassword)
+	report := func(l string) { t.Log("report:", l) }
+	q := newQoryRoute(h, newSessionTable(context.Background(), report), recs.record, report)
+	q.sessions.agent = loopbackAgent
+	return q, recs, q.sessions.open(1, routePassword, true)
 }
 
 // walledRoute starts a walled forwarder behind a separate gateway, with the hop, to the
@@ -177,10 +178,10 @@ func routeFor(t *testing.T, h http.Handler) (*qoryRoute, *routeRecords, func()) 
 // says otherwise.
 func walledRoute(t *testing.T, p *routeProxy, q *qoryRoute) *forwarder {
 	t.Helper()
-	if q.agent == nil {
-		q.agent = loopbackAgent
+	if q.sessions.agent == nil {
+		q.sessions.agent = loopbackAgent
 	}
-	f, err := listenForwarding("127.0.0.1:0", forwarding{dial: dialTCP(p.ln.Addr().String()), secret: checkSecret, hop: checkHop, route: q})
+	f, err := listenForwarding("127.0.0.1:0", forwarding{dial: dialTCP(p.ln.Addr().String()), secret: checkSecret, hop: checkHop, route: q, peer: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -309,7 +310,7 @@ func TestTheUnwalledForwarderServesTheRouteForItsSessionAlone(t *testing.T) {
 		t.Errorf("the handler got %+v", calls)
 	}
 	closeRoute()
-	q.open(2, "")
+	q.sessions.open(2, "", true)
 	if resp := send(); resp.StatusCode != http.StatusServiceUnavailable {
 		t.Errorf("session 1's forwarder while session 2 runs got %d, want 503", resp.StatusCode)
 	}
@@ -341,7 +342,7 @@ func errorOf(t *testing.T, out string) (int, string) {
 func TestNoSessionGets503AndNoHandlerCall(t *testing.T) {
 	h := &routeHandler{}
 	recs := &routeRecords{}
-	q := newQoryRoute(h, context.Background(), recs.record, nil)
+	q := newQoryRoute(h, newSessionTable(context.Background(), nil), recs.record, nil)
 	p := startRouteProxy(t)
 	f := walledRoute(t, p, q)
 	ask := func(password string) (int, string) {
@@ -350,7 +351,7 @@ func TestNoSessionGets503AndNoHandlerCall(t *testing.T) {
 	if status, _ := ask(routePassword); status != http.StatusForbidden || len(p.requests()) != 1 {
 		t.Errorf("before the first session: %d, the proxy got %q", status, p.requests())
 	}
-	closeRoute := q.open(1, routePassword)
+	closeRoute := q.sessions.open(1, routePassword, true)
 	if status, _ := ask(routePassword); status != http.StatusOK {
 		t.Errorf("during session 1: %d", status)
 	}
@@ -358,7 +359,7 @@ func TestNoSessionGets503AndNoHandlerCall(t *testing.T) {
 	if status, code := ask(routePassword); status != http.StatusServiceUnavailable || code != "session_not_running" {
 		t.Errorf("after session 1: %d %s", status, code)
 	}
-	q.open(2, routePassword2)
+	q.sessions.open(2, routePassword2, true)
 	q.now = func() time.Time { return time.Now().Add(2 * time.Second) }
 	if status, code := ask(routePassword); status != http.StatusServiceUnavailable || code != "session_not_running" {
 		t.Errorf("session 1's request while session 2 runs: %d %s", status, code)
@@ -384,10 +385,10 @@ func TestNoSessionGets503AndNoHandlerCall(t *testing.T) {
 // is asked again, and a peer line that is not one closes the connection unanswered.
 func TestTheRouteServesTheAgentsAddressAlone(t *testing.T) {
 	h := &routeHandler{}
-	q := newQoryRoute(h, context.Background(), (&routeRecords{}).record, nil)
+	q := newQoryRoute(h, newSessionTable(context.Background(), nil), (&routeRecords{}).record, nil)
 	var mu sync.Mutex
 	asked, fail := 0, true
-	q.agent = func(context.Context) ([]netip.Addr, error) {
+	q.sessions.agent = func(context.Context) ([]netip.Addr, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		asked++
@@ -408,7 +409,7 @@ func TestTheRouteServesTheAgentsAddressAlone(t *testing.T) {
 		status, _ := errorOf(t, readAllOf(c))
 		return status
 	}
-	closeRoute := q.open(1, routePassword)
+	closeRoute := q.sessions.open(1, routePassword, true)
 	if status := from("10.89.0.2"); status != http.StatusForbidden {
 		t.Errorf("before the agent's container runs: %d", status)
 	}
@@ -437,7 +438,7 @@ func TestTheRouteServesTheAgentsAddressAlone(t *testing.T) {
 	}
 	mu.Unlock()
 	closeRoute()
-	q.open(2, routePassword2)
+	q.sessions.open(2, routePassword2, true)
 	c, err := net.Dial("tcp", f.Addr())
 	if err != nil {
 		t.Fatal(err)
@@ -461,12 +462,12 @@ func TestTheRouteServesTheAgentsAddressAlone(t *testing.T) {
 // closes the connection unanswered, and the handler gets no call.
 func TestAPeerLineAfterTheRelaysIsNotRead(t *testing.T) {
 	h := &routeHandler{}
-	q := newQoryRoute(h, context.Background(), (&routeRecords{}).record, nil)
-	q.agent = func(context.Context) ([]netip.Addr, error) {
+	q := newQoryRoute(h, newSessionTable(context.Background(), nil), (&routeRecords{}).record, nil)
+	q.sessions.agent = func(context.Context) ([]netip.Addr, error) {
 		return []netip.Addr{netip.MustParseAddr("10.89.0.2")}, nil
 	}
 	f := walledRoute(t, startRouteProxy(t), q)
-	defer q.open(1, routePassword)()
+	defer q.sessions.open(1, routePassword, true)()
 	for _, forged := range []string{
 		link.RelayPeerLine(netip.MustParseAddr("10.89.0.2")),
 		link.RelayPeerLine(netip.MustParseAddr("10.89.0.2")) + link.RelayPeerLine(netip.MustParseAddr("10.89.0.2")),
@@ -495,15 +496,15 @@ func TestAPeerLineAfterTheRelaysIsNotRead(t *testing.T) {
 // most one report goes out a second, and a call whose forwarder closed is not reported.
 func TestAFailedAgentLookupIsReported(t *testing.T) {
 	var lines []string
-	q := newQoryRoute(&routeHandler{}, context.Background(), (&routeRecords{}).record, func(l string) { lines = append(lines, l) })
+	q := newQoryRoute(&routeHandler{}, newSessionTable(context.Background(), func(l string) { lines = append(lines, l) }), (&routeRecords{}).record, func(l string) { lines = append(lines, l) })
 	now := time.Unix(1000, 0)
-	q.now = func() time.Time { return now }
+	q.sessions.now = func() time.Time { return now }
 	lookupErr := errors.New("wall docker: the agent's address 10.89.0.2 on the inside network")
-	q.agent = func(context.Context) ([]netip.Addr, error) { return nil, lookupErr }
-	q.open(3, routePassword)
+	q.sessions.agent = func(context.Context) ([]netip.Addr, error) { return nil, lookupErr }
+	q.sessions.open(3, routePassword, true)
 	peer := netip.MustParseAddr("10.89.0.2")
 	for range 3 {
-		if q.fromAgent(context.Background(), 3, peer) {
+		if q.sessions.fromAgent(context.Background(), 3, peer, routeLookupLine) {
 			t.Fatal("a failed call let the request through")
 		}
 	}
@@ -516,7 +517,7 @@ func TestAFailedAgentLookupIsReported(t *testing.T) {
 	}
 	now = now.Add(qoryHostRecordEvery)
 	lookupErr = fmt.Errorf("docker inspect: %w", context.DeadlineExceeded)
-	q.fromAgent(context.Background(), 3, peer)
+	q.sessions.fromAgent(context.Background(), 3, peer, routeLookupLine)
 	if len(lines) != 4 || lines[2] != "Check that the agent's container of session 3 runs: the wall returned no address within "+qoryHostAgentWait.String()+"." {
 		t.Errorf("a call that timed out a second later gave %q", lines)
 	}
@@ -528,7 +529,7 @@ func TestAFailedAgentLookupIsReported(t *testing.T) {
 	now = now.Add(qoryHostRecordEvery)
 	closed, cancel := context.WithCancel(context.Background())
 	cancel()
-	q.fromAgent(closed, 3, peer)
+	q.sessions.fromAgent(closed, 3, peer, routeLookupLine)
 	if len(lines) != 4 {
 		t.Errorf("a call after the forwarder closed was reported: %q", lines[4:])
 	}
@@ -809,11 +810,11 @@ func TestTheSlotsCountTheHandlersCallsAlone(t *testing.T) {
 // request is, and a 400 a second later is again.
 func TestTheRouteRecordsOneRefusalASecondPerStatus(t *testing.T) {
 	recs := &routeRecords{}
-	q := newQoryRoute(&routeHandler{}, context.Background(), recs.record, nil)
+	q := newQoryRoute(&routeHandler{}, newSessionTable(context.Background(), nil), recs.record, nil)
 	at := time.Unix(1_800_000_000, 0)
 	q.now = func() time.Time { return at }
 	f := walledRoute(t, startRouteProxy(t), q)
-	closeRoute := q.open(1, routePassword)
+	closeRoute := q.sessions.open(1, routePassword, true)
 	bad := withLogin("GET "+link.QoryHostURL+"/x HTTP/1.0\r\nHost: "+link.QoryHost+"\r\n\r\n", loginOf(routePassword))
 	for range 3 {
 		relaySend(t, f, bad)
@@ -822,7 +823,7 @@ func TestTheRouteRecordsOneRefusalASecondPerStatus(t *testing.T) {
 	for range 3 {
 		relaySend(t, f, toRoute("GET", "/x", ""))
 	}
-	q.open(2, routePassword2)
+	q.sessions.open(2, routePassword2, true)
 	for range qoryHostRate + 3 {
 		relaySend(t, f, withLogin("GET "+link.QoryHostURL+"/x HTTP/1.1\r\nHost: "+link.QoryHost+"\r\n\r\n", loginOf(routePassword2)))
 	}
@@ -907,8 +908,8 @@ func TestARunClosedDuringTheCallGets503(t *testing.T) {
 	h := &routeHandler{answer: func(_ http.ResponseWriter, r *http.Request) { close(called); <-r.Context().Done() }}
 	runCtx, closeRun := context.WithCancel(context.Background())
 	defer closeRun()
-	q := newQoryRoute(h, runCtx, (&routeRecords{}).record, nil)
-	q.open(1, routePassword)
+	q := newQoryRoute(h, newSessionTable(runCtx, nil), (&routeRecords{}).record, nil)
+	q.sessions.open(1, routePassword, true)
 	f := walledRoute(t, startRouteProxy(t), q)
 	go func() { <-called; closeRun() }()
 	if status, code := errorOf(t, relaySend(t, f, toRoute("GET", "/x", ""))); status != http.StatusServiceUnavailable || code != "session_not_running" {
@@ -1021,7 +1022,7 @@ func TestAWalledForwarderWithARouteStillCarriesOtherRequests(t *testing.T) {
 			io.WriteString(c, "pong:"+string(b))
 		}()
 		q, _, _ := routeFor(t, &routeHandler{})
-		f, err := listenForwarding("127.0.0.1:0", forwarding{dial: dialTCP(ln.Addr().String()), hop: checkHop, route: q})
+		f, err := listenForwarding("127.0.0.1:0", forwarding{dial: dialTCP(ln.Addr().String()), hop: checkHop, route: q, peer: true})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1046,7 +1047,7 @@ func TestAWalledForwarderWithARouteStillCarriesOtherRequests(t *testing.T) {
 			h := &routeHandler{}
 			q, _, _ := routeFor(t, h)
 			p := startProxyStandIn(t, checkSecret, nil)
-			way := forwarding{dial: dialTCP(p.Addr().String()), secret: checkSecret, hop: checkHop, route: q}
+			way := forwarding{dial: dialTCP(p.Addr().String()), secret: checkSecret, hop: checkHop, route: q, peer: true}
 			k := &checkCalls{}
 			if checked {
 				way.check = &runAPICheck{check: k.check, runID: checkRunID}

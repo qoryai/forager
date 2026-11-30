@@ -100,12 +100,9 @@ type transcript struct {
 	ended   bool
 	// bases is the state of each rollout of Codex before the launch, by its path below
 	// resume.prefix, nil before [transcript.codexBaseline]; baseFailed is the line of a
-	// baseline whose search failed, empty otherwise. copied is the transcript a run
-	// with no wall restored, which the resume script copies to its place after the
-	// baseline, nil for none.
+	// baseline whose search failed, empty otherwise.
 	bases      map[string]rolloutState
 	baseFailed string
-	copied     *restored
 	// hooks, when not nil, gets each open of a rollout and each read of a rollout's
 	// first bytes; a test counts them or changes the file there. Nil outside tests.
 	hooks *rolloutHooks
@@ -598,20 +595,23 @@ func (r *Run) newSessionTranscript(s *sessionResume, n int, walled bool, root tr
 	if leadOf(rs.Prefix) == "/" {
 		return newTranscript(rs, "/", dir, mask, send, line)
 	}
-	home := ""
-	for _, kv := range env {
-		if v, ok := strings.CutPrefix(kv, "HOME="); ok {
-			home = v
-		}
-	}
-	if home == "" {
-		home, _ = userHome()
-	}
+	home := launchHome(env)
 	if home == "" {
 		line(noResume("Set HOME for the runtime", "the runtime has no home, so the session finds no transcript"))
 		return nil
 	}
 	return newTranscript(rs, home, dir, mask, send, line)
+}
+
+// launchHome is the runtime's home without a wall: the last HOME of env, the launch's
+// environment, or the user's home when that is empty; empty when neither has one. The
+// session reads a transcript below it, and restores one there.
+func launchHome(env []string) string {
+	home, _ := lookupEnv(env, "HOME")
+	if home == "" {
+		home, _ = userHome()
+	}
+	return home
 }
 
 // pathPattern is the part of a resume.path below resume.prefix with {session_id} and

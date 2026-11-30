@@ -39,18 +39,22 @@ import (
 // every request the recorder gets carries the key in the credential's header, no
 // stand-in and not the other credential's header; the record lists one request through
 // the proxy for each the recorder received, each to the recorder with the credential;
-// and the run's directory, the agent's home and the output contain no key. With the
-// descriptor's fixed variables, an interactive run of 2.1.316, like a headless one,
-// tries no host but the recorder. The test logs a request of an interactive run to
-// another host that the policy refused, and does not count it.
+// and the run's directory, the agent's configuration and cache directories and the
+// output contain no key. With the descriptor's fixed variables, an interactive run of
+// 2.1.316, like a headless one, tries no host but the recorder. The test logs a request
+// of an interactive run to another host that the policy refused, and does not count it.
 //
-// An interactive run starts on a pseudo-terminal with HOME set to a temporary
-// directory that the test makes for that run and mounts into the container. The
-// .claude.json there has the onboarding done and the workspace trusted, as a person's
-// would, and the test types a prompt once Claude Code shows its input. With the API
-// key, Claude Code reaches its input with no approval prompt for the key, because the
-// runtime pre-approved the stand-in: the configuration then holds the stand-in's
-// entry, and every member it held before.
+// An interactive run starts on a pseudo-terminal with CLAUDE_CONFIG_DIR, a fixed value
+// of the launch, set to a temporary directory that the test makes for that run and
+// mounts into the container, as qory does for a dispatched run. XDG_CACHE_HOME, another
+// fixed value, is a second such directory, where Claude Code writes its cache and logs.
+// HOME is the image's, which no mount overlaps, so the wall can bind the transcript
+// directory below it; a file under HOME outside these directories is not scanned.
+// The .claude.json in that directory has the onboarding done and the workspace
+// trusted, as a person's would, and the test types a prompt once Claude Code shows its
+// input. With the API key, Claude Code reaches its input with no approval prompt for
+// the key, because the runtime pre-approved the stand-in: the configuration then has
+// the stand-in's entry, and every member it had before.
 //
 // QORY_WALL_CLAUDE_IMAGE selects an image whose HOME others can write, and
 // QORY_WALL_CLAUDE_INSTALL and QORY_WALL_CLAUDE_VERSION the folder Claude Code is
@@ -212,12 +216,12 @@ func (r claudeRun) check(t *testing.T, c claudeCredential, interactive bool, pro
 	}
 	var out, errs syncBuffer
 	spec.Stdout, spec.Stderr = &out, &errs
-	var home, config string
+	var configDir, cacheDir, config string
 	// kept is a member of the agent's configuration that is the person's own.
 	const kept = "walltestKept"
 	if interactive {
-		home = t.TempDir()
-		config = filepath.Join(home, ".claude.json")
+		configDir, cacheDir = t.TempDir(), t.TempDir()
+		config = filepath.Join(configDir, ".claude.json")
 		b, _ := json.Marshal(map[string]any{
 			"hasCompletedOnboarding": true,
 			"projects":               map[string]any{dir: map[string]any{"hasTrustDialogAccepted": true}},
@@ -227,8 +231,13 @@ func (r claudeRun) check(t *testing.T, c claudeCredential, interactive bool, pro
 			t.Fatal(err)
 		}
 		spec.Args = nil
-		spec.Env = append(spec.Env, "HOME="+home, "TERM=xterm-256color")
-		spec.Mounts = []wall.Mount{{Path: home}}
+		// The runtime denies CLAUDE_CONFIG_DIR in Env, so it is a fixed value. A HOME in
+		// the mount would overlap the transcript directory, which the wall binds at
+		// ~/.claude/projects, and the wall would refuse the launch. XDG_CACHE_HOME moves
+		// the cache out of HOME into a mount that the key scan reads.
+		spec.Env = append(spec.Env, "TERM=xterm-256color")
+		spec.LaunchFixed = []string{"CLAUDE_CONFIG_DIR=" + configDir, "XDG_CACHE_HOME=" + cacheDir}
+		spec.Mounts = []wall.Mount{{Path: configDir}, {Path: cacheDir}}
 		spec.Interactive = true
 	} else {
 		spec.Stdin = strings.NewReader("")
@@ -346,7 +355,7 @@ func (r claudeRun) check(t *testing.T, c claudeCredential, interactive bool, pro
 
 	var where []string
 	// runs holds the run directory, res.Dir; dir is the workspace.
-	for _, root := range []string{dir, runs, home} {
+	for _, root := range []string{dir, runs, configDir, cacheDir} {
 		if root == "" {
 			continue
 		}

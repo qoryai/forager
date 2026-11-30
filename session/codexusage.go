@@ -128,17 +128,12 @@ func (t *transcript) searchRollouts(every *pathPattern, when string) ([]string, 
 
 // codexBaseline records the state of every rollout of Codex below resume.prefix, its
 // device, inode and length, before the launch starts and after a restore, with no read
-// of a file ([transcript.searchRollouts]). A run with no wall that restored a
-// transcript, copied, copies it to its place when the launch starts, after the
-// baseline: [transcript.codexUsage] takes copied's length as that file's baseline.
-func (t *transcript) codexBaseline(copied *restored) {
+// of a file ([transcript.searchRollouts]).
+func (t *transcript) codexBaseline() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.root == "" && t.home == "" {
 		return
-	}
-	if t.root == "" {
-		t.copied = copied
 	}
 	_, every := t.rolloutPatterns("")
 	_, states, line := t.searchRollouts(every, "before")
@@ -146,19 +141,12 @@ func (t *transcript) codexBaseline(copied *restored) {
 }
 
 // before is the count of bytes that the rollout at rel below resume.prefix, in the
-// state st now, had before the launch: the copied transcript's length for the file a
-// run with no wall copies after the baseline; for another file the length of its
-// baseline, if its device and inode are the same and it is not shorter. A file the
+// state st now, had before the launch: the length of its baseline, if its device and
+// inode are the same and it is not shorter. A file the
 // baseline does not have, one replaced since, and one shorter than its baseline, have
 // 0: Codex 0.167.2 only appends to a rollout, so the totals of such a file are the
 // launch's.
 func (t *transcript) before(rel string, st rolloutState) int64 {
-	if c := t.copied; c != nil && rel == strings.TrimPrefix(c.rel, t.prefix()) {
-		if st.size < c.size {
-			return 0
-		}
-		return c.size
-	}
 	b, ok := t.bases[rel]
 	if !ok || b.dev != st.dev || b.ino != st.ino || st.size < b.size {
 		return 0

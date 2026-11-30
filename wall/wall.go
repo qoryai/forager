@@ -206,16 +206,18 @@ type Launch struct {
 	// ProxyPassword, when not empty, is the password of the agent's proxy URL: given to
 	// Wrap, the proxy variables inside are http://qory:<password>@ and the relay's
 	// address, so every request of the agent carries it in its Proxy-Authorization.
-	// The session sets it for a run with a route to its caller, and the run's forwarder
-	// serves a request to host.qory.invalid only with the password of a session's
-	// launch, from the address of the agent's container ([Launch.ProxyPeer]).
+	// The session sets it for a run with a route to its caller or a run API, and the
+	// run's forwarder serves a request to host.qory.invalid, and stamps a request to the
+	// run API with the session, only with the password of a session's launch, from the
+	// address of the agent's container ([Launch.ProxyPeer]).
 	// StartSetup does not read it, so no environment of the setup container has it.
 	ProxyPassword string
 	// ProxyPeer, given to the call that starts the relay, has the relay write the
 	// address each connection came from inside the enclosure right after the preamble,
-	// link.RelayPeerLine. The session sets it for a run with a route to its caller,
-	// with an enclosure that is an [AgentAddresser]: the run's forwarder then serves a
-	// request to host.qory.invalid only from an address of the agent's container.
+	// link.RelayPeerLine. The session sets it for a run with a route to its caller or a
+	// run API, with an enclosure that is an [AgentAddresser]: the run's forwarder then
+	// serves a request to host.qory.invalid, and stamps a request to the run API with
+	// the session, only from an address of the agent's container.
 	ProxyPeer bool
 	// CA, when not empty, is the certificate of the run's authority, PEM: the proxy
 	// answers as some hosts itself, to set a credential the enclosure never holds, and

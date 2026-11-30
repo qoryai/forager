@@ -448,16 +448,17 @@ func signs(t *testing.T, what string, priv ed25519.PrivateKey, m []byte, sig str
 }
 
 // TestRequestSignatures pins the request strings and their known answers under the
-// fixture access key: a GET's six lines with the timestamp, the same with a query, and
-// a registration's POST, whose sixth line is its raw body, the file the vector names,
-// and which is the request of fixtures/signed/register-valid.json.
+// fixture access key: a GET's six lines with the timestamp, the same with a query, a
+// registration's POST, whose sixth line is its raw body, the file in the vector's
+// body field, and which is the request of fixtures/signed/register-valid.json, and a
+// run API POST whose target has ?session=<n>, with its body on the sixth line.
 func TestRequestSignatures(t *testing.T) {
 	k := loadKeys(t)
 	priv := k.accessKey(t)
 	var v signatureVectors
 	load(t, "fixtures/known-answers/signatures.json", &v)
-	if len(v.Requests) != 3 {
-		t.Fatalf("%d request vectors; want 3", len(v.Requests))
+	if len(v.Requests) != 4 {
+		t.Fatalf("%d request vectors; want 4", len(v.Requests))
 	}
 	for i, r := range v.Requests {
 		if len(r.Lines) != 6 || r.Lines[0] != "qory-request-ed25519-v1" ||
@@ -471,6 +472,10 @@ func TestRequestSignatures(t *testing.T) {
 		case want == "GET":
 			if _, err := strconv.ParseUint(r.Lines[5], 10, 64); err != nil {
 				t.Errorf("%s: timestamp line %q", r.Note, r.Lines[5])
+			}
+		case i == 3:
+			if path, query, _ := strings.Cut(r.Lines[4], "?"); !strings.HasPrefix(path, "/v1/runs/") || !strings.HasPrefix(query, "session=") || r.Body != nil {
+				t.Errorf("%s: target %q; want a run API path with ?session= and no body file", r.Note, r.Lines[4])
 			}
 		default:
 			if body := r.body(t); string(body) != r.Lines[5] {

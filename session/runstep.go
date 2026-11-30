@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/qoryai/forager/accesskey"
@@ -90,11 +91,13 @@ type StepResult struct {
 	// ExitCode is the exit status of the command, or -1 when the command has none, as
 	// when the step was stopped before the container's start.
 	ExitCode int
-	// Signal is the number of the signal that ended the command, such as 9 for
-	// SIGKILL, and 0 when no signal ended it. Under the container's init, an exit
-	// status of 128+N is signal N.
+	// Signal is a signal or an exit: the number of the signal that may have ended the
+	// command, such as 9 for SIGKILL, and 0 otherwise. Under the container's init, a
+	// command that signal N ends exits with 128+N, the same status as a command that
+	// exits with 128+N itself, so an ExitCode from 129 to 192 sets Signal from 1 to 64,
+	// the Linux signals. Any other ExitCode leaves Signal 0.
 	Signal int
-	// TimedOut is true when StepSpec.Timeout ended the command.
+	// TimedOut is true when StepSpec.Timeout or the disk cap ended the command.
 	TimedOut bool
 	// OOMKilled is true when the engine ended the command at the memory limit.
 	OOMKilled bool
@@ -124,14 +127,15 @@ type runningStep struct {
 // authority, the bundle. The paths of the working folder in spec.Command are written as
 // /workspace. Its environment is the relay's proxy variables and the bundle's: no run
 // secret, no placeholder and no QORY_RUN_API. It has no nested Docker daemon, no hook
-// socket and no home. While a step container may run, every connection of the wall's
-// relay is unprivileged: the gateway's proxy applies the run's allow list to its
-// requests and records them, and sets no credential on them but one with steps read on
-// an exact GET or HEAD to its hosts and paths. It returns 403 for any other method but
-// TRACE and TRACK, and for a method-override header, to that credential's hosts, sends
-// none of the requests to a tool and returns 403 for each run API request. A service
-// that an unprivileged setup container runs is reached by the name qory-setup, as from
-// a session.
+// socket and no home. A run whose image starts with nested Docker, or under a container
+// runtime that [wall.StepRuntimes] does not list, runs no step. While a step container
+// may run, every connection of the wall's relay is unprivileged: the gateway's proxy
+// applies the run's allow list to its requests and records them, and sets no credential
+// on them but one with steps read on an exact GET or HEAD to its hosts and paths. It
+// returns 403 for any other method but TRACE and TRACK, and for a method-override
+// header, to that credential's hosts, sends none of the requests to a tool and returns
+// 403 for each run API request. A service that an unprivileged setup container runs is
+// reached by the name qory-setup, as from a session.
 //
 // RunStep writes one step, numbered on from the run's last step, of kind
 // event.StepContainer, with the run's masker applied to spec.Name, the command's output
@@ -139,7 +143,13 @@ type runningStep struct {
 // status 0; failed for any other, and with reason out_of_memory when the engine ended
 // the command at the memory limit; cancelled with reason timeout when spec.Timeout
 // ended it; and cancelled when ctx ended or the run was closed, which stop the command
-// with SIGTERM and then SIGKILL 5 seconds later. A command that the image does not have
+// with SIGTERM and then SIGKILL 5 seconds later. Every 2 seconds while the step runs,
+// RunStep reads the free space on the file system of each writable place, and adds the
+// disk space of the files in its writable places to the bytes in the step container's
+// writable layer, less what the places took before the step started. When free space is
+// under 1 GiB, or the step added more than 10 GiB, it stops the step as spec.Timeout
+// does, with reason timeout, writes the cause as the step's last line and returns it as
+// the error, with the result. A command that the image does not have
 // is the command's failure: the init of the Docker wall's step container exits 127.
 // A step container in which the engine started nothing ends the step failed with -1
 // and is an error, with the engine's message in the step's lines. A stopped step
@@ -154,7 +164,8 @@ type runningStep struct {
 // after it; a join whose restart fails returns an error, and the next join tries again.
 //
 // An error before the step means nothing is written: the run has no wall, or one that
-// does not implement step containers; another call of the run runs; a host step is
+// does not implement step containers; the run's image sets nested Docker or a container
+// runtime that steps do not support; another call of the run runs; a host step is
 // open; the run is closed; the setup failed; the setup container runs without
 // Unprivileged; a container of the run may still run (ContainerKept); the run's image
 // by reference was not fetched; spec is refused; a place fails a check; or a place
@@ -240,8 +251,10 @@ func (r *Run) RunStep(ctx context.Context, spec StepSpec) (res *StepResult, err 
 	command := insideAll(spec.Command, inside)
 	// The step container may reach the run's forwarder from here on.
 	r.shutCheck(errCheckAfterStep, false)
-	// No push runs while the step container can write the run's binds.
+	// No push and no other host work with the run's credentials runs while the step
+	// container can write the run's binds.
 	r.pushes.closeAll()
+	r.hosts.closeAll()
 
 	step := r.startStep(event.StepContainer, spec.Name)
 	res = &StepResult{Step: step.n, ExitCode: -1, Started: step.start}
@@ -286,7 +299,7 @@ func (r *Run) RunStep(ctx context.Context, spec StepSpec) (res *StepResult, err 
 	r.openWindow()
 	launch, err := stepper.WrapStep(runCtx, wall.Launch{
 		Command: command[0], Args: command[1:], Dir: shown.Dir, CA: r.authority, Mounts: shown.Mounts,
-		Limits: spec.Limits, Proxy: r.wallFwd.Addr(), ProxyToken: r.relayToken, ProxyPeer: r.route != nil,
+		Limits: spec.Limits, Proxy: r.wallFwd.Addr(), ProxyToken: r.relayToken, ProxyPeer: r.relayPeer,
 	})
 	if err != nil {
 		if _, kept := r.unwrapStep(ctx, stepper, res); kept != nil {
@@ -294,6 +307,10 @@ func (r *Run) RunStep(ctx context.Context, spec StepSpec) (res *StepResult, err 
 		}
 		return fail(accesskey.ShownError(err))
 	}
+	// The disk cap counts what the step adds to its writable places, from what they take
+	// before it starts.
+	places := writablePlaces(again.sources)
+	baseline := stepBaseline(runCtx, places)
 	out := &limitedBuffer{limit: stepOutputLimit}
 	stdout, stderr := r.stepLines("stdout", step.n, out), r.stepLines("stderr", step.n, out)
 	cmd := exec.Command(launch.Command, launch.Args...)
@@ -313,18 +330,26 @@ func (r *Run) RunStep(ctx context.Context, spec StepSpec) (res *StepResult, err 
 		defer t.Stop()
 		limit = t.C
 	}
+	// The disk cap stops the step as its time limit does.
+	watchCtx, stopWatch := context.WithCancel(runCtx)
+	diskStopped, watched := watchStepDisk(watchCtx, stepper, places, baseline)
 	stopped := false
 	// waitErr is how the wall's command that started the step container ended, which an
 	// error has when the container did not start.
-	var waitErr error
+	var waitErr, diskErr error
 	select {
 	case waitErr = <-done:
 		done = nil
 	case <-limit:
 		res.TimedOut = true
+	case low := <-diskStopped:
+		res.TimedOut = true
+		diskErr = stepDiskError(low, time.Since(step.start), spec.Dir)
 	case <-runCtx.Done():
 		stopped = true
 	}
+	stopWatch()
+	<-watched
 	// The container is stopped, read and removed in every case: docker start --attach
 	// ends once it stops.
 	started, kept := r.unwrapStep(ctx, stepper, res)
@@ -346,6 +371,10 @@ func (r *Run) RunStep(ctx context.Context, spec StepSpec) (res *StepResult, err 
 	case stopped:
 		step.end(event.StateCancelled, res.ExitCode)
 		return res, context.Cause(runCtx)
+	case diskErr != nil:
+		r.writeLog("stderr", 0, step.n, failureLine(diskErr))
+		step.endWith(event.StateCancelled, res.ExitCode, afterReasonTimeout)
+		return res, diskErr
 	case res.TimedOut:
 		step.endWith(event.StateCancelled, res.ExitCode, afterReasonTimeout)
 	case !started:
@@ -394,7 +423,29 @@ func (r *Run) checkStep(spec StepSpec) error {
 	case spec.Image != "" && spec.Image != r.img.Name && spec.Image != r.img.Ref:
 		return fmt.Errorf("Leave Image empty: a step runs in the run's image %s alone.", accesskey.ShownName(r.imageShown(), false))
 	}
-	return nil
+	return r.stepRuntime()
+}
+
+// stepRuntime refuses a step in a run whose image starts with nested Docker, or under
+// a container runtime that [wall.StepRuntimes] does not list: such a runtime, such as
+// sysbox-runc, lets a process in the container mount, so a step could mount over its
+// read-only places. The wall checks the engine's default runtime against the same list.
+func (r *Run) stepRuntime() error {
+	allowed := wall.StepRuntimes()
+	badRuntime := r.img.Runtime != "" && !slices.Contains(allowed, r.img.Runtime)
+	if !badRuntime && !r.img.Docker {
+		return nil
+	}
+	var sets []string
+	if badRuntime {
+		sets = append(sets, "runtime "+accesskey.ShownName(r.img.Runtime, false))
+	}
+	if r.img.Docker {
+		sets = append(sets, "nested Docker")
+	}
+	return fmt.Errorf("Run steps in an image with a runtime that steps support and no nested Docker.\n"+
+		"The run's image %s sets %s. Steps run under the engine's default runtime or %s, with no nested Docker.",
+		accesskey.ShownName(r.imageShown(), false), strings.Join(sets, " and "), strings.Join(allowed, ", "))
 }
 
 // besideSetup fails a step whose place bound over its working folder's bind is, contains
@@ -421,6 +472,10 @@ func besideSetup(setup, step []bindSource) error {
 	return nil
 }
 
+// maxSignal is the highest Linux signal number: an exit status above 128+maxSignal
+// is a plain exit, never a signal.
+const maxSignal = 64
+
 // unwrapStep stops, reads and removes the step container within the stop's 5 seconds
 // and the removal's limit, whatever ctx's state, fills res from its exit, and reports
 // whether its command started. A removal that failed lists the run among the walled
@@ -430,7 +485,7 @@ func (r *Run) unwrapStep(ctx context.Context, stepper wall.StepWrapper, res *Ste
 	exit, err := stepper.UnwrapStep(context.WithoutCancel(ctx), afterKillWait)
 	if exit.Started {
 		res.ExitCode, res.OOMKilled = exit.ExitCode, exit.OOMKilled
-		if exit.ExitCode > 128 && exit.ExitCode < 256 {
+		if exit.ExitCode > 128 && exit.ExitCode <= 128+maxSignal {
 			res.Signal = exit.ExitCode - 128
 		}
 	}

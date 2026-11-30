@@ -79,8 +79,16 @@ const (
 // walled or not, and a plain request to link.QoryHost from a session goes to the route's
 // handler, never to the proxy: behind a wall, one whose Proxy-Authorization carries the
 // password of a session's proxy URL and that comes from the agent's container, by the
-// address in the relay's peer line. A connection that shows the preamble with neither
-// passes on as it is, after the same preamble.
+// address in the relay's peer line. In a walled run with a run API every connection is
+// read one request at a time too. A connection that shows the preamble with none of the
+// three passes on as it is, after the same preamble.
+//
+// On every head it reads, the forwarder takes off each link.QorySessionHeader the
+// program sent, and sets the header on a plain request to link.RunAPIHost: the number of
+// the session that sent it, read when the head is read, and 0 for none. Without a wall
+// the number is the session's that the forwarder serves. Any reading of the host
+// counts, the Host header among them, as for the check: a request to another host
+// with Host: run-api.qory.invalid gets the header too.
 //
 // Behind a wall, a connection accepted while [forwarder.mark] is in force, or that shows
 // the hop then, is unprivileged: the forwarder opens its connection to the proxy with
@@ -175,6 +183,16 @@ type forwarding struct {
 	// the setup container's among them, goes to the proxy, which denies the host.
 	route   *qoryRoute
 	session int
+	// sessions, when set, is the session table of a walled run with a run API. The
+	// forwarder then reads one request per connection, as with the check, takes every
+	// Proxy-Authorization off the head, and stamps each plain request to
+	// link.RunAPIHost with link.QorySessionHeader: the session whose proxy password is in
+	// the one Proxy-Authorization while that session runs, from an address of its
+	// agent's container by the relay's peer line, and 0 for any other.
+	sessions *sessionTable
+	// peer is true when the wall's relay writes its peer line after the preamble, which
+	// the forwarder reads before the request.
+	peer bool
 }
 
 // listenForwarder listens on addr, host:port, and forwards to target, the gateway's
@@ -319,7 +337,7 @@ func (f *forwarder) show(marked bool) (forwarding, bool) {
 	way := f.way
 	way.check = f.check
 	if marked || f.marking {
-		way.unprivileged, way.check, way.route = true, nil, nil
+		way.unprivileged, way.check, way.route, way.sessions = true, nil, nil, nil
 		if way.dialUnprivileged != nil {
 			way.dial = way.dialUnprivileged
 		}
@@ -331,13 +349,14 @@ func (f *forwarder) show(marked bool) (forwarding, bool) {
 var (
 	errCheckSet   = errors.New("Call SetRunAPICheck once per run: the run API check is set already.")
 	errCheckShown = errors.New("Call SetRunAPICheck before the wall's relay connects to the run's proxy: " +
-		"the run's forwarder passed a connection of the relay on unread, so it cannot check that connection's requests.")
+		"the run's forwarder sent a request of the relay on unchecked, so the check cannot cover it.")
 	errCheckClosed = errors.New("Open another run to check its run API: the run's forwarder is closed.")
 )
 
 // setCheck sets k as the check of every connection that shows the relay's hop or
 // preamble from now on. It fails, and sets nothing, once a check is set, once the
-// forwarder is closed, or once a connection showed them, whose requests pass on unread.
+// forwarder is closed, or once a connection showed them, whose requests pass on
+// unchecked.
 // A connection that shows them during the call does so either before it, so the call
 // fails, or after it, with k. A connection that shows neither changes nothing.
 func (f *forwarder) setCheck(k *runAPICheck) error {
@@ -409,7 +428,7 @@ func (f *forwarder) admitLocked(c net.Conn) bool {
 // marked is true for a connection accepted unprivileged, both as [forwarder.stamp]
 // returned them.
 func (f *forwarder) serve(c net.Conn, hop string, marked bool) {
-	// peer is the address the relay wrote for the connection, with the route.
+	// peer is the address the relay wrote for the connection, with the peer line.
 	var peer netip.Addr
 	if hop != "" {
 		// Nothing reaches the proxy from a connection that is not the run's relay.
@@ -417,9 +436,9 @@ func (f *forwarder) serve(c net.Conn, hop string, marked bool) {
 		if ok, err := link.ReadRelayPreamble(c, hop); !ok || err != nil {
 			return
 		}
-		// With the route, the relay writes the address the connection came from right
+		// With the peer line, the relay writes the address the connection came from right
 		// after the preamble, which picks the agent's container from the others.
-		if f.way.route != nil {
+		if f.way.peer {
 			p, err := link.ReadRelayPeer(c)
 			if err != nil {
 				return
@@ -446,24 +465,24 @@ func (f *forwarder) serve(c net.Conn, hop string, marked bool) {
 	// the agent sends after it.
 	var checked []byte
 	var from *bufio.Reader
-	if way.password == "" && (way.check != nil || way.route != nil) {
+	if way.password == "" && (way.check != nil || way.route != nil || way.sessions != nil) {
 		c.SetReadDeadline(time.Now().Add(f.headWait()))
-		// With the route, the head's Proxy-Authorization is the walled session's
-		// password, which picks the session a request to the route comes from; it is
+		// With the route or the session table, the head's Proxy-Authorization is the
+		// walled session's password, which picks the session a request comes from; it is
 		// taken off, so nothing of it reaches the proxy.
-		var header func([]byte) (bool, bool)
-		var logins []string
-		if way.route != nil {
-			header = func(l []byte) (keep, ok bool) {
-				name, value, found := bytes.Cut(l, []byte(":"))
-				if !found || !strings.EqualFold(string(name), "Proxy-Authorization") {
-					return true, true
-				}
-				logins = append(logins, string(bytes.TrimSpace(value)))
+		logins := []string{}
+		readLogins := way.route != nil || way.sessions != nil
+		head, rest, err := readHead(c, func(l []byte) (keep, ok bool) {
+			if sessionLine(l) {
 				return false, true
 			}
-		}
-		head, rest, err := readHead(c, header)
+			name, value, found := bytes.Cut(l, []byte(":"))
+			if !readLogins || !found || !strings.EqualFold(string(name), "Proxy-Authorization") {
+				return true, true
+			}
+			logins = append(logins, string(bytes.TrimSpace(value)))
+			return false, true
+		})
 		if errors.Is(err, errHeadLimits) {
 			plainError(c, http.StatusRequestHeaderFieldsTooLarge, err)
 			return
@@ -483,7 +502,13 @@ func (f *forwarder) serve(c net.Conn, hop string, marked bool) {
 		// to the proxy, which denies the host.
 		routed := 0
 		if way.route != nil && !connectHead(head) && forQoryHost(head) {
-			routed = way.route.sessionOf(f.ctx, logins, peer)
+			routed = way.route.sessions.routedOf(f.ctx, logins, peer)
+		}
+		// The session of a request to the run API is read now, before any wait, so a
+		// request held while its session ends and the next one starts keeps its session.
+		stamp := -1
+		if way.sessions != nil && !connectHead(head) && forRunAPIHost(head) {
+			stamp = way.sessions.stampOf(f.ctx, logins, peer)
 		}
 		switch {
 		case connectHead(head):
@@ -492,6 +517,9 @@ func (f *forwarder) serve(c net.Conn, hop string, marked bool) {
 			way.route.serve(c, head, rest, routed)
 			return
 		case way.check != nil && forRunAPIPost(head):
+			if stamp >= 0 {
+				head = withHeader(head, sessionHeader(stamp))
+			}
 			if checked, from = way.check.pass(f.ctx, c, head, rest), rest; checked == nil {
 				return
 			}
@@ -499,6 +527,9 @@ func (f *forwarder) serve(c net.Conn, hop string, marked bool) {
 			if plain = plainRequest(head, rest); plain == nil {
 				badRequest(c, errUnreadableHead)
 				return
+			}
+			if stamp >= 0 {
+				plain.req.Header.Set(link.QorySessionHeader, strconv.Itoa(stamp))
 			}
 		}
 	}
@@ -529,6 +560,8 @@ func (f *forwarder) serve(c net.Conn, hop string, marked bool) {
 			return
 		} else if plain = plainRequest(head, rest); plain == nil {
 			return
+		} else if forRunAPIHost(head) {
+			plain.req.Header.Set(link.QorySessionHeader, strconv.Itoa(way.session))
 		}
 	}
 	up, held, err := f.dialUp(way)
@@ -568,7 +601,7 @@ func (f *forwarder) serve(c net.Conn, hop string, marked bool) {
 		})
 		return
 	}
-	pipe(c, up, src, up, way.password != "" || way.check != nil || way.route != nil)
+	pipe(c, up, src, up, way.password != "" || way.check != nil || way.route != nil || way.sessions != nil)
 }
 
 // dialUp opens the connection to the proxy with way's dial, each try for [dialWait] at
@@ -773,12 +806,15 @@ const (
 // readProxyLogin reads the head of the first request of a connection, up to its empty
 // line, and reports whether it carries exactly one Proxy-Authorization, Basic, whose
 // password is password, compared in constant time; the user name is ignored. It
-// returns the head without that header, and the reader of what follows it. A
-// head with a line longer than [maxProxyLine] bytes, more than [maxProxyLines] lines or
-// more than [maxProxyHead] bytes in all is refused.
+// returns the head without that header and without any [link.QorySessionHeader], and
+// the reader of what follows it. A head with a line longer than [maxProxyLine] bytes,
+// more than [maxProxyLines] lines or more than [maxProxyHead] bytes in all is refused.
 func readProxyLogin(c io.Reader, password string) (head []byte, rest *bufio.Reader, ok bool) {
 	logins := 0
 	head, rest, err := readHead(c, func(l []byte) (keep, ok bool) {
+		if sessionLine(l) {
+			return false, true
+		}
 		name, value, found := bytes.Cut(l, []byte(":"))
 		if !found || !strings.EqualFold(string(name), "Proxy-Authorization") {
 			return true, true
@@ -898,15 +934,30 @@ func connectHead(head []byte) bool {
 
 // closingHead is head, a request's head up to its empty line, with Connection: close
 // before that line.
-func closingHead(head []byte) []byte {
+func closingHead(head []byte) []byte { return withHeader(head, "Connection: close") }
+
+// withHeader is head, a request's head up to its empty line, with the header line line
+// before that line.
+func withHeader(head []byte, line string) []byte {
 	end := len(head) - 1
 	if end > 0 && head[end-1] == '\r' {
 		end--
 	}
-	out := make([]byte, 0, len(head)+len("Connection: close\r\n"))
+	out := make([]byte, 0, len(head)+len(line)+2)
 	out = append(out, head[:end]...)
-	out = append(out, "Connection: close\r\n"...)
+	out = append(out, line+"\r\n"...)
 	return append(out, head[end:]...)
+}
+
+// sessionHeader is the header line of [link.QorySessionHeader] with session n.
+func sessionHeader(n int) string { return link.QorySessionHeader + ": " + strconv.Itoa(n) }
+
+// sessionLine reports whether l, a header line without its line end, is a
+// [link.QorySessionHeader], in any case, which the forwarder takes off every head it
+// reads: only the forwarder sets it.
+func sessionLine(l []byte) bool {
+	name, _, found := bytes.Cut(l, []byte(":"))
+	return found && strings.EqualFold(string(bytes.TrimSpace(name)), link.QorySessionHeader)
 }
 
 // proxied is the one plain request of a connection the password let in.
@@ -924,8 +975,9 @@ type proxied struct {
 // head, and whose body follows in rest, as the one request of its connection: with
 // Connection: close, or Connection: Upgrade and its Upgrade when it asks for an
 // upgrade, without Keep-Alive, Proxy-Connection and the other headers its Connection
-// names, and with no User-Agent added where it had none. Its body is read from rest as
-// it is written on. It is nil when the head is no request.
+// names, without any [link.QorySessionHeader], and with no User-Agent added where it
+// had none. Its body is read from rest as it is written on. It is nil when the head is
+// no request.
 func plainRequest(head []byte, rest io.Reader) *proxied {
 	from := bufio.NewReaderSize(io.MultiReader(bytes.NewReader(head), rest), maxProxyLine)
 	req, err := http.ReadRequest(from)
@@ -946,7 +998,7 @@ func plainRequest(head []byte, rest io.Reader) *proxied {
 			req.Header.Del(name)
 		}
 	}
-	for _, name := range []string{"Keep-Alive", "Proxy-Connection", "Proxy-Authorization"} {
+	for _, name := range []string{"Keep-Alive", "Proxy-Connection", "Proxy-Authorization", link.QorySessionHeader} {
 		req.Header.Del(name)
 	}
 	if _, ok := req.Header["User-Agent"]; !ok {

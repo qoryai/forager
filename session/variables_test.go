@@ -515,9 +515,8 @@ func TestAWalledRunLeavesOutTheRuntimesKeyFromTheMachine(t *testing.T) {
 // TestALeftOutCredentialHasALine pins the lines the run reports for each forge token's
 // or model key's variable whose value the deny list leaves out, walled, with no value:
 // for the server's value, the fix in the run configuration; for wall.env, --env and the
-// harness, the fix in forager.yaml, with the sources for a name without AGENT_ and the
-// name the agent's container would get for one with it; a name from both gets both
-// lines. A name the deny
+// harness, the fix of removing it from its sources, with the name the agent's container
+// would get for one with AGENT_; a name from both gets both lines. A name the deny
 // list leaves out that is no credential's, and a credential's name no source passes,
 // have no line. Each line cites the name as passed: the server's, --env's and
 // wall.env's names start with AGENT_, so the agent's container would get the rest of
@@ -542,14 +541,14 @@ func TestALeftOutCredentialHasALine(t *testing.T) {
 	}
 	want := []string{
 		"Define AGENT_ANTHROPIC_AUTH_TOKEN as a credential in the run configuration, not as a variable.\nThe agent's container would get it as ANTHROPIC_AUTH_TOKEN, which denied-variables.json lists as a model key.",
-		"Move AGENT_ANTHROPIC_AUTH_TOKEN to the gateway's credentials in forager.yaml.\nWithout the AGENT_ prefix it is ANTHROPIC_AUTH_TOKEN, a model key, and no container gets model keys as variables.",
-		"Move AGENT_GH_TOKEN to the gateway's credentials in forager.yaml.\nWithout the AGENT_ prefix it is GH_TOKEN, a forge token, and no container gets forge tokens as variables.",
-		"Move AGENT_GITLAB_TOKEN to the gateway's credentials in forager.yaml.\nWithout the AGENT_ prefix it is GITLAB_TOKEN, a forge token, and no container gets forge tokens as variables.",
-		"Move GITLAB_TOKEN to the gateway's credentials in forager.yaml: the run leaves out the value that the harness's defaults passes, since denied-variables.json lists it as a forge token.",
+		"Remove AGENT_ANTHROPIC_AUTH_TOKEN from wall.env: without the AGENT_ prefix it is ANTHROPIC_AUTH_TOKEN, and the gateway gives the agent its model key.\nWithout a run key, define the key under gateway.credentials in forager.yaml.",
+		"Remove AGENT_GH_TOKEN from wall.env: without the AGENT_ prefix it is GH_TOKEN, and the gateway gives the agent its forge token.\nWithout a run key, define the token under gateway.credentials in forager.yaml.",
+		"Remove AGENT_GITLAB_TOKEN from --env and wall.env: without the AGENT_ prefix it is GITLAB_TOKEN, and the gateway gives the agent its forge token.\nWithout a run key, define the token under gateway.credentials in forager.yaml.",
+		"Remove GITLAB_TOKEN from the harness's defaults: the gateway gives the agent its forge token.\nWithout a run key, define the token under gateway.credentials in forager.yaml.",
 	}
 	var got []string
 	for _, l := range reported {
-		if strings.HasPrefix(l, "Move ") || strings.HasPrefix(l, "Define ") || strings.Contains(l, "APP_NAME") || strings.Contains(l, "fake") {
+		if strings.HasPrefix(l, "Remove ") || strings.HasPrefix(l, "Define ") || strings.Contains(l, "APP_NAME") || strings.Contains(l, "fake") {
 			got = append(got, l)
 		}
 	}

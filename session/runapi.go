@@ -6,6 +6,10 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
+	"strings"
+
+	"github.com/qoryai/forager/link"
 )
 
 // errRunAPIClosed is the error of [Run.RunAPI] and of its client's requests once the run
@@ -21,7 +25,9 @@ var errNoRunAPI = errors.New("Open the run through a gateway with a control plan
 // with its access key, and contracts/forager/v1/README.md §The run API lists the paths,
 // the answers and the limits.
 //
-// The client works in this process alone: it has no port and no password. It dials the
+// The client works in this process alone: it has no port and no password. It sends each
+// request to the run API with the number of the run's last session that the gateway
+// accepted, 0 before the first, which the gateway passes on to Qory Apiary. It dials the
 // run's proxy on each request, on one machine with the run's proxy secret and behind a
 // separate gateway with the run key, and follows no redirect. Call it at any time from
 // [Open] to [Run.Close], from any goroutine, while a [Run.Join] runs too.
@@ -39,7 +45,7 @@ func (r *Run) RunAPI() (*http.Client, string, error) {
 	// proxy.
 	proxy := &url.URL{Scheme: "http", Host: "run-proxy"}
 	return &http.Client{
-		Transport: &http.Transport{
+		Transport: stampedTransport{base: &http.Transport{
 			Proxy: func(*http.Request) (*url.URL, error) { return proxy, nil },
 			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 				if r.runAPIClosed() {
@@ -48,9 +54,27 @@ func (r *Run) RunAPI() (*http.Client, string, error) {
 				return r.dialProxy(ctx)
 			},
 			DisableKeepAlives: true,
-		},
+		}, session: func() int { return int(r.accepted.Load()) }},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}, r.answer.RunAPI, nil
+}
+
+// stampedTransport sends each request with base, without any link.QorySessionHeader of
+// the caller's, and with one of session's number on a request to link.RunAPIHost, read
+// as the request goes out.
+type stampedTransport struct {
+	base    http.RoundTripper
+	session func() int
+}
+
+// RoundTrip sends a copy of req with the session set, and leaves req as it is.
+func (t stampedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	req = req.Clone(req.Context())
+	req.Header.Del(link.QorySessionHeader)
+	if strings.EqualFold(req.URL.Hostname(), link.RunAPIHost) {
+		req.Header.Set(link.QorySessionHeader, strconv.Itoa(t.session()))
+	}
+	return t.base.RoundTrip(req)
 }
 
 // runAPIClosed reports whether [Run.Close] began, or the gateway closed the run.

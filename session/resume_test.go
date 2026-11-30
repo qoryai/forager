@@ -3,9 +3,11 @@ package session_test
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -151,12 +153,9 @@ func TestAResumeThatFailsStartsTheRuntimeWithoutIt(t *testing.T) {
 	if strings.Contains(out, "restored: ok") || !strings.Contains(out, "args: \n") {
 		t.Errorf("the runtime's output %q", out)
 	}
-	want := "This run starts without its earlier conversation, which could not be restored.\nCheck that the control plane has the transcript of run 0192f0c1-7d4e-7a2b-8c3d-4e5f6a7b8c9d: the gateway returned 404 not_found to the transcript request\n"
+	want := "This run starts without its earlier conversation, which could not be restored.\nCheck that Qory Apiary has the transcript of run 0192f0c1-7d4e-7a2b-8c3d-4e5f6a7b8c9d: the gateway returned 404 not_found to the transcript request\n"
 	if !strings.Contains(out, want) {
 		t.Errorf("no line %q in %q", want, out)
-	}
-	if _, err := os.Stat(filepath.Join(res.SessionDir, session.ResumeScript)); err == nil {
-		t.Error("a failed resume wrote its script")
 	}
 	if entries, _ := os.ReadDir(filepath.Join(home, ".resumer")); len(entries) != 1 {
 		t.Errorf("the home's transcripts %v", entries)
@@ -187,8 +186,7 @@ func (w *transcriptWall) Wrap(ctx context.Context, l wall.Launch) (wall.Launch, 
 // TestAWalledRunRestoresTheTranscriptInItsDirectory pins a run behind a wall whose run
 // answer has resume: the session writes the transcript in the session's transcript
 // directory, transcripts/1/ in the run directory, mode 0700, which the wall binds at
-// resume.prefix inside, and starts the runtime with the resume arguments, through no
-// script; then it reads the transcript there and sends it from offset 0, the restored
+// resume.prefix inside, and starts the runtime with the resume arguments; then it reads the transcript there and sends it from offset 0, the restored
 // bytes first, masked.
 func TestAWalledRunRestoresTheTranscriptInItsDirectory(t *testing.T) {
 	t.Setenv("QORY_TEST_HOST_ONLY", "1")
@@ -211,9 +209,6 @@ func TestAWalledRunRestoresTheTranscriptInItsDirectory(t *testing.T) {
 	}
 	if fi, err := os.Stat(dir); err != nil || fi.Mode().Perm() != 0o700 {
 		t.Errorf("the transcript directory %v %v; want mode 0700", fi, err)
-	}
-	if _, err := os.Stat(filepath.Join(res.SessionDir, session.ResumeScript)); err == nil {
-		t.Error("a walled resume wrote a script")
 	}
 	var file []byte
 	for _, c := range ofType(evs, event.SessionTranscript) {
@@ -258,8 +253,8 @@ func TestAWalledResumeOfAnotherShapeFails(t *testing.T) {
 
 // TestAResumeWhoseSessionIdStartsWithADashFails pins a run answer whose resume has a
 // session id that starts with -, with a wall and without one: the runtime starts without
-// the resume arguments, with the line of a failed resume, and the session reads no
-// transcript over the link.
+// the resume arguments, with the line of a failed resume and not_restored, and the
+// session reads no transcript over the link.
 func TestAResumeWhoseSessionIdStartsWithADashFails(t *testing.T) {
 	for _, walled := range []bool{false, true} {
 		t.Run(fmt.Sprint("walled ", walled), func(t *testing.T) {
@@ -277,10 +272,15 @@ func TestAResumeWhoseSessionIdStartsWithADashFails(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			out := runLogText(t, events(t, res))
+			evs := events(t, res)
+			out := runLogText(t, evs)
 			want := "This run starts without its earlier conversation, which could not be restored.\nCheck resume.session_id in the run configuration: its session id --help starts with -, so the runtime would read it as an option\n"
 			if !strings.Contains(out, want) || !strings.Contains(out, "args: \n") {
 				t.Errorf("the runtime's output %q; want %q", out, want)
+			}
+			resumed := []map[string]any{{"session": 1.0, "state": "not_restored", "fix": "Check resume.session_id in the run configuration", "cause": "its session id --help starts with -, so the runtime would read it as an option"}}
+			if got := resumeEvents(t, evs); !reflect.DeepEqual(got, resumed) {
+				t.Errorf("dev.qory.session.resume %v; want %v", got, resumed)
 			}
 			if got := g.Transcripts(); len(got) != 0 {
 				t.Errorf("transcript requests %v; want none", got)
@@ -457,9 +457,6 @@ func TestARolloutRunResumesWithItsArgumentsAfterExec(t *testing.T) {
 			if path, file := transcriptOf(t, evs); path != paused || file != "ok\n{\"line\":1}\n{\"line\":2}\n" {
 				t.Errorf("the transcript %s %q", path, file)
 			}
-			if _, err := os.Stat(filepath.Join(res.SessionDir, session.ResumeScript)); (err == nil) == walled {
-				t.Errorf("the resume script: %v", err)
-			}
 		})
 	}
 }
@@ -536,8 +533,8 @@ func (w *unboundWall) CheckTranscript(context.Context, []string, wall.Transcript
 
 // TestAnUnboundWallTakesTheInsertedArgumentsOff pins a walled resume whose wall binds no
 // transcript directory: the session takes the resume arguments off at the place it
-// inserted them, after exec, so the runtime starts with exec --json, and writes the
-// two lines of a failed resume.
+// inserted them, after exec, so the runtime starts with exec --json, writes the two
+// lines of a failed resume, and has not_restored with the wall's fix and cause.
 func TestAnUnboundWallTakesTheInsertedArgumentsOff(t *testing.T) {
 	t.Setenv("QORY_TEST_HOST_ONLY", "1")
 	sp, _ := rollouterSpec(t, "~/.rollouter/2025/01/02/rollout-p-"+rolloutID+".jsonl")
@@ -547,7 +544,12 @@ func TestAnUnboundWallTakesTheInsertedArgumentsOff(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out := runLogText(t, events(t, res))
+	evs := events(t, res)
+	out := runLogText(t, evs)
+	resumed := []map[string]any{{"session": 1.0, "state": "not_restored", "fix": "Set HOME in the image", "cause": "the home is a file in the image"}}
+	if got := resumeEvents(t, evs); !reflect.DeepEqual(got, resumed) {
+		t.Errorf("dev.qory.session.resume %v; want %v", got, resumed)
+	}
 	for _, want := range []string{
 		"args: exec --json\n",
 		"This run starts without its earlier conversation, which could not be restored.\nSet HOME in the image: the home is a file in the image\n",
@@ -621,6 +623,13 @@ echo '{"line":2}' >> "$f"
 // resume restores "ok\n" at the prefix.
 func absoluteResumerSpec(t *testing.T, prefix, dir string) runSpec {
 	t.Helper()
+	sp, _ := absoluteResumerSpecGateway(t, prefix, dir)
+	return sp
+}
+
+// absoluteResumerSpecGateway is absoluteResumerSpec and its fake local link.
+func absoluteResumerSpecGateway(t *testing.T, prefix, dir string) (runSpec, *linktest.Fake) {
+	t.Helper()
 	sp, g := specGateway(t)
 	// The resumer has no installed folder, as Codex without SessionSpec.RuntimeInstall.
 	sp.Runtime, sp.Forwarder, sp.RuntimeInstall = absoluteResumer(t, prefix), nil, nil
@@ -633,7 +642,7 @@ func absoluteResumerSpec(t *testing.T, prefix, dir string) runSpec {
 	})
 	g.OnTranscript(func(string) linktest.Reply { return linktest.Reply{Status: 200, Body: []byte("ok\n")} })
 	session.SetTranscriptPoll(&sp.SessionSpec, 50*time.Millisecond)
-	return sp
+	return sp, g
 }
 
 // sentTranscript is the transcript a run sent, its chunks joined, each of the path.
@@ -652,8 +661,8 @@ func sentTranscript(t *testing.T, evs []map[string]any, path string) string {
 }
 
 // TestARunWithAnAbsolutePrefixRestoresAndSendsItsTranscript pins a run with no wall
-// whose runtime's resume.prefix is absolute: the resume script writes the transcript at
-// its absolute path, whatever HOME is, the runtime resumes from it, and the session
+// whose runtime's resume.prefix is absolute: the session writes the transcript at its
+// absolute path, whatever HOME is, the runtime resumes from it, and the session
 // sends the file under that path, which starts with /.
 func TestARunWithAnAbsolutePrefixRestoresAndSendsItsTranscript(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "agent-home", "sessions")
@@ -770,5 +779,307 @@ func TestAWalledAbsolutePrefixOutsideEveryMountIsBound(t *testing.T) {
 	}
 	if w.wrapped {
 		t.Error("the wall was wrapped")
+	}
+}
+
+// resumeEvents is the data of each dev.qory.session.resume of evs, in order. Each must
+// lie after the dev.qory.session.started of its session and before the session's
+// first dev.qory.runtime.started and its dev.qory.session.exited.
+func resumeEvents(t *testing.T, evs []map[string]any) []map[string]any {
+	t.Helper()
+	var out []map[string]any
+	for i, e := range evs {
+		if e["type"] != event.SessionResume {
+			continue
+		}
+		d := data(e)
+		of := func(typ string) int {
+			return slices.IndexFunc(evs, func(e map[string]any) bool { return e["type"] == typ && data(e)["session"] == d["session"] })
+		}
+		started, runtime, exited := of(event.SessionStarted), of("dev.qory.runtime.started"), of(event.SessionExited)
+		if started < 0 || i < started || runtime >= 0 && i > runtime || exited >= 0 && i > exited {
+			t.Errorf("session %v's dev.qory.session.resume at %d: started at %d, runtime started at %d, exited at %d", d["session"], i, started, runtime, exited)
+		}
+		out = append(out, d)
+	}
+	return out
+}
+
+// noResumeAnswer makes g's run answers have no resume.
+func noResumeAnswer(g *linktest.Fake) {
+	g.OnRun(func(req server.LinkRunRequest) linktest.Reply {
+		return linktest.Reply{Status: 200, Body: linktest.RunAnswer(req)}
+	})
+}
+
+// TestTheSessionResumeEventHasEachState pins dev.qory.session.resume, one for the
+// session, right before the launch starts: restored for a restore, not_restored with
+// the fix and the cause of the stderr line for a read of the transcript that fails, and
+// not_asked for a run answer with no resume. Every batch passes the link's schema.
+func TestTheSessionResumeEventHasEachState(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		restored string
+		asked    bool
+		want     map[string]any
+	}{
+		{"restored", "ok\n", true, map[string]any{"session": 1.0, "state": "restored"}},
+		{"not restored", "", true, map[string]any{"session": 1.0, "state": "not_restored",
+			"fix":   "Check that Qory Apiary has the transcript of run 0192f0c1-7d4e-7a2b-8c3d-4e5f6a7b8c9d",
+			"cause": "the gateway returned 404 not_found to the transcript request"}},
+		{"not asked", "ok\n", false, map[string]any{"session": 1.0, "state": "not_asked"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			sp, g, _ := resumerSpec(t, c.restored)
+			if !c.asked {
+				noResumeAnswer(g)
+			}
+			res, err := run(context.Background(), sp)
+			if err != nil {
+				t.Fatal(err)
+			}
+			evs := events(t, res)
+			if got := resumeEvents(t, evs); len(got) != 1 || !reflect.DeepEqual(got[0], c.want) {
+				t.Errorf("dev.qory.session.resume %v; want %v", got, c.want)
+			}
+			if fix, _ := c.want["fix"].(string); fix != "" {
+				line := "This run starts without its earlier conversation, which could not be restored.\n" + fix + ": " + c.want["cause"].(string) + "\n"
+				if out := runLogText(t, evs); !strings.Contains(out, line) {
+					t.Errorf("no line %q in %q", line, out)
+				}
+			}
+			batchesValid(t, g)
+		})
+	}
+}
+
+// TestOnlyTheSessionThatTriedHasAResumeEvent pins the sessions of one run: with resume
+// in the run answer, the first session restores and has restored, and the second
+// session has no dev.qory.session.resume; with no resume, each session has not_asked.
+func TestOnlyTheSessionThatTriedHasAResumeEvent(t *testing.T) {
+	for _, asked := range []bool{true, false} {
+		t.Run(fmt.Sprint("asked ", asked), func(t *testing.T) {
+			sp, g, _ := resumerSpec(t, "ok\n")
+			if !asked {
+				noResumeAnswer(g)
+			}
+			ctx := context.Background()
+			r, err := session.Open(ctx, opened(sp))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var res *session.Result
+			for range 2 {
+				if res, err = r.Join(ctx, sp.SessionSpec); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := r.Close(ctx, outcomeOf(res, nil)); err != nil {
+				t.Fatal(err)
+			}
+			want := []map[string]any{{"session": 1.0, "state": "restored"}}
+			if !asked {
+				want = []map[string]any{{"session": 1.0, "state": "not_asked"}, {"session": 2.0, "state": "not_asked"}}
+			}
+			if got := resumeEvents(t, events(t, &session.Result{Dir: r.Dir()})); !reflect.DeepEqual(got, want) {
+				t.Errorf("dev.qory.session.resume %v; want %v", got, want)
+			}
+			batchesValid(t, g)
+		})
+	}
+}
+
+// TestARuntimeWithoutResumeIsNotRestored pins a run answer with resume and a session
+// whose runtime has no resume, a bare one and one whose descriptor has none: the
+// session has not_restored, with the stderr line of a failed resume, and reads no
+// transcript. It does not count as the run's try: the next session, whose runtime has
+// resume, restores.
+func TestARuntimeWithoutResumeIsNotRestored(t *testing.T) {
+	plain, err := runtimes.Described("plain.yaml", []byte(strings.Replace(resumer, "resume:\n  path_from: transcript_path\n  path: ~/.resumer/{cwd_slug}/{session_id}.jsonl\n  prefix: ~/.resumer/\n  args: [--resume, \"{session_id}\"]\n", "", 1)), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name    string
+		session func(session.SessionSpec) session.SessionSpec
+		runtime string
+	}{
+		{"bare", bareSession, filepath.Base(installedShell)},
+		{"no resume in the descriptor", func(s session.SessionSpec) session.SessionSpec { s.Runtime = plain; return s }, "resumer"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			sp, g, _ := resumerSpec(t, "ok\n")
+			ctx := context.Background()
+			r, err := session.Open(ctx, opened(sp))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := r.Join(ctx, c.session(sp.SessionSpec)); err != nil {
+				t.Fatal(err)
+			}
+			if got := g.Transcripts(); len(got) != 0 {
+				t.Errorf("transcript requests %v; want none", got)
+			}
+			res, err := r.Join(ctx, sp.SessionSpec)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := r.Close(ctx, outcomeOf(res, nil)); err != nil {
+				t.Fatal(err)
+			}
+			evs := events(t, &session.Result{Dir: r.Dir()})
+			fix, cause := "Use a runtime that can resume a conversation", "the runtime "+c.runtime+" has no resume"
+			want := []map[string]any{{"session": 1.0, "state": "not_restored", "fix": fix, "cause": cause}, {"session": 2.0, "state": "restored"}}
+			if got := resumeEvents(t, evs); !reflect.DeepEqual(got, want) {
+				t.Errorf("dev.qory.session.resume %v; want %v", got, want)
+			}
+			line := "This run starts without its earlier conversation, which could not be restored.\n" + fix + ": " + cause + "\n"
+			if out := runLogText(t, evs); !strings.Contains(out, line) {
+				t.Errorf("no line %q in %q", line, out)
+			}
+			batchesValid(t, g)
+		})
+	}
+}
+
+// TestTheResumeEventIsMasked pins the fix and the cause of not_restored through the
+// run's masker, as the stderr line: a session id with the run's secret in it is the
+// secret's mask in the cause.
+func TestTheResumeEventIsMasked(t *testing.T) {
+	sp, g, _ := resumerSpec(t, "ok\n")
+	g.OnRun(func(req server.LinkRunRequest) linktest.Reply {
+		a := linktest.RunAnswer(req)
+		a["resume"] = map[string]any{"run_id": "0192f0c1-7d4e-7a2b-8c3d-4e5f6a7b8c9d", "session_id": "-sk-fake-resume-secret", "path": "~/.resumer/" + cwdSlugOf(sp.Dir) + "/-sk-fake-resume-secret.jsonl"}
+		return linktest.Reply{Status: 200, Body: a}
+	})
+	res, err := run(context.Background(), sp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	evs := events(t, res)
+	want := []map[string]any{{"session": 1.0, "state": "not_restored", "fix": "Check resume.session_id in the run configuration",
+		"cause": "its session id -" + mask.Secret + " starts with -, so the runtime would read it as an option"}}
+	if got := resumeEvents(t, evs); !reflect.DeepEqual(got, want) {
+		t.Errorf("dev.qory.session.resume %v; want %v", got, want)
+	}
+	for _, e := range ofType(evs, event.SessionResume) {
+		if b, _ := json.Marshal(e); strings.Contains(string(b), "sk-fake-resume-secret") {
+			t.Errorf("the secret in %s", b)
+		}
+	}
+}
+
+// TestAnUnwalledRestoreWritesTheTranscriptBeforeTheLaunch pins the restore with no
+// wall: the session writes the transcript at resume.path below HOME of the launch's
+// environment before the runtime starts, over an older file, and starts the runtime
+// itself with the resume arguments at the end. A launch whose HOME is empty gets the
+// transcript below the user's home, in directories of mode 0700, the file mode 0600.
+func TestAnUnwalledRestoreWritesTheTranscriptBeforeTheLaunch(t *testing.T) {
+	const id = "0b5f4c1e-2d3a-4b6c-8d7e-9f0a1b2c3d4e"
+	for _, emptyHome := range []bool{false, true} {
+		t.Run(fmt.Sprint("empty HOME ", emptyHome), func(t *testing.T) {
+			sp, _, home := resumerSpec(t, "ok\n")
+			dir := filepath.Join(home, ".resumer", cwdSlugOf(sp.Dir))
+			if emptyHome {
+				old := session.SetUserHome(home)
+				t.Cleanup(func() { session.SetUserHome(old) })
+				sp.Env = append(sp.Env, "HOME=")
+				sp.Args = []string{"-c", strings.ReplaceAll(resumerScript, "$HOME", home), "sh"}
+			} else {
+				if err := os.MkdirAll(dir, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(dir, id+".jsonl"), []byte("older\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			res, err := run(context.Background(), sp)
+			if err != nil {
+				t.Fatal(err)
+			}
+			evs := events(t, res)
+			if out := runLogText(t, evs); !strings.Contains(out, "restored: ok\n") || !strings.Contains(out, "args: --resume "+id+"\n") || strings.Contains(out, "older") {
+				t.Errorf("the runtime's output %q", out)
+			}
+			// The script in the arguments has the run's secret, which the record masks.
+			started := data(ofType(evs, event.SessionStarted)[0])
+			args, _ := started["args"].([]any)
+			if want := []any{"sh", "--resume", id}; started["command"] != installedShell || len(args) != 5 || !reflect.DeepEqual(args[2:], want) {
+				t.Errorf("the launch %v %q; want %s and the arguments to end in %q", started["command"], args, installedShell, want)
+			}
+			if got := resumeEvents(t, evs); len(got) != 1 || got[0]["state"] != "restored" {
+				t.Errorf("dev.qory.session.resume %v", got)
+			}
+			fi, err := os.Stat(filepath.Join(dir, id+".jsonl"))
+			if err != nil || fi.Mode().Perm() != 0o600 {
+				t.Errorf("the restored file %v %v; want mode 0600", fi, err)
+			}
+			if emptyHome {
+				for _, d := range []string{filepath.Dir(dir), dir} {
+					if fi, err := os.Stat(d); err != nil || fi.Mode().Perm() != 0o700 {
+						t.Errorf("the directory %s %v %v; want mode 0700", d, fi, err)
+					}
+				}
+			}
+		})
+	}
+}
+
+// TestAnUnwalledWriteThatFailsIsNotRestored pins a restore with no wall whose write
+// fails before the launch, a file where the transcript's directory goes, below the home
+// and at an absolute prefix; and a launch with no home at all, for a prefix below it,
+// which reads no transcript. The runtime starts without the resume arguments, after
+// the two lines of a failed resume, and the session has not_restored with the same fix
+// and cause; the cause has resume.path, not the path on this machine.
+func TestAnUnwalledWriteThatFailsIsNotRestored(t *testing.T) {
+	const id = "0b5f4c1e-2d3a-4b6c-8d7e-9f0a1b2c3d4e"
+	for _, c := range []struct {
+		name string
+		spec func(t *testing.T) (runSpec, *linktest.Fake, string, string)
+	}{
+		{"below the home", func(t *testing.T) (runSpec, *linktest.Fake, string, string) {
+			sp, g, home := resumerSpec(t, "ok\n")
+			if err := os.WriteFile(filepath.Join(home, ".resumer"), nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			return sp, g, "Check that HOME of the runtime is writable", "the write to ~/.resumer/" + cwdSlugOf(sp.Dir) + "/" + id + ".jsonl failed: not a directory"
+		}},
+		{"at an absolute prefix", func(t *testing.T) (runSpec, *linktest.Fake, string, string) {
+			file := filepath.Join(t.TempDir(), "file")
+			if err := os.WriteFile(file, nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			prefix := file + "/sessions/"
+			sp, g := absoluteResumerSpecGateway(t, prefix, filepath.Join(file, "sessions"))
+			return sp, g, "Check that " + file + "/sessions is writable", "the write to " + prefix + id + ".jsonl failed: not a directory"
+		}},
+		{"no home", func(t *testing.T) (runSpec, *linktest.Fake, string, string) {
+			sp, g, _ := resumerSpec(t, "ok\n")
+			old := session.SetUserHome("")
+			t.Cleanup(func() { session.SetUserHome(old) })
+			sp.Env = append(sp.Env, "HOME=")
+			return sp, g, "Set HOME for the runtime", "the runtime has no home, so the session has no place to restore the transcript"
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			sp, g, fix, cause := c.spec(t)
+			res, err := run(context.Background(), sp)
+			if err != nil {
+				t.Fatal(err)
+			}
+			evs := events(t, res)
+			out := runLogText(t, evs)
+			line := "This run starts without its earlier conversation, which could not be restored.\n" + fix + ": " + cause + "\n"
+			if !strings.Contains(out, line) || !strings.Contains(out, "args: \n") || strings.Contains(out, "restored: ok") {
+				t.Errorf("the runtime's output %q; want %q", out, line)
+			}
+			want := []map[string]any{{"session": 1.0, "state": "not_restored", "fix": fix, "cause": cause}}
+			if got := resumeEvents(t, evs); !reflect.DeepEqual(got, want) {
+				t.Errorf("dev.qory.session.resume %v; want %v", got, want)
+			}
+			if c.name == "no home" && len(g.Transcripts()) != 0 {
+				t.Errorf("transcript requests %v; want none", g.Transcripts())
+			}
+		})
 	}
 }

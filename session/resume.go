@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"path"
 	"path/filepath"
 	"slices"
@@ -11,18 +13,10 @@ import (
 	"time"
 
 	"github.com/qoryai/forager/accesskey"
+	"github.com/qoryai/forager/event"
 	"github.com/qoryai/forager/server"
 	"github.com/qoryai/forager/session/internal/runfile"
 	"github.com/qoryai/forager/session/runtimes"
-)
-
-// ResumeTranscript and ResumeScript are the files in a session's directory with which
-// a session with no wall resumes the runtime session of a paused run: the paused run's transcript,
-// as the gateway's link returns it, and the script that writes it under the runtime's
-// home and starts the runtime with the descriptor's resume.args.
-const (
-	ResumeTranscript = "resume.jsonl"
-	ResumeScript     = "resume.sh"
 )
 
 // maxResumeTranscript is the largest transcript the session reads, [server.MaxTranscript].
@@ -32,25 +26,30 @@ var maxResumeTranscript = server.MaxTranscript
 const resumeWait = 10 * time.Minute
 
 // resumeLaunch is the launch of a session that resumes the runtime session of the paused
-// run of the run answer's resume, and an empty line; or launch as it is, and the line
-// the session writes on stderr once its dev.qory.session.started is written, when the
-// resume fails. Only the run's first session whose runtime has resume tries. It reads
+// run of the run answer's resume, with the outcome restored; or launch as it is, with
+// the outcome of a failed resume, not_restored with its fix and cause, whose two lines
+// the session writes on stderr once its dev.qory.session.started is written. Only the
+// run's first session whose runtime has resume tries; a session before it whose runtime,
+// named runtime, has no resume gets not_restored, and a later session the zero outcome,
+// for no dev.qory.session.resume. A run answer with no resume is not_asked. It reads
 // the transcript over the gateway's link, [server.Link.Transcript], which on the local
-// link is GET /v1/run-configuration/<run_id>/transcript, and writes the bytes and
-// [ResumeScript] in
-// the session's directory, and starts launch through the script, which writes the
-// bytes at resume.path under the runtime's home and adds the descriptor's resume.args,
-// {session_id} replaced by resume.session_id, right after the first argument equal to
-// the descriptor's resume.after, or at the end ([resumeAt]). inside is a path on this
-// machine as the runtime reads it. A failure of the script's write starts the runtime
-// without the arguments, after the same line from the script.
+// link is GET /v1/run-configuration/<run_id>/transcript, writes the bytes before the
+// launch starts, and adds the descriptor's resume.args to launch, {session_id} replaced
+// by resume.session_id, at [resumePlace]: right after the first argument equal to the
+// descriptor's resume.after, or at the end ([resumeAt]).
+//
+// Without a wall the session writes the bytes at resume.path: below the runtime's home,
+// HOME of env, the launch's environment, or the user's home when that is empty, where
+// the session reads the transcript ([Run.newSessionTranscript]); or at an absolute
+// resume.path. It makes each missing directory, mode 0700, and replaces the file, mode
+// 0600, through any symbolic link above it. No home for a resume.prefix that starts with
+// ~/, and a write that fails, are a failed resume.
 //
 // Behind a wall, root is where the session reads the transcript: its transcript
 // directory, which the wall binds at resume.prefix inside, or the writable mount whose
-// place holds an absolute resume.prefix. The session writes the bytes there itself, at
-// the run configuration's resume.path below resume.prefix, before the agent's container
-// starts ([writeBeneath]), and inserts resume.args in launch the same way, with no
-// script. A resume.session_id that is not a UUID in lower case is a failed resume, and
+// place contains an absolute resume.prefix. The session writes the bytes there, at the run
+// configuration's resume.path below resume.prefix, before the agent's container starts
+// ([writeBeneath]). A resume.session_id that is not a UUID in lower case is a failed resume, and
 // so is a walled session with no transcript directory, root's dir empty, with root's
 // unbound as the fix and the cause when it has one. With a wall or without one, a
 // resume.path that does not match the descriptor's resume.path with resume.session_id,
@@ -73,16 +72,21 @@ const resumeWait = 10 * time.Minute
 // arguments, before the transcript is fetched: its error is the error of the join, as
 // for arguments that set a setting the session passes only once the resume arguments
 // are among them.
-func (r *Run) resumeLaunch(ctx context.Context, rs *sessionResume, sessionDir string, walled bool, root transcriptRoot, inside func(string) string, launch runtimes.Launch, check func(at int, added []string) error) (runtimes.Launch, string, *restored, error) {
-	if r.answer.Resume == nil || r.resumeTried || rs == nil {
-		return launch, "", nil, nil
+func (r *Run) resumeLaunch(ctx context.Context, runtime string, rs *sessionResume, walled bool, root transcriptRoot, env []string, launch runtimes.Launch, check func(at int, added []string) error) (runtimes.Launch, resumeOutcome, *restored, error) {
+	failed := func(fix, cause string) (runtimes.Launch, resumeOutcome, *restored, error) {
+		return launch, notRestored(fix, cause), nil, nil
+	}
+	switch {
+	case r.answer.Resume == nil:
+		return launch, resumeOutcome{state: event.ResumeNotAsked}, nil, nil
+	case r.resumeTried:
+		return launch, resumeOutcome{}, nil, nil
+	case rs == nil:
+		return failed("Use a runtime that can resume a conversation", fmt.Sprintf("the runtime %s has no resume", accesskey.ShownName(runtime, false)))
 	}
 	// want is a copy: a resume.path below another run's home_var moves below this
 	// session's, and the run answer stays as the gateway sent it.
 	want := *r.answer.Resume
-	failed := func(fix, cause string) (runtimes.Launch, string, *restored, error) {
-		return launch, resumeFailed(fix, cause), nil, nil
-	}
 	r.resumeTried = true
 	if u := rs.unset; u != nil {
 		return failed(u.Fix, u.Cause)
@@ -123,45 +127,63 @@ func (r *Run) resumeLaunch(ctx context.Context, rs *sessionResume, sessionDir st
 			return failed("Check resume.session_id in the run configuration", fmt.Sprintf("its session id %s is not a UUID in lower case", accesskey.ShownName(want.SessionID, false)))
 		}
 	}
+	// base is the directory without a wall that rel lies below: the runtime's home, or /.
+	base := "/"
+	if !walled && leadOf(rs.Prefix) == "~/" {
+		if base = launchHome(env); base == "" {
+			return failed("Set HOME for the runtime", "the runtime has no home, so the session has no place to restore the transcript")
+		}
+	}
 	if pattern := newPathPattern(strings.TrimPrefix(rs.Path, rs.Prefix), want.SessionID, "", true); !pattern.matches(below) {
 		return failed(checkPath, fmt.Sprintf("its path %s does not match %s%s, with {cwd_slug} a slug", r.answer.Resume.Path, rs.prefix, pattern.shown))
 	}
 	if err := check(at, args); err != nil {
-		return launch, "", nil, err
-	}
-	if walled {
-		b, err := r.fetchTranscript(ctx)
-		if err != nil {
-			return failed(fetchFix(want.RunID), err.Error())
-		}
-		if err := writeBeneath(root.dir, path.Join(root.under, below), b); err != nil {
-			return failed("Check the session's transcript directory "+pathShown(root.dir), fmt.Sprintf("the write to %s failed: %s", want.Path, accesskey.ShownError(err).Error()))
-		}
-		launch.Args = slices.Concat(launch.Args[:at], args, launch.Args[at:])
-		return launch, "", &restored{sessionID: want.SessionID, rel: rel, args: args, after: len(launch.Args) - at - len(args), size: int64(len(b))}, nil
+		return launch, resumeOutcome{}, nil, err
 	}
 	b, err := r.fetchTranscript(ctx)
 	if err != nil {
 		return failed(fetchFix(want.RunID), err.Error())
 	}
-	transcript := filepath.Join(sessionDir, ResumeTranscript)
-	if err := runfile.Replace(transcript, b, 0o644); err != nil {
-		return failed("Check the session's directory "+pathShown(sessionDir), accesskey.ShownError(err).Error())
+	if walled {
+		if err := writeBeneath(root.dir, path.Join(root.under, below), b); err != nil {
+			return failed("Check the session's transcript directory "+pathShown(root.dir), fmt.Sprintf("the write to %s failed: %s", want.Path, accesskey.ShownError(err).Error()))
+		}
+	} else if err := writeUnwalled(base, rel, b); err != nil {
+		// The cause has resume.path, not the path on this machine, so the user's home
+		// stays out of the line.
+		fix := "Check that HOME of the runtime is writable"
+		if leadOf(rs.Prefix) == "/" {
+			fix = "Check that " + pathShown(path.Dir(want.Path)) + " is writable"
+		}
+		return failed(fix, fmt.Sprintf("the write to %s failed: %s", want.Path, accesskey.ShownError(withoutPath(err)).Error()))
 	}
-	script := filepath.Join(sessionDir, ResumeScript)
-	// The script keeps the command and the arguments up to the one equal to
-	// resume.after before the resume arguments: 1 + at words of its arguments.
-	head := 0
-	if at < len(launch.Args) {
-		head = 1 + at
+	launch.Args = slices.Concat(launch.Args[:at], args, launch.Args[at:])
+	return launch, resumeOutcome{state: event.ResumeRestored}, &restored{sessionID: want.SessionID, rel: rel, args: args, after: len(launch.Args) - at - len(args)}, nil
+}
+
+// writeUnwalled writes b as the transcript at rel below base, without a wall: it makes each
+// missing directory of rel, mode 0700, and replaces the file, mode 0600, through any
+// symbolic link above the file ([runfile.Replace]).
+func writeUnwalled(base, rel string, b []byte) error {
+	p := filepath.Join(base, filepath.FromSlash(rel))
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		return err
 	}
-	text := resumeScriptAt(want.RunID, inside(transcript), want.Path, args, head)
-	if err := runfile.Replace(script, []byte(text), 0o644); err != nil {
-		return failed("Check the session's directory "+pathShown(sessionDir), accesskey.ShownError(err).Error())
+	return runfile.Replace(p, b, 0o600)
+}
+
+// withoutPath is err of a file operation without the path in its text, the error of the
+// system call alone.
+func withoutPath(err error) error {
+	var pe *fs.PathError
+	var le *os.LinkError
+	switch {
+	case errors.As(err, &pe):
+		return pe.Err
+	case errors.As(err, &le):
+		return le.Err
 	}
-	launch.Args = append([]string{script, launch.Command}, launch.Args...)
-	launch.Command = "/bin/sh"
-	return launch, "", &restored{sessionID: want.SessionID, rel: rel, size: int64(len(b))}, nil
+	return err
 }
 
 // resumedArgs is base, a launch's arguments before the n settings arguments of
@@ -175,16 +197,14 @@ func resumedArgs(base []string, n, at int, added []string) []string {
 // restored is the transcript a session restored: sessionID is resume.session_id; rel
 // is resume.path relative to the runtime's home, such as
 // .claude/projects/<slug of the paused run>/<session id>.jsonl, or to / for an absolute
-// one, the file the resumed runtime appends to; args are the arguments a walled session added to the launch, and
-// after the count of the launch's arguments that follow them, 0 when args are last; size
-// is the count of bytes the session restored, the part of the file the paused run wrote,
-// which a run with no wall copies to its place only when the launch starts.
+// one, the file the resumed runtime appends to; args are the arguments the session added
+// to the launch, and after the count of the launch's arguments that follow them, 0 when
+// args are last.
 type restored struct {
 	sessionID string
 	rel       string
 	args      []string
 	after     int
-	size      int64
 }
 
 // resumeAt is where the resume arguments go in args, a launch's arguments: right after
@@ -220,7 +240,45 @@ func resumePlace(args []string, r runtimes.Resume) (int, bool) {
 
 // fetchFix is the fix of a resume whose read of the transcript of run runID failed.
 func fetchFix(runID string) string {
-	return "Check that the control plane has the transcript of run " + runID
+	return "Check that Qory Apiary has the transcript of run " + runID
+}
+
+// resumeOutcome is what a session's resume came to, the data of its
+// dev.qory.session.resume: state, one of event.ResumeRestored, ResumeNotRestored and
+// ResumeNotAsked, and with not_restored the fix and the cause of the two lines of a
+// failed resume ([resumeFailed]). The zero outcome, of a later session of a run whose
+// earlier session tried, writes no event.
+type resumeOutcome struct {
+	state, fix, cause string
+}
+
+// notRestored is the outcome of a failed resume with fix and cause.
+func notRestored(fix, cause string) resumeOutcome {
+	return resumeOutcome{state: event.ResumeNotRestored, fix: fix, cause: cause}
+}
+
+// line is the two lines of a failed resume the session writes on stderr; empty for an
+// outcome other than not_restored.
+func (o resumeOutcome) line() string {
+	if o.state != event.ResumeNotRestored {
+		return ""
+	}
+	return resumeFailed(o.fix, o.cause)
+}
+
+// maxResumeText is the most bytes of fix and of cause in dev.qory.session.resume.
+const maxResumeText = 2048
+
+// resumeData is the data of the dev.qory.session.resume of session n with outcome o:
+// fix and cause go through neutral and the run's masker, as the stderr line does, and
+// are cut to [maxResumeText] bytes at the end of a character.
+func (r *Run) resumeData(n int, o resumeOutcome, neutral func(string) string) map[string]any {
+	data := map[string]any{"session": n, "state": o.state}
+	if o.state == event.ResumeNotRestored {
+		data["fix"], _ = cutString(r.masker.Replace(neutral(o.fix)), maxResumeText)
+		data["cause"], _ = cutString(r.masker.Replace(neutral(o.cause)), maxResumeText)
+	}
+	return data
 }
 
 // resumeFailedFirst is the first line of a resume that failed.
@@ -235,56 +293,6 @@ func resumeFailed(fix, cause string) string {
 // resumeFailedFix is the second line of [resumeFailed].
 func resumeFailedFix(fix, cause string) string {
 	return fix + ": " + cause
-}
-
-// resumeScript is the text of [ResumeScript]: it copies transcript, a path as the
-// runtime reads it, to dst, the run configuration's resume.path: below $HOME, the
-// runtime's home, for one that starts with ~/, else the absolute path. Then it starts
-// its arguments, the runtime's command and arguments, with args added at the end; when
-// the copy fails, it writes the two lines of a failed resume on stderr, each a quoted
-// argument of printf, and starts them without args.
-func resumeScript(runID, transcript, dst string, args []string) string {
-	return resumeScriptAt(runID, transcript, dst, args, 0)
-}
-
-// resumeScriptAt is [resumeScript] with args inserted after the first head words of
-// its arguments, the command among them; at the end when head is 0.
-func resumeScriptAt(runID, transcript, dst string, args []string, head int) string {
-	quoted := make([]string, len(args))
-	for i, a := range args {
-		quoted[i] = quote(a)
-	}
-	var b strings.Builder
-	fmt.Fprintf(&b, "# Forager wrote this script to resume the runtime session of run %s. It writes\n", runID)
-	rel, inHome := strings.CutPrefix(dst, "~/")
-	fix := "Check that HOME inside is writable"
-	if inHome {
-		b.WriteString("# the transcript under the runtime's home, then starts the runtime with the resume\n")
-		b.WriteString("# arguments, or without them when the write fails.\n")
-		fmt.Fprintf(&b, "dst=\"$HOME\"/%s\n", quote(rel))
-		fmt.Fprintf(&b, "if [ -n \"$HOME\" ] && mkdir -p \"${dst%%/*}\" && cp %s \"$dst\"; then\n", quote(transcript))
-	} else {
-		fix = "Check that " + path.Dir(dst) + " is writable"
-		b.WriteString("# the transcript at its path, then starts the runtime with the resume arguments,\n")
-		b.WriteString("# or without them when the write fails.\n")
-		fmt.Fprintf(&b, "dst=%s\n", quote(dst))
-		fmt.Fprintf(&b, "if mkdir -p \"${dst%%/*}\" && cp %s \"$dst\"; then\n", quote(transcript))
-	}
-	if head == 0 {
-		fmt.Fprintf(&b, "\texec \"$@\" %s\n", strings.Join(quoted, " "))
-	} else {
-		// Each word moves from the front to the end in turn, the resume arguments
-		// before the word that follows the first head words.
-		fmt.Fprintf(&b, "\tk=%d\n", head)
-		b.WriteString("\tfor a do\n\t\tshift\n")
-		fmt.Fprintf(&b, "\t\tif [ \"$k\" -eq 0 ]; then set -- \"$@\" %s; fi\n", strings.Join(quoted, " "))
-		b.WriteString("\t\tset -- \"$@\" \"$a\"\n\t\tk=$((k - 1))\n\tdone\n")
-		b.WriteString("\texec \"$@\"\n")
-	}
-	b.WriteString("fi\n")
-	fmt.Fprintf(&b, "printf '%%s\\n' %s %s >&2\n", quote(resumeFailedFirst), quote(resumeFailedFix(fix, "the copy to "+dst+" failed")))
-	b.WriteString("exec \"$@\"\n")
-	return b.String()
 }
 
 // fetchTranscript reads the transcript of the paused run over the gateway's link. An

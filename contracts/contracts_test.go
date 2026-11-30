@@ -299,7 +299,8 @@ func namedSchema(s map[string]*jsonschema.Schema, f string) string {
 // a session.exited and a run.exited paused with model_key_limit and one of a
 // session.exited alone, the same two with model_key_switch, and with
 // model_key_unauthorized and failed, a batch answer with each of those two stops, a
-// batch of two session.transcript chunks, a batch of a run.exited with a member that
+// batch of two session.transcript chunks, a batch of a session.resume of each state,
+// restored, not_restored and not_asked, a batch of a run.exited with a member that
 // its schema does not define, and refusals from the gateway, two internal
 // ones among them, one whose message spans lines, two 410s with the state and the
 // reason of the run's end, and from apiary.
@@ -467,7 +468,9 @@ const beyondLinkSchema = "-beyond-schema-"
 // session.exited or a session's run.exited failed or cancelled with model_key_limit, a
 // session.exited paused with no reason or with stopped and exit code -1, a session's
 // run.exited paused with no reason, a session.transcript numbered 0, with a negative
-// offset, without its session id or over 32 KiB, a descriptor whose resume has no args,
+// offset, without its session id or over 32 KiB, a session.resume not_restored with no
+// fix, restored with a cause, with a state outside the three or with a cause over 2048
+// characters, a descriptor whose resume has no args,
 // a prefix outside the home or a path without {session_id}, a descriptor rule whose set
 // sets session or a field to an object, whose from_started lists agent_id or is on a
 // hook rule or a rule of runtime.started, or with none of data, set and from_started,

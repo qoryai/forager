@@ -149,6 +149,9 @@ type Config struct {
 	// hostCallTime, when not zero, replaces [server.HostCallTime], the most time one
 	// host call has at Qory Apiary. Tests set it.
 	hostCallTime time.Duration
+	// edgeReadWait, when not zero, replaces [edgeReadWait], how long a request on the one
+	// address may take to arrive whole. Tests set it.
+	edgeReadWait time.Duration
 	// openWaits and openWindow, when set, replace openWaits and openWindow, the tries
 	// of Qory Apiary as a run opens. Tests set them.
 	openWaits  []time.Duration

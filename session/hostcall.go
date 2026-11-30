@@ -22,7 +22,7 @@ var ErrRunClosed = errors.New("this run is closed")
 //
 // The request goes over the gateway's link, which no container reaches: call it from
 // the host, at any time from [Open] to [Run.Close], from any goroutine, while a
-// [Run.Join] runs too. It is sent once, and waits at most 4 minutes.
+// [Run.Join] runs too. It is sent once, and waits at most 6 minutes.
 //
 // It returns an error that wraps [ErrRunClosed], with nothing sent, once [Run.Close]
 // began or the gateway closed the run, and an error with nothing sent for a run with no

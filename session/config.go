@@ -73,13 +73,17 @@ type Kept struct {
 }
 
 // Loss is one source's value that lost, and why: Given is the name the value was passed
-// by when it differs from the variable's name.
+// by when it differs from the variable's name. WithPrefix is [WithPrefixApplies], or a
+// value of Why: what would happen to a value lost as [WhyNotAgent], whose name does not
+// start with AGENT_, if the same source passed it as AGENT_ followed by the name, empty
+// when that source passed AGENT_ followed by the name too, and on every other loss.
 type Loss struct {
 	From, Why, Given string
+	WithPrefix       string
 }
 
-// The sources of a variable, the highest first, and why a value lost, as
-// [AppliedVariable] and [Loss] contain them.
+// The sources of a variable, the highest first, why a value lost, and what an AGENT_
+// name would do, as [AppliedVariable] and [Loss] contain them.
 const (
 	FromFixed   = variables.FromFixed
 	FromApiary  = variables.FromApiary
@@ -97,6 +101,8 @@ const (
 	WhyEndpointUncovered  = variables.WhyEndpointUncovered
 	WhyEndpointUnreadable = variables.WhyEndpointUnreadable
 	KeptEndpointCovered   = variables.KeptEndpointCovered
+
+	WithPrefixApplies = variables.WithPrefixApplies
 )
 
 // applied is the record of a resolution as [SessionSpec.OnVariables] receives it.
@@ -105,7 +111,7 @@ func applied(entries []variables.Entry) Applied {
 	for i, e := range entries {
 		lost := make([]Loss, len(e.Lost))
 		for j, l := range e.Lost {
-			lost[j] = Loss{From: l.From, Why: l.Why, Given: l.Given}
+			lost[j] = Loss{From: l.From, Why: l.Why, Given: l.Given, WithPrefix: l.WithPrefix}
 		}
 		out[i] = AppliedVariable{Name: e.Name, From: e.From, Given: e.Given, Lost: lost}
 		if e.Kept != nil {

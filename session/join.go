@@ -281,6 +281,7 @@ func (r *Run) joinRequest(ctx context.Context, s runSpec, step *Step) (*server.L
 	answer, unanswered, err := r.tryJoin(ctx, server.LinkJoinRequest{Passes: passes(s), ModelKey: s.Runtime != nil, ModelProviderCredentialName: s.ModelProviderCredentialName})
 	if err == nil {
 		r.numbered = answer.Session
+		r.accepted.Store(int64(answer.Session))
 		return answer, answer.Session, nil
 	}
 	if e, ok := server.Ended(err); ok {
@@ -786,13 +787,13 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 		}
 	}
 	// The run's first session whose runtime has resume continues the runtime session of
-	// the paused run in the run answer's resume: the launch writes its transcript under
-	// the runtime's home and resumes it. A failure starts the runtime without a resume,
-	// with resumeLine on stderr once the session started.
+	// the paused run in the run answer's resume: the session writes its transcript
+	// before the launch, and the launch resumes it. A failure starts the runtime without a resume,
+	// with the outcome's line on stderr once the session started.
 	// The resume arguments go before an argument of the launch, so the arguments are
 	// checked again with them: in exec --enable -cx=y, --enable takes -cx=y as its value,
 	// and resume <id> before the last argument leaves -cx=y alone, a pair that sets x.
-	prepared, resumeLine, restore, err := r.resumeLaunch(runCtx, resume, sessionDir, spec.Wall != nil, transcriptAt, inside, prepared,
+	prepared, resumed, restore, err := r.resumeLaunch(runCtx, rt.Name(), resume, spec.Wall != nil, transcriptAt, wrapEnv, prepared,
 		func(at int, added []string) error {
 			if c, ok := rt.(runtimes.ArgsChecker); ok {
 				return c.CheckArgs(resumedArgs(base, settingsArgs, at, added))
@@ -846,17 +847,18 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 		}
 		r.addPassword(password)
 	}
-	// routePassword, behind a wall with the route, is the password of the agent's proxy
-	// URL, which the wall writes into the proxy variables inside: the run's forwarder
-	// serves a request to the route only with it, and only from the address of the
-	// agent's container, so the setup container, which shares the relay, never reaches
-	// the handler.
-	var routePassword string
-	if spec.Wall != nil && route != nil {
-		if routePassword, err = newForwarderSecret(); err != nil {
+	// walledPassword, behind a wall with the route or a run API, is the password of the
+	// agent's proxy URL, which the wall writes into the proxy variables inside: the run's
+	// forwarder serves a request to the route only with it, and only from the address of
+	// the agent's container, so the setup container, which shares the relay, never
+	// reaches the handler; and it stamps a request to the run API with this session only
+	// with it.
+	var walledPassword string
+	if spec.Wall != nil && (route != nil || r.answer.RunAPI != "") {
+		if walledPassword, err = newForwarderSecret(); err != nil {
 			return fail(err)
 		}
-		r.addPassword(routePassword)
+		r.addPassword(walledPassword)
 	}
 	// The session masks with the run's masker even while it is empty: a reload may add
 	// a server's variable value to it while the session runs.
@@ -878,8 +880,8 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 	endStep(event.StateSucceeded)
 	started, start = true, time.Now()
 	r.write(event.SessionStarted, r.sessionStarted(spec, rt, n, prepared, shown, neutral, interactive, cols, rows))
-	if resumeLine != "" {
-		r.writeLog("stderr", n, 0, []byte(neutral(resumeLine)+"\n"))
+	if line := resumed.line(); line != "" {
+		r.writeLog("stderr", n, 0, []byte(neutral(line)+"\n"))
 	}
 	// A resume.prefix inside a read-only mount gets no transcript: one line, as for a
 	// transcript directory the wall does not bind.
@@ -1093,7 +1095,8 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 					return fail(errors.New(resumeArgsKept(unbound.Fix, unbound.Cause)))
 				}
 				prepared.Args = slices.Delete(slices.Clone(prepared.Args), end-len(added), end)
-				r.writeLog("stderr", n, 0, []byte(neutral(resumeFailed(unbound.Fix, unbound.Cause))+"\n"))
+				resumed = notRestored(unbound.Fix, unbound.Cause)
+				r.writeLog("stderr", n, 0, []byte(neutral(resumed.line())+"\n"))
 				restore = nil
 			}
 			r.writeLog("stderr", n, 0, []byte(neutral(noResume(unbound.Fix, unbound.Cause))+"\n"))
@@ -1156,7 +1159,7 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 			Env:   wrapEnv,
 			CA:    r.authority,
 			Proxy: fwd.Addr(), Socket: sock.Path(), Mounts: shown.Mounts, Limits: spec.Limits,
-			ProxyToken: r.relayToken, ProxyPassword: routePassword, ProxyPeer: r.route != nil,
+			ProxyToken: r.relayToken, ProxyPassword: walledPassword, ProxyPeer: r.relayPeer,
 			Transcript: transcriptAt.wallTranscript(),
 			Runtime:    runtimeFolder(spec, rt),
 		})
@@ -1169,6 +1172,14 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 	// run under runCtx, and whatever they reached ends here.
 	if errors.Is(context.Cause(runCtx), errRunClosed) {
 		return fail(errRunClosed)
+	}
+	// The join's last check is above: the session's dev.qory.session.resume comes right
+	// before the launch starts, with the outcome of the resume, the wall's transcript
+	// check included, so a session whose join fails has none. The session's setup
+	// commands run inside the launch, after it. A later session of a run whose earlier
+	// session tried has none either.
+	if resumed.state != "" {
+		r.write(event.SessionResume, r.resumeData(n, resumed, neutral))
 	}
 	// The wall step ends as the launch starts: the setup commands, each in its setup
 	// step, then the runtime, which runs in none of the join's steps.
@@ -1195,7 +1206,7 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 	// Codex's usage is each rollout's tokens since this point, before the launch
 	// starts and after a restore.
 	if tr != nil && rt.Name() == codex.Name {
-		tr.codexBaseline(restore)
+		tr.codexBaseline()
 	}
 	// The transcript's reads end before the join returns, on every path: the end of
 	// the runtime below, and a panic in between.
@@ -1257,9 +1268,10 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 	})
 	afterSteps.start(func() bool { return false })
 	var exit exitStatus
-	// The route to OpenSpec.QoryRoute is open to this session while its launch runs,
-	// and closes before anything of the session's end is written.
-	closeRoute := route.open(n, routePassword)
+	// The session counts as the one that runs while its launch runs, with the route to
+	// OpenSpec.QoryRoute open to it, until before anything of the session's end is
+	// written.
+	closeRoute := r.sessions.open(n, walledPassword, route != nil)
 	defer closeRoute()
 	if interactive {
 		exit, err = proc.runPTY(limited)
@@ -1578,8 +1590,8 @@ func (r *Run) launchLine(spec runSpec, n int, prepared runtimes.Launch) string {
 // forge_tokens or model_keys and whose value a source passed and the run left out: a
 // value of the record the deny list left out, and a name of settings, what the runtime
 // left out of the file it copied. A name has a line for the server's value, whose fix
-// is in the run configuration, and one for the node's sources, whose fix is in
-// forager.yaml; each line has its sources in the record's order, then the env of
+// is in the run configuration, and one for the node's sources, whose fix is to remove it
+// from them; each line has its sources in the record's order, then the env of
 // --settings. A line cites the name the value was passed by: for AGENT_GH_TOKEN, which
 // the agent's container would get as GH_TOKEN, the server's line has both names. A placeholder
 // of the run, and a model key's variable the session sets or leaves out for the default
@@ -1640,14 +1652,18 @@ func leftOutCredentials(entries []variables.Entry, settings, placeholderNames, m
 		case server[given]:
 			lines = append(lines, fmt.Sprintf("Define %s as a credential in the run configuration, not as a variable: the run leaves out the value that the server passes, since denied-variables.json lists it as a %s.", shown, kind))
 		}
-		if from := node[given]; len(from) > 0 && given != name {
-			lines = append(lines, fmt.Sprintf("Move %s to the gateway's credentials in forager.yaml.\nWithout the AGENT_ prefix it is %s, a %s, and no container gets %ss as variables.", shown, accesskey.ShownName(name, false), kind, kind))
-		} else if len(from) > 0 {
-			what := "the value that " + from[0] + " passes"
-			if len(from) > 1 {
-				what = "the values that " + strings.Join(from, " and ") + " pass"
+		if from := node[given]; len(from) > 0 {
+			sources := strings.Join(from, " and ")
+			credential := "token"
+			if kind == "model key" {
+				credential = "key"
 			}
-			lines = append(lines, fmt.Sprintf("Move %s to the gateway's credentials in forager.yaml: the run leaves out %s, since denied-variables.json lists it as a %s.", shown, what, kind))
+			define := "Without a run key, define the " + credential + " under gateway.credentials in forager.yaml."
+			if given != name {
+				lines = append(lines, fmt.Sprintf("Remove %s from %s: without the AGENT_ prefix it is %s, and the gateway gives the agent its %s.\n%s", shown, sources, accesskey.ShownName(name, false), kind, define))
+			} else {
+				lines = append(lines, fmt.Sprintf("Remove %s from %s: the gateway gives the agent its %s.\n%s", shown, sources, kind, define))
+			}
 		}
 	}
 	return lines

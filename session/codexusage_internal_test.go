@@ -85,14 +85,12 @@ func checkLines(t *testing.T, s *sentTranscript, fixes ...string) {
 // thread plus its child; launch 2 is the thread less its bytes before the launch,
 // launch 1's file, whether the session restored it or it was there, and launch 1's
 // child in the same folder adds nothing. A rollout of another thread, a file of
-// another shape and a directory of another name count for nothing. Without a wall, a
-// restored file that the resume script copies after the baseline has the restored
-// length as its baseline.
+// another shape and a directory of another name count for nothing.
 func TestCodexUsageReadsTheFixturesRollouts(t *testing.T) {
 	for _, walled := range []bool{false, true} {
 		t.Run(fmt.Sprint("walled ", walled), func(t *testing.T) {
 			tr, s, dir := codexUsageTranscript(t, walled)
-			tr.codexBaseline(nil)
+			tr.codexBaseline()
 			appendTo(t, dir, rolloutAt(fixtureThread), fixture(t, "launch1-parent-rollout.jsonl"))
 			appendTo(t, dir, childAt, fixture(t, "launch1-child-rollout.jsonl"))
 			appendTo(t, dir, rolloutAt(walledID), []byte(`{"type":"session_meta","payload":{"id":"`+walledID+`"}}`+"\n"+
@@ -103,43 +101,21 @@ func TestCodexUsageReadsTheFixturesRollouts(t *testing.T) {
 			}
 
 			// Launch 2 in the same folder: launch 1's child is there before the launch.
-			tr.codexBaseline(nil)
+			tr.codexBaseline()
 			appendTo(t, dir, rolloutAt(fixtureThread), launch2Tail(t))
 			if got := tr.codexUsage(fixtureThread); !reflect.DeepEqual(got, launch2Usage) || len(s.lines) != 0 {
 				t.Errorf("launch 2 with launch 1's child: usage %v, lines %q; want %v", got, s.lines, launch2Usage)
 			}
 
 			// Launch 2 in a new folder, launch 1's file there before the launch: a
-			// resume with no restore, or a restore behind a wall.
+			// resume with no restore, or a restore, which the session writes before
+			// the baseline, with a wall or without one.
 			tr, s, dir = codexUsageTranscript(t, walled)
 			appendTo(t, dir, rolloutAt(fixtureThread), fixture(t, "launch1-parent-rollout.jsonl"))
-			tr.codexBaseline(nil)
+			tr.codexBaseline()
 			appendTo(t, dir, rolloutAt(fixtureThread), launch2Tail(t))
 			if got := tr.codexUsage(fixtureThread); !reflect.DeepEqual(got, launch2Usage) || len(s.lines) != 0 {
 				t.Errorf("launch 2: usage %v, lines %q; want %v", got, s.lines, launch2Usage)
-			}
-			if walled {
-				return
-			}
-
-			// Without a wall the resume script copies the restored file after the
-			// baseline, over an older copy or where none is.
-			for _, older := range []bool{false, true} {
-				tr, s, dir = codexUsageTranscript(t, false)
-				if older {
-					appendTo(t, dir, rolloutAt(fixtureThread), fixture(t, "launch1-parent-rollout.jsonl"))
-				}
-				launch1 := fixture(t, "launch1-parent-rollout.jsonl")
-				tr.codexBaseline(&restored{sessionID: fixtureThread, rel: ".rollouts/sessions/" + rolloutAt(fixtureThread), size: int64(len(launch1))})
-				if err := os.MkdirAll(filepath.Join(dir, "2026", "11", "18"), 0o755); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.WriteFile(filepath.Join(dir, rolloutAt(fixtureThread)), fixture(t, "launch2-parent-rollout.jsonl"), 0o644); err != nil {
-					t.Fatal(err)
-				}
-				if got := tr.codexUsage(fixtureThread); !reflect.DeepEqual(got, launch2Usage) || len(s.lines) != 0 {
-					t.Errorf("launch 2 copied, an older copy %v: usage %v, lines %q; want %v", older, got, s.lines, launch2Usage)
-				}
 			}
 		})
 	}
@@ -173,7 +149,7 @@ func TestCodexUsageCases(t *testing.T) {
 	for _, walled := range []bool{false, true} {
 		t.Run(fmt.Sprint("walled ", walled), func(t *testing.T) {
 			tr, s, dir := codexUsageTranscript(t, walled)
-			tr.codexBaseline(nil)
+			tr.codexBaseline()
 			appendTo(t, dir, rolloutAt(walledID), []byte(meta(walledID, "")+count(1)))
 			appendTo(t, dir, rolloutAt(grandchild), []byte(meta(grandchild, child)+count(100)))
 			if got := tr.codexUsage(walledID); !reflect.DeepEqual(got, usage(1)) || len(s.lines) != 0 {
@@ -192,7 +168,7 @@ func TestCodexUsageCases(t *testing.T) {
 
 			// The next launch continues the child: it adds its tokens since the
 			// baseline, the thread and the grandchild nothing.
-			tr.codexBaseline(nil)
+			tr.codexBaseline()
 			appendTo(t, dir, rolloutAt(walledID), []byte(count(1)))
 			appendTo(t, dir, rolloutAt(child), []byte(count(13)))
 			if got := tr.codexUsage(walledID); !reflect.DeepEqual(got, usage(3)) || len(s.lines) != 0 {
@@ -201,7 +177,7 @@ func TestCodexUsageCases(t *testing.T) {
 
 			// A child replaced, and a child shorter than its baseline, add all of
 			// their total.
-			tr.codexBaseline(nil)
+			tr.codexBaseline()
 			p := filepath.Join(dir, rolloutAt(child))
 			if err := os.Remove(p); err != nil {
 				t.Fatal(err)
@@ -211,7 +187,7 @@ func TestCodexUsageCases(t *testing.T) {
 				t.Errorf("a replaced child: usage %v, lines %q; want %v", got, s.lines, usage(20))
 			}
 			appendTo(t, dir, rolloutAt(child), []byte(count(30)))
-			tr.codexBaseline(nil)
+			tr.codexBaseline()
 			if err := os.Truncate(p, int64(len(meta(child, walledID)+count(20)))); err != nil {
 				t.Fatal(err)
 			}
@@ -220,7 +196,7 @@ func TestCodexUsageCases(t *testing.T) {
 			}
 
 			tr, s, dir = codexUsageTranscript(t, walled)
-			tr.codexBaseline(nil)
+			tr.codexBaseline()
 			appendTo(t, dir, rolloutAt(walledID), []byte(meta(walledID, "")))
 			if got := tr.codexUsage(walledID); got != nil || len(s.lines) != 0 {
 				t.Errorf("no token_count: usage %v, lines %q; want none", got, s.lines)
@@ -317,7 +293,7 @@ func TestCodexUsageRefusesWhatTheAgentPlants(t *testing.T) {
 			}
 			t.Run(fmt.Sprint(name, ", walled ", walled), func(t *testing.T) {
 				tr, s, dir := codexUsageTranscript(t, walled)
-				tr.codexBaseline(nil)
+				tr.codexBaseline()
 				if err := os.MkdirAll(filepath.Join(dir, "2026", "11", "18"), 0o755); err != nil {
 					t.Fatal(err)
 				}
@@ -352,7 +328,7 @@ func TestCodexUsageSkipsTheOtherFiles(t *testing.T) {
 				appendTo(t, dir, fmt.Sprintf("2026/11/17/rollout-%d-earlier-%d.jsonl", i, i), []byte(meta(fmt.Sprint("earlier-", i), fixtureThread)+count(1000)))
 			}
 			sparse(t, dir, "2026/11/17/rollout-big-earlier.jsonl", meta("big-earlier", fixtureThread), maxTranscript+1)
-			tr.codexBaseline(nil)
+			tr.codexBaseline()
 			appendTo(t, dir, rolloutAt(fixtureThread), fixture(t, "launch1-parent-rollout.jsonl"))
 			appendTo(t, dir, childAt, fixture(t, "launch1-child-rollout.jsonl"))
 			if err := os.Symlink(outside, filepath.Join(dir, "2026", "11", "19", "rollout-link-x.jsonl")); err != nil {
@@ -395,7 +371,7 @@ func TestCodexUsageCapsTheFilesReadInFull(t *testing.T) {
 		for _, walled := range []bool{false, true} {
 			t.Run(fmt.Sprint(name, ", walled ", walled), func(t *testing.T) {
 				tr, s, dir := codexUsageTranscript(t, walled)
-				tr.codexBaseline(nil)
+				tr.codexBaseline()
 				appendTo(t, dir, rolloutAt(fixtureThread), fixture(t, "launch1-parent-rollout.jsonl"))
 				c.plant(t, dir)
 				if got := usageWithin(t, tr, fixtureThread); got != nil {
@@ -416,7 +392,7 @@ func TestCodexUsageNeedsItsBaseline(t *testing.T) {
 	for i := range maxFindEntries {
 		appendTo(t, dir, fmt.Sprintf("2026/11/20/f%d", i), nil)
 	}
-	tr.codexBaseline(nil)
+	tr.codexBaseline()
 	if err := os.RemoveAll(extra); err != nil {
 		t.Fatal(err)
 	}
@@ -439,7 +415,7 @@ func TestCodexUsageRefusesACountAbove2To53(t *testing.T) {
 	for name, n := range map[string]string{"a count": "4611686018427387904", "a sum": "4503599627370497"} {
 		t.Run(name, func(t *testing.T) {
 			tr, s, dir := codexUsageTranscript(t, true)
-			tr.codexBaseline(nil)
+			tr.codexBaseline()
 			appendTo(t, dir, rolloutAt(walledID), []byte(meta(walledID, "")+count(1)))
 			appendTo(t, dir, rolloutAt("c1"), []byte(meta("c1", walledID)+out(n)))
 			appendTo(t, dir, rolloutAt("c2"), []byte(meta("c2", walledID)+out(n)))
@@ -455,7 +431,7 @@ func TestCodexUsageRefusesACountAbove2To53(t *testing.T) {
 // input tokens: input 0, and one line that no action is needed.
 func TestCodexUsageClampsACountBelowZero(t *testing.T) {
 	tr, s, dir := codexUsageTranscript(t, true)
-	tr.codexBaseline(nil)
+	tr.codexBaseline()
 	appendTo(t, dir, rolloutAt(walledID), []byte(`{"type":"session_meta","payload":{"id":"`+walledID+`"}}`+"\n"+
 		`{"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":2,"cached_input_tokens":3,"output_tokens":1}}}}`+"\n"))
 	want := map[string]any{"input": int64(0), "output": int64(1), "cache_read": int64(3), "cache_write": int64(0)}
@@ -512,7 +488,7 @@ func TestCodexUsageReadsALongSessionMeta(t *testing.T) {
 	for _, walled := range []bool{false, true} {
 		t.Run(fmt.Sprint("walled ", walled), func(t *testing.T) {
 			tr, s, dir := codexUsageTranscript(t, walled)
-			tr.codexBaseline(nil)
+			tr.codexBaseline()
 			appendTo(t, dir, rolloutAt(walledID), []byte(meta(walledID, "")+count(1)))
 			appendTo(t, dir, rolloutAt(childA), []byte(longMeta(childA, walledID)+count(10)))
 			if got := tr.codexUsage(walledID); !reflect.DeepEqual(got, usage(11)) || len(s.lines) != 0 {
@@ -574,7 +550,7 @@ func TestCodexUsageReadsOnlyChangedFiles(t *testing.T) {
 				appendTo(t, dir, fmt.Sprintf("2026/11/17/rollout-%d-old-%d.jsonl", i, i), []byte(meta(fmt.Sprint("old-", i), walledID)+count(1000)))
 			}
 			appendTo(t, dir, rolloutAt(walledID), []byte(meta(walledID, "")))
-			tr.codexBaseline(nil)
+			tr.codexBaseline()
 			appendTo(t, dir, rolloutAt(walledID), []byte(count(1)))
 			appendTo(t, dir, rolloutAt(childA), []byte(meta(childA, walledID)+count(10)))
 			c := countReads(tr, nil)
@@ -587,7 +563,7 @@ func TestCodexUsageReadsOnlyChangedFiles(t *testing.T) {
 			}
 
 			// The next launch changes a grandchild below the child, which did not change.
-			tr.codexBaseline(nil)
+			tr.codexBaseline()
 			appendTo(t, dir, rolloutAt(walledID), []byte(count(2)))
 			appendTo(t, dir, rolloutAt(grandchild), []byte(meta(grandchild, childA)+count(100)))
 			c = countReads(tr, nil)
@@ -605,7 +581,7 @@ func TestCodexUsageReadsOnlyChangedFiles(t *testing.T) {
 			tr, s, dir = codexUsageTranscript(t, walled)
 			decoy := "2026/11/17/rollout-decoy-" + childB + ".jsonl"
 			appendTo(t, dir, decoy, []byte(meta("decoy", walledID)+count(1000)))
-			tr.codexBaseline(nil)
+			tr.codexBaseline()
 			appendTo(t, dir, rolloutAt(walledID), []byte(meta(walledID, "")+count(1)))
 			appendTo(t, dir, rolloutAt(grandchild), []byte(meta(grandchild, childB)+count(100)))
 			c = countReads(tr, nil)
@@ -642,7 +618,7 @@ func TestCodexUsageComparesTheInode(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer held.Close()
-			tr.codexBaseline(nil)
+			tr.codexBaseline()
 			appendTo(t, dir, rolloutAt(walledID), []byte(meta(walledID, "")+count(1)))
 			if err := os.WriteFile(p+".new", []byte(now), 0o644); err != nil {
 				t.Fatal(err)
@@ -657,7 +633,7 @@ func TestCodexUsageComparesTheInode(t *testing.T) {
 			tr, s, dir = codexUsageTranscript(t, walled)
 			p = filepath.Join(dir, rolloutAt(childA))
 			appendTo(t, dir, rolloutAt(childA), []byte(old))
-			tr.codexBaseline(nil)
+			tr.codexBaseline()
 			appendTo(t, dir, rolloutAt(walledID), []byte(meta(walledID, "")+count(1)))
 			f, err := os.OpenFile(p, os.O_WRONLY, 0)
 			if err != nil {
@@ -673,23 +649,6 @@ func TestCodexUsageComparesTheInode(t *testing.T) {
 				t.Errorf("a child rewritten in place: usage %v, lines %q; want %v", got, s.lines, usage(20))
 			}
 		})
-	}
-}
-
-// TestCodexUsageTakesACopiedShorterFileWhole pins a run with no wall whose resume
-// script copies a restored file shorter than the restored length: its baseline is 0,
-// and the usage is its full total, with no line.
-func TestCodexUsageTakesACopiedShorterFileWhole(t *testing.T) {
-	tr, s, dir := codexUsageTranscript(t, false)
-	launch1 := fixture(t, "launch1-parent-rollout.jsonl")
-	tr.codexBaseline(&restored{sessionID: fixtureThread, rel: ".rollouts/sessions/" + rolloutAt(fixtureThread), size: int64(len(launch1))})
-	short := meta(fixtureThread, "") + count(5)
-	if len(short) >= len(launch1) {
-		t.Fatal("the copy is not shorter")
-	}
-	appendTo(t, dir, rolloutAt(fixtureThread), []byte(short))
-	if got := tr.codexUsage(fixtureThread); !reflect.DeepEqual(got, usage(5)) || len(s.lines) != 0 {
-		t.Errorf("usage %v, lines %q; want %v", got, s.lines, usage(5))
 	}
 }
 
@@ -711,7 +670,7 @@ func TestCodexUsageRefusesAChildSwappedBetweenItsReads(t *testing.T) {
 		for _, walled := range []bool{false, true} {
 			t.Run(fmt.Sprint(name, ", walled ", walled), func(t *testing.T) {
 				tr, s, dir := codexUsageTranscript(t, walled)
-				tr.codexBaseline(nil)
+				tr.codexBaseline()
 				appendTo(t, dir, rolloutAt(walledID), []byte(meta(walledID, "")+count(1)))
 				appendTo(t, dir, rolloutAt(childA), []byte(meta(childA, walledID)+count(10)))
 				p := filepath.Join(dir, rolloutAt(childA))
@@ -752,7 +711,7 @@ func TestCodexUsageReadsAtMost64KiBOfAHead(t *testing.T) {
 	for _, walled := range []bool{false, true} {
 		t.Run(fmt.Sprint("walled ", walled), func(t *testing.T) {
 			tr, _, dir := codexUsageTranscript(t, walled)
-			tr.codexBaseline(nil)
+			tr.codexBaseline()
 			appendTo(t, dir, rolloutAt(walledID), []byte(meta(walledID, "")+count(1)))
 			appendTo(t, dir, rolloutAt(childA), []byte(longMeta(childA, walledID)+count(10)))
 			small := meta(childB, walledID) + count(100)
@@ -779,7 +738,7 @@ func TestCodexUsageReadErrorHasNoName(t *testing.T) {
 	for _, walled := range []bool{false, true} {
 		t.Run(fmt.Sprint("walled ", walled), func(t *testing.T) {
 			tr, s, dir := codexUsageTranscript(t, walled)
-			tr.codexBaseline(nil)
+			tr.codexBaseline()
 			appendTo(t, dir, rolloutAt(walledID), []byte(meta(walledID, "")+count(1)))
 			appendTo(t, dir, planted, []byte(meta(childA, walledID)+count(10)))
 			countReads(tr, func(rel string, n int, f *os.File) {
@@ -813,7 +772,7 @@ func TestCodexUsageRefusesAHardLinkedChildBehindAWall(t *testing.T) {
 	for _, walled := range []bool{false, true} {
 		t.Run(fmt.Sprint("a changed child, walled ", walled), func(t *testing.T) {
 			tr, s, dir := codexUsageTranscript(t, walled)
-			tr.codexBaseline(nil)
+			tr.codexBaseline()
 			appendTo(t, dir, rolloutAt(walledID), []byte(meta(walledID, "")+count(1)))
 			appendTo(t, dir, rolloutAt(childA), []byte(meta(childA, walledID)+count(10)))
 			link(t, dir, rolloutAt(childA))
@@ -832,7 +791,7 @@ func TestCodexUsageRefusesAHardLinkedChildBehindAWall(t *testing.T) {
 	}
 	t.Run("another thread's file, walled", func(t *testing.T) {
 		tr, s, dir := codexUsageTranscript(t, true)
-		tr.codexBaseline(nil)
+		tr.codexBaseline()
 		appendTo(t, dir, rolloutAt(walledID), []byte(meta(walledID, "")+count(1)))
 		appendTo(t, dir, rolloutAt(childB), []byte(meta(childB, "")+count(10)))
 		link(t, dir, rolloutAt(childB))
@@ -844,7 +803,7 @@ func TestCodexUsageRefusesAHardLinkedChildBehindAWall(t *testing.T) {
 		tr, s, dir := codexUsageTranscript(t, true)
 		appendTo(t, dir, rolloutAt(childA), []byte(meta(childA, walledID)+count(10)))
 		link(t, dir, rolloutAt(childA))
-		tr.codexBaseline(nil)
+		tr.codexBaseline()
 		appendTo(t, dir, rolloutAt(walledID), []byte(meta(walledID, "")+count(1)))
 		c := countReads(tr, nil)
 		if got := tr.codexUsage(walledID); !reflect.DeepEqual(got, usage(1)) || len(s.lines) != 0 {
@@ -908,7 +867,7 @@ func TestCodexUsageRefusesAChildItCannotRead(t *testing.T) {
 		for _, walled := range []bool{false, true} {
 			t.Run(fmt.Sprint(name, ", a child, walled ", walled), func(t *testing.T) {
 				tr, s, dir := codexUsageTranscript(t, walled)
-				tr.codexBaseline(nil)
+				tr.codexBaseline()
 				appendTo(t, dir, rolloutAt(walledID), []byte(meta(walledID, "")+spawn(walledID, childA)+count(1)))
 				c.plant(t, dir, rolloutAt(childA))
 				if got := usageWithin(t, tr, walledID); got != nil {
@@ -921,7 +880,7 @@ func TestCodexUsageRefusesAChildItCannotRead(t *testing.T) {
 			})
 			t.Run(fmt.Sprint(name, ", a child of a child, walled ", walled), func(t *testing.T) {
 				tr, s, dir := codexUsageTranscript(t, walled)
-				tr.codexBaseline(nil)
+				tr.codexBaseline()
 				appendTo(t, dir, rolloutAt(walledID), []byte(meta(walledID, "")+spawn(walledID, childA)+count(1)))
 				appendTo(t, dir, rolloutAt(childA), []byte(meta(childA, walledID)+spawn(childA, childB)+count(10)))
 				c.plant(t, dir, rolloutAt(childB))
@@ -932,7 +891,7 @@ func TestCodexUsageRefusesAChildItCannotRead(t *testing.T) {
 			})
 			t.Run(fmt.Sprint(name, ", another thread's file, walled ", walled), func(t *testing.T) {
 				tr, s, dir := codexUsageTranscript(t, walled)
-				tr.codexBaseline(nil)
+				tr.codexBaseline()
 				appendTo(t, dir, rolloutAt(walledID), []byte(meta(walledID, "")+spawn(walledID, childA)+count(1)))
 				appendTo(t, dir, rolloutAt(childA), []byte(meta(childA, walledID)+count(10)))
 				c.plant(t, dir, rolloutAt(childB))
@@ -965,7 +924,7 @@ func TestCodexUsageNeedsTheStateOfEachFileAtItsBaseline(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { os.Chmod(folder, 0o755) })
-			tr.codexBaseline(nil)
+			tr.codexBaseline()
 			if err := os.Chmod(folder, 0o755); err != nil {
 				t.Fatal(err)
 			}
@@ -1000,7 +959,7 @@ func TestCodexUsageSkipsAFileRemovedAtItsBaseline(t *testing.T) {
 					removed++
 				}
 			}}
-			tr.codexBaseline(nil)
+			tr.codexBaseline()
 			tr.hooks = nil
 			if removed != 1 {
 				t.Fatalf("the hook removed %d files; want 1", removed)
@@ -1073,7 +1032,7 @@ func TestCodexUsageFindsAnUnreadChildByEachSpawnRecord(t *testing.T) {
 			for _, walled := range []bool{false, true} {
 				t.Run(fmt.Sprint(kind, ", ", name, ", walled ", walled), func(t *testing.T) {
 					tr, s, dir := codexUsageTranscript(t, walled)
-					tr.codexBaseline(nil)
+					tr.codexBaseline()
 					appendTo(t, dir, rolloutAt(walledID), []byte(meta(walledID, "")+record(walledID, childA)+count(1)))
 					c.plant(t, dir, rolloutAt(childA))
 					if got := usageWithin(t, tr, walledID); got != nil {
@@ -1134,7 +1093,7 @@ func TestCodexUsageFindsOneUnreadChildAmongMany(t *testing.T) {
 		for _, walled := range []bool{false, true} {
 			t.Run(fmt.Sprint("the last id has a FIFO ", last, ", walled ", walled), func(t *testing.T) {
 				tr, s, dir := codexUsageTranscript(t, walled)
-				tr.codexBaseline(nil)
+				tr.codexBaseline()
 				var b strings.Builder
 				b.WriteString(meta(walledID, ""))
 				for n := range ids - 1 {

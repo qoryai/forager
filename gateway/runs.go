@@ -682,9 +682,9 @@ func (lr *linkRun) decide(ctx, steps context.Context, d decision, authority func
 	lr.px.ObserveWrites(lr.writes.observe)
 	if g.client != nil {
 		runID := lr.id
-		lr.px.SetRunAPI(&proxy.RunAPI{RunID: runID, Limits: &g.runAPILimits, Send: func(ctx context.Context, method, path string, body []byte, file bool) (*server.RunAPIAnswer, error) {
+		lr.px.SetRunAPI(&proxy.RunAPI{RunID: runID, Limits: &g.runAPILimits, Joined: lr.answered, Send: func(ctx context.Context, method, path string, session int, body []byte, file bool) (*server.RunAPIAnswer, error) {
 			conf, _ := g.config()
-			return g.client.RunAPI(ctx, conf.Run.URL, runID, method, path, body, file)
+			return g.client.RunAPI(ctx, conf.Run.URL, runID, method, path, session, body, file)
 		}})
 	}
 	// Each run has a set of counters that no other run shares, at the limits Start
