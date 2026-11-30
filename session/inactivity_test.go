@@ -415,3 +415,24 @@ func TestAStopInABatchAfterTheInactivityLimitChangesNothing(t *testing.T) {
 		}
 	}
 }
+
+// TestASubagentPathBelowAHomeVariableResetsTheInactivityLimit pins resume.subagent_path
+// below resume.home_var, as Codex's below CODEX_HOME: the session reads it with the
+// variable's value, so a child's rollout that grows every 100 ms for 1.2 s keeps the
+// runtime running past a limit of 600 ms, to its exit 0.
+func TestASubagentPathBelowAHomeVariableResetsTheInactivityLimit(t *testing.T) {
+	doc := strings.Replace(homer, "  prefix: ${HOMER_HOME}/sessions/\n",
+		"  prefix: ${HOMER_HOME}/sessions/\n  subagent_path: ${HOMER_HOME}/sessions/*/*/*/child-*.jsonl\n", 1)
+	script := `echo '{"type":"start","session_id":"` + rolloutID + `"}'; f="$HOMER_HOME/sessions/2026/11/13/child-1.jsonl"; mkdir -p "${f%/*}"; ` +
+		progressLoop(`echo '{"line":1}' >> "$f"`)
+	sp := describedSpec(t, doc, script)
+	sp.Env = append(sp.Env, "HOMER_HOME="+t.TempDir())
+	sp.Inactivity = inactivity
+	res, err := run(context.Background(), sp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Inactive || res.State != "succeeded" || res.ExitCode != 0 {
+		t.Errorf("result %+v", res)
+	}
+}
