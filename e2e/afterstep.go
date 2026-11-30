@@ -380,9 +380,9 @@ func afterStep(t *testing.T, o Options, h hosts, outside string) {
 		if a := r.res.After; a == nil || a.State != event.StateSucceeded || a.ExitCode != 0 {
 			t.Fatalf("Result.After %+v; want succeeded, 0\nstderr:\n%s", a, r.errs)
 		}
-		// The session removes the agent's container before After's starts, and the kernel
-		// gives a new namespace the number of one that ended, so the two numbers can be
-		// equal with no namespace shared. What After sees in /proc shows its namespace:
+		// The session removes the agent's container before After's starts, and a new
+		// namespace can get the number of one that ended, so the two numbers can be equal
+		// with no namespace shared. What After sees in /proc shows its namespace:
 		// PID 1 is the init of After's container, with the helper's --after-only in its
 		// command line, and every other process runs the helper. A namespace of the
 		// machine's or of another container's shows other processes.
