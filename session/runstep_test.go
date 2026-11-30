@@ -1155,29 +1155,25 @@ func TestADiskCapStopsTheStep(t *testing.T) {
 	}
 }
 
-// TestADiskCapStopsAStepThatHidesAFolder pins a folder of the step's working folder
-// that cannot be read, as after a step's chmod 000: its bytes cannot be counted, so the
-// step is stopped with the fix and the folder's path.
-func TestADiskCapStopsAStepThatHidesAFolder(t *testing.T) {
+// TestADiskCapReadsPastAnUnreadableFolder pins a folder of the step's working folder
+// that Forager cannot read, as one that the containers' user made with mode 0700: it
+// counts 0, and the step ends with its command.
+func TestADiskCapReadsPastAnUnreadableFolder(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root reads a folder of mode 0000")
 	}
 	defer session.SetStepSizeEvery(20 * time.Millisecond)()
 	defer session.SetFreeSpace(func(string) (int64, error) { return 100 << 30, nil })()
 	w := newStepWall(t)
-	w.exit = wall.StepExit{Started: true, ExitCode: 143}
+	w.exit = wall.StepExit{Started: true}
 	sp, r := openStepRun(t, w)
-	// The folder as the step leaves it: the test's step runs on this machine, where the
-	// step's paths of the working folder are written as /workspace.
 	hidden := filepath.Join(sp.Dir, "hidden")
 	if err := os.Mkdir(hidden, 0); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.Chmod(hidden, 0o755) })
-	res, err := r.RunStep(context.Background(), session.StepSpec{Name: "x", Dir: sp.Dir, Command: []string{"sleep", "30"}})
-	want := "Make the step write less, and keep its folders readable: it made " + hidden + " unreadable.\n" +
-		"The step was stopped after 0 s; its files stay in " + sp.Dir + "."
-	if err == nil || err.Error() != want || !res.TimedOut {
-		t.Errorf("RunStep: %v, %+v; want %q", err, res, want)
+	res, err := r.RunStep(context.Background(), session.StepSpec{Name: "x", Dir: sp.Dir, Command: []string{"sleep", "0.3"}})
+	if err != nil || res.TimedOut {
+		t.Errorf("RunStep: %v, %+v", err, res)
 	}
 }

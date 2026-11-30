@@ -2,20 +2,20 @@ package session
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/qoryai/forager/wall"
 )
 
-// stepDiskCap is the most bytes a step may have in its writable places and its
-// container's writable layer together: past it, [Run.RunStep] stops the step.
+// stepDiskCap is the most bytes a step may add to its writable places and its
+// container's writable layer together: past it, [Run.RunStep] stops the step. The bytes
+// in the places before the step starts do not count.
 const stepDiskCap int64 = 10 << 30
 
 // stepDiskShown is stepDiskCap as the step's error writes it.
@@ -54,28 +54,31 @@ func isUnder(dir, p string) bool {
 	return strings.HasPrefix(p, strings.TrimSuffix(dir, string(filepath.Separator))+string(filepath.Separator))
 }
 
-// bytesUpTo adds the sizes of the regular files in paths to from, and stops counting
-// once the total passes limit or ctx ends, so a walk of a large tree ends early. A name
-// that is gone, or no longer a folder, is not counted: the step may remove or replace it
-// while the walk runs. Any other error, such as a folder the step made unreadable, stops
-// the walk and is unreadable, the path that could not be read: its bytes cannot be
-// counted, so the caller stops the step.
-func bytesUpTo(ctx context.Context, paths []string, from, limit int64) (total int64, unreadable string) {
-	total = from
+// bytesUpTo adds the disk space that the regular files in paths take to from, and stops
+// counting once the total passes limit or ctx ends, so a walk of a large tree ends
+// early. A file takes the blocks it has, so a sparse file counts what it holds, and a
+// file with several names counts once ([fileUsage]). A name that cannot be read counts
+// 0: one that is gone, and a folder that the containers' user can read and Forager
+// cannot, such as a folder of mode 0700 when the wall runs the containers as another
+// uid. The free-space floor, stepFreeFloor, stops a step that hides bytes that way.
+func bytesUpTo(ctx context.Context, paths []string, from, limit int64) int64 {
+	total := from
+	seen := map[fileID]bool{}
 	for _, root := range paths {
-		if total > limit || unreadable != "" || ctx.Err() != nil {
+		if total > limit || ctx.Err() != nil {
 			break
 		}
-		filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		filepath.WalkDir(root, func(_ string, d fs.DirEntry, err error) error {
 			if err == nil && d.Type().IsRegular() {
-				var info fs.FileInfo
-				if info, err = d.Info(); err == nil {
-					total += info.Size()
+				if info, err := d.Info(); err == nil {
+					size, id, linked := fileUsage(info)
+					if !linked || !seen[id] {
+						total += size
+					}
+					if linked {
+						seen[id] = true
+					}
 				}
-			}
-			if err != nil && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) {
-				unreadable = p
-				return fs.SkipAll
 			}
 			if total > limit || ctx.Err() != nil {
 				return fs.SkipAll
@@ -83,12 +86,13 @@ func bytesUpTo(ctx context.Context, paths []string, from, limit int64) (total in
 			return nil
 		})
 	}
-	return total, unreadable
+	return total
 }
 
 // stepFreeFloor is the least free space a step may leave on the file system of each of
 // its writable places: below it, [Run.RunStep] stops the step. It also stops a step that
-// fills the disk through files it deleted but keeps open, which no walk counts.
+// fills the disk where no count of files sees it: through files it deleted but keeps
+// open, or in folders that Forager cannot read.
 const stepFreeFloor int64 = 1 << 30
 
 // stepFreeShown is stepFreeFloor as the step's error writes it.
@@ -97,37 +101,32 @@ const stepFreeShown = "1 GiB"
 // freeSpace is the bytes free to this process on the file system of path.
 var freeSpace = freeBytes
 
-// diskStop is why the disk watch stopped a step: unreadable, a path whose bytes could
-// not be counted; low, free space under stepFreeFloor; else the bytes passed stepDiskCap.
-type diskStop struct {
-	unreadable string
-	low        bool
-}
-
-// stepDiskError is the error and log line of a step that the disk watch stopped for why
-// after took, whose files stay in dir.
-func stepDiskError(why diskStop, took time.Duration, dir string) error {
-	var cause string
-	switch {
-	case why.unreadable != "":
-		cause = fmt.Sprintf("Make the step write less, and keep its folders readable: it made %s unreadable.", pathShown(why.unreadable))
-	case why.low:
+// stepDiskError is the error and log line of a step that the disk watch stopped after
+// took, whose files stay in dir: for low free space when low, else for the bytes the
+// step added.
+func stepDiskError(low bool, took time.Duration, dir string) error {
+	cause := fmt.Sprintf("Make the step write less: it wrote more than %s.", stepDiskShown)
+	if low {
 		cause = fmt.Sprintf("Free disk space on the machine, or make the step write less: under %s was left.", stepFreeShown)
-	default:
-		cause = fmt.Sprintf("Make the step write less: it wrote more than %s.", stepDiskShown)
 	}
 	return fmt.Errorf("%s\nThe step was stopped after %d s; its files stay in %s.", cause, int(took/time.Second), pathShown(dir))
 }
 
+// stepBaseline is the disk space that the files in places take before the step starts,
+// which the cap of the step's growth starts from.
+func stepBaseline(ctx context.Context, places []string) int64 {
+	return bytesUpTo(ctx, places, 0, math.MaxInt64)
+}
+
 // watchStepDisk checks the step every stepSizeEvery until ctx ends: the free space on
 // the file system of each of places, then the container's writable layer that stepper
-// reports added to the files in places. It sends why on the returned channel, and stops,
-// once free space drops under stepFreeFloor, a path cannot be read, or the total passes
-// stepDiskCap. A free space or a size that cannot be read is not counted, as before the
-// container starts. The caller ends ctx and waits for done before it removes the
-// container.
-func watchStepDisk(ctx context.Context, stepper wall.StepWrapper, places []string) (stop <-chan diskStop, done <-chan struct{}) {
-	o, d := make(chan diskStop, 1), make(chan struct{})
+// reports added to the files in places, less baseline. It sends on the returned channel,
+// and stops, once free space drops under stepFreeFloor, true, or the step added more
+// than stepDiskCap, false. A free space or a size that cannot be read is not counted, as
+// before the container starts. The caller ends ctx and waits for done before it removes
+// the container.
+func watchStepDisk(ctx context.Context, stepper wall.StepWrapper, places []string, baseline int64) (low <-chan bool, done <-chan struct{}) {
+	o, d := make(chan bool, 1), make(chan struct{})
 	go func() {
 		defer close(d)
 		t := time.NewTicker(stepSizeEvery)
@@ -140,7 +139,7 @@ func watchStepDisk(ctx context.Context, stepper wall.StepWrapper, places []strin
 			}
 			for _, p := range places {
 				if free, err := freeSpace(p); err == nil && free < stepFreeFloor {
-					o <- diskStop{low: true}
+					o <- true
 					return
 				}
 			}
@@ -148,9 +147,8 @@ func watchStepDisk(ctx context.Context, stepper wall.StepWrapper, places []strin
 			if err != nil {
 				layer = 0
 			}
-			total, unreadable := bytesUpTo(ctx, places, layer, stepDiskCap)
-			if unreadable != "" || total > stepDiskCap {
-				o <- diskStop{unreadable: unreadable}
+			if bytesUpTo(ctx, places, layer, baseline+stepDiskCap)-baseline > stepDiskCap {
+				o <- false
 				return
 			}
 		}

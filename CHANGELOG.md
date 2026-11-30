@@ -1479,18 +1479,18 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Security
 
-- `RunStep` stops a step whose writable places and container's writable layer hold more
-  than 10 GiB, checked every 2 seconds, as its time limit stops it: the step ends
-  `cancelled` with reason `timeout`, `StepResult.TimedOut` is true, and `RunStep`
-  returns `Make the step write less: it wrote more than 10 GiB.` with the step's time
-  and folder on a second line, also written as the step's last line. The same check
-  stops a step when a folder or file in its writable places cannot be read (`Make the
-  step write less, and keep its folders readable: it made <path> unreadable.`) and when
-  the file system of a writable place has under 1 GiB free (`Free disk space on the
-  machine, or make the step write less: under 1 GiB was left.`), which also covers
-  files the step deleted but keeps open. Before, a step could fill the machine's disk
-  until its time limit. `wall.StepWrapper` has a new
-  method, `StepSize`, which the Docker wall answers with `docker inspect --size`.
+- `RunStep` stops a step that writes more than 10 GiB into its writable places and its
+  container's writable layer, as its time limit stops it. It checks every 2 seconds,
+  from the disk space that the places took before the step started, so files already
+  there, such as a clone, do not count. A file counts its blocks, once for all its
+  names. The step ends `cancelled` with reason `timeout`, `StepResult.TimedOut` is true,
+  and `RunStep` returns `Make the step write less: it wrote more than 10 GiB.` with the
+  step's time and folder on a second line, also written as the step's last line. The
+  same check stops a step when the file system of a writable place has under 1 GiB free
+  (`Free disk space on the machine, or make the step write less: under 1 GiB was
+  left.`), which also covers files the step deleted but keeps open and folders that
+  Forager cannot read. `wall.StepWrapper` has a new method, `StepSize`, which the
+  Docker wall answers with `docker inspect --size`.
 - `RunStep` refuses a step in a run whose image starts under a container runtime other
   than the engine's default, or with nested Docker, with `Run steps in an image with the
   engine's default runtime and no nested Docker.` and the image and runtime on the

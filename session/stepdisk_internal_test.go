@@ -5,60 +5,102 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sync/atomic"
 	"testing"
+	"time"
+
+	"github.com/qoryai/forager/wall"
 )
 
-// TestBytesUpToStopsAtTheLimit pins the count of a step's writable places: the sizes
-// of the regular files below each place, a writable file too, added to the layer's
-// bytes, and a count that stops once it passes the limit.
-func TestBytesUpToStopsAtTheLimit(t *testing.T) {
-	dir := t.TempDir()
-	for name, size := range map[string]int{"a": 100, "sub/b": 200, "sub/deeper/c": 300} {
-		p := filepath.Join(dir, name)
-		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(p, make([]byte, size), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	file := filepath.Join(t.TempDir(), "out.log")
-	if err := os.WriteFile(file, make([]byte, 50), 0o644); err != nil {
+// writeFile writes size bytes of a pattern that no file system stores as a hole, and
+// returns the disk space the file takes as [fileUsage] reads it.
+func writeFile(t *testing.T, p string, size int) int64 {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	b := make([]byte, size)
+	for i := range b {
+		b[i] = byte(i%251 + 1)
+	}
+	if err := os.WriteFile(p, b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, _, _ := fileUsage(info)
+	return n
+}
+
+// TestBytesUpToStopsAtTheLimit pins the count of a step's writable places: the disk
+// space of the regular files below each place, a writable file too, added to the
+// layer's bytes, and a count that stops once it passes the limit. A name that is gone
+// counts 0.
+func TestBytesUpToStopsAtTheLimit(t *testing.T) {
+	dir := t.TempDir()
+	var want int64
+	for _, name := range []string{"a", "sub/b", "sub/deeper/c"} {
+		want += writeFile(t, filepath.Join(dir, name), 64<<10)
+	}
+	file := filepath.Join(t.TempDir(), "out.log")
+	want += writeFile(t, file, 8<<10)
 	ctx := context.Background()
-	if got, unreadable := bytesUpTo(ctx, []string{dir, file}, 1000, 1<<20); got != 1650 || unreadable != "" {
-		t.Errorf("the whole count %d, unreadable %q; want 1650", got, unreadable)
+	if got := bytesUpTo(ctx, []string{dir, file}, 1000, 1<<30); got != 1000+want {
+		t.Errorf("the whole count %d, want %d", got, 1000+want)
 	}
-	if got, _ := bytesUpTo(ctx, []string{dir, file}, 0, 150); got <= 150 || got >= 600 {
-		t.Errorf("the count past a limit of 150 is %d: it went on past the first file over it", got)
+	if got := bytesUpTo(ctx, []string{dir, file}, 0, 1); got <= 1 || got >= want {
+		t.Errorf("the count past a limit of 1 is %d: it went on past the first file over it", got)
 	}
-	gone := []string{filepath.Join(dir, "missing"), filepath.Join(dir, "a", "x")}
-	if got, unreadable := bytesUpTo(ctx, gone, 7, 1<<20); got != 7 || unreadable != "" {
-		t.Errorf("a missing place and a name below a file count %d, unreadable %q", got-7, unreadable)
+	if got := bytesUpTo(ctx, []string{filepath.Join(dir, "missing"), filepath.Join(dir, "a", "x")}, 7, 1<<30); got != 7 {
+		t.Errorf("a missing place and a name below a file count %d", got-7)
 	}
 }
 
-// TestBytesUpToReportsAnUnreadableFolder pins a folder the step made unreadable: the
-// walk stops at it and reports its path, since its bytes cannot be counted.
-func TestBytesUpToReportsAnUnreadableFolder(t *testing.T) {
+// TestBytesUpToCountsTheDiskSpaceOnce pins what a file counts: a sparse file counts the
+// blocks it has, not its length, and a file with two names counts once.
+func TestBytesUpToCountsTheDiskSpaceOnce(t *testing.T) {
+	dir := t.TempDir()
+	sparse := filepath.Join(dir, "sparse")
+	f, err := os.Create(sparse)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Truncate(1 << 30); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	if got := bytesUpTo(context.Background(), []string{dir}, 0, 1<<40); got >= 1<<20 {
+		t.Errorf("a sparse file of 1 GiB counts %d", got)
+	}
+	os.Remove(sparse)
+	one := writeFile(t, filepath.Join(dir, "data"), 64<<10)
+	if err := os.Link(filepath.Join(dir, "data"), filepath.Join(dir, "same")); err != nil {
+		t.Fatal(err)
+	}
+	if got := bytesUpTo(context.Background(), []string{dir}, 0, 1<<40); got != one {
+		t.Errorf("a file with two names counts %d, want %d", got, one)
+	}
+}
+
+// TestBytesUpToCountsAnUnreadableFolderAsNothing pins a folder that Forager cannot read,
+// as one that the containers' user made with mode 0700: it counts 0 and the walk goes
+// on to the next file.
+func TestBytesUpToCountsAnUnreadableFolderAsNothing(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root reads a folder of mode 0000")
 	}
 	dir := t.TempDir()
 	hidden := filepath.Join(dir, "hidden")
-	if err := os.Mkdir(hidden, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(hidden, "big"), make([]byte, 100), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	writeFile(t, filepath.Join(hidden, "big"), 64<<10)
+	want := writeFile(t, filepath.Join(dir, "z"), 8<<10)
 	if err := os.Chmod(hidden, 0); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.Chmod(hidden, 0o755) })
-	if _, unreadable := bytesUpTo(context.Background(), []string{dir}, 0, 1<<20); unreadable != hidden {
-		t.Errorf("unreadable %q, want %q", unreadable, hidden)
+	if got := bytesUpTo(context.Background(), []string{dir}, 0, 1<<30); got != want {
+		t.Errorf("the count %d, want %d", got, want)
 	}
 }
 
@@ -70,6 +112,49 @@ func TestFreeBytesReadsTheFileSystem(t *testing.T) {
 	}
 	if _, err := freeBytes(filepath.Join(t.TempDir(), "missing")); err == nil {
 		t.Error("freeBytes of a missing folder returned no error")
+	}
+}
+
+// sizeStepper is a step wrapper whose StepSize returns layer.
+type sizeStepper struct {
+	wall.StepWrapper
+	layer atomic.Int64
+}
+
+func (s *sizeStepper) StepSize(context.Context) (int64, error) { return s.layer.Load(), nil }
+
+// TestTheDiskWatchCountsTheStepsGrowth pins the watch's cap on what the step adds:
+// with the places' files in the baseline, a layer of exactly the cap does not stop the
+// step, and one byte more does.
+func TestTheDiskWatchCountsTheStepsGrowth(t *testing.T) {
+	defer func(d time.Duration) { stepSizeEvery = d }(stepSizeEvery)
+	stepSizeEvery = 5 * time.Millisecond
+	defer func(f func(string) (int64, error)) { freeSpace = f }(freeSpace)
+	freeSpace = func(string) (int64, error) { return 100 << 30, nil }
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "clone"), 64<<10)
+	places := []string{dir}
+	baseline := stepBaseline(context.Background(), places)
+	for _, c := range []struct {
+		layer int64
+		stops bool
+	}{{stepDiskCap, false}, {stepDiskCap + 1, true}} {
+		ctx, cancel := context.WithCancel(context.Background())
+		s := &sizeStepper{}
+		s.layer.Store(c.layer)
+		low, done := watchStepDisk(ctx, s, places, baseline)
+		select {
+		case isLow := <-low:
+			if !c.stops || isLow {
+				t.Errorf("a layer of %d stopped the step, low %v", c.layer, isLow)
+			}
+		case <-time.After(200 * time.Millisecond):
+			if c.stops {
+				t.Errorf("a layer of %d did not stop the step", c.layer)
+			}
+		}
+		cancel()
+		<-done
 	}
 }
 
