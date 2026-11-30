@@ -42,6 +42,21 @@ func TestIdleFiresAfterTheLimitWithNoProgress(t *testing.T) {
 	}
 }
 
+// TestIdleCountsFromArm pins the start of the limit: arm, not newIdle, so the time
+// before the runtime starts does not count.
+func TestIdleCountsFromArm(t *testing.T) {
+	now := time.Unix(1000, 0)
+	w := newIdle(time.Hour, func() time.Time { return now })
+	now = now.Add(2 * time.Hour)
+	var fired atomic.Int32
+	w.arm(func() { fired.Add(1) })
+	defer w.stop()
+	w.check()
+	if fired.Load() != 0 {
+		t.Error("the timer fired at arm for the time before it")
+	}
+}
+
 // TestIdleStopped pins a stopped timer: it does not fire, also when its time falls.
 func TestIdleStopped(t *testing.T) {
 	now := time.Unix(1000, 0)

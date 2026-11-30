@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/qoryai/forager/event"
 	"github.com/qoryai/forager/internal/linktest"
 	"github.com/qoryai/forager/session"
 	"github.com/qoryai/forager/session/internal/socket"
@@ -62,7 +63,8 @@ func onFile(t *testing.T, file string, f func()) {
 // SessionSpec.Inactivity: the session stops it as at the time limit, Result.Inactive is
 // true, TimedOut and Cancelled are false, and the runtime's exit decides
 // dev.qory.session.exited, with no reason: failed for one the stop killed, succeeded for
-// one that exits 0 at the stop. The limit passes only once the runtime is ready
+// one that exits 0 at the stop. As at the time limit, the session writes no heartbeat
+// to post before the exit. The limit passes only once the runtime is ready
 // ([heldClock]), its trap set.
 func TestSilenceStopsTheRuntimeAtTheInactivityLimit(t *testing.T) {
 	for name, c := range map[string]struct{ script, state string }{
@@ -82,6 +84,9 @@ func TestSilenceStopsTheRuntimeAtTheInactivityLimit(t *testing.T) {
 			}
 			if state, reason, _ := endedWith(t, res); state != c.state || reason != "" {
 				t.Errorf("session.exited %s %q", state, reason)
+			}
+			if beats := ofType(events(t, res), event.RunHeartbeat); len(beats) != 0 {
+				t.Errorf("heartbeats %v", beats)
 			}
 		})
 	}
@@ -320,10 +325,14 @@ func describedSpec(t *testing.T, doc, script string) runSpec {
 func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
 // fakeHookTicks sends a record of the hooks source to the run socket 12 times, 100 ms
-// apart, each over a new connection, as a runtime's hook does on each event. It
-// creates the file FAKE_HOOK_TICKS after the first.
+// apart, each over a new connection, as a runtime's hook does on each event; of the
+// measure source with FAKE_HOOK_SOURCE=measure. It creates the file FAKE_HOOK_TICKS
+// after the first.
 func fakeHookTicks() int {
 	rec := runtimes.Record{Source: runtimes.SourceHooks, Record: map[string]any{"hook_event_name": "Notification"}}
+	if os.Getenv("FAKE_HOOK_SOURCE") == "measure" {
+		rec = runtimes.Record{Source: runtimes.SourceMeasure, Record: map[string]any{"peak_memory_bytes": 1}}
+	}
 	for i := range 12 {
 		if err := socket.Send(context.Background(), os.Getenv(session.EnvSocket), []runtimes.Record{rec}); err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -413,6 +422,99 @@ func TestAStopInABatchAfterTheInactivityLimitChangesNothing(t *testing.T) {
 		if strings.Contains(r, "stopped") {
 			t.Errorf("report %q", r)
 		}
+	}
+}
+
+// TestAnExitBeforeTheInactivityStopIsDecidedByTheExit pins a runtime that exited by
+// itself before the limit's stop signal, its output still open past the limit: not
+// Inactive, decided by its exit, as at the time limit.
+func TestAnExitBeforeTheInactivityStopIsDecidedByTheExit(t *testing.T) {
+	sp := shellSpec(t, `(sleep 1) & exit 3`)
+	sp.Inactivity = 300 * time.Millisecond
+	res, err := run(context.Background(), sp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Inactive || res.State != "failed" || res.ExitCode != 3 || res.Signal != "" {
+		t.Errorf("result %+v", res)
+	}
+}
+
+// TestASetupCommandPastTheInactivityLimitIsCancelled pins a setup command with no
+// progress past the limit: the stop reaches it, its step ends cancelled, the runtime
+// never starts, and the session is Inactive, decided by the setup runner's exit.
+func TestASetupCommandPastTheInactivityLimitIsCancelled(t *testing.T) {
+	sp := preparedSpec(t, "touch runtime-ran")
+	sp.SessionSpec.Setup = []session.SetupCommand{{Name: "install", Args: []string{"/bin/sh", "-c", "touch ready; exec sleep 30"}}}
+	sp.Inactivity = 300 * time.Millisecond
+	heldClock(&sp)
+	res, err := run(context.Background(), sp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.Inactive || res.TimedOut || res.State != "failed" || res.Reason != "" || res.ExitCode != 128+15 {
+		t.Errorf("result %+v", res)
+	}
+	if _, err := os.Stat(filepath.Join(sp.Dir, "runtime-ran")); err == nil {
+		t.Error("the runtime started after a stop during the setup")
+	}
+	all := steps(t, events(t, res))
+	if len(all) != 3 || all[2].exited["state"] != "cancelled" || all[2].exited["exit_code"] != float64(128+15) {
+		t.Errorf("the steps %+v", all)
+	}
+	// A setup command that ignores SIGTERM is killed at the end of the grace, with its
+	// runner: its step ends cancelled with -1.
+	sp = preparedSpec(t, "touch runtime-ran")
+	sp.SessionSpec.Setup = []session.SetupCommand{{Name: "install", Args: []string{"/bin/sh", "-c", "trap '' TERM; touch ready; sleep 30"}}}
+	sp.Inactivity, sp.StopGrace = 300*time.Millisecond, 300*time.Millisecond
+	heldClock(&sp)
+	if res, err = run(context.Background(), sp); err != nil {
+		t.Fatal(err)
+	}
+	all = steps(t, events(t, res))
+	if !res.Inactive || len(all) != 3 || all[2].exited["state"] != "cancelled" || all[2].exited["exit_code"] != -1.0 {
+		t.Errorf("a setup command that ignores SIGTERM: result %+v, the steps %+v", res, all)
+	}
+}
+
+// TestARunClosedDuringTheInactivityGraceIsNotInactive pins a run closed from outside
+// while the runtime has its grace after the inactivity limit: the close decides, and
+// Inactive is false.
+func TestARunClosedDuringTheInactivityGraceIsNotInactive(t *testing.T) {
+	sp, g, _ := remoteSpec(t, 0)
+	sp.Args = []string{"-c", `trap 'touch termed' TERM; touch ready; while :; do sleep 0.05; done`}
+	sp.Inactivity, sp.StopGrace = 300*time.Millisecond, 3*time.Second
+	heldClock(&sp)
+	g.SetInterval(1)
+	g.OnBatch(func([]map[string]any) linktest.Reply {
+		if _, err := os.Stat(filepath.Join(sp.Dir, "termed")); err != nil {
+			return linktest.Reply{Status: 200}
+		}
+		return *gone("stopped", "cancelled", "no_longer_needed")
+	})
+	res, err := run(context.Background(), sp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Inactive || !res.RunClosed || res.State != "cancelled" || res.Reason != "no_longer_needed" {
+		t.Errorf("result %+v", res)
+	}
+}
+
+// TestAMeasureRecordIsNoProgress pins the measure records on the run socket: they do
+// not reset the limit, so a runtime that only sends them is stopped once it is ready,
+// at the next check.
+func TestAMeasureRecordIsNoProgress(t *testing.T) {
+	sp := shellSpec(t, `GORACE=atexit_sleep_ms=0 FAKE_HOOK_SOURCE=measure FAKE_HOOK_TICKS=ready `+shellQuote(os.Args[0])+` & wait $!`)
+	sp.Runtime, sp.RuntimeInstall = nil, nil
+	sp.Inactivity = 300 * time.Millisecond
+	heldClock(&sp)
+	res, err := run(context.Background(), sp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.Inactive {
+		t.Errorf("result %+v", res)
 	}
 }
 
