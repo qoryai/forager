@@ -655,7 +655,7 @@ func TestARenewalReportPrintsAPhraseForASecretInAName(t *testing.T) {
 		} else if lower := strings.ToLower(l); strings.Contains(lower, "qak_") || strings.Contains(lower, "qrk_") || strings.Contains(lower, "qecr_") || strings.Contains(lower, "qecn_") || strings.Contains(lower, "qecp_") || strings.Contains(lower, "qecg_") || strings.Contains(lower, "qeci_") || strings.Contains(lower, "qecd_") {
 			t.Errorf("a renewal of %s that fails: a secret's prefix in %s", name, l)
 		}
-		want := "credential " + phrase + " was not renewed: the adapter answered with other hosts, schemes or paths than when the run started"
+		want := "credential " + phrase + " was not renewed: the adapter answered with other hosts, schemes, paths or methods than when the run started"
 		if l := renewReport(t, name, answers, "another shape"); l != want {
 			t.Errorf("a renewal of %s with another shape:\n got %s\nwant %s", name, l, want)
 		}
@@ -1119,10 +1119,10 @@ func TestAnAdaptersAnswerIgnoresAMemberItDoesNotDefine(t *testing.T) {
 		name, answer, want string
 	}{
 		{"an unknown member at the root", `{"version":1,"token":"t","zz":{"a":1},"apply":[` + item + `}]}`, ""},
-		{"an unknown member in an item", `{"version":1,"token":"t","apply":[` + item + `,"methods":["GET"]}]}`, ""},
+		{"an unknown member in an item", `{"version":1,"token":"t","apply":[` + item + `,"not_before":"2099-01-01T00:00:00Z"}]}`, ""},
 		{"a known member in must_understand", `{"version":1,"token":"t","must_understand":["/apply/0/paths","/token"],"apply":[` + item + `}]}`, ""},
 		{"a root member in must_understand", `{"version":1,"token":"t","zz":1,"must_understand":["/zz"],"apply":[` + item + `}]}`, "/must_understand/0 fails pattern"},
-		{"an item's member in must_understand", `{"version":1,"token":"t","must_understand":["/apply/0/methods"],"apply":[` + item + `,"methods":["GET"]}]}`, "/must_understand/0 fails pattern"},
+		{"an item's member in must_understand", `{"version":1,"token":"t","must_understand":["/apply/0/not_before"],"apply":[` + item + `,"not_before":"2099-01-01T00:00:00Z"}]}`, "/must_understand/0 fails pattern"},
 		{"an index with a leading zero", `{"version":1,"token":"t","must_understand":["/apply/00/paths"],"apply":[` + item + `}]}`, "/must_understand/0 fails pattern"},
 		{"must_understand itself", `{"version":1,"token":"t","must_understand":["/must_understand"],"apply":[` + item + `}]}`, "/must_understand/0 fails pattern"},
 		{"a scheme outside the set", `{"version":1,"token":"t","apply":[{"hosts":["a.example"],"scheme":"digest"}]}`, "/apply/0/scheme fails enum"},
@@ -1130,7 +1130,7 @@ func TestAnAdaptersAnswerIgnoresAMemberItDoesNotDefine(t *testing.T) {
 		{"a member name twice", `{"version":1,"token":"t","fake-secret-0123":1,"fake-secret-0123":2,"apply":[` + item + `}]}`, oneObject},
 		{"invalid UTF-8", "{\"version\":1,\"token\":\"t\",\"fake-secret-0123\xff\":1,\"apply\":[" + item + "}]}", oneObject},
 		{"a defined member in an item's must_understand", `{"version":1,"token":"t","apply":[` + item + `,"must_understand":["/paths","/hosts/0"]}]}`, ""},
-		{"an item's member in the item's must_understand", `{"version":1,"token":"t","apply":[` + item + `,"methods":["GET"],"must_understand":["/methods"]}]}`, "/apply/0/must_understand/0 fails pattern"},
+		{"an item's member in the item's must_understand", `{"version":1,"token":"t","apply":[` + item + `,"not_before":"2099-01-01T00:00:00Z","must_understand":["/not_before"]}]}`, "/apply/0/must_understand/0 fails pattern"},
 		{"an expires_at with a lower-case t and z", `{"version":1,"token":"t","expires_at":"2099-09-19t14:00:00z","apply":[` + item + `}]}`, notime},
 		{"an expires_at at second 60", `{"version":1,"token":"t","expires_at":"2099-12-31T23:59:60Z","apply":[` + item + `}]}`, notime},
 	} {

@@ -65,7 +65,7 @@ func (r *Run) checkHarness() error {
 				return refusal.New(refusal.RunConfigurationInvalid, refusal.Shown(c.Name),
 					"Add %s to a stack_hosts list: the harness credential %s is for it", host, name)
 			}
-			items = append(items, applyItem{c.Name, a.Hosts, a.Paths})
+			items = append(items, applyItem{c.Name, a})
 		}
 	}
 	if c, ok := firstConflict(items); ok {
@@ -106,7 +106,7 @@ func (r *Run) StackUses() []proxy.Credential {
 		}
 		for _, a := range r.applyOf(name) {
 			out = append(out, proxy.Credential{Name: name, Hosts: slices.Clone(a.Hosts), Scheme: a.Scheme, Username: a.Username, Header: a.Header,
-				Paths: slices.Clone(a.Paths), PushRef: a.PushRef, Value: value, Stored: true, Rejected: r.renew.rejected(name)})
+				Paths: slices.Clone(a.Paths), Methods: slices.Clone(a.Methods), PushRef: a.PushRef, Value: value, Stored: true, Rejected: r.renew.rejected(name)})
 		}
 	}
 	return out

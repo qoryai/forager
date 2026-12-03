@@ -477,10 +477,21 @@ func TestCloseStopsTheRenewer(t *testing.T) {
 
 // TestTheStartsAnswerIsCheckedAgainstItsEntry pins the open of values with expires_at
 // and apply: a value that expired before the run started and an apply outside its
-// entry are run_configuration_invalid with the contract's texts; an apply that
-// narrows the entry is where the proxy sets the value.
+// entry, methods outside one entry item's or no methods beside an entry item's among
+// them, are run_configuration_invalid with the contract's texts; an apply that narrows
+// the entry, its methods included, is where the proxy sets the value. Two entry items
+// of one credential on one host that differ only in methods open.
 func TestTheStartsAnswerIsCheckedAgainstItsEntry(t *testing.T) {
-	narrow := []sealed.Apply{{Hosts: []string{"git.example"}, Scheme: "basic", Username: "x-access-token", Paths: []string{"/example-org/app.git/*"}}}
+	narrow := []sealed.Apply{{Hosts: []string{"git.example"}, Scheme: "basic", Username: "x-access-token", Paths: []string{"/example-org/app.git/*"},
+		Methods: []string{"GET", "HEAD"}}}
+	// methodsDoc has forge's item with GET and HEAD alone; twoMethodsDoc has it on
+	// git.example in two items that differ only in methods, GET and POST.
+	methodsDoc := strings.Replace(renewDoc, `"username":"x-access-token"}]}`, `"username":"x-access-token","methods":["GET","HEAD"]}]}`, 1)
+	twoMethodsDoc := strings.Replace(renewDoc, `{"hosts":["git.example","api.git.example"],"scheme":"basic","username":"x-access-token"}`,
+		`{"hosts":["git.example"],"scheme":"basic","username":"x-access-token","methods":["GET"]},{"hosts":["git.example"],"scheme":"basic","username":"x-access-token","methods":["POST"]}`, 1)
+	methods := func(m ...string) answer {
+		return answer{value: "forge-0", expires: start.Add(time.Hour), apply: []sealed.Apply{{Hosts: []string{"git.example"}, Scheme: "basic", Username: "x-access-token", Methods: m}}}
+	}
 	// pathsDoc has forge on git.example's /example-org/ alone; twoDoc has it on
 	// git.example and api.git.example in two items of the same scheme.
 	pathsDoc := strings.Replace(renewDoc, `"username":"x-access-token"}]}`, `"username":"x-access-token","paths":["/example-org/*"]}]}`, 1)
@@ -518,6 +529,12 @@ func TestTheStartsAnswerIsCheckedAgainstItsEntry(t *testing.T) {
 			`Tell whoever runs the control plane: credential "forge" sets git.example with another push_ref`},
 		"two items in one": {twoDoc, item([]string{"git.example", "api.git.example"}, "basic", "x-access-token", ""),
 			`Tell whoever runs the control plane: credential "forge" merges two apply items of its entry`},
+		"a method the entry has not": {methodsDoc, methods("GET", "POST"),
+			`Tell whoever runs the control plane: credential "forge" sets git.example on other methods`},
+		"every method beside the entry's": {methodsDoc, methods(),
+			`Tell whoever runs the control plane: credential "forge" sets git.example on other methods`},
+		"the methods of two items in one": {twoMethodsDoc, methods("GET", "POST"),
+			`Tell whoever runs the control plane: credential "forge" sets git.example on other methods`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := &controlPlane{answer: func(n string, call int) (answer, error) {
@@ -546,14 +563,41 @@ func TestTheStartsAnswerIsCheckedAgainstItsEntry(t *testing.T) {
 	clock := &fakeClock{now: start}
 	r := renewRun(t, renewDoc, s, clock, &reports{}, nil)
 	for _, u := range r.Uses() {
-		if u.Name == "forge" && (!slices.Equal(u.Hosts, []string{"git.example"}) || !slices.Equal(u.Paths, narrow[0].Paths) || u.Rejected == nil) {
-			t.Errorf("forge is set on %v %v, Rejected %v", u.Hosts, u.Paths, u.Rejected != nil)
+		if u.Name == "forge" && (!slices.Equal(u.Hosts, []string{"git.example"}) || !slices.Equal(u.Paths, narrow[0].Paths) ||
+			!slices.Equal(u.Methods, narrow[0].Methods) || u.Rejected == nil) {
+			t.Errorf("forge is set on %v %v %v, Rejected %v", u.Hosts, u.Paths, u.Methods, u.Rejected != nil)
 		}
 	}
 	// A renewal that answers the start's narrowed apply is taken.
 	clock.step(t, time.Hour-credential.RenewBefore)
 	if value(r, "forge") != "forge-1" {
 		t.Errorf("forge %s after a renewal with the start's apply", value(r, "forge"))
+	}
+	// Two items of one credential on one host that differ only in methods open, and an
+	// answer may narrow to one of them.
+	for _, c := range []struct {
+		forge func(int) (answer, error)
+		want  [][]string
+	}{
+		{func(call int) (answer, error) { return renewing("forge", call) }, [][]string{{"GET"}, {"POST"}}},
+		{func(int) (answer, error) { return methods("GET"), nil }, [][]string{{"GET"}}},
+	} {
+		s := &controlPlane{answer: func(n string, call int) (answer, error) {
+			if n == "forge" {
+				return c.forge(call)
+			}
+			return renewing(n, call)
+		}}
+		r := renewRun(t, twoMethodsDoc, s, &fakeClock{now: start}, &reports{}, nil)
+		var got [][]string
+		for _, u := range r.Uses() {
+			if u.Name == "forge" {
+				got = append(got, u.Methods)
+			}
+		}
+		if !slices.EqualFunc(got, c.want, slices.Equal[[]string]) {
+			t.Errorf("forge is set with the methods %q; want %q", got, c.want)
+		}
 	}
 }
 

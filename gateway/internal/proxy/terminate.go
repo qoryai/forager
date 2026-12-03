@@ -52,6 +52,10 @@ type Credential struct {
 	Scheme, Username, Header string
 	// Paths are the paths of the hosts the run may ask for; nil means every path.
 	Paths []string
+	// Methods are the HTTP methods the proxy sets the credential on, matched exactly;
+	// nil means every method. A request with another method gets the credential no
+	// more than a request to a path outside Paths does.
+	Methods []string
 	// Token returns the token as it is now; it changes when it is renewed. Rejected is
 	// told when the host answered 401, which is a reason to ask for another.
 	Token    func() string
@@ -300,16 +304,20 @@ func (t *terminator) credentials(host string) []*Credential {
 	return out
 }
 
-// credentialFor is the credential of the host the proxy sets on a request for the
-// clean path: the first without paths, which covers every path, or whose paths match
-// the path, of the model keys only the one keys sets. rule is the credential's path
-// that matched, empty for one without paths. It is nil when no credential of the host
+// credentialFor is the credential of the host the proxy sets on a request with the
+// method for the clean path: of those whose methods list the method, or that have
+// none, the first without paths, which covers every path, or whose paths match the
+// path, of the model keys only the one keys sets. rule is the credential's path that
+// matched, empty for one without paths. It is nil when no credential of the host
 // matches.
-func (t *terminator) credentialFor(host, clean string, keys keyChoice) (c *Credential, rule string) {
+func (t *terminator) credentialFor(host, method, clean string, keys keyChoice) (c *Credential, rule string) {
 	for _, c := range t.credentials(host) {
 		if c.Placeholder != "" && !keys.sets(c.Name) {
 			// A model key of the run's that is not the one the running session starts
 			// with.
+			continue
+		}
+		if c.Methods != nil && !slices.Contains(c.Methods, method) {
 			continue
 		}
 		if c.Paths == nil {
@@ -359,12 +367,13 @@ func (t *terminator) rules(host string) [][]string {
 }
 
 // samePaths reports whether the host's path rules under t and under o are equal: the
-// rules of each side that lists the host, and the paths of each credential for it, in
-// their order.
+// rules of each side that lists the host, and the paths and the methods of each
+// credential for it, in their order.
 func (t *terminator) samePaths(o *terminator, host string) bool {
+	same := func(a, b []string) bool { return (a == nil) == (b == nil) && slices.Equal(a, b) }
 	return slices.EqualFunc(t.pathRules(host), o.pathRules(host), slices.Equal[[]string]) &&
-		slices.EqualFunc(t.credentialPaths(host), o.credentialPaths(host), func(a, b []string) bool {
-			return (a == nil) == (b == nil) && slices.Equal(a, b)
+		slices.EqualFunc(t.credentials(host), o.credentials(host), func(a, b *Credential) bool {
+			return same(a.Paths, b.Paths) && same(a.Methods, b.Methods)
 		})
 }
 
@@ -374,16 +383,6 @@ func (t *terminator) pathRules(host string) [][]string {
 		return nil
 	}
 	return t.rules(host)
-}
-
-// credentialPaths are the paths of each credential for the host, in their order: nil
-// for one that covers every path.
-func (t *terminator) credentialPaths(host string) [][]string {
-	var out [][]string
-	for _, c := range t.credentials(host) {
-		out = append(out, c.Paths)
-	}
-	return out
 }
 
 // ruled reports whether either side has path rules for the host.
@@ -397,24 +396,26 @@ func (t *terminator) covers(host string) bool {
 	return t.ruled(host) || len(t.credentials(host)) > 0 || t.tool(host) != nil
 }
 
-// path decides one request's path under mode, and returns the credential the proxy
-// sets on it, nil for none. A path that could be read two ways is denied in either
-// mode; a path that misses the rules of a side that lists its host is denied under
-// enforce, with no rule. A path every such side matches has the narrowest entry that
-// matched as its rule. On a host with credentials, the credential whose paths match is
-// set ([terminator.credentialFor]); a path no credential's paths match gets none, and
-// passes under enforce only when the run policy's path rules list the host and every
-// side that lists it matches the path, or when only unused model keys cover the host
-// ([terminator.unusedModelKeys]) and every side that lists it matches the path. The
-// credential is set only on a path its paths match, whatever the mode: observing is no
-// reason to send a credential to a path nobody configured. The model key is the one the
-// proxy sets now ([Proxy.choice]).
-func (t *terminator) path(host, escaped string, mode policy.Mode) (clean, rule string, allowed bool, c *Credential) {
-	return t.decide(host, escaped, mode, t.p.choice())
+// path decides the path of one request with the method under mode, and returns the
+// credential the proxy sets on it, nil for none. A path that could be read two ways is
+// denied in either mode; a path that misses the rules of a side that lists its host is
+// denied under enforce, with no rule. A path every such side matches has the narrowest
+// entry that matched as its rule. On a host with credentials, the credential whose
+// methods and paths match is set ([terminator.credentialFor]); a request no
+// credential's methods and paths match gets none, and passes under enforce only when
+// the run policy's path rules list the host and every side that lists it matches the
+// path, or when only unused model keys cover the host ([terminator.unusedModelKeys])
+// and every side that lists it matches the path. A method outside a credential's
+// methods is decided as a path outside its paths, and no refusal is added for the
+// method. The credential is set only on a path its paths match, whatever the mode:
+// observing is no reason to send a credential to a path nobody configured. The model
+// key is the one the proxy sets now ([Proxy.choice]).
+func (t *terminator) path(host, method, escaped string, mode policy.Mode) (clean, rule string, allowed bool, c *Credential) {
+	return t.decide(host, method, escaped, mode, t.p.choice())
 }
 
 // decide is [terminator.path] with the model key of keys.
-func (t *terminator) decide(host, escaped string, mode policy.Mode, keys keyChoice) (clean, rule string, allowed bool, c *Credential) {
+func (t *terminator) decide(host, method, escaped string, mode policy.Mode, keys keyChoice) (clean, rule string, allowed bool, c *Credential) {
 	clean, ok := policy.CleanPath(escaped)
 	if !ok {
 		return escaped, AmbiguousPath, false, nil
@@ -435,7 +436,7 @@ func (t *terminator) decide(host, escaped string, mode policy.Mode, keys keyChoi
 	}
 	if len(t.credentials(host)) > 0 {
 		var r string
-		c, r = t.credentialFor(host, clean, keys)
+		c, r = t.credentialFor(host, method, clean, keys)
 		switch {
 		case c == nil:
 			// Only the run policy's path rules let a request pass with no credential;
@@ -560,7 +561,7 @@ func (t *terminator) serve(ctx context.Context, client net.Conn, d Decision, aut
 			return
 		}
 		keys := t.p.choice()
-		clean, rule, allowed, c := t.decide(d.Host, sentPath(r.URL), now.Mode, keys)
+		clean, rule, allowed, c := t.decide(d.Host, r.Method, sentPath(r.URL), now.Mode, keys)
 		if marked && (c == nil || !c.StepRead || c.Placeholder != "" || !stepRead(r)) {
 			// No credential, so no header, no key group and no resend: the answer is
 			// still masked below.
@@ -917,16 +918,17 @@ func (l *once) Close() error {
 // Addr is the connection's.
 func (l *once) Addr() net.Addr { return l.conn.LocalAddr() }
 
-// plainPath decides a plain request's path by the policy's rules, under mode. No
-// credential is ever set on a connection that is not encrypted.
-func (t *terminator) plainPath(host, escaped string, mode policy.Mode) (string, string, bool) {
+// plainPath decides the path of a plain request with the method by the policy's rules,
+// under mode, as [terminator.path] does. No credential is ever set on a connection
+// that is not encrypted.
+func (t *terminator) plainPath(host, method, escaped string, mode policy.Mode) (string, string, bool) {
 	if t == nil {
 		return "", "", true
 	}
 	if !t.covers(host) {
 		return "", "", true
 	}
-	clean, rule, allowed, _ := t.path(host, escaped, mode)
+	clean, rule, allowed, _ := t.path(host, method, escaped, mode)
 	return clean, rule, allowed
 }
 

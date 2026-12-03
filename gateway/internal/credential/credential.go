@@ -95,6 +95,8 @@ type Use struct {
 	Hosts                    []string
 	Scheme, Username, Header string
 	Paths                    []string
+	// Methods are the HTTP methods the use is set on; nil means every method.
+	Methods []string
 	// PushRef is the one ref a git push through the use may create, update or delete;
 	// empty means every push gets a 403 (the proxy's branch guard).
 	PushRef string
@@ -149,12 +151,13 @@ type Stored struct {
 }
 
 // StoredApply is one way a [Stored] value is set: the hosts, the scheme with its
-// username or header, the paths, nil for every path, and the one ref a push through it
-// may change, empty for none.
+// username or header, the paths, nil for every path, the HTTP methods, nil for every
+// method, and the one ref a push through it may change, empty for none.
 type StoredApply struct {
 	Hosts                    []string
 	Scheme, Username, Header string
 	Paths                    []string
+	Methods                  []string
 	PushRef                  string
 }
 
@@ -354,7 +357,7 @@ func ResolveWith(ctx context.Context, defs []Definition, selected []policy.Selec
 		h.set(answer)
 		h.shape = answer.shape()
 		for i, a := range answer.Apply {
-			out.Uses = append(out.Uses, &Use{Name: def.Name, Argument: sel.Argument, Hosts: a.Hosts, Scheme: a.Scheme, Username: a.Username, Header: a.Header, Paths: a.Paths, PushRef: a.PushRef, Steps: def.Steps,
+			out.Uses = append(out.Uses, &Use{Name: def.Name, Argument: sel.Argument, Hosts: a.Hosts, Scheme: a.Scheme, Username: a.Username, Header: a.Header, Paths: a.Paths, Methods: a.Methods, PushRef: a.PushRef, Steps: def.Steps,
 				Format: def.Format, Endpoint: def.Endpoint, OAuth: def.OAuth, held: h, index: i})
 		}
 		for _, p := range slices.Concat(def.Placeholders, answer.Placeholders) {
@@ -382,7 +385,7 @@ func ResolveWith(ctx context.Context, defs []Definition, selected []policy.Selec
 			h.onRejected = s.Rejected
 		}
 		for _, a := range s.Apply {
-			out.Uses = append(out.Uses, &Use{Name: s.Name, Hosts: a.Hosts, Scheme: a.Scheme, Username: a.Username, Header: a.Header, Paths: a.Paths, PushRef: a.PushRef, Steps: s.Steps, Stored: true,
+			out.Uses = append(out.Uses, &Use{Name: s.Name, Hosts: a.Hosts, Scheme: a.Scheme, Username: a.Username, Header: a.Header, Paths: a.Paths, Methods: a.Methods, PushRef: a.PushRef, Steps: s.Steps, Stored: true,
 				Renewed: renewed, Format: s.Format, Endpoint: s.Endpoint, OAuth: s.OAuth, AccountHeader: s.AccountHeader, AccountClaim: s.AccountClaim, held: h})
 		}
 		for _, p := range s.Placeholders {
@@ -494,7 +497,10 @@ func keyGroups(stored []Stored) []KeyGroup {
 // the proxy tells apart by their placeholders, or both have paths and no path of one
 // overlaps a path of the other, so the proxy sets the use whose paths match a request:
 // a model key stored in the control plane with paths, such as /backend-api/codex/*,
-// beside a host credential with other paths of its host.
+// beside a host credential with other paths of its host. Two uses of one credential
+// with the same scheme, username, header and push_ref that differ only in methods
+// ([policy.SameMethods]) are not checked against each other: whichever matches a
+// request, the proxy sets the same value the same way.
 // Under enforce it refuses a host the run's allow list does not cover, a model key's
 // host being its endpoint's: a credential for a host the run never reaches is a
 // mistake to hear of before the run, not during it.
@@ -502,7 +508,7 @@ func (h *Held) check(mode policy.Mode, allow []string) error {
 	for i, u := range h.Uses {
 		for _, host := range u.Hosts {
 			for _, other := range h.Uses[:i] {
-				if u.Format != "" && other.Format != "" {
+				if (u.Format != "" && other.Format != "") || onlyMethodsDiffer(u, other) {
 					continue
 				}
 				for _, theirs := range other.Hosts {
@@ -529,6 +535,13 @@ func (h *Held) check(mode policy.Mode, allow []string) error {
 		}
 	}
 	return nil
+}
+
+// onlyMethodsDiffer reports whether a and b are uses of one credential with the same
+// scheme, username, header and push_ref, and methods that are not the same set.
+func onlyMethodsDiffer(a, b *Use) bool {
+	return a.Name == b.Name && a.Scheme == b.Scheme && a.Username == b.Username && strings.EqualFold(a.Header, b.Header) &&
+		a.PushRef == b.PushRef && !policy.SameMethods(a.Methods, b.Methods)
 }
 
 // checkPaths returns an error for a path of a credential's that is not in the policy's path grammar,
@@ -914,6 +927,7 @@ type apply struct {
 	Header   string   `json:"header"`
 	Token    string   `json:"token"`
 	Paths    []string `json:"paths"`
+	Methods  []string `json:"methods"`
 	PushRef  string   `json:"push_ref"`
 }
 
@@ -939,7 +953,7 @@ func (a apply) check() error {
 func (a *answer) shape() string {
 	var b strings.Builder
 	for _, u := range a.Apply {
-		fmt.Fprintf(&b, "%q %s %s %s %q %q\n", u.Hosts, u.Scheme, u.Username, u.Header, u.Paths, u.PushRef)
+		fmt.Fprintf(&b, "%q %s %s %s %q %q %q\n", u.Hosts, u.Scheme, u.Username, u.Header, u.Paths, u.Methods, u.PushRef)
 	}
 	return b.String()
 }
@@ -1025,7 +1039,7 @@ func (h *held) rejected() {
 func (h *held) stop() { h.once.Do(func() { close(h.done) }) }
 
 // renew asks an adapter again before its token expires and after a host refused it. A
-// renewal that fails, or that answers with other hosts, schemes or paths, leaves the
+// renewal that fails, or that answers with other hosts, schemes, paths or methods, leaves the
 // token as it was and is reported: what a run reaches is fixed when it starts. A
 // renewal that panics is reported as [routine.Do] reports one, and the next waits as
 // one after a failed renewal does.
@@ -1076,7 +1090,7 @@ func (h *held) renewals() {
 		case err != nil:
 			h.report(h.masked(fmt.Sprintf("credential %s was not renewed: %v", accesskey.ShownName(h.def.Name, false), err)))
 		case a.shape() != h.shape:
-			h.report(fmt.Sprintf("credential %s was not renewed: the adapter answered with other hosts, schemes or paths than when the run started", accesskey.ShownName(h.def.Name, false)))
+			h.report(fmt.Sprintf("credential %s was not renewed: the adapter answered with other hosts, schemes, paths or methods than when the run started", accesskey.ShownName(h.def.Name, false)))
 		default:
 			h.set(a)
 			continue

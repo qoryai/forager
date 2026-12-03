@@ -457,6 +457,24 @@ release may change what an existing document does, and says so under Upgrading.
   `steps: "read"` on each use. Sessions get the credential as before. A gateway built
   before this change refuses a run configuration with `steps`
   (`run_configuration_invalid`).
+- Add `methods` to an `apply` item, of a host credential or of an adapter's answer, to
+  set the value on those HTTP methods alone: 1 to 7 of `GET`, `HEAD`, `POST`, `PUT`,
+  `PATCH`, `DELETE` and `OPTIONS`, in upper case, none twice. Absent means every
+  method, as before. The proxy compares a request's method with the list exactly. A
+  request to the item's hosts and paths with another method, `get` or `PROPFIND`
+  among them, goes out with no credential and no refusal for its method, as a request
+  to a path that no item covers does. `TRACE` and `TRACK` keep their `405`. Two items
+  of one credential with the same scheme, username, header and `push_ref` that differ
+  only in `methods`, as sets, may share paths; an item without `methods` and an item
+  with all seven differ. Each item of an answer to the secrets request lies within one
+  entry item, with its `methods` among that item's, and an item without `methods` only
+  within an entry item without them. Any other answer stops the run,
+  `run_configuration_invalid`, with `Tell whoever runs the control plane: credential
+  "forge" sets git.example on other methods`. An adapter's renewal that answers other
+  methods is reported and not taken, as for other paths. `server.Apply.Methods`,
+  `sealed.Apply.Methods` and `policy.SameMethods` follow. A gateway built before this
+  change refuses a run configuration with `methods` (`run_configuration_invalid`), and
+  an adapter's answer whose `must_understand` lists them.
 - `key-shapes.json` and `key-shapes.schema.json`: the default key shapes that a masker
   replaces with `***` are a data file, which `mask.Shapes()` reads. Each shape has a
   `name`, a `prefix`, `any_case`, `blank`, an `alphabet` of ranges and single
