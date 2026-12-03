@@ -67,6 +67,21 @@ func TestAPushCredentialIsThePushProxysAlone(t *testing.T) {
 	}
 }
 
+// TestThePushProxysCredentialsKeepTheirMethods pins methods on a push item: the push
+// proxy's credential has the item's methods, and one without them has none.
+func TestThePushProxysCredentialsKeepTheirMethods(t *testing.T) {
+	doc := strings.Replace(pushDoc, `"push_ref":"refs/heads/qory/wi_01"}`, `"push_ref":"refs/heads/qory/wi_01","methods":["GET","POST"]}`, 1)
+	for _, c := range []struct {
+		doc  string
+		want []string
+	}{{doc, []string{"GET", "POST"}}, {pushDoc, nil}} {
+		r := open(t, run.Config{RunID: runID, Wall: true, Server: true, Fetched: computed(t, c.doc, digest('1')), Secrets: (&controlPlane{answer: harnessValue}).fetch})
+		if uses := r.PushUses(); len(uses) != 1 || !slices.Equal(uses[0].Methods, c.want) || (uses[0].Methods == nil) != (c.want == nil) {
+			t.Errorf("the push proxy's credentials %+v; want push-1 with the methods %q", uses, c.want)
+		}
+	}
+}
+
 // TestARunWithoutAPushCredentialHasNoPush pins the shape of a write-no-push run, a read
 // work credential alone: HasPush is false and the push proxy sets nothing.
 func TestARunWithoutAPushCredentialHasNoPush(t *testing.T) {

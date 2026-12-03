@@ -468,10 +468,14 @@ release may change what an existing document does, and says so under Upgrading.
   `PATCH`, `DELETE` and `OPTIONS`, in upper case, none twice. Absent means every
   method, as before. The proxy compares a request's method with the list exactly. A
   request to the item's hosts and paths with another method, `get` or `PROPFIND`
-  among them, goes out with no credential and no refusal for its method, as a request
-  to a path that no item covers does. The push proxy, which returns `403` for a path
-  that no push item covers, sends such a request on a covered path with no value.
-  `TRACE` and `TRACK` keep their `405`. Two items
+  among them, gets no value from the item, and the gateway decides it as a request to
+  a path that no apply item covers. The push proxy, which returns `403` for a path
+  that no push item covers, sends such a request on a covered path with no value. A
+  git push among them gets the branch guard's `403`, as on a path that no item
+  covers. `TRACE` and `TRACK` keep their `405`. A request with an
+  `X-HTTP-Method-Override`, `X-HTTP-Method` or `X-Method-Override` header gets no
+  value from an item with `methods`. A host that reads the method from the body, such
+  as a `_method` form field, can still get another method with the value. Two items
   of one credential with the same scheme, username, header and `push_ref` that differ
   only in `methods`, as sets, may share paths, and the proxy sets the first of them
   whose methods and paths match a request; an item without `methods` and an item with

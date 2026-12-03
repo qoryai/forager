@@ -538,7 +538,7 @@ func (r *Run) renewed(name string, values sealed.Values, now time.Time) error {
 			return errors.New(why)
 		}
 	}
-	if !reflect.DeepEqual(effectiveApply(r.stored[i], values), r.applyOf(name)) {
+	if !reflect.DeepEqual(methodsSorted(effectiveApply(r.stored[i], values)), methodsSorted(r.applyOf(name))) {
 		return errApplyMoved
 	}
 	return nil
@@ -549,6 +549,17 @@ func (r *Run) applyOf(name string) []credential.StoredApply {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.applies[name]
+}
+
+// methodsSorted is a copy of applies whose methods are sorted, so that a renewal may
+// list an item's methods in another order.
+func methodsSorted(applies []credential.StoredApply) []credential.StoredApply {
+	out := slices.Clone(applies)
+	for i := range out {
+		out[i].Methods = slices.Clone(out[i].Methods)
+		slices.Sort(out[i].Methods)
+	}
+	return out
 }
 
 // effectiveApply is where the value of c is set: the answer's apply, or c's items when

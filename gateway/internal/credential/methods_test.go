@@ -46,7 +46,7 @@ JSON
 			t.Errorf("%s: the credentials resolved", name)
 			continue
 		}
-		if !strings.HasPrefix(err.Error(), "give the credentials product and product paths that do not overlap on api.git.example.com") {
+		if !strings.HasPrefix(err.Error(), "give the apply items of the credential product paths that do not overlap on api.git.example.com: their paths") {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -83,6 +83,20 @@ func TestStoredItemsThatDifferOnlyInMethodsShareAPath(t *testing.T) {
 	}
 	if !strings.HasPrefix(err.Error(), "give the credentials reads and writes paths that do not overlap on api.git.example") {
 		t.Errorf("%v", err)
+	}
+}
+
+// TestAnAnswersShapeTakesMethodsInAnyOrder pins the shape a renewal is held to: the
+// same methods in another order are the same shape, and no methods are another one.
+func TestAnAnswersShapeTakesMethodsInAnyOrder(t *testing.T) {
+	of := func(methods ...string) string {
+		return (&answer{Apply: []apply{{Hosts: []string{"a.example"}, Scheme: "bearer", Methods: methods}}}).shape()
+	}
+	if of("GET", "HEAD") != of("HEAD", "GET") {
+		t.Errorf("the shapes differ: %q and %q", of("GET", "HEAD"), of("HEAD", "GET"))
+	}
+	if of("GET", "HEAD") == of() {
+		t.Error("the shape without methods is the shape with GET and HEAD")
 	}
 }
 

@@ -22,7 +22,9 @@ import (
 // reaches the host unchanged, method and body included, wherever a request to an
 // uncovered path does: under enforce with the policy's paths for the host, and under
 // observe. Under enforce without them, both get the same 403. A credential without
-// methods is set on every method. TRACE keeps its 405.
+// methods is set on every method. A request with a method-override header gets none
+// from a credential with methods, a GET included, and still gets one without methods.
+// TRACE keeps its 405.
 func TestACredentialIsSetOnlyOnItsMethods(t *testing.T) {
 	const readToken, allToken = "token-read-0001", "token-all-0001"
 	const host = "api.git.example"
@@ -46,13 +48,18 @@ func TestACredentialIsSetOnlyOnItsMethods(t *testing.T) {
 	type request struct {
 		method, path, credential, auth string
 		status                         int
+		// override is the name of a method-override header the request has, with POST.
+		override string
 	}
 	const repo, other, every = "/repos/example-org/app/issues", "/other-org/app/issues", "/every/thing"
 	read := func(method string) request {
-		return request{method, repo, "reads", "Bearer " + readToken, http.StatusOK}
+		return request{method, repo, "reads", "Bearer " + readToken, http.StatusOK, ""}
 	}
-	unset := func(method, path string, status int) request { return request{method, path, "", "", status} }
-	all := func(method string) request { return request{method, every, "all", "Bearer " + allToken, http.StatusOK} }
+	unset := func(method, path string, status int) request { return request{method, path, "", "", status, ""} }
+	all := func(method string) request {
+		return request{method, every, "all", "Bearer " + allToken, http.StatusOK, ""}
+	}
+	overridden := func(r request, header string) request { r.override = header; return r }
 	cases := []struct {
 		what     string
 		mode     policy.Mode
@@ -66,12 +73,17 @@ func TestACredentialIsSetOnlyOnItsMethods(t *testing.T) {
 			unset(http.MethodPost, other, http.StatusOK),
 			all(http.MethodGet), all(http.MethodPost), all("PROPFIND"),
 			unset(http.MethodTrace, repo, http.StatusMethodNotAllowed),
+			overridden(unset(http.MethodGet, repo, http.StatusOK), "X-HTTP-Method-Override"),
+			overridden(unset(http.MethodHead, repo, http.StatusOK), "x-http-method"),
+			overridden(unset(http.MethodGet, repo, http.StatusOK), "X-Method-Override"),
+			overridden(all(http.MethodGet), "X-HTTP-Method-Override"),
 		}},
 		{"enforce without the policy's paths", policy.Enforce, nil, []request{
 			read(http.MethodGet),
 			unset(http.MethodPost, repo, http.StatusForbidden), unset("PROPFIND", repo, http.StatusForbidden),
 			unset(http.MethodPost, other, http.StatusForbidden),
 			all(http.MethodPatch),
+			overridden(unset(http.MethodGet, repo, http.StatusForbidden), "X-HTTP-Method-Override"),
 		}},
 		{"observe without the policy's paths", policy.Observe, nil, []request{
 			read(http.MethodGet),
@@ -114,6 +126,10 @@ func TestACredentialIsSetOnlyOnItsMethods(t *testing.T) {
 			req, err := http.NewRequest(r.method, "https://"+host+r.path, strings.NewReader(sent))
 			if err != nil {
 				t.Fatal(err)
+			}
+			if r.override != "" {
+				what += " with " + r.override
+				req.Header.Set(r.override, http.MethodPost)
 			}
 			resp, err := client.Do(req)
 			if err != nil {

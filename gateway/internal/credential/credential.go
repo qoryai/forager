@@ -522,6 +522,10 @@ func (h *Held) check(mode policy.Mode, allow []string) error {
 						return fmt.Errorf("claim %s in only one of the credentials %s and %s; both claim it, and a credential without paths is alone on its hosts", shown, first, second)
 					}
 					if a, b, ok := overlap(other.Paths, u.Paths); ok {
+						if other.Name == u.Name {
+							return fmt.Errorf("give the apply items of the credential %s paths that do not overlap on %s: their paths %s and %s overlap",
+								first, shown, accesskey.ShownValue(a, false), accesskey.ShownValue(b, false))
+						}
 						return fmt.Errorf("give the credentials %s and %s paths that do not overlap on %s, or claim it in only one of them: their paths %s and %s overlap",
 							first, second, shown, accesskey.ShownValue(a, false), accesskey.ShownValue(b, false))
 					}
@@ -951,11 +955,13 @@ func (a apply) check() error {
 }
 
 // shape is everything of an answer but its tokens, which is what a renewal must leave
-// as it was.
+// as it was. The methods of an item count in any order.
 func (a *answer) shape() string {
 	var b strings.Builder
 	for _, u := range a.Apply {
-		fmt.Fprintf(&b, "%q %s %s %s %q %q %q\n", u.Hosts, u.Scheme, u.Username, u.Header, u.Paths, u.Methods, u.PushRef)
+		methods := slices.Clone(u.Methods)
+		slices.Sort(methods)
+		fmt.Fprintf(&b, "%q %s %s %s %q %q %q\n", u.Hosts, u.Scheme, u.Username, u.Header, u.Paths, methods, u.PushRef)
 	}
 	return b.String()
 }

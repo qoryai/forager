@@ -202,6 +202,46 @@ func TestAHarnessCredentialReachesItsOriginThroughTheStackProxyAlone(t *testing.
 	}
 }
 
+// TestTheStackProxySetsAHarnessCredentialOnItsMethodsAlone pins methods on a harness
+// item: the stack proxy sets harness-1, whose item lists GET and HEAD, on a GET of the
+// item's paths; a POST there, and a GET with a method-override header, reach the origin
+// with no value.
+func TestTheStackProxySetsAHarnessCredentialOnItsMethodsAlone(t *testing.T) {
+	doc := strings.Replace(harnessGatewayDoc(false), `"paths":["/example-org/harness.git/*"]}`, `"paths":["/example-org/harness.git/*"],"methods":["GET","HEAD"]}`, 1)
+	o := newHarnessOrigin(t, doc)
+	a := o.h.open(server.LinkRunRequest{})
+	stack := o.client(t, a, a.StackProxySecret)
+	if status := o.get(t, stack, "/example-org/harness.git/info/refs"); status != http.StatusOK {
+		t.Errorf("the stack proxy's GET: %d", status)
+	}
+	base := "https://localhost:" + o.port
+	resp, err := stack.Post(base+"/example-org/harness.git/git-upload-pack", "application/x-git-upload-pack-request", strings.NewReader("0000"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Errorf("the stack proxy's POST: %d", resp.StatusCode)
+	}
+	req, _ := http.NewRequest(http.MethodGet, base+"/example-org/harness.git/HEAD", nil)
+	req.Header.Set("X-HTTP-Method-Override", http.MethodPost)
+	resp, err = stack.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Errorf("the stack proxy's GET with a method-override header: %d", resp.StatusCode)
+	}
+	basic := "Basic " + base64.StdEncoding.EncodeToString([]byte("x-access-token:"+harnessSecret))
+	want := []string{"/example-org/harness.git/info/refs " + basic, "/example-org/harness.git/git-upload-pack ", "/example-org/harness.git/HEAD "}
+	if got := o.requests(); !slices.Equal(got, want) {
+		t.Errorf("the origin got\n%q\nwant\n%q", got, want)
+	}
+	o.h.post(started(a.RunID, nil), applied(a.RunID, a.Applied), exited(a.RunID))
+	o.h.close()
+}
+
 // TestAHiddenHarnessShowsNoPath pins harness_hidden: the stack proxy's
 // dev.qory.run.egress of a request has no path and no path_rule, and keeps its host,
 // rule, credential and channel; the open's dev.qory.run.policy_applied lists harness-1

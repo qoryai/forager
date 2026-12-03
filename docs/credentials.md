@@ -372,14 +372,17 @@ values. An entry is one of two kinds:
   every segment that is not empty.
 - `methods` lists the HTTP methods the value is set on, 1 to 7 of `GET`, `HEAD`,
   `POST`, `PUT`, `PATCH`, `DELETE` and `OPTIONS`; absent means every method. With
-  `"methods": ["GET", "HEAD"]` on `api.git.example`, the proxy sets the token on reads
-  of the repository. A `POST` to the same paths goes out with no token and no refusal
-  for its method, as a request to a path that no item covers: under `enforce` it passes
-  only when the run policy's `egress.paths` for the host match it, and the host answers
-  it as a request without a credential. Two items of one credential with the same
-  scheme, username, header and `push_ref` may share paths when their `methods` differ,
-  such as `["GET", "HEAD"]` and `["POST"]`. An adapter's output may have `methods` on
-  an item in the same form.
+  `"methods": ["GET", "HEAD"]` on `api.git.example`, the proxy sets the token only on
+  `GET` and `HEAD` requests to the item's paths. A `POST` to the same paths gets no
+  value from the item, and the gateway decides it as a request to a path that no apply
+  item covers: under `enforce` it passes only when the run policy's `egress.paths` for
+  the host match it, and the host gets it with no credential. A request with an
+  `X-HTTP-Method-Override`, `X-HTTP-Method` or `X-Method-Override` header gets no value
+  from an item with `methods`. A host that reads the method from the body, such as a
+  `_method` form field, can still get another method with the value. Two items of one
+  credential with the same scheme, username, header and `push_ref` may share paths
+  when their `methods` differ, such as `["GET", "HEAD"]` and `["POST"]`. An adapter's
+  output may have `methods` on an item in the same form.
 - `push_ref` is the one branch a git push through the item may change, such as
   `refs/heads/qory/wi_01`. The proxy reads every push to a host of a credential before
   it sends a byte: each ref the push creates, updates or deletes must be `push_ref`.
@@ -612,7 +615,8 @@ push proxy."
   a `403` for a path that no item covers.
 - On a path an item covers, a request gets the push value when the item has no
   `methods` or lists the request's method; a request with another method goes out with
-  no value. Under the item `/example-org/app.git/*`, a `GET` of
+  no value. A git push among them gets the branch guard's `403`, as on a path that no
+  item covers. Under the item `/example-org/app.git/*`, a `GET` of
   `/example-org/app.git/info/refs` and a `POST` of
   `/example-org/app.git/git-receive-pack` pass, and `GET
   /example-org/other.git/info/refs` gets a `403`. The branch guard limits each git push

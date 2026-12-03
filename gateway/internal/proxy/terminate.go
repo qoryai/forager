@@ -54,7 +54,8 @@ type Credential struct {
 	Paths []string
 	// Methods are the HTTP methods the proxy sets the credential on, matched exactly;
 	// nil means every method. A request with another method gets the credential no
-	// more than a request to a path outside Paths does.
+	// more than a request to a path outside Paths does, and so does a request with a
+	// method-override header ([credentialMethod]).
 	Methods []string
 	// Token returns the token as it is now; it changes when it is renewed. Rejected is
 	// told when the host answered 401, which is a reason to ask for another.
@@ -305,9 +306,9 @@ func (t *terminator) credentials(host string) []*Credential {
 }
 
 // credentialFor is the credential of the host the proxy sets on a request with the
-// method for the clean path: of those whose methods list the method, or that have
-// none, the first without paths, which covers every path, or whose paths match the
-// path, of the model keys only the one keys sets. rule is the credential's path that
+// method, as [credentialMethod] reads it, for the clean path: of those whose methods
+// list the method, or that have none, the first without paths, which covers every
+// path, or whose paths match the path, of the model keys only the one keys sets. rule is the credential's path that
 // matched, empty for one without paths. It is nil when no credential of the host
 // matches.
 func (t *terminator) credentialFor(host, method, clean string, keys keyChoice) (c *Credential, rule string) {
@@ -561,7 +562,7 @@ func (t *terminator) serve(ctx context.Context, client net.Conn, d Decision, aut
 			return
 		}
 		keys := t.p.choice()
-		clean, rule, allowed, c := t.decide(d.Host, r.Method, sentPath(r.URL), now.Mode, keys)
+		clean, rule, allowed, c := t.decide(d.Host, credentialMethod(r), sentPath(r.URL), now.Mode, keys)
 		if marked && (c == nil || !c.StepRead || c.Placeholder != "" || !stepRead(r)) {
 			// No credential, so no header, no key group and no resend: the answer is
 			// still masked below.

@@ -556,7 +556,13 @@ func TestTheStartsAnswerIsCheckedAgainstItsEntry(t *testing.T) {
 	}
 	s := &controlPlane{answer: func(n string, call int) (answer, error) {
 		if n == "forge" {
-			return answer{value: fmt.Sprintf("forge-%d", call), expires: start.Add(time.Duration(call+1) * time.Hour), apply: narrow}, nil
+			apply := narrow
+			if call >= 2 {
+				// The second renewal lists the start's methods in another order.
+				apply = []sealed.Apply{narrow[0]}
+				apply[0].Methods = []string{"HEAD", "GET"}
+			}
+			return answer{value: fmt.Sprintf("forge-%d", call), expires: start.Add(time.Duration(call+1) * time.Hour), apply: apply}, nil
 		}
 		return renewing(n, call)
 	}}
@@ -572,6 +578,11 @@ func TestTheStartsAnswerIsCheckedAgainstItsEntry(t *testing.T) {
 	clock.step(t, time.Hour-credential.RenewBefore)
 	if value(r, "forge") != "forge-1" {
 		t.Errorf("forge %s after a renewal with the start's apply", value(r, "forge"))
+	}
+	// A renewal that lists the start's methods in another order is taken too.
+	clock.step(t, time.Hour)
+	if value(r, "forge") != "forge-2" {
+		t.Errorf("forge %s after a renewal with the start's methods in another order", value(r, "forge"))
 	}
 	// Two items of one credential on one host that differ only in methods open, and an
 	// answer may narrow to one of them.
