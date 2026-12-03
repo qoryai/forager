@@ -1035,7 +1035,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// The path is decided under the mode the host was decided under, which the answer
 	// and the record give.
 	if d.Allowed {
-		if clean, rule, ok := term.plainPath(d.Host, sentPath(r.URL), d.Mode); clean != "" {
+		if clean, rule, ok := term.plainPath(d.Host, credentialMethod(r), sentPath(r.URL), d.Mode); clean != "" {
 			d.RequestMethod, d.Path, d.PathRule, d.Allowed = r.Method, clean, rule, ok
 			if !ok {
 				d.Outcome = Refused

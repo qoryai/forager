@@ -67,6 +67,21 @@ func TestAPushCredentialIsThePushProxysAlone(t *testing.T) {
 	}
 }
 
+// TestThePushProxysCredentialsKeepTheirMethods pins methods on a push item: the push
+// proxy's credential has the item's methods, and one without them has none.
+func TestThePushProxysCredentialsKeepTheirMethods(t *testing.T) {
+	doc := strings.Replace(pushDoc, `"push_ref":"refs/heads/qory/wi_01"}`, `"push_ref":"refs/heads/qory/wi_01","methods":["GET","POST"]}`, 1)
+	for _, c := range []struct {
+		doc  string
+		want []string
+	}{{doc, []string{"GET", "POST"}}, {pushDoc, nil}} {
+		r := open(t, run.Config{RunID: runID, Wall: true, Server: true, Fetched: computed(t, c.doc, digest('1')), Secrets: (&controlPlane{answer: harnessValue}).fetch})
+		if uses := r.PushUses(); len(uses) != 1 || !slices.Equal(uses[0].Methods, c.want) || (uses[0].Methods == nil) != (c.want == nil) {
+			t.Errorf("the push proxy's credentials %+v; want push-1 with the methods %q", uses, c.want)
+		}
+	}
+}
+
 // TestARunWithoutAPushCredentialHasNoPush pins the shape of a write-no-push run, a read
 // work credential alone: HasPush is false and the push proxy sets nothing.
 func TestARunWithoutAPushCredentialHasNoPush(t *testing.T) {
@@ -89,7 +104,10 @@ func TestARunWithoutAPushCredentialHasNoPush(t *testing.T) {
 // of two, a host the run's enforce allow list does not cover, a host a deny list of the
 // run's or of the node's covers, and a host a path rule of the node's covers. Two push credentials
 // on one host with paths apart pass, and so does any host under observe; nothing is
-// fetched for a refused one.
+// fetched for a refused one. Items of one credential with the same scheme that differ
+// only in methods pass on one path, an item without methods and one with all seven
+// among them; the same methods in another order, a scheme that differs too, and two
+// credentials are checked as before.
 func TestAPushCredentialThePushProxyCannotSetIsRefused(t *testing.T) {
 	entry := func(name, host, paths, more string) string {
 		e := `{"name":"` + name + `","purpose":"push","apply":[{"hosts":["` + host + `"],"scheme":"bearer"`
@@ -130,6 +148,20 @@ func TestAPushCredentialThePushProxyCannotSetIsRefused(t *testing.T) {
 		{"a host the node's path rules cover", doc("enforce", entry("push-1", "git.example", "", "")),
 			"Remove the node's path rules for each push credential's host: the push proxy checks none.\nThe push credential \"push-1\" is for git.example, which a path rule of the node covers.", []string{"push-1"}},
 		{"two on one host with paths apart", doc("enforce", entry("push-1", "git.example", `"/example-org/a.git/*"`, ""), entry("push-2", "git.example", `"/example-org/b.git/*"`, "")), "", nil},
+		{"two items of one on one path that differ only in methods", doc("enforce",
+			`{"name":"push-1","purpose":"push","apply":[{"hosts":["git.example"],"scheme":"bearer","paths":["/example-org/*"],"methods":["GET","HEAD"]},{"hosts":["git.example"],"scheme":"bearer","paths":["/example-org/*"],"methods":["POST"]},{"hosts":["git.example"],"scheme":"bearer","paths":["/example-org/*"]}]}`),
+			"", nil},
+		{"two items of one on one host, one without methods and one with all seven", doc("enforce",
+			`{"name":"push-1","purpose":"push","apply":[{"hosts":["git.example"],"scheme":"bearer"},{"hosts":["git.example"],"scheme":"bearer","methods":["GET","HEAD","POST","PUT","PATCH","DELETE","OPTIONS"]}]}`),
+			"", nil},
+		{"two items of one with the same methods in another order whose paths overlap", doc("enforce",
+			`{"name":"push-1","purpose":"push","apply":[{"hosts":["git.example"],"scheme":"bearer","paths":["/example-org/*"],"methods":["GET","HEAD"]},{"hosts":["git.example"],"scheme":"bearer","paths":["/example-org/a.git/*"],"methods":["HEAD","GET"]}]}`),
+			"Change the paths of push credential items on one host so that they do not overlap.\nThe push credential \"push-1\" has apply items with overlapping paths on git.example.", []string{"push-1"}},
+		{"two items of one that differ in methods and in scheme", doc("enforce",
+			`{"name":"push-1","purpose":"push","apply":[{"hosts":["git.example"],"scheme":"bearer","paths":["/example-org/*"],"methods":["GET"]},{"hosts":["git.example"],"scheme":"basic","username":"x-access-token","paths":["/example-org/*"],"methods":["POST"]}]}`),
+			"Change the paths of push credential items on one host so that they do not overlap.\nThe push credential \"push-1\" has apply items with overlapping paths on git.example.", []string{"push-1"}},
+		{"two on one path that differ only in methods", doc("enforce", entry("push-1", "git.example", `"/example-org/*"],"methods":["GET"`, ""), entry("push-2", "git.example", `"/example-org/*"],"methods":["POST"`, "")),
+			"Change the paths of push credential items on one host so that they do not overlap.\nThe push credentials \"push-1\" and \"push-2\" have overlapping paths on git.example.", []string{"push-1", "push-2"}},
 		{"a host outside the allow list under observe", doc("observe", entry("push-1", "api.git.example", "", "")), "", nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {

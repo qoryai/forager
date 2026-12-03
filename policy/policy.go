@@ -745,6 +745,16 @@ func CoversPath(entry, other string) bool {
 	return len(o.segs) == len(e.segs) && !o.star
 }
 
+// SameMethods reports whether two apply items' methods are the same set: the same
+// methods in any order, or nil in both. nil, every method, differs from a list of all
+// seven, as Qory Apiary groups apply items.
+func SameMethods(a, b []string) bool {
+	if (a == nil) != (b == nil) {
+		return false
+	}
+	return slices.Equal(slices.Sorted(slices.Values(a)), slices.Sorted(slices.Values(b)))
+}
+
 // OverlapPaths reports whether one request path can match both patterns. A case it
 // cannot decide counts as an overlap: two credentials whose paths may overlap fail
 // validation.

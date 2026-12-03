@@ -39,6 +39,7 @@ type plainApply struct {
 	Username string   `json:"username"`
 	Header   string   `json:"header"`
 	Paths    []string `json:"paths"`
+	Methods  []string `json:"methods"`
 	PushRef  string   `json:"push_ref"`
 }
 

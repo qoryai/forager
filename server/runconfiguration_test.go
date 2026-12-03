@@ -617,3 +617,58 @@ func TestStepsAreChecked(t *testing.T) {
 		}
 	}
 }
+
+// TestApplyMethodsAreRead pins an apply item's methods: the fixture
+// credentials-methods.json is read with each item's methods as the document lists
+// them, and an item without methods has nil, every method; a list that is empty, lists
+// a method twice, or lists get or FETCH fails the schema.
+func TestApplyMethodsAreRead(t *testing.T) {
+	read := func(path string) string {
+		b, err := fs.ReadFile(contracts.FS, path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	register := func(doc string) (*server.RunConfiguration, error) {
+		v := newVerified(t)
+		v.runDoc = doc
+		rc, _, err := v.client().Register(context.Background(), v.srv.URL+"/v1/runs", registration(t))
+		return rc, err
+	}
+	rc, err := register(read("fixtures/run-configuration/credentials-methods.json"))
+	if err != nil {
+		t.Fatalf("credentials-methods.json: %v", err)
+	}
+	var got [][]string
+	for _, a := range rc.Credentials[0].Apply {
+		got = append(got, a.Methods)
+	}
+	want := [][]string{{"GET", "HEAD"}, {"POST"}, {"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"}}
+	if !slices.EqualFunc(got, want, slices.Equal[[]string]) {
+		t.Errorf("credentials-methods.json: the methods %q; want %q", got, want)
+	}
+	rc, err = register(read("fixtures/run-configuration/credentials-forge.json"))
+	if err != nil {
+		t.Fatalf("credentials-forge.json: %v", err)
+	}
+	for _, c := range rc.Credentials {
+		for _, a := range c.Apply {
+			if a.Methods != nil {
+				t.Errorf("credentials-forge.json: the credential %s has the methods %q; want nil", c.Name, a.Methods)
+			}
+		}
+	}
+	for _, f := range []string{
+		"run-configuration-credentials-apply-methods-empty.json",
+		"run-configuration-credentials-apply-methods-duplicate.json",
+		"run-configuration-credentials-apply-methods-lower-case.json",
+		"run-configuration-credentials-apply-methods-unknown.json",
+		"run-configuration-credentials-apply-methods-string.json",
+	} {
+		var r *accesskey.Refusal
+		if _, err := register(read("fixtures/invalid/" + f)); !errors.As(err, &r) || r.Code != refusal.RunConfigurationInvalid || !strings.Contains(err.Error(), "/credentials") {
+			t.Errorf("%s: %v; want run_configuration_invalid at /credentials", f, err)
+		}
+	}
+}

@@ -97,10 +97,10 @@ A credential's secret comes from one of three sources:
   A tool's lines on standard error have `***` in place of the shapes too.
 - The gateway ignores a member of an adapter's output that the schema does not define,
   in the output and in each `apply` item. If the output's `must_understand` lists that
-  member, such as `["/apply/0/methods"]`, or the item's does, such as `["/methods"]`,
-  the output fails the schema. A new member of an adapter's answer or of an `apply`
-  item that narrows where, when or with which token the secret is set must be listed in
-  `must_understand`.
+  member, such as `["/apply/0/not_before"]`, or the item's does, such as
+  `["/not_before"]`, the output fails the schema. A new member of an adapter's answer
+  or of an `apply` item that narrows where, when or with which token the secret is set
+  must be listed in `must_understand`.
 - Give an adapter's definition `hosts` and `paths` in `forager.yaml`, under
   `gateway.credentials.<name>`. They are the most the adapter may claim: an output that
   claims a host or a path outside them is no run. With `paths` set, an output with
@@ -346,7 +346,7 @@ values. An entry is one of two kinds:
   as in [Paths and an account header](#paths-and-an-account-header).
 - A host credential is any other secret: `{name, apply, placeholders}`. Each of its 1
   to 16 `apply` items is one place and way the value is set: `{hosts, scheme, username,
-  header, paths, push_ref}`.
+  header, paths, methods, push_ref}`.
 
 ```json
 {"version": 1,
@@ -370,6 +370,19 @@ values. An entry is one of two kinds:
   So an item can allow a repository's pull requests and leave out their merge. Two
   paths of one host overlap when one request can match both, and a `{}` overlaps
   every segment that is not empty.
+- `methods` lists the HTTP methods the value is set on, 1 to 7 of `GET`, `HEAD`,
+  `POST`, `PUT`, `PATCH`, `DELETE` and `OPTIONS`; absent means every method. With
+  `"methods": ["GET", "HEAD"]` on `api.git.example`, the proxy sets the token only on
+  `GET` and `HEAD` requests to the item's paths. A `POST` to the same paths gets no
+  value from the item, and the gateway decides it as a request to a path that no apply
+  item covers: under `enforce` it passes only when the run policy's `egress.paths` for
+  the host match it, and the host gets it with no credential. A request with an
+  `X-HTTP-Method-Override`, `X-HTTP-Method` or `X-Method-Override` header gets no value
+  from an item with `methods`. A host that reads the method from the body, such as a
+  `_method` form field, can still get another method with the value. Two items of one
+  credential with the same scheme, username, header and `push_ref` may share paths
+  when their `methods` differ, such as `["GET", "HEAD"]` and `["POST"]`. An adapter's
+  output may have `methods` on an item in the same form.
 - `push_ref` is the one branch a git push through the item may change, such as
   `refs/heads/qory/wi_01`. The proxy reads every push to a host of a credential before
   it sends a byte: each ref the push creates, updates or deletes must be `push_ref`.
@@ -394,8 +407,10 @@ values. An entry is one of two kinds:
   opens them. The values stay outside the container. A model key's value that starts
   with none of its `key_prefixes` stops the run with `run_configuration_invalid`.
 - The control plane may send a value with `expires_at`, when it stops working, and
-  `apply`, where it is set. `apply` may narrow the entry's items, such as to fewer hosts
-  or paths, with the same `push_ref`, and never widen them. A value that expired
+  `apply`, where it is set. `apply` may narrow the entry's items, such as to fewer hosts,
+  paths or methods, with the same `push_ref`, and never widen them. Each item lies
+  within one item of the entry: an item with no `methods` lies only within an entry item
+  with no `methods`. A value that expired
   before the run started, or an item outside its entry, stops the run with
   `run_configuration_invalid`.
 - The gateway fetches a value with `expires_at` again 5 minutes before it expires, and
@@ -598,8 +613,10 @@ push proxy."
   ([the push proxy](go.md#the-push-proxy)). The push proxy allows the push credentials'
   hosts alone. It sets the push value only on the paths of the push items, and returns
   a `403` for a path that no item covers.
-- The push proxy checks paths, not methods. On a path an item covers, every method gets
-  the push value: under the item `/example-org/app.git/*`, a `GET` of
+- On a path an item covers, a request gets the push value when the item has no
+  `methods` or lists the request's method; a request with another method goes out with
+  no value. A git push among them gets the branch guard's `403`, as on a path that no
+  item covers. Under the item `/example-org/app.git/*`, a `GET` of
   `/example-org/app.git/info/refs` and a `POST` of
   `/example-org/app.git/git-receive-pack` pass, and `GET
   /example-org/other.git/info/refs` gets a `403`. The branch guard limits each git push

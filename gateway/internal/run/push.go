@@ -2,6 +2,7 @@ package run
 
 import (
 	"slices"
+	"strings"
 
 	"github.com/qoryai/forager/accesskey"
 	"github.com/qoryai/forager/gateway/internal/proxy"
@@ -20,8 +21,8 @@ func (r *Run) HasPush() bool {
 // credential of the run configuration the run starts with that the push proxy cannot
 // set: one with placeholders, which no session gets, and two items of push credentials,
 // of one credential or of two, that are for one exact host when one of them has no
-// paths, or when their paths overlap. A work or harness credential on the same host is
-// no conflict: no proxy sets two purposes.
+// paths, or when their paths overlap, as [firstConflict] decides. A work or harness
+// credential on the same host is no conflict: no proxy sets two purposes.
 func (r *Run) checkPush() error {
 	var items []applyItem
 	for _, c := range r.stored {
@@ -33,7 +34,7 @@ func (r *Run) checkPush() error {
 				"Remove placeholders from push credentials: no session gets a push credential.\nThe push credential %s has placeholders.", accesskey.ShownName(c.Name, true))
 		}
 		for _, a := range c.Applies() {
-			items = append(items, applyItem{c.Name, a.Hosts, a.Paths})
+			items = append(items, applyItem{c.Name, a})
 		}
 	}
 	c, ok := firstConflict(items)
@@ -121,18 +122,17 @@ func (r *Run) PushUses() []proxy.Credential {
 		}
 		for _, a := range r.applies[name] {
 			out = append(out, proxy.Credential{Name: name, Hosts: slices.Clone(a.Hosts), Scheme: a.Scheme, Username: a.Username, Header: a.Header,
-				Paths: slices.Clone(a.Paths), PushRef: a.PushRef, Value: value, Stored: true, Rejected: r.renew.rejected(name)})
+				Paths: slices.Clone(a.Paths), Methods: slices.Clone(a.Methods), PushRef: a.PushRef, Value: value, Stored: true, Rejected: r.renew.rejected(name)})
 		}
 	}
 	return out
 }
 
-// applyItem is one apply item of a harness or a push credential: the credential's name, and
-// the item's hosts and paths.
+// applyItem is one apply item of a harness or a push credential: the credential's name,
+// and the item.
 type applyItem struct {
-	name  string
-	hosts []string
-	paths []string
+	name string
+	server.Apply
 }
 
 // conflict is two apply items on one exact host that one proxy cannot set both of: first
@@ -152,21 +152,27 @@ func (c conflict) names() []string {
 }
 
 // firstConflict is the first conflict among items, in their order, and whether there is
-// one.
+// one. Two items of one credential with the same scheme, username, header and push_ref
+// that differ only in methods ([policy.SameMethods]) are no conflict: whichever matches
+// a request, the proxy sets the same value the same way.
 func firstConflict(items []applyItem) (conflict, bool) {
 	for i, u := range items {
 		for _, other := range items[:i] {
-			for _, host := range u.hosts {
-				if !slices.Contains(other.hosts, host) {
+			if other.name == u.name && other.Scheme == u.Scheme && other.Username == u.Username && strings.EqualFold(other.Header, u.Header) &&
+				other.PushRef == u.PushRef && !policy.SameMethods(other.Methods, u.Methods) {
+				continue
+			}
+			for _, host := range u.Hosts {
+				if !slices.Contains(other.Hosts, host) {
 					continue
 				}
 				c := conflict{first: other.name, second: u.name, host: host, one: other.name == u.name}
-				if len(u.paths) == 0 || len(other.paths) == 0 {
+				if len(u.Paths) == 0 || len(other.Paths) == 0 {
 					c.pathless = true
 					return c, true
 				}
-				for _, x := range other.paths {
-					if slices.ContainsFunc(u.paths, func(y string) bool { return policy.OverlapPaths(x, y) }) {
+				for _, x := range other.Paths {
+					if slices.ContainsFunc(u.Paths, func(y string) bool { return policy.OverlapPaths(x, y) }) {
 						return c, true
 					}
 				}

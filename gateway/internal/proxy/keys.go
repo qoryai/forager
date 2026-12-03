@@ -8,6 +8,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 
@@ -121,6 +122,10 @@ type resend struct {
 	// clean is the request's clean path, which the paths of the next key's credential
 	// must match, as [terminator.credentialFor] checks.
 	clean string
+	// method is the request's method as [credentialMethod] reads it, which the methods
+	// of the next key's credential must list when it has any, as
+	// [terminator.credentialFor] checks.
+	method string
 	// name is the key the request goes with, the one the proxy set last.
 	name string
 	// scan is true for a POST to the stream path of the model API: the proxy reads its
@@ -252,11 +257,15 @@ func resendOf(r *http.Request) *resend {
 }
 
 // cred is the credential of the key name among rs's that the proxy sets on the request:
-// the first one with the first credential's scheme, username and header, whose paths
-// cover every path or match rs's path. Nil for none.
+// the first one with the first credential's scheme, username and header, whose methods
+// list rs's method or are none, and whose paths cover every path or match rs's path.
+// Nil for none.
 func (rs *resend) cred(name string) *Credential {
 	for _, c := range rs.creds {
 		if c.Name != name || c.Scheme != rs.first.Scheme || c.Username != rs.first.Username || !strings.EqualFold(c.Header, rs.first.Header) {
+			continue
+		}
+		if c.Methods != nil && !slices.Contains(c.Methods, rs.method) {
 			continue
 		}
 		if c.Paths == nil {
@@ -520,7 +529,7 @@ func (s *streamWatch) dispatch() {
 // credentials, clean is the request's clean path, and scan is true for a POST to the
 // model API's stream path.
 func (p *Proxy) withResend(ctx context.Context, r *http.Request, k *keyGroup, c *Credential, creds []*Credential, clean string, scan bool) context.Context {
-	rs := &resend{k: k, first: c, name: c.Name, clean: clean, scan: scan, model: k.messages != "" && clean == k.messages}
+	rs := &resend{k: k, first: c, name: c.Name, clean: clean, method: credentialMethod(r), scan: scan, model: k.messages != "" && clean == k.messages}
 	for _, h := range creds {
 		if k.g.Has(h.Name) {
 			rs.creds = append(rs.creds, h)

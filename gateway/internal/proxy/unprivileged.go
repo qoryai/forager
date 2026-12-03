@@ -32,6 +32,18 @@ var stepReadMethods = []string{http.MethodGet, http.MethodHead}
 // [Credential.StepRead] that has any of them gets a 403.
 var methodOverrides = []string{"X-HTTP-Method-Override", "X-HTTP-Method", "X-Method-Override"}
 
+// credentialMethod is the method the proxy picks a credential by for r: r's method, or
+// "" when r has any of [methodOverrides], so that only a credential without methods
+// matches it. A host can read such a header in place of the method.
+func credentialMethod(r *http.Request) string {
+	for _, name := range methodOverrides {
+		if hasHeader(r.Header, name) {
+			return ""
+		}
+	}
+	return r.Method
+}
+
 // stepRead reports whether r of an unprivileged connection may get a credential with
 // [Credential.StepRead]: its method is one of [stepReadMethods], and it has none of
 // [methodOverrides], empty or not, case ignored and an underscore read as a dash.

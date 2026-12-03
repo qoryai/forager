@@ -188,7 +188,7 @@ func TestAPathNoCredentialMatchesHasThePolicysRule(t *testing.T) {
 			p.NodePaths(c.node)
 		}
 		p.Terminate(nil, creds, c.paths, nil)
-		_, rule, allowed, cred := p.term.Load().path("github.com", c.path, policy.Enforce)
+		_, rule, allowed, cred := p.term.Load().path("github.com", http.MethodGet, c.path, policy.Enforce)
 		name := ""
 		if cred != nil {
 			name = cred.Name
