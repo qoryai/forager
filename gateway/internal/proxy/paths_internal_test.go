@@ -1,15 +1,17 @@
 package proxy
 
 import (
+	"net/http"
 	"testing"
 
 	"github.com/qoryai/forager/policy"
 )
 
-// decidePath is how the terminator decides one request's path, under the proxy's mode.
+// decidePath is how the terminator decides the path of one GET request, under the
+// proxy's mode.
 func decidePath(t *testing.T, p *Proxy, host, path string) (rule string, allowed bool) {
 	t.Helper()
-	_, rule, allowed, _ = p.term.Load().path(host, path, p.rules.Load().mode)
+	_, rule, allowed, _ = p.term.Load().path(host, http.MethodGet, path, p.rules.Load().mode)
 	return rule, allowed
 }
 

@@ -422,14 +422,15 @@ func (c RunCredential) Work() bool { return !c.Harness() && !c.Push() }
 
 // Apply is one item of a host credential's apply, run-configuration.schema.json: the
 // hosts its value is set on, the scheme with its username or header, the paths, nil
-// for every path, and PushRef, the one ref a git push through it may create, update or
-// delete, empty when it may push none.
+// for every path, the HTTP methods, nil for every method, and PushRef, the one ref a
+// git push through it may create, update or delete, empty when it may push none.
 type Apply struct {
 	Hosts    []string `json:"hosts"`
 	Scheme   string   `json:"scheme"`
 	Username string   `json:"username,omitzero"`
 	Header   string   `json:"header,omitzero"`
 	Paths    []string `json:"paths,omitzero"`
+	Methods  []string `json:"methods,omitzero"`
 	PushRef  string   `json:"push_ref,omitzero"`
 }
 

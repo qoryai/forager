@@ -26,6 +26,21 @@ const harnessDoc = `{"version":1,"security_policy":{"version":1,"egress":{"mode"
 	`{"name":"work-1","purpose":"work","apply":[{"hosts":["git.example"],"scheme":"basic","username":"x-access-token"}],"placeholders":["GIT_TOKEN"]},` +
 	`{"name":"harness-1","purpose":"harness","apply":[{"hosts":["git.example"],"scheme":"basic","username":"x-access-token","paths":["/example-org/harness.git/*"]}]}]}`
 
+// TestTheStackProxysCredentialsKeepTheirMethods pins methods on a harness item: the
+// stack proxy's credential has the item's methods, and one without them has none.
+func TestTheStackProxysCredentialsKeepTheirMethods(t *testing.T) {
+	doc := strings.Replace(harnessDoc, `"paths":["/example-org/harness.git/*"]}`, `"paths":["/example-org/harness.git/*"],"methods":["GET","HEAD"]}`, 1)
+	for _, c := range []struct {
+		doc  string
+		want []string
+	}{{doc, []string{"GET", "HEAD"}}, {harnessDoc, nil}} {
+		r := open(t, run.Config{RunID: runID, Wall: true, Server: true, Fetched: computed(t, c.doc, digest('1')), Secrets: (&controlPlane{answer: harnessValue}).fetch})
+		if uses := r.StackUses(); len(uses) != 1 || !slices.Equal(uses[0].Methods, c.want) || (uses[0].Methods == nil) != (c.want == nil) {
+			t.Errorf("the stack proxy's credentials %+v; want harness-1 with the methods %q", uses, c.want)
+		}
+	}
+}
+
 // harnessValue is the fake value the server opens for each credential name.
 func harnessValue(name string, _ int) (answer, error) { return answer{value: "value-of-" + name}, nil }
 

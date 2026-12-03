@@ -492,6 +492,39 @@ func TestAResendNeedsTheNextKeysPaths(t *testing.T) {
 	}
 }
 
+// TestAResendNeedsTheNextKeysMethods pins the methods of the next key's credential: a
+// POST, refused for the active key, does not go again with a key whose credential lists
+// GET alone, nor, with a method-override header, with one whose credential lists POST.
+func TestAResendNeedsTheNextKeysMethods(t *testing.T) {
+	for _, c := range []struct {
+		methods  []string
+		override bool
+	}{{[]string{http.MethodGet}, false}, {[]string{http.MethodPost}, true}} {
+		f := newKeyFixture(t)
+		f.p.term.Load().creds[1].Methods = c.methods
+		f.up.answers["model"] = limited
+		req, _ := http.NewRequest(http.MethodPost, "https://"+keyHost+"/v1/messages", strings.NewReader("{}"))
+		req.Header.Set("Authorization", "Bearer "+link.KeyPlaceholder("model"))
+		if c.override {
+			req.Header.Set("X-HTTP-Method-Override", http.MethodPost)
+		}
+		resp, err := f.client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusTooManyRequests {
+			t.Errorf("%v, override %t: the session got %d; want the refusal", c.methods, c.override, resp.StatusCode)
+		}
+		if got := keysOf(f.up.taken()); strings.Join(got, ",") != "model" {
+			t.Errorf("%v, override %t: the provider got %v; want model alone", c.methods, c.override, got)
+		}
+		if !f.g.Passed() {
+			t.Errorf("%v, override %t: the group is not stopped", c.methods, c.override)
+		}
+	}
+}
+
 // TestConcurrentRequestsSwitchKeys sends requests at once while model and model-2
 // refuse: every request gets model-3's answer, for the race detector.
 func TestConcurrentRequestsSwitchKeys(t *testing.T) {

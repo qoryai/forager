@@ -552,6 +552,33 @@ func renewsPush(t *testing.T, push bool) {
 	h.close()
 }
 
+// TestThePushProxySetsAPushCredentialOnItsMethodsAlone pins methods on a push item:
+// the push proxy sets push-1, whose item lists GET alone, on git's GET of the refs;
+// git's POST of the push gets the branch guard's 403 and reaches nothing; another POST
+// on the item's paths reaches the origin with no value.
+func TestThePushProxySetsAPushCredentialOnItsMethodsAlone(t *testing.T) {
+	doc := strings.Replace(pushRunDoc(true), `"push_ref":"`+pushWorkItem+`"}`, `"push_ref":"`+pushWorkItem+`","methods":["GET"]}`, 1)
+	o := newPushOrigin(t, doc)
+	a := o.h.open(server.LinkRunRequest{})
+	push := o.client(t, a, a.PushProxySecret)
+	if got := send(t, push, o.port, http.MethodGet, pushRefs, "", ""); got.status != http.StatusOK {
+		t.Errorf("git's GET of the refs: %+v", got)
+	}
+	if got := send(t, push, o.port, http.MethodPost, "/example-org/app.git/git-receive-pack", "application/x-git-receive-pack-request", receivePack(pushWorkItem)); got.status != http.StatusForbidden || !strings.HasPrefix(got.body, pushRefused) {
+		t.Errorf("the push of the work item's branch: %+v; want the branch guard's 403", got)
+	}
+	if got := send(t, push, o.port, http.MethodPost, "/example-org/app.git/other", "application/json", "{}"); got.status != http.StatusOK {
+		t.Errorf("another POST on the item's paths: %+v", got)
+	}
+	basic := "Basic " + base64.StdEncoding.EncodeToString([]byte("x-access-token:"+pushSecretWord))
+	want := []string{"GET /example-org/app.git/info/refs " + basic, "POST /example-org/app.git/other "}
+	if got := o.requests(); !slices.Equal(got, want) {
+		t.Errorf("the origin got\n%q\nwant\n%q", got, want)
+	}
+	o.h.post(started(a.RunID, nil), applied(a.RunID, a.Applied), exited(a.RunID))
+	o.h.close()
+}
+
 // TestAWalledRunsPushProxyIsGuarded pins the guard on the push proxy of a walled run, as
 // on the run's proxy: a push credential's host that resolves to the gateway's machine,
 // localhost, which neither the node's policy nor the run's lists by name, gets the

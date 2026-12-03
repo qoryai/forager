@@ -129,3 +129,25 @@ func TestOverlapPathsWithBraces(t *testing.T) {
 		}
 	}
 }
+
+// TestSameMethods pins the methods part of Qory Apiary's group key: the same methods in
+// any order are the same set, and nil, every method, is not the list of all seven.
+func TestSameMethods(t *testing.T) {
+	all := []string{"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"}
+	for _, c := range []struct {
+		a, b []string
+		same bool
+	}{
+		{nil, nil, true},
+		{[]string{"GET", "HEAD"}, []string{"HEAD", "GET"}, true},
+		{all, all, true},
+		{nil, all, false},
+		{all, nil, false},
+		{[]string{"GET"}, []string{"GET", "HEAD"}, false},
+		{[]string{"GET"}, []string{"POST"}, false},
+	} {
+		if got := policy.SameMethods(c.a, c.b); got != c.same {
+			t.Errorf("SameMethods(%q, %q) = %t, want %t", c.a, c.b, got, c.same)
+		}
+	}
+}

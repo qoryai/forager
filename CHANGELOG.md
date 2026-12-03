@@ -10,6 +10,12 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Upgrading
 
+- Expect `methods` on an `apply` item of an adapter's answer to take effect: the
+  gateway sets the item's token only on the methods it lists. Before this change the
+  gateway ignored `methods`. A list that is empty, has a method twice, or has a method
+  in lower case or outside `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE` and
+  `OPTIONS` now fails `credential.schema.json`, and the run does not start.
+
 - Read `session` in the query of each run API request that Qory Apiary gets,
   `?session=<n>`: the number of the session that sent it, `0` for none, which the
   signature covers as part of the target. The run's forwarder sets `Qory-Session` on
@@ -457,6 +463,31 @@ release may change what an existing document does, and says so under Upgrading.
   `steps: "read"` on each use. Sessions get the credential as before. A gateway built
   before this change refuses a run configuration with `steps`
   (`run_configuration_invalid`).
+- Add `methods` to an `apply` item, of a host credential or of an adapter's answer, to
+  set the value on those HTTP methods alone: 1 to 7 of `GET`, `HEAD`, `POST`, `PUT`,
+  `PATCH`, `DELETE` and `OPTIONS`, in upper case, none twice. Absent means every
+  method, as before. The proxy compares a request's method with the list exactly. A
+  request to the item's hosts and paths with another method, `get` or `PROPFIND`
+  among them, gets no value from the item, and the gateway decides it as a request to
+  a path that no apply item covers. The push proxy, which returns `403` for a path
+  that no push item covers, sends such a request on a covered path with no value. A
+  git push among them gets the branch guard's `403`, as on a path that no item
+  covers. `TRACE` and `TRACK` keep their `405`. A request with an
+  `X-HTTP-Method-Override`, `X-HTTP-Method` or `X-Method-Override` header gets no
+  value from an item with `methods`. A host that reads the method from the body, such
+  as a `_method` form field, can still get another method with the value. Two items
+  of one credential with the same scheme, username, header and `push_ref` that differ
+  only in `methods`, as sets, may share paths, and the proxy sets the first of them
+  whose methods and paths match a request; an item without `methods` and an item with
+  all seven differ. Each item of an answer to the secrets request lies within one
+  entry item, with its `methods` among that item's, and an item without `methods` only
+  within an entry item without them. Any other answer stops the run,
+  `run_configuration_invalid`, with `Tell whoever runs the control plane: credential
+  "forge" sets git.example on other methods`. An adapter's renewal that answers other
+  methods is reported and not taken, as for other paths. `server.Apply.Methods`,
+  `sealed.Apply.Methods` and `policy.SameMethods` follow. A gateway built before this
+  change refuses a run configuration with `methods` (`run_configuration_invalid`), and
+  an adapter's answer whose `must_understand` lists them.
 - `key-shapes.json` and `key-shapes.schema.json`: the default key shapes that a masker
   replaces with `***` are a data file, which `mask.Shapes()` reads. Each shape has a
   `name`, a `prefix`, `any_case`, `blank`, an `alphabet` of ranges and single

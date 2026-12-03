@@ -142,6 +142,9 @@ func metaJSON(v Value) ([]byte, error) {
 			if a.Paths != nil {
 				apply = list(append(apply, ','), "paths", a.Paths)
 			}
+			if a.Methods != nil {
+				apply = list(append(apply, ','), "methods", a.Methods)
+			}
 			if a.PushRef != "" {
 				apply = append(apply, `,"push_ref":`...)
 				apply, _ = jsontext.AppendQuote(apply, a.PushRef)
