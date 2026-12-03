@@ -85,3 +85,15 @@ func TestStoredItemsThatDifferOnlyInMethodsShareAPath(t *testing.T) {
 		t.Errorf("%v", err)
 	}
 }
+
+// TestARenewalWithOtherMethodsIsNotTaken pins methods in an answer's shape: a renewal
+// whose item has no methods, after a start whose item had GET, is reported and not
+// taken, as one with other paths is.
+func TestARenewalWithOtherMethodsIsNotTaken(t *testing.T) {
+	start := &answer{Version: 1, Token: "t", Apply: []apply{{Hosts: []string{"a.example"}, Scheme: "bearer", Methods: []string{"GET"}}}}
+	every := `echo '{"version":1,"token":"t","expires_at":"2099-01-01T00:00:00Z","apply":[{"hosts":["a.example"],"scheme":"bearer"}]}'` + "\n"
+	want := "credential product was not renewed: the adapter answered with other hosts, schemes, paths or methods than when the run started"
+	if l := renewReport(t, "product", every, start.shape()); l != want {
+		t.Errorf("a renewal without the start's methods:\n got %s\nwant %s", l, want)
+	}
+}

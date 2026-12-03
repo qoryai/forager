@@ -499,8 +499,10 @@ func keyGroups(stored []Stored) []KeyGroup {
 // a model key stored in the control plane with paths, such as /backend-api/codex/*,
 // beside a host credential with other paths of its host. Two uses of one credential
 // with the same scheme, username, header and push_ref that differ only in methods
-// ([policy.SameMethods]) are not checked against each other: whichever matches a
-// request, the proxy sets the same value the same way.
+// ([policy.SameMethods]) are not checked against each other: the proxy sets the first
+// whose methods and paths match a request. For a credential with one value, such as
+// the server's, that is the same value set the same way; of an adapter's items with a
+// token each, the first item's token.
 // Under enforce it refuses a host the run's allow list does not cover, a model key's
 // host being its endpoint's: a credential for a host the run never reaches is a
 // mistake to hear of before the run, not during it.

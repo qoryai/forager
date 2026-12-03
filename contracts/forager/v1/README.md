@@ -846,8 +846,10 @@ The proxy sets the credential whose paths match the request, and a request that 
 credential's paths match gets none. A credential without `paths` stays alone on its
 hosts. Two items of one credential with the same scheme, username, header and
 `push_ref` that differ only in `methods`, as sets, are exempt from both rules, for work,
-harness and push credentials alike: whichever matches a request sets the same value the
-same way. So an item with `["GET", "HEAD"]` and an item with `["POST"]` may share a path.
+harness and push credentials alike. The proxy sets the first of them whose methods and
+paths match a request: for a credential of the run configuration, which has one value,
+either one sets the same value the same way, and of an adapter's items with a `token`
+each, the first item's token is set. So an item with `["GET", "HEAD"]` and an item with `["POST"]` may share a path.
 An item without `methods` and an item with all seven differ too. Every answer from the
 host has the value of each of its credentials replaced (The answer, below). Two
 installation tokens on `github.com`, one for
@@ -1027,7 +1029,9 @@ request (§The server, Secrets).
   The proxy sets the value only on a request whose method the list contains, compared
   exactly. A request to the item's hosts and paths with another method goes out with no
   credential and no refusal for its method, as a request to a path that no item covers
-  (§The policy, Matching a path). With `["GET", "HEAD"]`, an item sets a forge token on
+  (§The policy, Matching a path). The push proxy, which returns `403` for a path that no
+  push item covers, sends such a request on a covered path with no value (Push
+  credentials, below). With `["GET", "HEAD"]`, an item sets a forge token on
   the reads of a repository, and a `POST` that would open a pull request reaches the
   forge with no token.
 - An item's `push_ref`, optional, is the one branch a git push through the item may

@@ -200,3 +200,25 @@ func TestCredentialsThatDifferInMethodsShareAPath(t *testing.T) {
 		}
 	}
 }
+
+// TestAReloadComparesTheCredentialsMethods pins samePaths, which closes a terminated
+// connection at a reload when it is false: credentials whose methods differ, nil and
+// a list included, are not the same paths, and the same methods are.
+func TestAReloadComparesTheCredentialsMethods(t *testing.T) {
+	with := func(methods ...string) *terminator {
+		return &terminator{creds: []Credential{{Name: "reads", Hosts: []string{"api.git.example"}, Paths: []string{"/repos/*"}, Methods: methods}}}
+	}
+	for _, c := range []struct {
+		before, after *terminator
+		same          bool
+	}{
+		{with("GET"), with("GET"), true},
+		{with(), with(), true},
+		{with("GET"), with("GET", "POST"), false},
+		{with(), with("GET"), false},
+	} {
+		if got := c.before.samePaths(c.after, "api.git.example"); got != c.same {
+			t.Errorf("%q then %q: samePaths %t, want %t", c.before.creds[0].Methods, c.after.creds[0].Methods, got, c.same)
+		}
+	}
+}
