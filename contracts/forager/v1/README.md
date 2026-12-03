@@ -849,10 +849,10 @@ hosts. Two items of one credential with the same scheme, username, header and
 harness and push credentials alike. The proxy sets the first of them whose methods and
 paths match a request: for a credential of the run configuration, which has one value,
 either one sets the same value the same way, and of an adapter's items with a `token`
-each, the first item's token is set. So an item with `["GET", "HEAD"]` and an item with `["POST"]` may share a path.
-An item without `methods` and an item with all seven differ too. Every answer from the
-host has the value of each of its credentials replaced (The answer, below). Two
-installation tokens on `github.com`, one for
+each, the first item's token is set. So an item with `["GET", "HEAD"]` and an item
+with `["POST"]` may share a path. An item without `methods` and an item with all seven
+differ too. Every answer from the host has the value of each of its credentials
+replaced (The answer, below). Two installation tokens on `github.com`, one for
 `/example-org/product.git/*` and one for `/operator-org/harness.git/*`, reach two
 organizations in one run.
 
