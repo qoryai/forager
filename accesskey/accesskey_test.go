@@ -309,9 +309,10 @@ func (v signedVector) body(t *testing.T) []byte {
 	return bytes.TrimSpace(read(t, v.Body))
 }
 
-// TestRequestKnownAnswers signs the published GET strings under the fixture access key
-// and instance id, and checks each string, its length and its signature against the
-// known answer. A signature does not verify for another target, nor for a request
+// TestRequestKnownAnswers signs the published request strings under the fixture access
+// key and instance id, a GET, a GET with a query, a registration and a run API POST
+// whose target has the session in its query, and checks each string, its length and its
+// signature against the known answer. A signature does not verify for another target, nor for a request
 // whose access key id or instance id line differs.
 func TestRequestKnownAnswers(t *testing.T) {
 	k := keys(t)
@@ -320,7 +321,7 @@ func TestRequestKnownAnswers(t *testing.T) {
 		r := accesskey.Request{AccessKeyID: k.AccessKey.AccessKeyID, InstanceID: k.AccessKey.InstanceID, Method: v.Lines[3], Target: v.Lines[4]}
 		if r.Method == http.MethodPost {
 			r.Body = []byte(v.Lines[5])
-			if file := v.body(t); !bytes.Equal(file, r.Body) {
+			if file := v.body(t); v.Body != "" && !bytes.Equal(file, r.Body) {
 				t.Errorf("%s: the body's last line is not the file %s", v.Note, v.Body)
 			}
 		} else {

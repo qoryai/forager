@@ -12,6 +12,31 @@ placeholders (see [credentials](credentials.md#without-a-wall)). Without a wall,
 program that ignores the proxy sends only the placeholder; behind one, its connection
 fails. Tools, path rules and images need a wall.
 
+## The proxy variables
+
+The runtime's environment has `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY`, in upper and
+lower case, and `NODE_USE_ENV_PROXY=1`, with or without a wall. Behind a wall, every
+container the wall starts has them too: setup, steps and After. `NO_PROXY` is
+`localhost,127.0.0.1,::1`.
+
+Without `NODE_USE_ENV_PROXY=1`, Node's built-in `fetch` and `https` connect directly and
+ignore the other variables, so behind a wall their requests to outside hosts fail. With
+it, they use the proxy in Node 24.0 and later and in Node 22.21 and later, with these
+limits:
+
+- Node before 22.21 ignores the variable.
+- Node 24.0 to 24.4 sends `fetch` through the proxy, and not `https`.
+- Bun's `node:https` ignores the variable.
+- A program that passes an agent of its choice to `https` uses that agent's proxy
+  setting, not the variable.
+- A container that the agent starts with nested Docker gets `HTTP_PROXY`, `HTTPS_PROXY`
+  and `NO_PROXY` from the docker command's configuration, and not `NODE_USE_ENV_PROXY`:
+  pass `--env NODE_USE_ENV_PROXY=1` to `docker run`.
+
+A value that the server, the run, the machine or the harness passes for any of these
+names is denied: see the contract's
+[denied names](../contracts/forager/v1/README.md#variables).
+
 ## How it works
 
 ```
@@ -34,8 +59,8 @@ fails. Tools, path rules and images need a wall.
 - The agent's container is on a network with no route out.
 - On the inside network, the relay is the one peer the agent's container reaches; the
   engine's host is not one.
-- The relay copies a fixed port to the gateway's proxy, opening every connection with the
-  run's proxy secret, and decides nothing. It forwards no packet between its networks.
+- The relay copies a fixed port to the run's forwarder, opening every connection with the
+  run's hop token, and decides nothing. It forwards no packet between its networks.
 - Neither the relay nor the agent's container runs the image's health check.
 - With `SessionSpec.After`, once the runtime exits the session removes the agent's
   container and starts After's: a container of the same image on the same inside
@@ -227,7 +252,8 @@ route out leads to the gateway's proxy.
 - The session asks the gateway for a walled run, with the machine's images. The run
   answer names the image the run starts in, the run's certificate authority, which the
   enclosure trusts, and the placeholders the enclosure gets in place of the gateway's
-  credentials. The run's proxy secret goes to the wall's relay alone.
+  credentials. The run's proxy secret stays outside the wall: the wall's relay gets a hop
+  token, which the run's forwarder checks and replaces.
 
 The Docker adapter uses the `docker` command, and whatever engine it reaches:
 
@@ -311,8 +337,63 @@ system's roots, or the authorities of its CA file, and its pin when one is set.
   closes the connection. See
   [the session behind a separate gateway](go.md#the-session-behind-a-separate-gateway).
 
-On one machine nothing changes: the relay sends the run's proxy secret, and the
-forwarder passes the connection on to the gateway's proxy on loopback as it is.
+On one machine the relay opens every connection with a hop token in the same way, and the
+forwarder opens the gateway's proxy on loopback with the run's proxy secret, which the
+wall never gets, before what the relay sent.
+
+### Step containers and the engine
+
+A step container runs with `--security-opt seccomp=builtin`: the engine's built-in
+seccomp profile, whatever profile the daemon sets for other containers. With no
+capability, a process in it cannot call `mount` or `unshare`, so a step cannot mount
+over its read-only places. Before the first step of a run, the wall asks the engine with
+`docker info`. When the wall's command is not `docker`, such as `podman` or `nerdctl`,
+it refuses the step with `Use the docker command for a run with steps: the wall's command
+is podman.`, since the check reads Docker's engine information only. It refuses the step
+with `Run steps on an engine with seccomp on and a default runtime that steps support.`
+and the cause on a second line, when:
+
+- the engine reports no seccomp in `SecurityOptions`, as on a kernel without it, where
+  the engine runs the container with no profile;
+- the step's runtime, the run's or else the engine's `DefaultRuntime`, is not listed in
+  `wall/step-runtimes.json`: `runc`, `io.containerd.runc.v2` and `crun`. The second line
+  lists them. A runtime that applies the seccomp profile as these do joins the list
+  there, with no code change; the session checks a run's runtime against the same
+  list.
+
+The same `docker info` reads `DockerRootDir`, the folder where the engine keeps the
+containers' writable layers. When it is a folder on this machine, `StepDataDir` returns
+it, and the session keeps 1 GiB free on its disk while a step runs. On Docker Desktop and
+with a remote daemon, the folder is on the daemon's disk, not this machine's, and is
+missing here: `StepDataDir` returns `""` and that disk has no floor.
+
+### Step containers and the relay's restart
+
+A step container of `(*session.Run).RunStep`, and a setup container started with
+`SetupSpec.Unprivileged`, reach the gateway through the same relay. From before such a
+container starts until the next join or setup without `Unprivileged`, the run's
+forwarder marks every connection of the relay: on one machine it opens the gateway's
+proxy with `QORY-UNPRIVILEGED` and the proxy secret, and behind a separate gateway it
+sends `QORY-UNPRIVILEGED` and the run key inside TLS. The proxy applies the run's allow
+list to each request on a marked connection and records it, but sets no credential,
+reaches no tool and returns `403` `unprivileged` for the run API. The one exception is a
+credential with `steps: "read"`: the proxy sets it on an exact `GET` or `HEAD` to its
+hosts and paths, and returns `403` for any other method but `TRACE` and `TRACK`, which
+get `405`, or a method-override header, to its hosts
+([package sources for steps](credentials.md#package-sources-for-steps)).
+
+A request a step container sent may still sit in the relay when the step ends. So the
+join or setup that ends the marking first sets a new hop token in the forwarder, in the
+same step as the end of the marking, then removes the relay with `docker rm --force` and
+starts it again with the new token. A connection with the old token is closed at the
+forwarder unanswered; one the forwarder took before the swap keeps its mark. Steps that
+follow one another share one restart.
+
+The step container itself is a container of the run's image on the inside network, as
+the wall's user with the hardening of After's container, no hook socket, no nested Docker
+daemon and no token. The Docker adapter creates it with `docker create`, attaches with
+`docker start --attach`, stops it with `docker stop -t 5`, reads its exit status and
+`OOMKilled` with `docker inspect`, and removes it with `docker rm --force`.
 
 ### Forager's files
 
@@ -343,8 +424,7 @@ are the run's, and lie in Forager's files. Forager's files are:
     directory, `gateway.Config.Dir`, and where it keeps the runs' records.
 - The private directories in the system's temporary directory where every run on the
   machine makes its record socket, `qory-run-*`, and where the Docker wall writes a
-  run's environment files, `qory-wall-*`, the relay's with the proxy's secret among
-  them.
+  run's environment files, `qory-wall-*`, the relay's with the hop token among them.
 - The private directories in the system's temporary directory where every gateway on the
   machine makes its link's socket, `qory-link-*`, for a session in another process; a
   session in the same process as the gateway reaches it in memory, never by that path
@@ -895,7 +975,8 @@ The case "a read-only file at /etc/codex/hooks.json stays as it is" of the
 [conformance suite](../e2e/docker_test.go) checks this against Docker, with the file
 at mode `0666` on the node, so the read-only bind alone stops a write. Under nested
 Docker this is unverified, as for every mount at a target
-([Mounts at a target](#no-bind-from-a-place-an-agent-can-change)).
+([Mounts at a target](#no-bind-from-a-place-an-agent-can-change)), and the agent can
+replace the file through the daemon ([Nested Docker](#nested-docker)).
 
 ### The measure of the enclosure
 
@@ -1102,15 +1183,18 @@ if err := run.RemoveSetup(ctx); err != nil {
   relay. It gets the working folder, writable, and the helper and the run's bundle,
   read-only: no home, run directory, hook socket or engine socket. It gets no host
   proxy's URL or password.
-- Fill `Env` from `run.AgentEnv(sessionSpec)`, the session's full spec, so the setup
-  container gets the agent's variables. The result has `QORY_RUN_SYSTEM` and
+- Fill `Env` from `run.SetupEnv(sessionSpec)`, the session's full spec. The setup
+  container gets each variable of the server, `--env` and `wall.env` without the prefix
+  under its name, and each `AGENT_X` as `X`, not as `AGENT_X`, when no value of `X` is
+  set; the agent gets only the
+  `AGENT_` ones ([variables](server.md#variables)). The result has `QORY_RUN_SYSTEM` and
   `QORY_RUN_REPOSITORIES` when the server sets them, and `Setup` accepts both. `Setup`
   refuses, before any step, a value for one of the run's placeholders
   (`placeholder_conflict`), any other `QORY_` name, `QORY_RUN_ID`, `QORY_SESSION` and
   `QORY_RUN_SOCKET` among them, or a name the machine's credentials are read from
   (`variable_reserved`), and a name of `denied-variables.json`, such as `LD_PRELOAD`; for
-  a credential's name of that list, such as `GH_TOKEN`, the error starts with `Move
-  GH_TOKEN to the gateway's credentials in forager.yaml`.
+  a credential's name of that list, such as `GH_TOKEN`, the error starts with `Remove
+  GH_TOKEN from the setup's variables: the gateway gives the agent its forge token.`
 - It runs until the run closes, unless you call `RemoveSetup`. While it runs, the agent
   reaches a service that setup starts by the name `qory-setup`, such as
   `qory-setup:5432`, and that service can write the working folder. Send a service's
@@ -1174,6 +1258,13 @@ the mounts the run lists as the machine's root. It has not been verified. So:
 
 - the option may change;
 - a run that uses it mounts nothing the machine's root must protect.
+
+In a session with Docker, a read-only mount protects nothing from the agent. The agent
+reaches the daemon inside its container, and through it the agent can replace what is
+mounted read-only there. No test has tried this. The agent gets no secret and no network
+path from it: the relay's token and the session's table stay outside the container, and
+the network's limits sit outside it too. The files behind those mounts on the machine stay
+as they are.
 
 ## The details
 

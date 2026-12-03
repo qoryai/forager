@@ -94,16 +94,18 @@ func TestEverySchemaCompiles(t *testing.T) {
 
 // TestDocumentFixturesValidate pins that every policy, server, configuration, run
 // registration, run configuration, attach answer, outcome, batch answer, API format,
-// descriptor, model keys report, model keys answer, secrets request and adapter's
-// answer fixture passes its schema.
+// descriptor, model keys report, model keys answer, secrets request, adapter's answer
+// and key shapes fixture passes its schema, and so does key-shapes.json, the default key
+// shapes.
 func TestDocumentFixturesValidate(t *testing.T) {
 	s := compile(t, "policy.schema.json", "server.schema.json", "configuration.schema.json",
 		"run-registration.schema.json", "run-configuration.schema.json",
 		"run-attach-answer.schema.json", "run-outcome.schema.json", "batch-answer.schema.json",
 		"api-format.schema.json", "descriptor.schema.json",
 		"model-keys-report.schema.json", "model-keys-answer.schema.json", "secrets-request.schema.json",
-		"credential.schema.json")
+		"credential.schema.json", "key-shapes.schema.json")
 	dirs := map[string]string{
+		"fixtures/key-shapes":        "key-shapes.schema.json",
 		"fixtures/credential":        "credential.schema.json",
 		"fixtures/secrets-request":   "secrets-request.schema.json",
 		"fixtures/model-keys-report": "model-keys-report.schema.json",
@@ -129,6 +131,13 @@ func TestDocumentFixturesValidate(t *testing.T) {
 				t.Errorf("%s: %v", f, err)
 			}
 		}
+	}
+	doc, err := contracts.Document(contracts.KeyShapesFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s["key-shapes.schema.json"].Validate(doc); err != nil {
+		t.Errorf("%s: %v", contracts.KeyShapesFile, err)
 	}
 }
 
@@ -290,7 +299,8 @@ func namedSchema(s map[string]*jsonschema.Schema, f string) string {
 // a session.exited and a run.exited paused with model_key_limit and one of a
 // session.exited alone, the same two with model_key_switch, and with
 // model_key_unauthorized and failed, a batch answer with each of those two stops, a
-// batch of two session.transcript chunks, a batch of a run.exited with a member that
+// batch of two session.transcript chunks, a batch of a session.resume of each state,
+// restored, not_restored and not_asked, a batch of a run.exited with a member that
 // its schema does not define, and refusals from the gateway, two internal
 // ones among them, one whose message spans lines, two 410s with the state and the
 // reason of the run's end, and from apiary.
@@ -458,7 +468,9 @@ const beyondLinkSchema = "-beyond-schema-"
 // session.exited or a session's run.exited failed or cancelled with model_key_limit, a
 // session.exited paused with no reason or with stopped and exit code -1, a session's
 // run.exited paused with no reason, a session.transcript numbered 0, with a negative
-// offset, without its session id or over 32 KiB, a descriptor whose resume has no args,
+// offset, without its session id or over 32 KiB, a session.resume not_restored with no
+// fix, restored with a cause, with a state outside the three or with a cause over 2048
+// characters, a descriptor whose resume has no args,
 // a prefix outside the home or a path without {session_id}, a descriptor rule whose set
 // sets session or a field to an object, whose from_started lists agent_id or is on a
 // hook rule or a rule of runtime.started, or with none of data, set and from_started,
@@ -482,11 +494,21 @@ const beyondLinkSchema = "-beyond-schema-"
 // model key or declared secret has an account_header, or whose resume has a prefix
 // with * or an empty after. For members a reader does not define: a run configuration
 // whose API credential's auth has a must_understand that lists a member the schema
-// does not define, and a run.exited and an adapter's answer with such a list.
+// does not define, and a run.exited and an adapter's answer with such a list. For key
+// shapes: a list that is empty or missing, with a member it does not define, or whose
+// shape has a name in upper case, with two hyphens in a row or a hyphen at the end, an
+// empty prefix or one with a space, an empty alphabet or one with a space or a letter
+// outside ASCII, a min of 7 or a fraction, a max of 4097, any_case or word_start as a
+// string, a pattern member, or no blank or no word_start; and, beyond the schema,
+// which mask.Merge refuses, a name twice or of 65 characters, a prefix of 65, a max
+// below the min, a max of 257 for a prefix whose bytes are all in the alphabet, 65
+// shapes, and an alphabet with a - inside that joins no range, a - first, a range down
+// or a range to -.
 // A fixture whose name contains -beyond-schema- breaks a rule only the gateway checks,
-// or for a descriptor the session, and passes its schema. The longest schema name the
-// file name starts with is the schema, so run-configuration-variable-value-not-string
-// is held to the run configuration and not to a schema named run.
+// or for a descriptor the session, or for key shapes mask.Merge, and passes its schema.
+// The longest schema name the file name starts with is the schema, so
+// run-configuration-variable-value-not-string is held to the run configuration and not
+// to a schema named run.
 func TestInvalidFixturesAreRefused(t *testing.T) {
 	s := compile(t, "policy.schema.json", "server.schema.json", "configuration.schema.json",
 		"run-registration.schema.json", "run-configuration.schema.json", "event.schema.json", "batch.schema.json",
@@ -497,7 +519,7 @@ func TestInvalidFixturesAreRefused(t *testing.T) {
 		"run-attach.schema.json", "run-attach-answer.schema.json", "run-outcome.schema.json",
 		"run-outcome-answer.schema.json", "batch-answer.schema.json",
 		"secrets-request.schema.json", "secrets-answer.schema.json", "sealed-plaintext.schema.json",
-		"credential.schema.json")
+		"credential.schema.json", "key-shapes.schema.json")
 	for _, f := range files(t, "fixtures/invalid") {
 		kind := namedSchema(s, f)
 		schema, ok := s[kind+".schema.json"]

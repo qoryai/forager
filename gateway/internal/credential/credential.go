@@ -80,6 +80,9 @@ type Definition struct {
 	// KeyPrefixes are the prefixes a model key's token must start with; nil for any
 	// token.
 	KeyPrefixes []string
+	// Steps is read for a credential the proxy also sets on a step's GET and HEAD to
+	// its hosts and paths; empty for one no step gets. A model key has none.
+	Steps string
 }
 
 // Use is one way a held token is used: what the proxy needs to know, and what the
@@ -95,6 +98,9 @@ type Use struct {
 	// PushRef is the one ref a git push through the use may create, update or delete;
 	// empty means every push gets a 403 (the proxy's branch guard).
 	PushRef string
+	// Steps is the credential's steps, the same for every use of one credential: read
+	// when the proxy also sets it on a step's GET and HEAD, empty when no step gets it.
+	Steps string
 	// Stored says the credential is the server's, a run configuration's credentials
 	// entry, whose value Qory Apiary sealed to the access key.
 	Stored bool
@@ -122,6 +128,8 @@ type Stored struct {
 	// item on its endpoint's host, or a host credential's items.
 	Apply        []StoredApply
 	Placeholders []string
+	// Steps is the entry's steps: read, or empty when no step gets the value.
+	Steps string
 	// Format, Endpoint and OAuth are an API credential's; empty for a host credential.
 	// AccountHeader and AccountClaim are an API credential's auth's account_header and
 	// account_claim; empty for none.
@@ -283,7 +291,7 @@ func (h *Held) Close() {
 // paths that do not overlap, a host the run's allow list does not cover under enforce,
 // a claim above the definition's own. report hears of a renewal that failed.
 func Resolve(ctx context.Context, defs []Definition, selected []policy.Selected, mode policy.Mode, allow []string, report func(string)) (*Held, error) {
-	return ResolveWith(ctx, defs, selected, nil, "", mode, allow, report)
+	return ResolveWith(ctx, defs, selected, nil, "", mode, allow, report, nil)
 }
 
 // ResolveWith is [Resolve] beside the credentials from the server, stored, which come
@@ -295,8 +303,10 @@ func Resolve(ctx context.Context, defs []Definition, selected []policy.Selected,
 // name of a credential of the machine's that stays is refused, so the record lists each
 // once. The checks of Resolve then cover all of them. defaultName is the run
 // configuration's default_model_provider_credential_name, the name of the model key the
-// runtime starts with, empty when it names none ([Held.setDefaultCredential]).
-func ResolveWith(ctx context.Context, defs []Definition, selected []policy.Selected, stored []Stored, defaultName string, mode policy.Mode, allow []string, report func(string)) (*Held, error) {
+// runtime starts with, empty when it names none ([Held.setDefaultCredential]). shapes
+// are the key shapes replaced with *** in an adapter's line that the gateway reports,
+// the list mask.Merge returns; nil is mask.Shapes.
+func ResolveWith(ctx context.Context, defs []Definition, selected []policy.Selected, stored []Stored, defaultName string, mode policy.Mode, allow []string, report func(string), shapes []mask.Shape) (*Held, error) {
 	out := &Held{}
 	replaced := func(hosts []string) bool {
 		for _, s := range stored {
@@ -328,7 +338,7 @@ func ResolveWith(ctx context.Context, defs []Definition, selected []policy.Selec
 		if len(def.Adapter) == 0 && replaced(def.hosts()) {
 			continue
 		}
-		h := &held{def: def, argument: sel.Argument, report: report, done: make(chan struct{})}
+		h := &held{def: def, argument: sel.Argument, report: report, shapes: shapes, done: make(chan struct{})}
 		answer, err := h.ask(ctx)
 		if err != nil {
 			out.Close()
@@ -344,7 +354,7 @@ func ResolveWith(ctx context.Context, defs []Definition, selected []policy.Selec
 		h.set(answer)
 		h.shape = answer.shape()
 		for i, a := range answer.Apply {
-			out.Uses = append(out.Uses, &Use{Name: def.Name, Argument: sel.Argument, Hosts: a.Hosts, Scheme: a.Scheme, Username: a.Username, Header: a.Header, Paths: a.Paths, PushRef: a.PushRef,
+			out.Uses = append(out.Uses, &Use{Name: def.Name, Argument: sel.Argument, Hosts: a.Hosts, Scheme: a.Scheme, Username: a.Username, Header: a.Header, Paths: a.Paths, PushRef: a.PushRef, Steps: def.Steps,
 				Format: def.Format, Endpoint: def.Endpoint, OAuth: def.OAuth, held: h, index: i})
 		}
 		for _, p := range slices.Concat(def.Placeholders, answer.Placeholders) {
@@ -366,13 +376,13 @@ func ResolveWith(ctx context.Context, defs []Definition, selected []policy.Selec
 		}
 	}
 	for _, s := range stored {
-		h := &held{def: Definition{Name: s.Name}, value: s.Value, group: s.Entry.Group, done: make(chan struct{})}
+		h := &held{def: Definition{Name: s.Name}, value: s.Value, group: s.Entry.Group, shapes: shapes, done: make(chan struct{})}
 		renewed := s.Rejected != nil
 		if renewed {
 			h.onRejected = s.Rejected
 		}
 		for _, a := range s.Apply {
-			out.Uses = append(out.Uses, &Use{Name: s.Name, Hosts: a.Hosts, Scheme: a.Scheme, Username: a.Username, Header: a.Header, Paths: a.Paths, PushRef: a.PushRef, Stored: true,
+			out.Uses = append(out.Uses, &Use{Name: s.Name, Hosts: a.Hosts, Scheme: a.Scheme, Username: a.Username, Header: a.Header, Paths: a.Paths, PushRef: a.PushRef, Steps: s.Steps, Stored: true,
 				Renewed: renewed, Format: s.Format, Endpoint: s.Endpoint, OAuth: s.OAuth, AccountHeader: s.AccountHeader, AccountClaim: s.AccountClaim, held: h})
 		}
 		for _, p := range s.Placeholders {
@@ -789,6 +799,9 @@ func (d Definition) Check() error {
 	if sources != 1 {
 		return fmt.Errorf("credential %s: exactly one of env, file and adapter says where the token comes from", accesskey.ShownName(d.Name, false))
 	}
+	if err := d.checkSteps(); err != nil {
+		return err
+	}
 	if d.Format != "" {
 		if d.Argument != "" && len(d.Adapter) == 0 {
 			return fmt.Errorf("credential %s: an argument is an adapter's; env and file take none", accesskey.ShownName(d.Name, false))
@@ -832,6 +845,26 @@ func (d Definition) Check() error {
 		return err
 	}
 	return apply{Hosts: d.Hosts, Scheme: d.Scheme, Username: d.Username, Header: d.Header}.check()
+}
+
+// checkSteps refuses steps on a model key, a value other than read, and steps on a
+// definition without paths: an adapter's answer then claims paths within them, so the
+// proxy sets the token on a step's request only on the paths of the machine's
+// definition. Each refusal has the fix alone on its first line, which stays within 100
+// characters with a name of 64 characters, and the reason on a second line.
+func (d Definition) checkSteps() error {
+	name := accesskey.ShownName(d.Name, false)
+	switch {
+	case d.Steps == "":
+		return nil
+	case d.Format != "":
+		return fmt.Errorf("credential %s: remove steps\na model key never reaches a step", name)
+	case d.Steps != "read":
+		return fmt.Errorf("credential %s: set steps to read\nread is the one value of steps; or remove steps", name)
+	case len(d.Paths) == 0:
+		return fmt.Errorf("credential %s: add paths\na step gets the credential only on its paths; or remove steps", name)
+	}
+	return nil
 }
 
 // check refuses a run's argument the definition does not provide for.
@@ -919,6 +952,8 @@ type held struct {
 	// panics gets a panic of the renewal's goroutines.
 	panics func(string)
 	shape  string
+	// shapes are the key shapes masked replaces; nil is mask.Shapes.
+	shapes []mask.Shape
 	// placeholders are the definition's placeholders and then the adapter's, each once.
 	placeholders []string
 	// group is the key group of an API credential from the server; empty for every
@@ -1062,11 +1097,15 @@ func (d Definition) prefixError() error {
 	return fmt.Errorf("give the model key %s a token that starts with %s, its key_prefixes: the token starts with none of them", accesskey.ShownName(d.Name, false), strings.Join(shown, " or "))
 }
 
-// masked is s with *** in place of a match of mask.Shapes and of each token the gateway
-// holds for the credential, such as the one a renewal would replace: an adapter's line
-// may contain a key. The masker's copies are overwritten before it returns.
+// masked is s with *** in place of a match of the run's key shapes and of each token the
+// gateway holds for the credential, such as the one a renewal would replace: an
+// adapter's line may contain a key. The masker's copies are overwritten before it
+// returns.
 func (h *held) masked(s string) string {
 	m := mask.New()
+	if h.shapes != nil {
+		m = mask.NewWith(h.shapes)
+	}
 	defer m.Clear()
 	h.mu.Lock()
 	for _, t := range h.tokens {

@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -128,7 +129,8 @@ func startRunAPIRun(t *testing.T, h *harness, f *fakeRunAPI) *runAPIRun {
 
 // send writes one request on a fresh connection to the run's proxy, opened as the wall's
 // relay opens it, and reads the answer. head is the request line, with its CRLF, and any
-// headers; send adds Host, Connection: close and the end of the header. err is the
+// headers; send adds Host, Connection: close, Qory-Session: 0 when head has none, as the
+// run's forwarder stamps a request of no session, and the end of the header. err is the
 // error of the body's read.
 func (o *runAPIRun) send(head string, body []byte) (*http.Response, []byte, error) {
 	o.t.Helper()
@@ -137,6 +139,9 @@ func (o *runAPIRun) send(head string, body []byte) (*http.Response, []byte, erro
 		o.t.Fatal(err)
 	}
 	defer c.Close()
+	if !strings.Contains(head, link.QorySessionHeader+":") {
+		head += link.QorySessionHeader + ": 0\r\n"
+	}
 	if _, err := io.WriteString(c, link.RelayLine(o.a.ProxySecret)+head+"Host: "+link.RunAPIHost+"\r\nConnection: close\r\n\r\n"); err != nil {
 		o.t.Fatal(err)
 	}
@@ -178,7 +183,7 @@ func routeError(t *testing.T, what string, resp *http.Response, b []byte, status
 }
 
 // startsWithAFix matches a text that opens with the imperative of what to do.
-var startsWithAFix = regexp.MustCompile(`^(Send|Retry|Shrink|Check) `)
+var startsWithAFix = regexp.MustCompile(`^(Send|Retry|Shrink|Check|Run) `)
 
 // egressOf are the dev.qory.run.egress of the run with channel run_api.
 func (o *runAPIRun) egressOf() []map[string]any {
@@ -339,7 +344,7 @@ func TestOnlyTheFiveShapesReachTheRunAPI(t *testing.T) {
 			t.Errorf("%s %s: %d %s %v", c.method, c.path, resp.StatusCode, b, err)
 		}
 		got := o.f.requests()
-		if len(got) != 1 || got[0].method != c.method || got[0].target != "/v1/runs/"+o.a.RunID+c.want {
+		if len(got) != 1 || got[0].method != c.method || got[0].target != "/v1/runs/"+o.a.RunID+c.want+"?session=0" {
 			t.Errorf("%s %s reached the run API as %+v", c.method, c.path, got)
 		}
 	}
@@ -855,7 +860,17 @@ func TestTheRouteBehindASeparateGateway(t *testing.T) {
 		t.Fatalf("run_api %q", ans.RunAPI)
 	}
 	client := r.relay(t, key)
-	resp, err := client.Get(ans.RunAPI + "/work-item")
+	// get sends a GET to u with Qory-Session: 0, as the run's forwarder stamps a request
+	// of no session.
+	get := func(u string) (*http.Response, error) {
+		req, err := http.NewRequest(http.MethodGet, u, nil)
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set(link.QorySessionHeader, "0")
+		return client.Do(req)
+	}
+	resp, err := get(ans.RunAPI + "/work-item")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -864,14 +879,57 @@ func TestTheRouteBehindASeparateGateway(t *testing.T) {
 	if resp.StatusCode != http.StatusOK || !bytes.Contains(b, []byte("work_item")) {
 		t.Errorf("%d %s", resp.StatusCode, b)
 	}
-	resp, err = client.Get(ans.RunAPI + "/diagnostics")
+	resp, err = get(ans.RunAPI + "/diagnostics")
 	if err != nil {
 		t.Fatal(err)
 	}
 	b, _ = io.ReadAll(resp.Body)
 	resp.Body.Close()
 	routeError(t, "the diagnostics", resp, b, http.StatusNotFound, "not_found")
-	if got := f.requests(); len(got) != 1 || got[0].target != "/v1/runs/"+runID+"/work-item" {
+	if got := f.requests(); len(got) != 1 || got[0].target != "/v1/runs/"+runID+"/work-item?session=0" {
 		t.Errorf("the run API got %+v", got)
+	}
+}
+
+// TestTheRunAPIGetsTheSession pins the session in what Qory Apiary gets: a request with
+// Qory-Session: 1 after the gateway answered session 1's join 200 reaches it with
+// ?session=1, one with 0 with ?session=0, and one with session 2, whose join the gateway
+// answered 403, gets 400 bad_request and reaches nothing.
+func TestTheRunAPIGetsTheSession(t *testing.T) {
+	t.Setenv("GATEWAY_TEST_SECRET", "s3cret-value-of-the-test")
+	c := newControl(t)
+	f := runAPIOf(c)
+	h := start(t, gateway.Config{
+		Server:      c.server(),
+		Credentials: []gateway.Credential{{Name: "api", Env: "GATEWAY_TEST_SECRET", Hosts: []string{"api.example"}, Scheme: "bearer", Placeholders: []string{"API_TOKEN"}}},
+		Policy:      &gateway.Policy{Version: 1, Egress: gateway.PolicyEgress{Mode: "enforce", Allow: []string{"api.example"}}, Credentials: []gateway.PolicyCredential{{Name: "api"}}},
+	})
+	h.secrets = append(h.secrets, "s3cret-value-of-the-test")
+	o := startRunAPIRun(t, h, f)
+	if n := o.h.joined(o.a.RunID); n != 1 {
+		t.Fatalf("the join got session %d", n)
+	}
+	o.h.post(sessionStarted(o.a.RunID, 1), sessionExited(o.a.RunID, 1))
+	// Session 2's join gets the gateway's 403, so 2 is a number the gateway never
+	// answered 200.
+	var ref *accesskey.Refusal
+	if _, err := o.h.join(o.a.RunID, "API_TOKEN"); !errors.As(err, &ref) || ref.Status != http.StatusForbidden {
+		t.Fatalf("the second join: %v, want a 403", err)
+	}
+	for _, n := range []string{"1", "0"} {
+		o.f.reset()
+		resp, b, err := o.send(line(http.MethodGet, o.url("/work-item"))+link.QorySessionHeader+": "+n+"\r\n", nil)
+		if err != nil || resp.StatusCode != http.StatusOK {
+			t.Errorf("session %s: %d %s %v", n, resp.StatusCode, b, err)
+		}
+		if got := o.f.requests(); len(got) != 1 || got[0].target != "/v1/runs/"+o.a.RunID+"/work-item?session="+n {
+			t.Errorf("session %s reached the run API as %+v", n, got)
+		}
+	}
+	o.f.reset()
+	resp, b, _ := o.send(line(http.MethodGet, o.url("/work-item"))+link.QorySessionHeader+": 2\r\n", nil)
+	routeError(t, "session 2", resp, b, http.StatusBadRequest, "bad_request")
+	if got := o.f.requests(); len(got) != 0 {
+		t.Errorf("session 2 reached the run API as %+v", got)
 	}
 }

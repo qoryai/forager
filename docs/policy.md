@@ -168,9 +168,11 @@ A denied connection is:
 
 The session goes on. A denial never ends a session.
 
-Of what the session does itself, only a time limit ends a session: `Timeout` in the
-spec. At the limit, the runtime is stopped, and `dev.qory.run.exited` records the
-reason. The session stops the runtime the same way when the caller's context ends, and
+Of what the session does itself, only its two limits end a session: `Timeout` and
+`Inactivity` in the spec. At `Timeout`, the runtime is stopped, and
+`dev.qory.run.exited` records the reason. At `Inactivity`, after no progress for that
+long, the runtime is stopped the same way, and the runtime's exit decides the state,
+with no reason. The session stops the runtime the same way when the caller's context ends, and
 when the gateway closes the run. See
 [the server](server.md#when-the-server-refuses-a-run-or-wants-nothing-more).
 

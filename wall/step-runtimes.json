@@ -1,0 +1,3 @@
+{
+  "default_runtimes": ["runc", "io.containerd.runc.v2", "crun"]
+}

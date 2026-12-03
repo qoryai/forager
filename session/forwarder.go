@@ -50,11 +50,12 @@ const (
 	holdMaxWait   = 2 * time.Second
 )
 
-// forwarder is the run's own listener on this machine: every connection it accepts it
+// forwarder is the run's listener on this machine: every connection it accepts it
 // copies, byte for byte, to the gateway's proxy. Without a wall it opens each with the
-// relay's preamble and the run's proxy secret first; behind a wall on one machine the
-// wall's relay writes that preamble itself, and the forwarder checks it, writes the same
-// preamble on, and passes on what follows as it arrives.
+// relay's preamble and the run's proxy secret first; behind a wall on one machine every
+// connection must first open with the relay's preamble and the hop secret the session
+// gave the wall's relay, which the forwarder takes off before it writes the relay's
+// preamble with the run's proxy secret, and passes on what follows as it arrives.
 // Without a wall, on one machine as behind a separate gateway, the first request of
 // every connection must carry the password of the agent's proxy URL, a secret the
 // session made for this run's forwarder alone, which the forwarder takes off; the
@@ -78,8 +79,24 @@ const (
 // walled or not, and a plain request to link.QoryHost from a session goes to the route's
 // handler, never to the proxy: behind a wall, one whose Proxy-Authorization carries the
 // password of a session's proxy URL and that comes from the agent's container, by the
-// address in the relay's peer line. A connection that shows the preamble with neither
-// passes on as it is, after the same preamble.
+// address in the relay's peer line. In a walled run with a run API every connection is
+// read one request at a time too. A connection that shows the preamble with none of the
+// three passes on as it is, after the same preamble.
+//
+// On every head it reads, the forwarder takes off each link.QorySessionHeader the
+// program sent, and sets the header on a plain request to link.RunAPIHost: the number of
+// the session that sent it, read when the head is read, and 0 for none. Without a wall
+// the number is the session's that the forwarder serves. Any reading of the host
+// counts, the Host header among them, as for the check: a request to another host
+// with Host: run-api.qory.invalid gets the header too.
+//
+// Behind a wall, a connection accepted while [forwarder.mark] is in force, or that shows
+// the hop then, is unprivileged: the forwarder opens its connection to the proxy with
+// link.UnprivilegedPreamble, on one machine, or through way.dialUnprivileged, behind a
+// separate gateway, and passes it on as it arrives, past the check and the route. The
+// gateway's proxy then sets no credential on its requests and returns 403 for its run
+// API requests. [forwarder.swap] ends the marking and replaces the hop, so a
+// connection the relay of the window opens later fails the hop's check.
 //
 // The secrets are held in memory alone: never in a file or a report, and in an
 // environment only as that password, in the unwalled agent's proxy URL.
@@ -103,7 +120,10 @@ type forwarder struct {
 	// check set when it showed them.
 	check *runAPICheck
 	shown bool
-	wg    sync.WaitGroup
+	// marking is true from [forwarder.mark] to [forwarder.swap]: every connection
+	// accepted, or that shows the hop, meanwhile is unprivileged.
+	marking bool
+	wg      sync.WaitGroup
 }
 
 // maxWaiting is the most connections a forwarder holds at once that are yet to show
@@ -115,6 +135,11 @@ type forwarding struct {
 	// dial opens one connection to the gateway's proxy: behind a separate gateway, bound
 	// and opened with the run key.
 	dial func(context.Context) (net.Conn, error)
+	// dialUnprivileged, behind a separate gateway, opens one connection to the gateway's
+	// proxy for an unprivileged connection, opened with link.UnprivilegedPreamble and the
+	// run key. Unset, an unprivileged connection is dialled with dial and secret is
+	// written with link.UnprivilegedPreamble.
+	dialUnprivileged func(context.Context) (net.Conn, error)
 	// hold, when set, is how long the forwarder tries dial again for one connection
 	// after a failed try, each try for [dialWait] at most: [gatewayHold] for every
 	// dial through the link to a separate gateway. Zero tries dial once.
@@ -124,7 +149,7 @@ type forwarding struct {
 	secret string
 	// hop, when set, is the secret every accepted connection must open with, in the
 	// relay's preamble, before anything reaches the proxy; the preamble is not passed
-	// on.
+	// on. [forwarder.swap] replaces it.
 	hop string
 	// password, when set, is the password of the proxy URL [forwarder.Env] gives, which
 	// the first request of every accepted connection must carry in its one
@@ -142,12 +167,10 @@ type forwarding struct {
 	// check returns nil, nil, or any other plain request and its reply. Nil passes on
 	// what arrives as it is. [listenForwarding] sets it as [forwarder.setCheck] does.
 	check *runAPICheck
-	// checkRelay, when set, is the secret of the relay's preamble on one machine, the
-	// run's proxy secret: every accepted connection must open with that preamble, read
-	// within the head's wait, before anything reaches the proxy. The forwarder writes the
-	// same preamble toward the proxy again, so without the check the proxy gets the bytes
-	// the relay sent, and with it the forwarder reads the request after the preamble.
-	checkRelay string
+	// unprivileged is true for one connection that [forwarder.show] returns this way
+	// for: it goes to the proxy opened with link.UnprivilegedPreamble, or through
+	// dialUnprivileged, and passes on as it arrives, with no check and no route.
+	unprivileged bool
 	// route, when set, is the run's route to OpenSpec.QoryRoute: the forwarder serves
 	// a plain request to link.QoryHost with it, and nothing of such a request reaches
 	// the proxy. session is the session this forwarder serves alone, without a wall,
@@ -160,6 +183,16 @@ type forwarding struct {
 	// the setup container's among them, goes to the proxy, which denies the host.
 	route   *qoryRoute
 	session int
+	// sessions, when set, is the session table of a walled run with a run API. The
+	// forwarder then reads one request per connection, as with the check, takes every
+	// Proxy-Authorization off the head, and stamps each plain request to
+	// link.RunAPIHost with link.QorySessionHeader: the session whose proxy password is in
+	// the one Proxy-Authorization while that session runs, from an address of its
+	// agent's container by the relay's peer line, and 0 for any other.
+	sessions *sessionTable
+	// peer is true when the wall's relay writes its peer line after the preamble, which
+	// the forwarder reads before the request.
+	peer bool
 }
 
 // listenForwarder listens on addr, host:port, and forwards to target, the gateway's
@@ -179,7 +212,7 @@ func dialTCP(target string) func(context.Context) (net.Conn, error) {
 // listenForwarding listens on addr, host:port, and forwards each connection the way
 // says.
 func listenForwarding(addr string, way forwarding) (*forwarder, error) {
-	for _, s := range []string{way.secret, way.hop, way.password, way.checkRelay} {
+	for _, s := range []string{way.secret, way.hop, way.password} {
 		if s == "" {
 			continue
 		}
@@ -239,26 +272,62 @@ func (f *forwarder) accept() {
 		if err != nil {
 			return
 		}
-		if !f.track(c) {
+		hop, marked, ok := f.stamp(c)
+		if !ok {
 			c.Close()
 			return
 		}
-		if f.way.hop != "" || f.way.checkRelay != "" || f.way.password != "" {
+		if hop != "" || f.way.password != "" {
 			f.await(c)
 		}
 		f.wg.Add(1)
 		go func() {
 			defer f.wg.Done()
 			defer f.untrack(c)
-			f.serve(c)
+			f.serve(c, hop, marked)
 		}()
 	}
 }
 
+// stamp lists c, as track does, and returns, read together, the hop c must show and
+// whether c is unprivileged, accepted while the marking is in force. ok is false once
+// the forwarder is closed.
+func (f *forwarder) stamp(c net.Conn) (hop string, marked, ok bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.closed {
+		return "", false, false
+	}
+	f.conns[c] = struct{}{}
+	return f.way.hop, f.marking, true
+}
+
+// mark makes every connection accepted, or that shows the hop, from this call on
+// unprivileged, until [forwarder.swap]. The session calls it before a step container
+// or an unprivileged setup container starts.
+func (f *forwarder) mark() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.marking = true
+}
+
+// swap ends the marking and replaces the hop with hop, in one step: a connection
+// accepted before it keeps the hop and the mark it was accepted with, and one accepted
+// after it must show hop. The session calls it at the end of a window of unprivileged
+// containers, before it starts the relay again with hop.
+func (f *forwarder) swap(hop string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.marking = false
+	f.way.hop = hop
+}
+
 // show marks that a connection showed the relay's hop or preamble, or needs neither, and
 // returns the way to serve it: with the check set at this moment, which a later
-// [forwarder.setCheck] does not change. It is false once the forwarder is closed.
-func (f *forwarder) show() (forwarding, bool) {
+// [forwarder.setCheck] does not change. A connection accepted unprivileged, marked, or
+// that shows the hop while the marking is in force is unprivileged: it gets no check and
+// no route. It is false once the forwarder is closed.
+func (f *forwarder) show(marked bool) (forwarding, bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.closed {
@@ -267,8 +336,11 @@ func (f *forwarder) show() (forwarding, bool) {
 	f.shown = true
 	way := f.way
 	way.check = f.check
-	if way.checkRelay != "" {
-		way.secret = way.checkRelay
+	if marked || f.marking {
+		way.unprivileged, way.check, way.route, way.sessions = true, nil, nil, nil
+		if way.dialUnprivileged != nil {
+			way.dial = way.dialUnprivileged
+		}
 	}
 	return way, true
 }
@@ -277,13 +349,14 @@ func (f *forwarder) show() (forwarding, bool) {
 var (
 	errCheckSet   = errors.New("Call SetRunAPICheck once per run: the run API check is set already.")
 	errCheckShown = errors.New("Call SetRunAPICheck before the wall's relay connects to the run's proxy: " +
-		"the run's forwarder passed a connection of the relay on unread, so it cannot check that connection's requests.")
+		"the run's forwarder sent a request of the relay on unchecked, so the check cannot cover it.")
 	errCheckClosed = errors.New("Open another run to check its run API: the run's forwarder is closed.")
 )
 
 // setCheck sets k as the check of every connection that shows the relay's hop or
 // preamble from now on. It fails, and sets nothing, once a check is set, once the
-// forwarder is closed, or once a connection showed them, whose requests pass on unread.
+// forwarder is closed, or once a connection showed them, whose requests pass on
+// unchecked.
 // A connection that shows them during the call does so either before it, so the call
 // fails, or after it, with k. A connection that shows neither changes nothing.
 func (f *forwarder) setCheck(k *runAPICheck) error {
@@ -351,24 +424,21 @@ func (f *forwarder) admitLocked(c net.Conn) bool {
 
 // serve copies one connection to the proxy and back, each direction until its end,
 // which it passes on as a half close, the way that [forwarder.show] returns for it says.
-func (f *forwarder) serve(c net.Conn) {
-	// hop is the secret of the relay's preamble that the connection must open with:
-	// behind a separate gateway the hop, and on one machine the run's proxy secret.
-	hop, wait := f.way.hop, link.PreambleWait
-	// peer is the address the relay wrote for the connection, with the route.
+// hop is the secret of the relay's preamble that c must open with, empty for none, and
+// marked is true for a connection accepted unprivileged, both as [forwarder.stamp]
+// returned them.
+func (f *forwarder) serve(c net.Conn, hop string, marked bool) {
+	// peer is the address the relay wrote for the connection, with the peer line.
 	var peer netip.Addr
-	if hop == "" && f.way.checkRelay != "" {
-		hop, wait = f.way.checkRelay, f.headWait()
-	}
 	if hop != "" {
 		// Nothing reaches the proxy from a connection that is not the run's relay.
-		c.SetReadDeadline(time.Now().Add(wait))
+		c.SetReadDeadline(time.Now().Add(f.headWait()))
 		if ok, err := link.ReadRelayPreamble(c, hop); !ok || err != nil {
 			return
 		}
-		// With the route, the relay writes the address the connection came from right
+		// With the peer line, the relay writes the address the connection came from right
 		// after the preamble, which picks the agent's container from the others.
-		if f.way.route != nil {
+		if f.way.peer {
 			p, err := link.ReadRelayPeer(c)
 			if err != nil {
 				return
@@ -380,7 +450,7 @@ func (f *forwarder) serve(c net.Conn) {
 			return
 		}
 	}
-	way, ok := f.show()
+	way, ok := f.show(marked)
 	if !ok {
 		return
 	}
@@ -395,24 +465,24 @@ func (f *forwarder) serve(c net.Conn) {
 	// the agent sends after it.
 	var checked []byte
 	var from *bufio.Reader
-	if way.password == "" && (way.check != nil || way.route != nil) {
+	if way.password == "" && (way.check != nil || way.route != nil || way.sessions != nil) {
 		c.SetReadDeadline(time.Now().Add(f.headWait()))
-		// With the route, the head's Proxy-Authorization is the walled session's
-		// password, which picks the session a request to the route comes from; it is
+		// With the route or the session table, the head's Proxy-Authorization is the
+		// walled session's password, which picks the session a request comes from; it is
 		// taken off, so nothing of it reaches the proxy.
-		var header func([]byte) (bool, bool)
-		var logins []string
-		if way.route != nil {
-			header = func(l []byte) (keep, ok bool) {
-				name, value, found := bytes.Cut(l, []byte(":"))
-				if !found || !strings.EqualFold(string(name), "Proxy-Authorization") {
-					return true, true
-				}
-				logins = append(logins, string(bytes.TrimSpace(value)))
+		logins := []string{}
+		readLogins := way.route != nil || way.sessions != nil
+		head, rest, err := readHead(c, func(l []byte) (keep, ok bool) {
+			if sessionLine(l) {
 				return false, true
 			}
-		}
-		head, rest, err := readHead(c, header)
+			name, value, found := bytes.Cut(l, []byte(":"))
+			if !readLogins || !found || !strings.EqualFold(string(name), "Proxy-Authorization") {
+				return true, true
+			}
+			logins = append(logins, string(bytes.TrimSpace(value)))
+			return false, true
+		})
 		if errors.Is(err, errHeadLimits) {
 			plainError(c, http.StatusRequestHeaderFieldsTooLarge, err)
 			return
@@ -432,7 +502,13 @@ func (f *forwarder) serve(c net.Conn) {
 		// to the proxy, which denies the host.
 		routed := 0
 		if way.route != nil && !connectHead(head) && forQoryHost(head) {
-			routed = way.route.sessionOf(f.ctx, logins, peer)
+			routed = way.route.sessions.routedOf(f.ctx, logins, peer)
+		}
+		// The session of a request to the run API is read now, before any wait, so a
+		// request held while its session ends and the next one starts keeps its session.
+		stamp := -1
+		if way.sessions != nil && !connectHead(head) && forRunAPIHost(head) {
+			stamp = way.sessions.stampOf(f.ctx, logins, peer)
 		}
 		switch {
 		case connectHead(head):
@@ -441,6 +517,9 @@ func (f *forwarder) serve(c net.Conn) {
 			way.route.serve(c, head, rest, routed)
 			return
 		case way.check != nil && forRunAPIPost(head):
+			if stamp >= 0 {
+				head = withHeader(head, sessionHeader(stamp))
+			}
 			if checked, from = way.check.pass(f.ctx, c, head, rest), rest; checked == nil {
 				return
 			}
@@ -448,6 +527,9 @@ func (f *forwarder) serve(c net.Conn) {
 			if plain = plainRequest(head, rest); plain == nil {
 				badRequest(c, errUnreadableHead)
 				return
+			}
+			if stamp >= 0 {
+				plain.req.Header.Set(link.QorySessionHeader, strconv.Itoa(stamp))
 			}
 		}
 	}
@@ -478,6 +560,8 @@ func (f *forwarder) serve(c net.Conn) {
 			return
 		} else if plain = plainRequest(head, rest); plain == nil {
 			return
+		} else if forRunAPIHost(head) {
+			plain.req.Header.Set(link.QorySessionHeader, strconv.Itoa(way.session))
 		}
 	}
 	up, held, err := f.dialUp(way)
@@ -496,8 +580,12 @@ func (f *forwarder) serve(c net.Conn) {
 	}
 	defer f.untrack(up)
 	if way.secret != "" {
+		line := link.RelayLine(way.secret)
+		if way.unprivileged {
+			line = link.UnprivilegedLine(way.secret)
+		}
 		up.SetWriteDeadline(time.Now().Add(link.PreambleWait))
-		if _, err := io.WriteString(up, link.RelayLine(way.secret)); err != nil {
+		if _, err := io.WriteString(up, line); err != nil {
 			return
 		}
 		up.SetWriteDeadline(time.Time{})
@@ -513,7 +601,7 @@ func (f *forwarder) serve(c net.Conn) {
 		})
 		return
 	}
-	pipe(c, up, src, up, way.password != "" || way.check != nil || way.route != nil)
+	pipe(c, up, src, up, way.password != "" || way.check != nil || way.route != nil || way.sessions != nil)
 }
 
 // dialUp opens the connection to the proxy with way's dial, each try for [dialWait] at
@@ -718,12 +806,15 @@ const (
 // readProxyLogin reads the head of the first request of a connection, up to its empty
 // line, and reports whether it carries exactly one Proxy-Authorization, Basic, whose
 // password is password, compared in constant time; the user name is ignored. It
-// returns the head without that header, and the reader of what follows it. A
-// head with a line longer than [maxProxyLine] bytes, more than [maxProxyLines] lines or
-// more than [maxProxyHead] bytes in all is refused.
+// returns the head without that header and without any [link.QorySessionHeader], and
+// the reader of what follows it. A head with a line longer than [maxProxyLine] bytes,
+// more than [maxProxyLines] lines or more than [maxProxyHead] bytes in all is refused.
 func readProxyLogin(c io.Reader, password string) (head []byte, rest *bufio.Reader, ok bool) {
 	logins := 0
 	head, rest, err := readHead(c, func(l []byte) (keep, ok bool) {
+		if sessionLine(l) {
+			return false, true
+		}
 		name, value, found := bytes.Cut(l, []byte(":"))
 		if !found || !strings.EqualFold(string(name), "Proxy-Authorization") {
 			return true, true
@@ -843,15 +934,30 @@ func connectHead(head []byte) bool {
 
 // closingHead is head, a request's head up to its empty line, with Connection: close
 // before that line.
-func closingHead(head []byte) []byte {
+func closingHead(head []byte) []byte { return withHeader(head, "Connection: close") }
+
+// withHeader is head, a request's head up to its empty line, with the header line line
+// before that line.
+func withHeader(head []byte, line string) []byte {
 	end := len(head) - 1
 	if end > 0 && head[end-1] == '\r' {
 		end--
 	}
-	out := make([]byte, 0, len(head)+len("Connection: close\r\n"))
+	out := make([]byte, 0, len(head)+len(line)+2)
 	out = append(out, head[:end]...)
-	out = append(out, "Connection: close\r\n"...)
+	out = append(out, line+"\r\n"...)
 	return append(out, head[end:]...)
+}
+
+// sessionHeader is the header line of [link.QorySessionHeader] with session n.
+func sessionHeader(n int) string { return link.QorySessionHeader + ": " + strconv.Itoa(n) }
+
+// sessionLine reports whether l, a header line without its line end, is a
+// [link.QorySessionHeader], in any case, which the forwarder takes off every head it
+// reads: only the forwarder sets it.
+func sessionLine(l []byte) bool {
+	name, _, found := bytes.Cut(l, []byte(":"))
+	return found && strings.EqualFold(string(bytes.TrimSpace(name)), link.QorySessionHeader)
 }
 
 // proxied is the one plain request of a connection the password let in.
@@ -869,8 +975,9 @@ type proxied struct {
 // head, and whose body follows in rest, as the one request of its connection: with
 // Connection: close, or Connection: Upgrade and its Upgrade when it asks for an
 // upgrade, without Keep-Alive, Proxy-Connection and the other headers its Connection
-// names, and with no User-Agent added where it had none. Its body is read from rest as
-// it is written on. It is nil when the head is no request.
+// names, without any [link.QorySessionHeader], and with no User-Agent added where it
+// had none. Its body is read from rest as it is written on. It is nil when the head is
+// no request.
 func plainRequest(head []byte, rest io.Reader) *proxied {
 	from := bufio.NewReaderSize(io.MultiReader(bytes.NewReader(head), rest), maxProxyLine)
 	req, err := http.ReadRequest(from)
@@ -891,7 +998,7 @@ func plainRequest(head []byte, rest io.Reader) *proxied {
 			req.Header.Del(name)
 		}
 	}
-	for _, name := range []string{"Keep-Alive", "Proxy-Connection", "Proxy-Authorization"} {
+	for _, name := range []string{"Keep-Alive", "Proxy-Connection", "Proxy-Authorization", link.QorySessionHeader} {
 		req.Header.Del(name)
 	}
 	if _, ok := req.Header["User-Agent"]; !ok {

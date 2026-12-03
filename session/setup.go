@@ -38,6 +38,13 @@ type SetupSpec struct {
 	// Limits are the resources the setup container may use, as SessionSpec.Limits
 	// are the runtime's.
 	Limits wall.Limits
+	// Unprivileged starts the setup container as a step container is started: the
+	// run's allow list and the record of its egress apply to its requests, the gateway's
+	// proxy sets no credential on them but one with steps read on an exact GET or HEAD,
+	// and the run API returns 403 for them. Its environment has no QORY_RUN_API. While
+	// it runs, no session joins: call [Run.RemoveSetup] first. [Run.RunStep] runs beside
+	// a setup container only when the setup started with Unprivileged.
+	Unprivileged bool
 }
 
 // SetupError is the error of [Run.Setup] when a setup command exits otherwise than 0:
@@ -93,12 +100,13 @@ type setupContainer interface {
 
 // openWall builds the run's wall as the run opens: the wall's preparation, the run's
 // forwarder at the address the enclosure's ProxyAddr returns, and, for an enclosure that
-// starts its relay apart from Wrap, the relay. On one machine the relay opens every
-// connection with the run's proxy secret, which the forwarder checks and writes on, and
-// the forwarder passes on what follows as it arrives until [Run.SetRunAPICheck] sets the
-// check. Behind a separate gateway the relay opens each with the run's hop token, which
-// the forwarder checks and takes off before it opens the gateway's proxy with the run key
-// inside TLS. What it made is the caller's to remove with closeWall, also when it fails.
+// starts its relay apart from Wrap, the relay. The relay opens every connection with the
+// run's hop token, which the forwarder checks and takes off. On one machine the forwarder
+// then opens the gateway's proxy with the run's proxy secret, which the relay never gets.
+// In a run with a run API or a route it reads one request per connection; in any other
+// it passes on what follows as it arrives until [Run.SetRunAPICheck] sets the check.
+// Behind a separate gateway it opens the gateway's proxy with the run key inside TLS.
+// What it made is the caller's to remove with closeWall, also when it fails.
 func (r *Run) openWall(ctx context.Context) error {
 	enclosure, err := r.open.Wall.Prepare(ctx, r.wallRequest())
 	if err != nil {
@@ -106,34 +114,42 @@ func (r *Run) openWall(ctx context.Context) error {
 	}
 	r.enclosure = enclosure
 	// Behind a wall the route serves a request only from the agent's container, by its
-	// address on the enclosure's network, which the relay writes on each connection.
-	if r.route != nil {
-		a, ok := enclosure.(wall.AgentAddresser)
-		if !ok {
-			return fmt.Errorf("Use a wall that reports the agent's address for a run with a route to its caller.\nThe %s wall does not, so the relay writes no address that separates the agent's container from the setup container.", r.open.Wall.Name())
-		}
-		r.route.agent = a.AgentAddrs
+	// address on the enclosure's network, which the relay writes on each connection, and
+	// a request to the run API counts as a session's only from there too. A wall that
+	// reports no address leaves the run API's requests to the password alone.
+	a, addresser := enclosure.(wall.AgentAddresser)
+	if r.route != nil && !addresser {
+		return fmt.Errorf("Use a wall that reports the agent's address for a run with a route to its caller.\nThe %s wall does not, so the relay writes no address that separates the agent's container from the setup container.", r.open.Wall.Name())
+	}
+	// stamped is true for a run whose forwarder stamps the sending session on each run
+	// API request: every walled run with a run API.
+	stamped := r.answer.RunAPI != ""
+	var sessions *sessionTable
+	if stamped {
+		sessions = r.sessions
+	}
+	if addresser && (r.route != nil || stamped) {
+		r.sessions.agent = a.AgentAddrs
+		r.relayPeer = true
 	}
 	bind := enclosure.ProxyAddr()
-	r.relayToken = r.answer.ProxySecret
+	// The hop token is renewed at the end of each window of unprivileged containers
+	// ([Run.endWindow]), so it is not the proxy secret, which stays the run's.
+	if r.relayToken, err = newForwarderSecret(); err != nil {
+		return err
+	}
 	var fwd *forwarder
 	if r.remote == nil {
-		// Once [Run.SetRunAPICheck] sets the check, the forwarder reads each request, so
-		// it takes the relay's preamble off and writes the same preamble again toward the
-		// proxy; until then the preamble goes on as it arrives.
-		fwd, err = listenForwarding(bind, forwarding{dial: dialTCP(r.disc.Proxy.Address), checkRelay: r.relayToken, route: r.route})
+		fwd, err = listenForwarding(bind, forwarding{dial: dialTCP(r.disc.Proxy.Address), hop: r.relayToken, secret: r.answer.ProxySecret, route: r.route, sessions: sessions, peer: r.relayPeer})
 	} else {
-		if r.relayToken, err = newForwarderSecret(); err != nil {
-			return err
-		}
-		fwd, err = listenForwarding(bind, forwarding{dial: r.link.DialProxy, hold: gatewayHold, hop: r.relayToken, route: r.route})
+		fwd, err = listenForwarding(bind, forwarding{dial: r.link.DialProxy, dialUnprivileged: r.link.DialProxyUnprivileged, hold: gatewayHold, hop: r.relayToken, route: r.route, sessions: sessions, peer: r.relayPeer})
 	}
 	if err != nil {
 		return err
 	}
 	r.wallFwd = fwd
 	if s, ok := enclosure.(relayStarter); ok {
-		return s.StartRelay(ctx, wall.Launch{Proxy: fwd.Addr(), ProxyToken: r.relayToken, ProxyPeer: r.route != nil})
+		return s.StartRelay(ctx, wall.Launch{Proxy: fwd.Addr(), ProxyToken: r.relayToken, ProxyPeer: r.relayPeer})
 	}
 	return nil
 }
@@ -238,9 +254,9 @@ func eachNoContainerKept(err error) bool {
 // SessionSpec.Limits. It gets Dir, writable, and the helper and, for a run
 // with an authority, the bundle, read-only: no harness home, run directory, hook socket
 // or engine socket. Its environment is the relay's proxy variables, the bundle's
-// variables, QORY_RUN_API for a run with a control plane, the run's placeholders, and
-// then Env, which a caller fills from
-// [Run.AgentEnv]. Env is refused before any step when it has a value for one of the
+// variables, QORY_RUN_API for a run with a control plane and a setup without
+// Unprivileged, the run's placeholders, and then Env, which a caller fills from
+// [Run.SetupEnv]. Env is refused before any step when it has a value for one of the
 // run's placeholders, [refusal.PlaceholderConflict]; a QORY_ name other than
 // QORY_RUN_SYSTEM and QORY_RUN_REPOSITORIES, or a name the machine's credentials are
 // read from, [refusal.VariableReserved]; or a name the built-in deny list matches, such
@@ -252,8 +268,9 @@ func eachNoContainerKept(err error) bool {
 //
 // An error before the steps means nothing is written: the run has no wall, a session of
 // the run is running or joined it, the setup ran already, a host step is open, the run
-// is closed, the commands or Env are refused, Dir fails a check, or the run's wall
-// does not implement the setup container's calls. A setup command that exits otherwise
+// is closed, a container of the run may still run (ContainerKept), the commands or Env
+// are refused, Dir fails a check, the run's wall does not implement the setup
+// container's calls, or, after a step, the relay did not start again. A setup command that exits otherwise
 // than 0 ends its step failed with its exit status and returns a [*SetupError]. Any
 // other failure in a step ends the step failed, or cancelled when ctx ended, with -1,
 // after its line, and is the error. After a step that fails no later step starts, and
@@ -275,6 +292,8 @@ func (r *Run) Setup(ctx context.Context, spec SetupSpec) (err error) {
 		return fmt.Errorf("Run the setup before the first join: session %d joined the run.", r.numbered)
 	case r.setupFirst > 0:
 		return fmt.Errorf("Run the setup once per run: it ran in steps %d to %d.", r.setupFirst, r.setupLast)
+	case r.ContainerKept():
+		return wall.ContainerKeptError(r.keptError())
 	case r.hostStep != nil:
 		return fmt.Errorf("Exit step %d before the setup: one host step is open at a time.", r.hostStep.n)
 	case len(spec.Commands) == 0:
@@ -283,13 +302,17 @@ func (r *Run) Setup(ctx context.Context, spec SetupSpec) (err error) {
 	if err := checkSetupCommands(spec.Commands); err != nil {
 		return err
 	}
-	env, err := r.setupEnv(spec.Env)
+	env, err := r.setupEnv(spec.Env, spec.Unprivileged)
 	if err != nil {
 		return err
 	}
 	container, ok := r.enclosure.(setupContainer)
 	if !ok {
 		return fmt.Errorf("Run the setup behind the Docker wall: the %s wall does not implement StartSetup, ExecSetup and RemoveSetup.", accesskey.ShownName(r.open.Wall.Name(), false))
+	}
+	// The window of an unprivileged setup container ends with a restart of the relay.
+	if _, ok := r.enclosure.(relayRestarter); spec.Unprivileged && !ok {
+		return fmt.Errorf("Start the setup without Unprivileged: the %s wall does not restart its relay.", accesskey.ShownName(r.open.Wall.Name(), false))
 	}
 	puller, pulls := r.open.Wall.(wall.Puller)
 	pulls = pulls && r.byReference && r.imageStep == 0
@@ -309,6 +332,15 @@ func (r *Run) Setup(ctx context.Context, spec SetupSpec) (err error) {
 	shown, inside := plan, func(s string) string { return s }
 	if r.byReference {
 		if shown, inside, err = plan.atWorkspace(); err != nil {
+			return err
+		}
+	}
+	// A setup container without Unprivileged gets credentials: no connection of an
+	// earlier step container reaches the proxy unmarked once it can connect. The window
+	// ends before the first step, so a failed restart writes nothing and the setup may
+	// run again.
+	if !spec.Unprivileged {
+		if err := r.endWindow(ctx, "setup"); err != nil {
 			return err
 		}
 	}
@@ -390,12 +422,21 @@ func (r *Run) Setup(ctx context.Context, spec SetupSpec) (err error) {
 	// The run's push proxy forwarders end before the setup container starts, so no push
 	// runs while it can write the run's binds.
 	r.pushes.closeAll()
+	if spec.Unprivileged {
+		// No host work with the run's credentials runs while commands with none can
+		// change the run's binds: the open host and stack proxies end too.
+		r.hosts.closeAll()
+		// Every connection of the relay is unprivileged from here until the next
+		// privileged container's start ends the window.
+		r.openWindow()
+	}
 	// The engine may have started the setup container also when StartSetup returns an
 	// error, as when ctx ends after docker run reached it, so RemoveSetup removes it.
-	r.setupUp = container
+	r.setupUp, r.setupUnprivileged = container, spec.Unprivileged
+	r.setupPlaces = again.sources
 	err = container.StartSetup(ctx, wall.Launch{
 		Dir: shown.Dir, Env: env, CA: r.authority, Mounts: shown.Mounts,
-		Limits: spec.Limits, Proxy: r.wallFwd.Addr(), ProxyToken: r.relayToken, ProxyPeer: r.route != nil,
+		Limits: spec.Limits, Proxy: r.wallFwd.Addr(), ProxyToken: r.relayToken, ProxyPeer: r.relayPeer,
 	})
 	if err != nil {
 		return fail(accesskey.ShownError(err))
@@ -506,20 +547,21 @@ func (r *Run) removeSetupContainer(ctx context.Context) error {
 		step.end(state, -1)
 		return err
 	}
-	r.setupUp = nil
+	r.setupUp, r.setupUnprivileged = nil, false
 	step.end(event.StateSucceeded, -1)
 	return nil
 }
 
 // setupEnv is the part of the setup container's environment that comes after the
-// wall's variables: QORY_RUN_API for a run with a control plane, the run's placeholders,
+// wall's variables: QORY_RUN_API for a run with a control plane, unless unprivileged
+// is true, the run's placeholders,
 // then env, which [checkSetupEnv] checks first, without the access key's variables and
 // QORY_RUN_KEY. A
 // value is refused when it contains, in a form the run's masker replaces, the password
 // of one of the run's forwarders or of OpenSpec.EngineProxy: the run's masker gets the
 // engine proxy's password only in the image step, which comes after this check. A value
 // that contains a value of OpenSpec.Masker or a server's variable value is not refused.
-func (r *Run) setupEnv(env []string) ([]string, error) {
+func (r *Run) setupEnv(env []string, unprivileged bool) ([]string, error) {
 	if err := checkSetupEnv(env, r.answer.Placeholders, r.reserved); err != nil {
 		return nil, err
 	}
@@ -535,7 +577,7 @@ func (r *Run) setupEnv(env []string) ([]string, error) {
 		}
 	}
 	var runAPI []string
-	if r.answer.RunAPI != "" {
+	if r.answer.RunAPI != "" && !unprivileged {
 		runAPI = []string{EnvRunAPI + "=" + r.answer.RunAPI}
 	}
 	return slices.Concat(runAPI, placeholders(r.answer.Placeholders, keyed{}), kept), nil
@@ -550,8 +592,9 @@ func (r *Run) setupEnv(env []string) ([]string, error) {
 // placeholders, the run's placeholders, is [refusal.PlaceholderConflict]. A name the
 // built-in deny list, denied-variables.json, matches is refused with no code, such as
 // LD_PRELOAD or HTTPS_PROXY; a credential's name of that list, such as GH_TOKEN, with
-// the fix of moving it to the gateway's credentials. The deny entries of a session,
-// Variables.Deny and the runtime's denies, apply in [Run.AgentEnv].
+// the fix of removing it, as the agent gets the credential from the gateway. The deny
+// entries of a session, Variables.Deny and the runtime's denies, apply in
+// [Run.SetupEnv].
 func checkSetupEnv(env, placeholders, reserved []string) error {
 	checked := names(withoutNames(env, []string{envRunSystem, envRunRepositories}))
 	slices.Sort(checked)
@@ -595,8 +638,12 @@ func checkSetupEnv(env, placeholders, reserved []string) error {
 		return err
 	}
 	for _, name := range checked {
-		if slices.ContainsFunc(builtin.Credentials(), func(c string) bool { return strings.EqualFold(c, name) }) {
-			return fmt.Errorf("Move %s to the gateway's credentials in forager.yaml: denied-variables.json lists it as a forge token or a model key, which the setup's variables may not pass into the wall.", accesskey.ShownName(name, false))
+		is := func(c string) bool { return strings.EqualFold(c, name) }
+		if slices.ContainsFunc(builtin.ForgeTokens, is) {
+			return fmt.Errorf("Remove %s from the setup's variables: the gateway gives the agent its forge token.\nWithout a run key, define the token under gateway.credentials in forager.yaml.", accesskey.ShownName(name, false))
+		}
+		if slices.ContainsFunc(builtin.ModelKeys, is) {
+			return fmt.Errorf("Remove %s from the setup's variables: the gateway gives the agent its model key.\nWithout a run key, define the key under gateway.credentials in forager.yaml.", accesskey.ShownName(name, false))
 		}
 		if deny.Matches(name) {
 			return fmt.Errorf("Leave %s out of the setup's variables: denied-variables.json lists it.", accesskey.ShownName(name, false))

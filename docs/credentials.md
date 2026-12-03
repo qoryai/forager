@@ -39,9 +39,11 @@ Behind a wall, the container gets only what the run lists of the machine's envir
   `CLAUDE_CODE_OAUTH_TOKEN`, and a forge token's, such as `GH_TOKEN` or `GITLAB_TOKEN`,
   listed in `wall.env` is left out: the built-in deny list,
   `denied-variables.json`, lists them in `model_keys` and `forge_tokens`, and the run
-  reports `Move <NAME> to the gateway's credentials in forager.yaml: the run leaves out
-  the value that wall.env passes, ...`. Define the credential under
-  `gateway.credentials` instead.
+  reports `Remove <NAME> from wall.env: the gateway gives the agent its forge token.`
+  (or `model key`), then `Without a run key, define the token under gateway.credentials
+  in forager.yaml.` (or `the key`). On a run with a run key, the agent gets the
+  credential from the gateway; on a run with no run key, define the credential under
+  `gateway.credentials`.
 - A credential defined under `gateway.credentials`, and selected by the run's policy,
   stays outside instead.
 
@@ -80,8 +82,9 @@ A credential's secret comes from one of three sources:
 - The record lists each credential the run uses, by name. No event contains a
   credential's secret.
 - When an adapter fails, the gateway reports the first line it wrote to standard error,
-  with `***` in place of text in the shape of a known key (`mask.Shapes`) and, for a
-  renewal, of the token the gateway holds for that credential. When an adapter's output
+  with `***` in place of text in the shape of a known key (`mask.Shapes` and the shapes of
+  `gateway.Config.MaskShapes`) and, for a renewal, of the token the gateway holds for
+  that credential. When an adapter's output
   fails `credential.schema.json`, the gateway reports `Fix the output of the adapter
   <PATH> to match credential.schema.json: /apply/0/header fails pattern; ...`: each
   failing location and keyword, at most 5 and then how many more, with no value, and no
@@ -258,8 +261,9 @@ of the run's model choice (its `con_` id), and the API credentials with one `gro
 are one key group, in the order of `credentials`. A run can have several groups, such as
 one of Anthropic keys and one of OpenAI keys, and each group rotates, cools down and
 stops apart from the others. The keys of one group need one `format`, `endpoint` and
-`auth`: two that differ stop the run with `run_configuration_invalid`, such as `Give the
-keys of group "con_49cey7zrc2eb9qgn" one format, endpoint and auth.` A key of
+`auth`: two that differ stop the run with `run_configuration_invalid`, such as `Give all
+keys of a key group the same format, endpoint and auth.` with the two credentials and
+the group on a second line. A key of
 `forager.yaml` has no `group` and is never in a key group: a session on it gets that key
 alone.
 
@@ -626,6 +630,72 @@ push proxy."
   not overlap. A work credential on the same host and paths is fine: no proxy sets both.
 - Every `dev.qory.run.policy_applied`, the open's and each join's, lists each item of a
   push credential with `purpose: push`.
+
+### Package sources for steps
+
+Add `steps: "read"` to a host credential when a step must download from a private
+package source, such as `npm ci`, `pip install` or `mvn verify` in a check. Without it, a
+step gets no credential, and the source answers `401`.
+
+```json
+{"name": "npm-source", "steps": "read",
+ "apply": [{"hosts": ["npm.example.com"], "scheme": "bearer", "paths": ["/npm/*"]}]}
+{"name": "pypi-source", "steps": "read",
+ "apply": [{"hosts": ["pypi.example.com"], "scheme": "basic", "username": "reader",
+            "paths": ["/simple/*", "/packages/*"]}]}
+```
+
+A credential of the machine's takes `steps: read` beside `hosts`, `auth` and `paths` in
+`forager.yaml`, and `Steps: "read"` in Go's `gateway.Credential`:
+
+```yaml
+gateway:
+  credentials:
+    npm-source:
+      env: NPM_SOURCE_TOKEN
+      hosts: [npm.example.com]
+      auth: {scheme: bearer}
+      paths: [/npm/*]
+      steps: read
+```
+
+- Store a token that can only read packages. A step can do everything the token
+  allows with a `GET`, on the credential's hosts and paths: a `GET` of a token
+  endpoint, for example, can return a new token that can publish.
+- Give every `apply` item `paths`, and leave the host's login and token paths out of
+  them. A path is matched without the query string.
+- A step, or a setup container started with `Unprivileged`, gets the value only on a
+  `GET` or `HEAD`, written exactly so, to the credential's hosts and paths, and only
+  with no `X-HTTP-Method-Override`, `X-HTTP-Method` or `X-Method-Override` header. The
+  step needs no login: the proxy adds the header, and replaces any `Authorization` the
+  step sent. The step's environment and files contain no value and no placeholder.
+- Any other method from a step to the credential's hosts, and a `GET` or `HEAD` with one
+  of those override headers, gets a `403`, and never reaches the host, with the rule
+  `wall:steps-read`. `TRACE` and `TRACK` get the `405` of every credential's host
+  instead, with the rule `wall:echo-method`. The `403`:
+
+  ```text
+  qory: run this from the session: steps send only GET or HEAD here, with no method-override header.
+  qory: PUT npm.example.com/npm/left-pad denied by the gateway
+  ```
+
+  So `npm publish` fails in a step, and `npm audit`, a `POST`, gets the `403`: npm
+  prints a warning and the install goes on.
+- Sessions, host work and the setup get the credential as without `steps`.
+- Each of these stops the run with `run_configuration_invalid`:
+  - an item without paths, or with empty paths: "Give paths to every apply item of a
+    credential with steps: a step gets it only on those paths.";
+  - a push credential with steps: "Remove steps from push credentials: only a work
+    credential reaches a step.", and the same for harness credentials;
+  - `steps` other than `read`, or on an API credential.
+
+  Each has a second line with the credential's name.
+
+  In forager.yaml, a model key with `steps` gets "credential model: remove steps", and
+  one without paths "credential npm-source: add paths", each with the reason on a
+  second line.
+- `dev.qory.run.policy_applied` lists each use of the credential with `steps: "read"`.
+  A step's download is a `dev.qory.run.egress` with the credential's name.
 
 ## Tools
 

@@ -383,7 +383,7 @@ func (e *dockerEnclosure) prepare(ctx context.Context) (Enclosure, error) {
 	}
 	// The relay listens on its address in the inside network's subnets and on no other:
 	// on the ordinary network, what reaches it would have its connections opened with
-	// the proxy's secret. The engine gives the relay its address there only when it
+	// the run's hop token. The engine gives the relay its address there only when it
 	// starts, so the relay finds it by the subnet.
 	out, err = e.docker(ctx, "network", "inspect", "--format", "{{range .IPAM.Config}}{{.Subnet}} {{end}}", e.inside())
 	if err != nil {
@@ -458,12 +458,19 @@ type dockerEnclosure struct {
 	host string
 	// subnets are the inside network's, where the relay listens.
 	subnets []string
-	// made holds the commands that remove what was created, in the order created.
+	// made lists the commands that remove what was created, in the order created; kept
+	// lists the containers whose last removal by removeContainer failed.
 	made [][]string
+	kept []string
 	temp string
 	// env is the engine's selection every command of the run's runs with, nil for
 	// Forager's own environment.
 	env []string
+	// stepEngineOK is true once [dockerEnclosure.stepEngine] passed for the run.
+	stepEngineOK bool
+	// stepDataDir is the engine's DockerRootDir when it is a folder on this machine,
+	// which [dockerEnclosure.stepEngine] reads.
+	stepDataDir string
 	// created is true once the never-started container of the run's image exists, which
 	// the image's files are read out of.
 	created bool
@@ -1104,7 +1111,9 @@ func (e *dockerEnclosure) StartRelay(ctx context.Context, l Launch) error {
 	create = append(create, fmt.Sprintf("%d=%s", relayPort, net.JoinHostPort(e.host, port)))
 	pull, cancel := context.WithTimeout(ctx, relayWait)
 	defer cancel()
-	e.made = append(e.made, []string{"rm", "--force", "--volumes", e.relay()})
+	if rm := []string{"rm", "--force", "--volumes", e.relay()}; !slices.ContainsFunc(e.made, func(c []string) bool { return slices.Equal(c, rm) }) {
+		e.made = append(e.made, rm)
+	}
 	if out, err := e.docker(pull, create...); err != nil {
 		return e.unpulled(e.relayImage(), out, err)
 	}
@@ -1119,6 +1128,22 @@ func (e *dockerEnclosure) StartRelay(ctx context.Context, l Launch) error {
 	}
 	e.relayed = true
 	return nil
+}
+
+// RestartRelay removes the relay with docker rm --force, which returns once every
+// process of it ended and its connections are gone, and starts it again as
+// [dockerEnclosure.StartRelay] does, with l.ProxyToken. The removal runs also when the
+// relay did not start, so a container that an earlier start or restart created before
+// it failed goes too, and a relay that is gone is not an error. The session calls it at
+// the end of a window of unprivileged containers, after the run's forwarder took a new
+// hop token: a connection the old relay still held never reaches the proxy. Only
+// l.Proxy, l.ProxyToken and l.ProxyPeer are read.
+func (e *dockerEnclosure) RestartRelay(ctx context.Context, l Launch) error {
+	if err := e.removeContainer(ctx, e.relay(), noSuchContainer); err != nil {
+		return err
+	}
+	e.relayed = false
+	return e.StartRelay(ctx, l)
 }
 
 // firstUse is what the first container of the run's image needs, once per enclosure:
@@ -1176,7 +1201,7 @@ func (e *dockerEnclosure) Wrap(ctx context.Context, l Launch) (Launch, error) {
 	if err != nil {
 		return Launch{}, err
 	}
-	if err := e.targetLinks(ctx, l); err != nil {
+	if err := e.targetLinks(ctx, l, "the agent's container"); err != nil {
 		return Launch{}, err
 	}
 	helper, err := mount(e.d.Helper, HelperPath, true)
@@ -1312,11 +1337,18 @@ func (e *dockerEnclosure) Wrap(ctx context.Context, l Launch) (Launch, error) {
 // password and the agent's address only. The environment, through a file, is l.Env, the
 // proxy variables, the socket's and, with l.CA, the variables that point at the bundle.
 // With nested Docker the container runs under the same runtime, with no root, no daemon,
-// no store volume and no IPv6 sysctl, as Wrap sets none. The entrypoint is l.Command. It starts the relay and runs the run's first use of the
-// enclosure when neither ran, as Wrap does.
+// no store volume and no IPv6 sysctl, as Wrap sets none. The entrypoint is l.Command. It
+// refuses a mount whose Target goes through a symbolic link in the image before anything
+// starts, [dockerEnclosure.targetLinks], as Wrap does. It starts the relay and runs the
+// run's first use of the enclosure when neither ran, as Wrap does.
 func (e *dockerEnclosure) WrapAfter(ctx context.Context, l Launch) (Launch, error) {
 	mounts, dir, err := e.mounts(l)
 	if err != nil {
+		return Launch{}, err
+	}
+	// As for the agent's container: a Target through a symbolic link in the image could
+	// put the bind over another mount.
+	if err := e.targetLinks(ctx, l, "After's container"); err != nil {
 		return Launch{}, err
 	}
 	helper, err := mount(e.d.Helper, HelperPath, true)
@@ -1446,15 +1478,19 @@ func (e *dockerEnclosure) Unwrap(ctx context.Context) error {
 // within closeWait, and returns once the engine removed it: the engine kills what still
 // runs in it. A failed command whose output gone accepts is not an error. On any other
 // failure, which matches [ErrContainerKept], the entry stays in e.made, so Close tries
-// again.
+// again, and e.kept lists the container until a removal succeeds.
 func (e *dockerEnclosure) removeContainer(ctx context.Context, name string, gone func(out string) bool) error {
 	ctx, cancel := context.WithTimeout(ctx, closeWait)
 	defer cancel()
 	rm := []string{"rm", "--force", "--volumes", name}
 	if err := e.remove(ctx, rm, gone); err != nil {
+		if !slices.Contains(e.kept, name) {
+			e.kept = append(e.kept, name)
+		}
 		return err
 	}
 	e.made = slices.DeleteFunc(e.made, func(c []string) bool { return slices.Equal(c, rm) })
+	e.kept = slices.DeleteFunc(e.kept, func(k string) bool { return k == name })
 	return nil
 }
 
@@ -1467,8 +1503,10 @@ func (e *dockerEnclosure) removeContainer(ctx context.Context, name string, gone
 // entrypoint is the helper with HoldArgs, [Hold], so it runs until
 // [dockerEnclosure.RemoveSetup] or Close removes it. It starts the relay first when it
 // has not started, [dockerEnclosure.StartRelay], and runs the run's first use of the
-// enclosure when no container of the run's image ran it, as Wrap does. l.Command, l.Args,
-// l.Interactive and l.Socket are not read: the setup container gets no hook socket.
+// enclosure when no container of the run's image ran it, as Wrap does. It refuses a
+// mount whose Target goes through a symbolic link in the image before anything starts,
+// [dockerEnclosure.targetLinks], as Wrap does. l.Command, l.Args, l.Interactive and
+// l.Socket are not read: the setup container gets no hook socket.
 func (e *dockerEnclosure) StartSetup(ctx context.Context, l Launch) error {
 	if len(e.d.HoldArgs) == 0 {
 		return errors.New("wall docker: setup needs the helper's arguments that keep the setup container running, HoldArgs")
@@ -1479,6 +1517,11 @@ func (e *dockerEnclosure) StartSetup(ctx context.Context, l Launch) error {
 	l.Socket = ""
 	mounts, _, err := e.mounts(l)
 	if err != nil {
+		return err
+	}
+	// As for the agent's container: a Target through a symbolic link in the image could
+	// put the bind over another mount.
+	if err := e.targetLinks(ctx, l, "the setup container"); err != nil {
 		return err
 	}
 	helper, err := mount(e.d.Helper, HelperPath, true)
@@ -1769,8 +1812,10 @@ func (e *dockerEnclosure) mounts(l Launch) ([]string, string, error) {
 // no rename moves. The walk stops at the first name the image does not have: the
 // engine makes it and those below it, owned by root and mode 0755. A directory
 // [dockerEnclosure.copyDirs] makes for the transcript bind is the agent's, mode 0700,
-// and the walk goes on past it. / is not read.
-func (e *dockerEnclosure) targetLinks(ctx context.Context, l Launch) error {
+// and the walk goes on past it. / is not read. who is the container that the texts
+// name, such as "the agent's container" or "the setup container"; each container of
+// the run runs as the wall's user.
+func (e *dockerEnclosure) targetLinks(ctx context.Context, l Launch, who string) error {
 	mounts := l.Mounts
 	placeOf := func(m Mount) string {
 		if m.Target != "" {
@@ -1817,14 +1862,14 @@ func (e *dockerEnclosure) targetLinks(ctx context.Context, l Launch) error {
 				break
 			}
 			if h.Typeflag == tar.TypeSymlink {
-				shown := accesskey.ShownValue(q, true)
-				return fmt.Errorf("wall docker: make %s a directory or file in the image, not a symbolic link: %s is a "+
-					"symbolic link in the image, which the engine follows, so the bind could resolve over another mount or "+
-					"over /qory", shown, shown)
+				return fmt.Errorf("wall docker: replace the symbolic link in the image with a directory or file.\n"+
+					"%s is a symbolic link in the image, on the way to the mount at %s. The engine follows it when it "+
+					"starts %s, so the bind could land over another mount or over /qory.",
+					accesskey.ShownValue(q, true), accesskey.ShownValue(m.Target, true), who)
 			}
 		}
 	}
-	var who *renamer
+	var ids *renamer
 	for _, m := range mounts {
 		if m.Target == "" || !m.ReadOnly {
 			continue
@@ -1835,12 +1880,12 @@ func (e *dockerEnclosure) targetLinks(ctx context.Context, l Launch) error {
 				outer = at
 			}
 		}
-		if who == nil {
-			ids, err := e.newRenamer(ctx, l)
+		if ids == nil {
+			r, err := e.newRenamer(ctx, l)
 			if err != nil {
 				return err
 			}
-			who = ids
+			ids = r
 			for _, d := range ids.made {
 				heads[d] = &tar.Header{Typeflag: tar.TypeDir, Mode: 0o700, Uid: ids.uid, Gid: ids.gid}
 			}
@@ -1858,30 +1903,38 @@ func (e *dockerEnclosure) targetLinks(ctx context.Context, l Launch) error {
 			if err != nil {
 				return err
 			}
-			found := who.renames(h, next)
+			found := ids.renames(h, next)
 			if found == "" {
 				continue
 			}
 			shown := accesskey.ShownValue(q, true)
-			fix := fmt.Sprintf("wall docker: make %s in the image owned by root and writable by root alone, or show the "+
-				"mount %s at a place outside it", shown, accesskey.ShownValue(m.Path, true))
-			rest := fmt.Sprintf("can rename %s on the way to the read-only mount at %s, and the bind moves with it",
-				accesskey.ShownValue(names[k+1], true), accesskey.ShownValue(m.Target, true))
-			if slices.Contains(who.made, q) {
-				return fmt.Errorf("wall docker: show the mount %s at a place outside %s: the wall makes %s for the "+
-					"transcript directory, mode 0700 and owned by the agent, %d:%d, so the agent %s",
-					accesskey.ShownValue(m.Path, true), shown, shown, who.uid, who.gid, rest)
+			const fix = "wall docker: give the folder in the image to root, writable by root alone, or move the mount.\n"
+			rest := fmt.Sprintf("can rename %s on the way to the read-only mount %s at %s, and the bind moves with it. "+
+				"To move the mount, show it at a place outside %s.", accesskey.ShownValue(names[k+1], true),
+				accesskey.ShownValue(m.Path, true), accesskey.ShownValue(m.Target, true), shown)
+			if slices.Contains(ids.made, q) {
+				return fmt.Errorf("wall docker: show the read-only mount at a place outside the transcript directory's folders.\n"+
+					"The wall makes %s for the transcript directory, mode 0700 and owned by %d:%d, so %s %s",
+					shown, ids.uid, ids.gid, who, rest)
 			}
-			if who.uid < 0 {
-				return fmt.Errorf("%s: the agent runs as %s, whose ids are not checked, and %s has mode %04o and owner "+
-					"%d:%d in the image, %s, so the agent %s", fix, accesskey.ShownName(e.user, true), shown,
+			if ids.uid < 0 {
+				return fmt.Errorf("%s%s runs as %s, whose ids are not checked, and the folder %s has mode %04o and owner "+
+					"%d:%d in the image, %s, so it %s", fix, sentence(who), accesskey.ShownName(e.user, true), shown,
 					h.Mode&0o7777, h.Uid, h.Gid, found, rest)
 			}
-			return fmt.Errorf("%s: %s has mode %04o and owner %d:%d in the image, so the agent, %d:%d, %s", fix, shown,
-				h.Mode&0o7777, h.Uid, h.Gid, who.uid, who.gid, rest)
+			return fmt.Errorf("%sThe folder %s has mode %04o and owner %d:%d in the image, so %s, running as %d:%d, %s",
+				fix, shown, h.Mode&0o7777, h.Uid, h.Gid, who, ids.uid, ids.gid, rest)
 		}
 	}
 	return nil
+}
+
+// sentence is s with its first letter in upper case, to start a sentence.
+func sentence(s string) string {
+	if s == "" {
+		return s
+	}
+	return strings.ToUpper(s[:1]) + s[1:]
 }
 
 // renamer is the agent inside as the rename check of [dockerEnclosure.targetLinks]
@@ -2796,7 +2849,7 @@ func (hostSystem) local(ip string) bool {
 func (hostSystem) tempDir() (string, error) { return os.MkdirTemp("", tempPrefix) }
 
 // tempPrefix begins the name of the private directory the adapter writes a run's
-// environment files in, the relay's with the proxy's secret among them.
+// environment files in, the relay's with the run's hop token among them.
 const tempPrefix = "qory-wall-"
 
 // TempDirs is the pattern of the private directories the Docker adapter writes the

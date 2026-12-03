@@ -1,6 +1,7 @@
 package wall
 
 import (
+	"archive/tar"
 	"bytes"
 	"context"
 	"errors"
@@ -669,6 +670,48 @@ func TestDockerAfterSysctlFollowsTheAgents(t *testing.T) {
 	}
 }
 
+// TestDockerAfterSharesNoNamespace pins that After's container shares no namespace with
+// another container, with and without nested Docker: no flag that joins a PID, IPC, UTS,
+// user or cgroup namespace, no container network, no volumes of another container and no
+// privilege. Its PID namespace is new, so no process the agent left sees After's
+// processes in /proc, and none can write into After's output through /proc/<pid>/fd.
+func TestDockerAfterSharesNoNamespace(t *testing.T) {
+	joins := []string{"--pid", "--ipc", "--uts", "--userns", "--cgroupns", "--volumes-from", "--privileged"}
+	for _, nested := range []bool{false, true} {
+		rec := &recorder{t: t, gateway: "172.30.0.1", local_: true, uid: 1000}
+		d := &Docker{Helper: "/opt/qory/qory-linux", RelayArgs: []string{"run", "relay"}, NestArgs: []string{"run", "nest"}, sys: rec}
+		enc, err := d.Prepare(context.Background(), Request{RunID: runID, Image: "example.com/agent:1", Runtime: "sysbox-runc", Docker: nested})
+		if err != nil {
+			t.Fatal(err)
+		}
+		e := enc.(*dockerEnclosure)
+		agent := launch()
+		agent.Proxy = "172.30.0.1:50123"
+		if _, err := e.Wrap(context.Background(), agent); err != nil {
+			t.Fatal(err)
+		}
+		after, err := e.WrapAfter(context.Background(), Launch{
+			Command: "/opt/qory/qory-linux", Args: []string{"exec", "--after-only"}, Dir: "/work",
+			Proxy: agent.Proxy, Socket: "/tmp/qory-run-2/sock", Mounts: []Mount{{Path: "/work"}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, arg := range after.Args {
+			name, value, _ := strings.Cut(arg, "=")
+			if slices.Contains(joins, name) {
+				t.Errorf("nested Docker %v: After's docker run has %q", nested, arg)
+			}
+			if name == "--network" && i+1 < len(after.Args) && value == "" {
+				value = after.Args[i+1]
+			}
+			if name == "--network" && strings.HasPrefix(value, "container:") {
+				t.Errorf("nested Docker %v: After's docker run joins the network of %q", nested, value)
+			}
+		}
+	}
+}
+
 // TestDockerAfterBindsNoRuntimeFolder pins that After's container does not bind the
 // launch's installed runtime folder, which the agent's container does at
 // /qory/runtime/<runtime>: After runs the caller's command, not the runtime.
@@ -700,5 +743,137 @@ func TestDockerAfterBindsNoRuntimeFolder(t *testing.T) {
 	}
 	if run := words(after.Args); strings.Contains(run, RuntimeDir) || strings.Contains(run, "/opt/runtimes") {
 		t.Errorf("After's container binds the runtime folder: %s", run)
+	}
+}
+
+// TestDockerRestartRelayCommandLines pins RestartRelay: the relay removed with docker
+// rm --force and created, connected and started again, with the new token in its
+// environment file and the old one nowhere; Close removes the new relay once. A relay
+// that never started is started.
+func TestDockerRestartRelayCommandLines(t *testing.T) {
+	rec := &recorder{t: t, gateway: "172.30.0.1", local_: true, uid: 1000}
+	d := &Docker{Helper: "/opt/qory/qory-linux", RelayArgs: []string{"run", "relay"}, sys: rec}
+	enc, err := d.Prepare(context.Background(), Request{RunID: runID, Image: "example.com/agent:1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := enc.(*dockerEnclosure)
+	ctx := context.Background()
+	if err := e.StartRelay(ctx, Launch{Proxy: "172.30.0.1:50123", ProxyToken: "not-a-real-old-token"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.RestartRelay(ctx, Launch{Proxy: "172.30.0.1:50123", ProxyToken: "not-a-real-new-token"}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(rec.relayEnv, "=not-a-real-new-token\n") || strings.Contains(rec.relayEnv, "old") {
+		t.Errorf("the relay's environment after the restart:\n%s", rec.relayEnv)
+	}
+	if err := e.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Join(rec.lines, "\n")
+	if n := strings.Count(lines, "rm --force --volumes qory-"+runID+"-relay"); n != 2 {
+		t.Errorf("the relay was removed %d times, want twice:\n%s", n, lines)
+	}
+	golden(t, "relay-restart", lines+"\n\nrelay environment:\n"+rec.relayEnv)
+
+	fresh := &recorder{t: t, gateway: "172.30.0.1", local_: true, uid: 1000}
+	d = &Docker{Helper: "/opt/qory/qory-linux", RelayArgs: []string{"run", "relay"}, sys: fresh}
+	enc, err = d.Prepare(ctx, Request{RunID: runID, Image: "example.com/agent:1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := enc.(*dockerEnclosure).RestartRelay(ctx, Launch{Proxy: "172.30.0.1:50123", ProxyToken: "not-a-real-token"}); err != nil {
+		t.Fatal(err)
+	}
+	if lines := strings.Join(fresh.lines, "\n"); !strings.Contains(lines, "docker rm --force --volumes qory-"+runID+"-relay\ndocker create --name qory-"+runID+"-relay") || !strings.Contains(lines, "docker start qory-"+runID+"-relay") {
+		t.Errorf("a restart of a relay that never started:\n%s", lines)
+	}
+}
+
+// TestDockerRestartRelayAfterAFailedRestart pins a restart whose docker start fails after
+// docker create made the relay: the next restart removes that container first and
+// starts the relay, and the commands that remove what the run made list the relay once.
+func TestDockerRestartRelayAfterAFailedRestart(t *testing.T) {
+	rec := &recorder{t: t, gateway: "172.30.0.1", local_: true, uid: 1000}
+	d := &Docker{Helper: "/opt/qory/qory-linux", RelayArgs: []string{"run", "relay"}, sys: rec}
+	enc, err := d.Prepare(context.Background(), Request{RunID: runID, Image: "example.com/agent:1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := enc.(*dockerEnclosure)
+	ctx := context.Background()
+	l := Launch{Proxy: "172.30.0.1:50123", ProxyToken: "not-a-real-token"}
+	if err := e.StartRelay(ctx, l); err != nil {
+		t.Fatal(err)
+	}
+	rec.fail = "docker start qory-" + runID + "-relay"
+	if err := e.RestartRelay(ctx, l); err == nil {
+		t.Fatal("a restart whose docker start fails returned no error")
+	}
+	rec.fail = ""
+	from := len(rec.lines)
+	if err := e.RestartRelay(ctx, l); err != nil {
+		t.Fatal(err)
+	}
+	lines := rec.lines[from:]
+	if len(lines) < 4 || lines[0] != "docker rm --force --volumes qory-"+runID+"-relay" || !strings.HasPrefix(lines[1], "docker create --name qory-"+runID+"-relay ") || !slices.Contains(lines, "docker start qory-"+runID+"-relay") {
+		t.Errorf("the restart after a failed one:\n%s", strings.Join(lines, "\n"))
+	}
+	relay := []string{"rm", "--force", "--volumes", "qory-" + runID + "-relay"}
+	if n := len(slices.DeleteFunc(slices.Clone(e.made), func(c []string) bool { return !slices.Equal(c, relay) })); n != 1 {
+		t.Errorf("the relay's removal is listed %d times", n)
+	}
+}
+
+// TestASetupOrAfterTargetThroughALinkInTheImageIsRefused pins StartSetup's and
+// WrapAfter's check of the names from / down to each Target in the image, as Wrap's: a
+// Target under a symbolic link fails before the container starts, and the same Target
+// under a directory passes.
+func TestASetupOrAfterTargetThroughALinkInTheImageIsRefused(t *testing.T) {
+	dir := tar.Header{Typeflag: tar.TypeDir, Mode: 0o755}
+	link := tar.Header{Typeflag: tar.TypeSymlink, Linkname: "lib", Mode: 0o777}
+	const refused = "wall docker: replace the symbolic link in the image with a directory or file.\n" +
+		`"/var/lib" is a symbolic link in the image, on the way to the mount at "/var/lib/tool". The engine follows it when it starts `
+	for _, container := range []string{"setup", "after"} {
+		for name, c := range map[string]struct {
+			heads map[string]tar.Header
+			want  string
+		}{
+			"a parent that is a link":      {map[string]tar.Header{"/var": dir, "/var/lib": link}, refused},
+			"a parent that is a directory": {map[string]tar.Header{"/var": dir, "/var/lib": dir}, ""},
+		} {
+			t.Run(container+", "+name, func(t *testing.T) {
+				rec := &recorder{t: t, gateway: "172.30.0.1", uid: 1000, heads: c.heads}
+				d := &Docker{Helper: "/opt/qory/qory-linux", RelayArgs: []string{"relay"}, HoldArgs: []string{"run", "hold"}, sys: rec}
+				enc, err := d.Prepare(context.Background(), Request{RunID: runID, Image: "example.com/agent:1"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer enc.Close(context.Background())
+				e := enc.(*dockerEnclosure)
+				l := setupLaunch()
+				l.CA = nil
+				l.Mounts = append(l.Mounts, Mount{Path: "/runs/r1/tool", Target: "/var/lib/tool"})
+				shown := map[string]string{"setup": "the setup container,", "after": "After's container,"}
+				var ran bool
+				if container == "setup" {
+					err = e.StartSetup(context.Background(), l)
+					ran = slices.ContainsFunc(rec.lines, func(l string) bool { return strings.Contains(l, " run --detach --name qory-"+runID+"-setup ") })
+				} else {
+					// WrapAfter returns the docker run of After's container, which the session starts.
+					l.Command = "/opt/qory/qory-linux"
+					var got Launch
+					got, err = e.WrapAfter(context.Background(), l)
+					ran = strings.Contains(words(got.Args), "run --rm --name qory-"+runID+"-after ")
+				}
+				switch {
+				case c.want == "" && (err != nil || !ran):
+					t.Fatalf("the %s container: %v, started %v", container, err, ran)
+				case c.want != "" && (err == nil || !strings.HasPrefix(err.Error(), c.want+shown[container]) || ran):
+					t.Fatalf("the %s container: %v, started %v; want an error that starts with %q", container, err, ran, c.want+shown[container])
+				}
+			})
+		}
 	}
 }

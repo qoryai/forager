@@ -100,15 +100,29 @@ type transcript struct {
 	ended   bool
 	// bases is the state of each rollout of Codex before the launch, by its path below
 	// resume.prefix, nil before [transcript.codexBaseline]; baseFailed is the line of a
-	// baseline whose search failed, empty otherwise. copied is the transcript a run
-	// with no wall restored, which the resume script copies to its place after the
-	// baseline, nil for none.
+	// baseline whose search failed, empty otherwise.
 	bases      map[string]rolloutState
 	baseFailed string
-	copied     *restored
 	// hooks, when not nil, gets each open of a rollout and each read of a rollout's
 	// first bytes; a test counts them or changes the file there. Nil outside tests.
 	hooks *rolloutHooks
+	// progress, when not nil, is called on each read that finds the file grown, and on
+	// each read that finds another transcript of the session grown ([transcript.watch]).
+	// It is set before start. sizes is the size of each file the last watch found, nil
+	// before the first; only the goroutine of start reads and writes it.
+	// subagentsBefore is the state of each file a resume.subagent_path without
+	// {session_id} matched before the launch, nil for none or when that search failed;
+	// it is set before start.
+	progress        func()
+	sizes           map[string]int64
+	subagentsBefore map[string]rolloutState
+	// quiet, when not nil, reports whether half of the inactivity limit passed with no
+	// progress; it is set with progress. uncapped is true once a watch listed more than
+	// [maxFindEntries] entries, and watchWrote once a watch wrote its line; only the
+	// goroutine of start reads and writes them.
+	quiet      func() bool
+	uncapped   bool
+	watchWrote bool
 }
 
 // maxTranscriptLine is the longest line of a transcript the session sends, 8 MiB: the
@@ -342,6 +356,9 @@ func (t *transcript) run(stop <-chan struct{}, interval time.Duration) {
 			return
 		case <-tick.C:
 			t.poll(false)
+			if t.progress != nil {
+				t.watch()
+			}
 		}
 	}
 }
@@ -402,6 +419,9 @@ func (t *transcript) poll(final bool) {
 	}
 	if len(b) == 0 && !final {
 		return
+	}
+	if len(b) > 0 && t.progress != nil {
+		t.progress()
 	}
 	t.read += int64(len(b))
 	data := b
@@ -598,20 +618,23 @@ func (r *Run) newSessionTranscript(s *sessionResume, n int, walled bool, root tr
 	if leadOf(rs.Prefix) == "/" {
 		return newTranscript(rs, "/", dir, mask, send, line)
 	}
-	home := ""
-	for _, kv := range env {
-		if v, ok := strings.CutPrefix(kv, "HOME="); ok {
-			home = v
-		}
-	}
-	if home == "" {
-		home, _ = userHome()
-	}
+	home := launchHome(env)
 	if home == "" {
 		line(noResume("Set HOME for the runtime", "the runtime has no home, so the session finds no transcript"))
 		return nil
 	}
 	return newTranscript(rs, home, dir, mask, send, line)
+}
+
+// launchHome is the runtime's home without a wall: the last HOME of env, the launch's
+// environment, or the user's home when that is empty; empty when neither has one. The
+// session reads a transcript below it, and restores one there.
+func launchHome(env []string) string {
+	home, _ := lookupEnv(env, "HOME")
+	if home == "" {
+		home, _ = userHome()
+	}
+	return home
 }
 
 // pathPattern is the part of a resume.path below resume.prefix with {session_id} and
@@ -621,6 +644,10 @@ func (r *Run) newSessionTranscript(s *sessionResume, n int, walled bool, root tr
 type pathPattern struct {
 	// names has one expression for each name, nil for one that matches nothing.
 	names []*regexp.Regexp
+	// literals has, for each name, the one name it matches when it has no * and no
+	// {cwd_slug} that matches any slug, which a search opens without listing its
+	// directory; empty otherwise, and for a name that matches nothing.
+	literals []string
 	// shown is the path with each value replaced, a * left as it is, and {cwd_slug}
 	// too when it matches any slug, for a line.
 	shown string
@@ -644,6 +671,8 @@ func newPathPattern(tmpl, id, slug string, anySlug bool) *pathPattern {
 	for name := range strings.SplitSeq(tmpl, "/") {
 		var b strings.Builder
 		b.WriteString("^")
+		literal := !strings.Contains(name, "*") && !(anySlug && strings.Contains(name, "{cwd_slug}"))
+		value := strings.NewReplacer("{session_id}", id, "{cwd_slug}", slug).Replace(name)
 		for name != "" {
 			switch {
 			case strings.HasPrefix(name, "*"):
@@ -668,6 +697,10 @@ func newPathPattern(tmpl, id, slug string, anySlug bool) *pathPattern {
 		// A failed compile returns nil, which matches nothing.
 		re, _ := regexp.Compile(b.String())
 		p.names = append(p.names, re)
+		if !literal || re == nil || value == "." || value == ".." || strings.ContainsAny(value, "/\x00") {
+			value = ""
+		}
+		p.literals = append(p.literals, value)
 	}
 	return p
 }
@@ -698,7 +731,9 @@ const findBatch = 256
 // maxFindEntries is the most directory entries one search of a pattern behind a wall
 // lists, 10000: a search runs at each read until the file is found, and the agent can
 // make entries in the transcript directory. A walled search that lists more ends the
-// transcript with one line. A search without a wall lists every entry.
+// transcript with one line. A search for the transcript without a wall lists every
+// entry. The inactivity limit's watch lists at most this many until one watch lists
+// more ([transcript.watch]).
 const maxFindEntries = 10000
 
 // errTooManyEntries is the error of a search that listed more than [maxFindEntries]
@@ -756,6 +791,12 @@ func openUnlinked(base, start string) (int, error) {
 	if err != nil {
 		return -1, err
 	}
+	return openNames(fd, start)
+}
+
+// openNames opens start below the directory fd, which it closes, each name with
+// [openDirAt]: a symbolic link or no directory among them is [errLinked].
+func openNames(fd int, start string) (int, error) {
 	for s := range strings.SplitSeq(start, "/") {
 		if s == "" {
 			continue
@@ -827,6 +868,43 @@ type search struct {
 	beforeOpen func(dirFD int, name string)
 }
 
+// literal is [search.below] for a name of the pattern that matches one name alone, lit:
+// it opens or reads lit without listing the directory fd, and lists no entry. lit is
+// never empty, . or .., and has no / or NUL ([newPathPattern]).
+func (s *search) literal(fd int, rel string, i int, lit string, last bool) error {
+	at := path.Join(rel, lit)
+	if last {
+		if s.beforeStat != nil {
+			s.beforeStat(at)
+		}
+		var st unix.Stat_t
+		err := unix.Fstatat(fd, lit, &st, unix.AT_SYMLINK_NOFOLLOW)
+		if errors.Is(err, unix.ENOENT) {
+			return nil
+		}
+		s.found = append(s.found, at)
+		switch {
+		case s.states == nil:
+		case err == nil:
+			s.states[at] = stateOf(&st)
+		default:
+			s.statErr = cmp.Or(s.statErr, err)
+		}
+		return nil
+	}
+	if s.beforeOpen != nil {
+		s.beforeOpen(fd, lit)
+	}
+	next, err := openDirAt(fd, lit)
+	switch {
+	case errors.Is(err, unix.ENOENT), errors.Is(err, unix.ELOOP), errors.Is(err, unix.ENOTDIR), errors.Is(err, unix.EACCES):
+		return nil
+	case err != nil:
+		return err
+	}
+	return s.below(next, at, i+1)
+}
+
 // below adds to found the paths below the directory fd, which it closes, relative to
 // the start of the search with rel the path of the directory, whose names from the
 // i-th on match the pattern, until found has s.stop paths, two when s.stop is 0.
@@ -835,6 +913,9 @@ func (s *search) below(fd int, rel string, i int) error {
 	defer f.Close()
 	last := i == len(s.pattern.names)-1
 	stop := cmp.Or(s.stop, 2)
+	if lit := s.pattern.literals[i]; lit != "" {
+		return s.literal(fd, rel, i, lit, last)
+	}
 	for {
 		entries, err := f.ReadDir(findBatch)
 		for _, e := range entries {

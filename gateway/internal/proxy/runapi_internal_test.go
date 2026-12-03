@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -38,10 +39,12 @@ type route struct {
 
 	mu        sync.Mutex
 	decisions []Decision
+	// sessions are the sessions of the requests sent, in the order sent.
+	sessions []int
 }
 
 // startRoute starts a proxy with the route, with a's fields set. send is a's Send, and
-// the default returns an empty 200.
+// the default returns an empty 200. a's Joined, when unset, has session 1 alone.
 func startRoute(t *testing.T, a *RunAPI, send func(ctx context.Context, method, path string, body []byte, file bool) (*server.RunAPIAnswer, error)) *route {
 	t.Helper()
 	r := &route{a: a}
@@ -59,8 +62,14 @@ func startRoute(t *testing.T, a *RunAPI, send func(ctx context.Context, method, 
 	if a.Limits == nil {
 		a.Limits = &RunAPILimits{}
 	}
-	a.Send = func(ctx context.Context, method, path string, body []byte, file bool) (*server.RunAPIAnswer, error) {
+	if a.Joined == nil {
+		a.Joined = func(n int) bool { return n == 1 }
+	}
+	a.Send = func(ctx context.Context, method, path string, session int, body []byte, file bool) (*server.RunAPIAnswer, error) {
 		r.sent.Add(1)
+		r.mu.Lock()
+		r.sessions = append(r.sessions, session)
+		r.mu.Unlock()
 		if send == nil {
 			return &server.RunAPIAnswer{Status: http.StatusOK, Header: http.Header{}}, nil
 		}
@@ -70,10 +79,20 @@ func startRoute(t *testing.T, a *RunAPI, send func(ctx context.Context, method, 
 	return r
 }
 
-// client is an HTTP client through the proxy.
+// client is an HTTP client through the proxy, which sends each request with
+// Qory-Session: 0, as a forwarder stamps a request of no session.
 func (r *route) client() *http.Client {
-	return &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{
-		Proxy: http.ProxyURL(&url.URL{Scheme: "http", Host: r.p.Addr()}), DisableKeepAlives: true}}
+	return &http.Client{Timeout: 10 * time.Second, Transport: stampZero{&http.Transport{
+		Proxy: http.ProxyURL(&url.URL{Scheme: "http", Host: r.p.Addr()}), DisableKeepAlives: true}}}
+}
+
+// stampZero sends each request with Qory-Session: 0.
+type stampZero struct{ base http.RoundTripper }
+
+func (s stampZero) RoundTrip(req *http.Request) (*http.Response, error) {
+	req = req.Clone(req.Context())
+	req.Header.Set(link.QorySessionHeader, "0")
+	return s.base.RoundTrip(req)
 }
 
 // status sends the request and returns the status, the error code and the Retry-After.
@@ -394,7 +413,7 @@ func TestAStalledBodyHoldsOnlyItsRun(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer c.Close()
-		fmt.Fprintf(c, "POST %s HTTP/1.1\r\nHost: %s\r\nContent-Length: 1000\r\n\r\n{", routeURL("/artifacts"), link.RunAPIHost)
+		fmt.Fprintf(c, "POST %s HTTP/1.1\r\nHost: %s\r\nQory-Session: 0\r\nContent-Length: 1000\r\n\r\n{", routeURL("/artifacts"), link.RunAPIHost)
 		stalled = append(stalled, r)
 	}
 	for _, r := range stalled {
@@ -502,7 +521,7 @@ func TestACancelledRequestSignsNothing(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	target := runAPITarget{path: "/artifacts", post: true, artifacts: true}
-	if _, sent, err := r.a.send(ctx, http.MethodPost, target, make([]byte, largeBody)); sent || !errors.Is(err, context.Canceled) {
+	if _, sent, err := r.a.send(ctx, http.MethodPost, target, 0, make([]byte, largeBody)); sent || !errors.Is(err, context.Canceled) {
 		t.Errorf("sent %v, %v", sent, err)
 	}
 	if got := r.sent.Load(); got != 0 {
@@ -604,7 +623,7 @@ func postHead(t *testing.T, r *route, length int64) net.Conn {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { c.Close() })
-	fmt.Fprintf(c, "POST %s HTTP/1.1\r\nHost: %s\r\nContent-Length: %d\r\n\r\n", routeURL("/artifacts"), link.RunAPIHost, length)
+	fmt.Fprintf(c, "POST %s HTTP/1.1\r\nHost: %s\r\nQory-Session: 0\r\nContent-Length: %d\r\n\r\n", routeURL("/artifacts"), link.RunAPIHost, length)
 	return c
 }
 
@@ -783,7 +802,7 @@ func TestRunsThatRefillTheBudgetLeaveAPush(t *testing.T) {
 				if err != nil {
 					return
 				}
-				fmt.Fprintf(c, "POST %s HTTP/1.1\r\nHost: %s\r\nContent-Length: %d\r\n\r\n", routeURL("/artifacts"), link.RunAPIHost, len(body)+1)
+				fmt.Fprintf(c, "POST %s HTTP/1.1\r\nHost: %s\r\nQory-Session: 0\r\nContent-Length: %d\r\n\r\n", routeURL("/artifacts"), link.RunAPIHost, len(body)+1)
 				c.Write(body)
 				io.Copy(io.Discard, c)
 				c.Close()
@@ -818,7 +837,7 @@ func TestTheAnswerBudget(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { c.Close() })
-		fmt.Fprintf(c, "GET %s HTTP/1.1\r\nHost: %s\r\n\r\n", routeURL("/artifacts"), link.RunAPIHost)
+		fmt.Fprintf(c, "GET %s HTTP/1.1\r\nHost: %s\r\nQory-Session: 0\r\n\r\n", routeURL("/artifacts"), link.RunAPIHost)
 		return c
 	}
 	closed := stall()
@@ -865,7 +884,7 @@ func TestTheAnswerBudget(t *testing.T) {
 // TestAFailedBodyReadClosesTheConnection pins Connection: close after a read that ended
 // with part of the body unread, at once: the proxy does not wait for the rest.
 func TestAFailedBodyReadClosesTheConnection(t *testing.T) {
-	host := " HTTP/1.1\r\nHost: " + link.RunAPIHost + "\r\n"
+	host := " HTTP/1.1\r\nHost: " + link.RunAPIHost + "\r\nQory-Session: 0\r\n"
 	for what, c := range map[string]struct {
 		limits  *RunAPILimits
 		request string
@@ -1002,12 +1021,12 @@ func TestNothingOutlivesARequest(t *testing.T) {
 		return func() (*server.RunAPIAnswer, error) { return nil, err }
 	}
 	post := func(path string) string {
-		return "POST " + routeURL(path) + " HTTP/1.1\r\nHost: " + link.RunAPIHost + "\r\nConnection: close\r\nContent-Length: 2\r\n\r\n{}"
+		return "POST " + routeURL(path) + " HTTP/1.1\r\nHost: " + link.RunAPIHost + "\r\nQory-Session: 0\r\nConnection: close\r\nContent-Length: 2\r\n\r\n{}"
 	}
 	get := func(path string) string {
-		return "GET " + routeURL(path) + " HTTP/1.1\r\nHost: " + link.RunAPIHost + "\r\nConnection: close\r\n\r\n"
+		return "GET " + routeURL(path) + " HTTP/1.1\r\nHost: " + link.RunAPIHost + "\r\nQory-Session: 0\r\nConnection: close\r\n\r\n"
 	}
-	large := fmt.Sprintf("POST %s HTTP/1.1\r\nHost: %s\r\nConnection: close\r\nContent-Length: %d\r\n\r\n%s", routeURL("/artifacts"), link.RunAPIHost, largeBody, strings.Repeat("a", largeBody))
+	large := fmt.Sprintf("POST %s HTTP/1.1\r\nHost: %s\r\nQory-Session: 0\r\nConnection: close\r\nContent-Length: %d\r\n\r\n%s", routeURL("/artifacts"), link.RunAPIHost, largeBody, strings.Repeat("a", largeBody))
 	for _, c := range []struct {
 		what, request string
 		answer        func() (*server.RunAPIAnswer, error)
@@ -1020,8 +1039,8 @@ func TestNothingOutlivesARequest(t *testing.T) {
 		{what: "an unverified POST", request: post("/artifacts"), answer: fails(server.ErrRunAPIUnverified)},
 		{what: "a POST over the bound", request: post("/verdict"), answer: fails(server.ErrRunAPITooLarge)},
 		{what: "a GET with no answer", request: get("/work-item"), answer: fails(errors.New("no answer"))},
-		{what: "a body that ends early", request: "POST " + routeURL("/verdict") + " HTTP/1.1\r\nHost: " + link.RunAPIHost + "\r\nContent-Length: 10\r\n\r\n{"},
-		{what: "a body over its limit", request: "POST " + routeURL("/verdict") + " HTTP/1.1\r\nHost: " + link.RunAPIHost + "\r\nTransfer-Encoding: chunked\r\n\r\n20000\r\n" + strings.Repeat("a", 0x20000) + "\r\n0\r\n\r\n"},
+		{what: "a body that ends early", request: "POST " + routeURL("/verdict") + " HTTP/1.1\r\nHost: " + link.RunAPIHost + "\r\nQory-Session: 0\r\nContent-Length: 10\r\n\r\n{"},
+		{what: "a body over its limit", request: "POST " + routeURL("/verdict") + " HTTP/1.1\r\nHost: " + link.RunAPIHost + "\r\nQory-Session: 0\r\nTransfer-Encoding: chunked\r\n\r\n20000\r\n" + strings.Repeat("a", 0x20000) + "\r\n0\r\n\r\n"},
 		{what: "a file that fails", request: get("/artifacts/v/files/f"), answer: func() (*server.RunAPIAnswer, error) {
 			return &server.RunAPIAnswer{Status: http.StatusOK, Header: http.Header{}, File: io.NopCloser(failing{errors.New("cut")})}, nil
 		}},
@@ -1061,7 +1080,7 @@ func TestAStalledReaderOfAFileTimesOut(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer c.Close()
-	fmt.Fprintf(c, "GET %s HTTP/1.1\r\nHost: %s\r\n\r\n", routeURL("/artifacts/v/files/f"), link.RunAPIHost)
+	fmt.Fprintf(c, "GET %s HTTP/1.1\r\nHost: %s\r\nQory-Session: 0\r\n\r\n", routeURL("/artifacts/v/files/f"), link.RunAPIHost)
 	select {
 	case <-file.closed:
 	case <-time.After(30 * time.Second):
@@ -1191,7 +1210,7 @@ func TestAStalledBodyTimesOut(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer c.Close()
-	io.WriteString(c, "POST "+routeURL("/verdict")+" HTTP/1.1\r\nHost: "+link.RunAPIHost+"\r\nContent-Length: 10\r\n\r\n{")
+	io.WriteString(c, "POST "+routeURL("/verdict")+" HTTP/1.1\r\nHost: "+link.RunAPIHost+"\r\nQory-Session: 0\r\nContent-Length: 10\r\n\r\n{")
 	c.SetReadDeadline(time.Now().Add(5 * time.Second))
 	resp, err := http.ReadResponse(bufio.NewReader(c), &http.Request{Method: http.MethodPost})
 	if err != nil {
@@ -1279,7 +1298,7 @@ func TestTheRouteSignsNothingOutsideTheShapes(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			io.WriteString(c, method+" "+routeURL(target)+" HTTP/1.1\r\nHost: "+link.RunAPIHost+"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+			io.WriteString(c, method+" "+routeURL(target)+" HTTP/1.1\r\nHost: "+link.RunAPIHost+"\r\nQory-Session: 0\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
 			resp, err := http.ReadResponse(bufio.NewReader(c), &http.Request{Method: method})
 			if err != nil {
 				t.Fatal(err)
@@ -1303,7 +1322,7 @@ func TestTheRouteSignsNothingOutsideTheShapes(t *testing.T) {
 func TestALongTargetIsOutside(t *testing.T) {
 	r := startRoute(t, &RunAPI{}, nil)
 	get := func(target string) string {
-		return rawStatus(t, r, "GET "+target+" HTTP/1.1\r\nHost: "+link.RunAPIHost+"\r\nConnection: close\r\n\r\n")
+		return rawStatus(t, r, "GET "+target+" HTTP/1.1\r\nHost: "+link.RunAPIHost+"\r\nQory-Session: 0\r\nConnection: close\r\n\r\n")
 	}
 	const file = "/artifacts/v/files/"
 	prefix := routeURL(file)
@@ -1360,7 +1379,7 @@ func TestARecordHasNoChosenMethod(t *testing.T) {
 		r.mu.Lock()
 		r.decisions = nil
 		r.mu.Unlock()
-		line := rawStatus(t, r, method+" "+routeURL("/work-item")+" HTTP/1.1\r\nHost: "+link.RunAPIHost+"\r\nConnection: close\r\n\r\n")
+		line := rawStatus(t, r, method+" "+routeURL("/work-item")+" HTTP/1.1\r\nHost: "+link.RunAPIHost+"\r\nQory-Session: 0\r\nConnection: close\r\n\r\n")
 		r.mu.Lock()
 		if len(r.decisions) != 1 || r.decisions[0].RequestMethod != want || r.decisions[0].Path != runAPIOutside {
 			t.Errorf("%.40s: %s: %+v", method, line, r.decisions)
@@ -1380,7 +1399,7 @@ func TestARecordHasNoEncodedSecret(t *testing.T) {
 	const zeros = "00000000000000000000000000000000"
 	encoded := "q%61k_" + zeros
 	get := func(target string) {
-		rawStatus(t, r, "GET "+target+" HTTP/1.1\r\nHost: "+link.RunAPIHost+"\r\nConnection: close\r\n\r\n")
+		rawStatus(t, r, "GET "+target+" HTTP/1.1\r\nHost: "+link.RunAPIHost+"\r\nQory-Session: 0\r\nConnection: close\r\n\r\n")
 	}
 	get(routeURL("/artifacts/v%201/files/" + encoded))
 	get(routeURL("/artifacts/" + encoded + "/files/f"))
@@ -1426,5 +1445,55 @@ func TestTheResumeTranscriptIsNotServedThroughTheRoute(t *testing.T) {
 	r.mu.Unlock()
 	if d.Path != runAPIOutside || d.Status != http.StatusNotFound {
 		t.Errorf("the record %+v; want the path outside and 404", d)
+	}
+}
+
+// TestTheRouteReadsTheSession pins the one Qory-Session the route takes: 0, or a session
+// whose join the gateway answered 200, reaches Send. A missing header, two headers, a
+// value that is not a plain decimal number and the number of a session the gateway did
+// not answer 200 get 400 bad_request, and nothing is signed or sent.
+func TestTheRouteReadsTheSession(t *testing.T) {
+	r := startRoute(t, &RunAPI{Limits: &RunAPILimits{}}, nil)
+	request := func(header ...string) string {
+		h := "GET " + routeURL("/work-item") + " HTTP/1.1\r\nHost: " + link.RunAPIHost + "\r\nConnection: close\r\n"
+		for _, l := range header {
+			h += l + "\r\n"
+		}
+		return h + "\r\n"
+	}
+	for what, header := range map[string][]string{
+		"no header":         nil,
+		"two headers":       {"Qory-Session: 1", "Qory-Session: 1"},
+		"an empty value":    {"Qory-Session:"},
+		"a sign":            {"Qory-Session: +1"},
+		"a leading zero":    {"Qory-Session: 01"},
+		"a negative number": {"Qory-Session: -1"},
+		"a fraction":        {"Qory-Session: 1.0"},
+		"a list":            {"Qory-Session: 1, 1"},
+		"a word":            {"Qory-Session: one"},
+		"an unanswered one": {"Qory-Session: 2"},
+	} {
+		if line := rawStatus(t, r, request(header...)); line != "HTTP/1.1 400 Bad Request" {
+			t.Errorf("%s: %s", what, line)
+		}
+	}
+	if got := r.sent.Load(); got != 0 {
+		t.Errorf("%d requests sent", got)
+	}
+	r.mu.Lock()
+	last := r.decisions[len(r.decisions)-1]
+	r.mu.Unlock()
+	if last.Status != http.StatusBadRequest || last.Allowed {
+		t.Errorf("the record %+v", last)
+	}
+	for _, v := range []string{"0", "1"} {
+		if line := rawStatus(t, r, request("qory-session: "+v)); line != "HTTP/1.1 200 OK" {
+			t.Errorf("session %s: %s", v, line)
+		}
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !slices.Equal(r.sessions, []int{0, 1}) {
+		t.Errorf("Send got the sessions %v, want [0 1]", r.sessions)
 	}
 }

@@ -67,7 +67,9 @@ func closedAfter(t *testing.T, what string, r *bufio.Reader, c net.Conn) {
 // TestARequestRefusedForItsRunKeyIsAnsweredOnce pins what the one address reads of a
 // request it refuses for its run key: its body, up to 64 KiB within the wait, and then
 // the signed refusal with Connection: close, the connection closed after it; a longer
-// body, declared or sent, or one slower, closes the connection unanswered.
+// body, declared or sent, or one slower, closes the connection unanswered. A GET that
+// declares a body, which the signature does not cover, gets the refusal with none of the
+// body read, and its connection closes right after it.
 func TestARequestRefusedForItsRunKeyIsAnsweredOnce(t *testing.T) {
 	r := startRemote(t, nil, gateway.Config{})
 	head := func(method string, length int, extra string) string {
@@ -113,6 +115,24 @@ func TestARequestRefusedForItsRunKeyIsAnsweredOnce(t *testing.T) {
 			t.Errorf("%q: %d close=%v %q", req, resp.StatusCode, resp.Close, got)
 		}
 		closedAfter(t, req, b.r, b.c)
+		b.Close()
+	}
+	for _, extra := range []string{"Content-Length: 1\r\n", "Content-Length: 2097152\r\n", "Transfer-Encoding: chunked\r\n"} {
+		b, err := r.bind(t, gatewayKeys())
+		if err != nil {
+			t.Fatal(err)
+		}
+		io.WriteString(b.c, "GET /qory-link/configuration HTTP/1.1\r\nHost: gateway.example:8443\r\nAuthorization: Bearer nonsense\r\n"+extra+"\r\n")
+		b.c.SetReadDeadline(time.Now().Add(2 * time.Second))
+		resp, err := http.ReadResponse(b.r, nil)
+		if err != nil {
+			t.Fatalf("a refused GET with %q held back: %v", extra, err)
+		}
+		got, _ := io.ReadAll(resp.Body)
+		if resp.StatusCode != http.StatusBadRequest || resp.Header.Get(server.HeaderSignature) == "" || !resp.Close || !strings.Contains(string(got), "run_key_invalid") {
+			t.Errorf("a refused GET with %q: %d close=%v %q", extra, resp.StatusCode, resp.Close, got)
+		}
+		closedAfter(t, fmt.Sprintf("a refused GET with %q", extra), b.r, b.c)
 		b.Close()
 	}
 	// A body declared longer than 64 KiB, or sent longer in chunks, closes at once.

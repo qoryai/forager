@@ -16,8 +16,9 @@ import (
 // as a fetch of the run's repositories or a compose of the harness: every request
 // through it reaches the run's proxy, under the run's policy, and gets the run's
 // credentials there. [Run.HostProxy] starts it, for every run, walled or not. It ends
-// at [HostProxy.Close], at the next [Run.Join] or at [Run.Close]; from then on its port
-// takes no connection. [Run.StackProxy] starts one that reaches the run's stack proxy
+// at [HostProxy.Close], at the next [Run.Join], at a [Run.Setup] with
+// SetupSpec.Unprivileged or a [Run.RunStep], before its container starts, or at
+// [Run.Close]; from then on its port takes no connection. [Run.StackProxy] starts one that reaches the run's stack proxy
 // instead, with no policy of the run's and the run configuration's harness credentials
 // alone.
 //
@@ -28,8 +29,8 @@ import (
 type HostProxy struct {
 	// Env is the variables that point a program at the forwarder: HTTP_PROXY,
 	// HTTPS_PROXY, their lower-case forms and NO_PROXY, as [link.ProxyEnv] sets them to
-	// ProxyURL, then, when CABundle is set, each variable of OpenSpec.CAEnv set to its
-	// path.
+	// ProxyURL, and NODE_USE_ENV_PROXY=1, then, when CABundle is set, each variable of
+	// OpenSpec.CAEnv set to its path.
 	Env []string
 	// ProxyURL is the forwarder's URL with its password,
 	// http://qory:<password>@127.0.0.1:<port>.
@@ -95,9 +96,11 @@ func (h *hostProxies) closeAll() {
 // proxy with the run key, as an unwalled session's forwarder does. The run's masker
 // gets the password before the forwarder starts. An error means no host proxy started:
 // a session of the run is running, the run is closed, a copy step is open, during which
-// a join closes the host proxy, the wall of a session could not be removed and may still
-// run, so a push must not run beside it, a walled run with an authority has no bundle
-// because the machine has no CA bundle, or the forwarder's port could not be opened.
+// a join closes the host proxy, the wall of a session or a step container could not be
+// removed and may still run, so a push must not run beside it, a setup container that
+// started with SetupSpec.Unprivileged runs and can write the run's binds, so call
+// [Run.RemoveSetup] first, a walled run with an authority has no bundle because the
+// machine has no CA bundle, or the forwarder's port could not be opened.
 func (r *Run) HostProxy() (HostProxy, error) {
 	if !r.joining.TryLock() {
 		return HostProxy{}, errors.New("start the host proxy after Join returns: a session of the run is still running")
@@ -112,6 +115,11 @@ func (r *Run) HostProxy() (HostProxy, error) {
 	if err := r.wallKept(); err != nil {
 		return HostProxy{}, err
 	}
+	// Commands that run with no credential, in an unprivileged setup container, can still
+	// change the run's binds: host work with the run's credentials waits for its removal.
+	if r.setupUp != nil && r.setupUnprivileged {
+		return HostProxy{}, errHostSetupUnprivileged
+	}
 	if r.bundleErr != nil {
 		return HostProxy{}, r.bundleErr
 	}
@@ -122,13 +130,17 @@ func (r *Run) HostProxy() (HostProxy, error) {
 	return r.startForwarder(r.answer.ProxySecret, dial, true, &r.hosts)
 }
 
+// errHostSetupUnprivileged refuses a host proxy while a setup container that started
+// with SetupSpec.Unprivileged runs.
+var errHostSetupUnprivileged = errors.New("Call RemoveSetup before HostProxy: the setup container with Unprivileged can write the run's binds.")
+
 // startForwarder starts a forwarder on loopback with a fresh password, which the run's
 // masker gets before the forwarder starts, and lists it in list, the run's host proxies
-// or its push proxies, which the next Join and Close end. On one machine it opens each connection to the
-// gateway's proxy with the relay's preamble and secret; behind a separate gateway it
-// opens each one with dial. With bundle, Env sets the bundle's variables after the proxy
-// variables; without it, only when the run has a bundle. CABundle is the bundle's path,
-// empty for none.
+// or its push proxies, which the next Join and Close end. On one machine it opens each
+// connection to the gateway's proxy with the relay's preamble and secret; behind a
+// separate gateway it opens each one with dial. With bundle, Env sets the bundle's
+// variables after the proxy variables; without it, only when the run has a bundle.
+// CABundle is the bundle's path, empty for none.
 func (r *Run) startForwarder(secret string, dial func(context.Context) (net.Conn, error), bundle bool, list *hostProxies) (HostProxy, error) {
 	password, err := newForwarderSecret()
 	if err != nil {
@@ -168,8 +180,10 @@ func (r *Run) startForwarder(secret string, dial func(context.Context) (net.Conn
 // host. Otherwise CABundle is empty and Env sets no CA variable: for a run with no
 // authority, and for a walled run whose bundle could not be written, such as on a
 // machine with no CA bundle file, where [Run.HostProxy] returns the error.
-// It ends at HostProxy.Close, at the run's first Join and at Run.Close. An error means
-// no stack proxy started.
+// It ends at HostProxy.Close, at the run's first Join, at a Setup with
+// SetupSpec.Unprivileged or a RunStep, before its container starts, and at Run.Close.
+// An error means no stack proxy started: among others, while a setup container that
+// started with SetupSpec.Unprivileged runs, call [Run.RemoveSetup] first.
 //
 // On one machine it opens each connection to the gateway's proxy with the relay's
 // preamble and the run answer's stack_proxy_secret, and behind a separate gateway it
@@ -190,12 +204,21 @@ func (r *Run) StackProxy() (HostProxy, error) {
 	if r.joinAsked.Load() {
 		return HostProxy{}, errStackAfterJoin
 	}
+	// As for the host proxy: the harness credentials wait for the removal of an
+	// unprivileged setup container.
+	if r.setupUp != nil && r.setupUnprivileged {
+		return HostProxy{}, errStackSetupUnprivileged
+	}
 	var dial func(context.Context) (net.Conn, error)
 	if r.remote != nil {
 		dial = r.link.DialStack
 	}
 	return r.startForwarder(r.answer.StackProxySecret, dial, false, &r.hosts)
 }
+
+// errStackSetupUnprivileged refuses a stack proxy while a setup container that started
+// with SetupSpec.Unprivileged runs.
+var errStackSetupUnprivileged = errors.New("Call RemoveSetup before StackProxy: the setup container with Unprivileged can write the run's binds.")
 
 // errStackAfterJoin refuses a stack proxy once a Join of the run has reached its join
 // request.

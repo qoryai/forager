@@ -69,6 +69,10 @@ func SetRelayWait(c *Config, wait time.Duration) { c.relayWait = wait }
 // server.HostCallTime.
 func SetHostCallTime(c *Config, d time.Duration) { c.hostCallTime = d }
 
+// SetEdgeReadWait makes d how long a request on the one address may take to arrive
+// whole, in place of EdgeReadWait.
+func SetEdgeReadWait(c *Config, d time.Duration) { c.edgeReadWait = d }
+
 // HostCallTimeOf is the most time one host call has at the server under c.
 func HostCallTimeOf(c Config) time.Duration { return c.hostCallTimeOf() }
 

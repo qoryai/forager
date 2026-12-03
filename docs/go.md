@@ -189,8 +189,10 @@ configuration, a key or its environment; `Start` makes the same calls again. See
 Without a wall the agent reaches the gateway's proxy through the session's forwarder, on
 loopback; behind one, through the wall's relay and the run's forwarder.
 On the local link every connection to the proxy opens with the relay's preamble and the
-run's proxy secret: without a wall the forwarder writes it, behind one the wall's relay
-does. Without a wall the agent's proxy URL is the forwarder on loopback with a password,
+run's proxy secret, which the forwarder writes. Behind a wall the wall's relay opens each
+connection to the run's forwarder with the run's hop token, a second secret that the
+forwarder checks and takes off; the proxy secret never enters the wall. Without a wall
+the agent's proxy URL is the forwarder on loopback with a password,
 `http://qory:<password>@127.0.0.1:<port>`, the password a secret the session makes for
 the session's forwarder alone, 32 bytes from the system's random source in base64url,
 which lives as long as the session and is never logged or recorded. A connection to the forwarder
@@ -226,8 +228,8 @@ for every run, walled or not, and returns a `session.HostProxy`:
   run key. The run's policy and credentials apply, so the gateway sets the token of a
   fetch, and no token is on the machine.
 - `Env` is `HTTP_PROXY`, `HTTPS_PROXY`, their lower-case forms and `NO_PROXY`, set to
-  `ProxyURL` as for an unwalled session, then each variable of `CAEnv` set to
-  `CABundle` when the run has a certificate authority.
+  `ProxyURL` as for an unwalled session, and `NODE_USE_ENV_PROXY=1`, then each
+  variable of `CAEnv` set to `CABundle` when the run has a certificate authority.
 - `CABundle` is the path of `ca-bundle.pem` in the run directory, the machine's
   authorities and then the run's certificate, no key; empty for a run with no
   authority. `Open` writes the file for every run with an authority, walled or not.
@@ -238,7 +240,10 @@ for every run, walled or not, and returns a `session.HostProxy`:
   Forager reads"; a run without a wall does not open.
 - `Close()` ends it: its port takes no connection, and every connection through it
   closes. `Join` closes every open host proxy before its join request, and `Close` does
-  too, so the password opens nothing while a session runs. `HostProxy` returns an error
+  too, so the password opens nothing while a session runs. `Setup` with `Unprivileged`
+  and `RunStep` close every open host proxy and stack proxy before the container starts,
+  so no host work with the run's credentials runs while that container can write the
+  run's binds. `HostProxy` returns an error
   while a `Join` runs, after `Close`, for a walled run with no bundle, and when the port
   cannot be opened. During a `copy` step it returns "exit step 1 before you start the
   host proxy: a join during a copy step closes the host proxy". It also returns an
@@ -499,6 +504,203 @@ alone, read-only, stay until the close and do not count, since neither can write
 After `Close` it equals `session.Closed.WallKept`. It reads no file and takes no lock,
 so a call returns at once, also while a session runs.
 
+### Step containers
+
+`(*session.Run).RunStep(ctx, spec)` runs one command of the caller's in a step
+container: a new container of the run's image on the wall's inside network, such as a
+check the work must pass. Use it for a command that needs the work's folder and the
+run's allow list, and no credential:
+
+```go
+res, err := run.RunStep(ctx, session.StepSpec{
+	Name:    "step first/ac-1-x",
+	Command: []string{"/bin/sh", "-c", "make test"},
+	Dir:     workspace,
+	Timeout: 10 * time.Minute,
+})
+if err != nil {
+	return err
+}
+if res.ExitCode != 0 {
+	fmt.Printf("the check failed with %d:\n%s", res.ExitCode, res.Output)
+}
+```
+
+The step container runs as the wall's user with the flags of the setup container, with
+`Dir` writable at `/workspace` in every run, `Mounts` with the checks of
+`SessionSpec.Mounts` and, for a run with an
+authority, the bundle. The wall mounts no helper in it: a program that the image does
+not have comes in a read-only mount of `Mounts`. `Image` is empty or the run's image by
+its name or reference: the node's policy sets the image, so any other is refused. Its environment
+has the relay's proxy variables and the bundle's variables: no run secret, no
+placeholder and no `QORY_RUN_API`. It has no nested Docker daemon and no hook socket.
+The Docker wall pins the engine's built-in seccomp profile on it and refuses a step on an
+engine where a step could mount ([the wall's docs](wall.md#step-containers-and-the-engine)).
+
+A run whose image starts with nested Docker, or under a container runtime that
+`wall/step-runtimes.json` does not list, runs no step: such a runtime, such as
+`sysbox-runc`, lets a process in the container mount, so a step could mount over its
+read-only places. The session and the wall read the same list, `wall.StepRuntimes()`.
+`RunStep` then returns `Run steps in an image with a runtime that steps support and no
+nested Docker.` and, on its second line, `The run's image <image> sets runtime
+<runtime>. Steps run under the engine's default runtime or <the list>, with no nested
+Docker.` Select an image with no runtime, or a listed one, for a run with steps, in the
+node's policy or the machine's default image.
+
+`Mounts` differ from a session's in one way: a mount with no `Target` whose path lies
+below `Dir` is bound over the bind it lies in, at its names below `/workspace`, read-only
+or writable. Use it to keep the files of a check read-only in a clone that the step
+otherwise writes:
+
+```go
+mounts := []wall.Mount{
+	{Path: filepath.Join(clone, "checks")},                             // writable, a mount point
+	{Path: filepath.Join(clone, "checks", "check.sh"), ReadOnly: true}, // read-only
+}
+```
+
+`Dir` must not lie inside another writable mount or be listed as one: a read-only mount
+below it is then `mount_mode_conflict`, as for a session. A read-only mount must lie one
+name below `Dir`, or each folder between `Dir` and it must be a mount too, as `checks` is
+here: the step can rename any other folder there, and the bind moves with it. Otherwise
+`RunStep` returns `mount_mode_conflict` with the text `List <folder> as a mount, or move
+the mount <path> one name below the workspace <Dir>.` and, on its second line, `The step
+can rename <folder>, and the bind moves with it`.
+
+`RunStep` also returns these:
+
+- A read-only file with more than one hard link: `mount_mode_conflict`, `Remove the other
+  hard links to the mount <path>, or write it again as a new file.` The step could write
+  it through another name. The files inside a read-only folder mount are not checked for
+  hard links: write each of them as a new file.
+- A symbolic link on the way from `Dir` to a mount, the mount's last name included:
+  `mount_target_conflict`, `Remove the symbolic link <link> from the workspace <Dir>, or
+  list the path it resolves to.`
+- A mount inside a read-only mount is reached through that mount's bind, as for a
+  session, and a writable one there is `mount_mode_conflict`.
+- A mount with a `Target` whose path lies below `Dir`: `mount_mode_conflict` or
+  `mount_target_conflict`, as for a session.
+- A mount with a `Target` at or below `/workspace`: `mount_target_conflict`, as in a run
+  whose policy sets its image by reference.
+- While a setup container with `Unprivileged` runs, a mount below `Dir` that the setup
+  container can write: `Call RemoveSetup before the step: the setup container can write
+  <place>, where the step binds <path>.` A step with no mount below `Dir` runs beside it.
+
+Each writable mount below `Dir`, a file too, is a mount point in the step container, so
+the step cannot rename, delete or replace it: the call fails with `EBUSY`, and a `git
+clean` or a checkout that replaces it fails. A step's `Dir` and each mount below it are
+shown below `/workspace` in every run, whatever the policy sets for the image, and the
+paths of the bind that `Dir` lies in are written in `Command` below `/workspace`. When
+`Dir` is part of no other mount, `/workspace` is the mount point of `Dir`'s bind, so the
+step cannot rename it (`EBUSY`), and no bind below `Dir` moves. When `Dir` lies inside a
+writable mount, that mount is at `/workspace` and `Dir` below it, where the step can
+rename `Dir`; no bind moves then either, since a read-only mount below `Dir` is
+`mount_mode_conflict` there and a writable one is reached through the outer mount.
+`Join` keeps its checks: a read-only mount below the workspace is `mount_mode_conflict`
+there.
+
+Known limit: on a disk that ignores the case of names, shared into the engine's virtual
+machine as with Docker Desktop on macOS, the step can reach a read-only file through
+the same name in another case, such as `CHECK.SH` for `check.sh`. That name is not the
+mount point, so a write through it changes the file. Keep `Dir` on a disk that keeps
+the case of names, as on Linux, when a step must not change its read-only mounts.
+
+While a step container may run, the run's forwarder marks every connection of the wall's
+relay as unprivileged. The gateway's proxy applies the run's allow list to each request
+and records it, sets no credential on it but one with `steps: "read"` on an exact `GET`
+or `HEAD` ([package sources for steps](credentials.md#package-sources-for-steps)), sends
+none to a tool, which gets `403` with the rule `wall:unprivileged`, and returns `403`
+`unprivileged` for each run API request. A setup container started with `SetupSpec.Unprivileged` gets the same
+treatment, and `RunStep` runs beside it; beside a setup container without it, `RunStep`
+returns `Start the setup with Unprivileged to run steps: the setup container gets
+credentials.` A `Join` beside an unprivileged setup container returns `Call RemoveSetup
+before the join: the setup container runs with Unprivileged.`, and `HostProxy` returns
+`Call RemoveSetup before HostProxy: the setup container with Unprivileged can write the
+run's binds.`, so no host work with the run's credentials reads the binds while that
+container can still change them. `StackProxy` returns the same text with `StackProxy` in
+place of `HostProxy`. `PushProxy` waits for every setup container.
+
+The first `Join`, or `Setup` without `Unprivileged`, after one or more steps or an
+unprivileged setup sets a new hop token in the forwarder and stops the marking, then
+removes the relay and starts it again with the new token. A connection the old relay
+still held is closed at the forwarder, so no byte of a step reaches the proxy unmarked,
+however late it arrives. Steps that follow one another share one restart. A restart that
+fails fails the join with `Run the join again, or close the run: the relay did not
+start again after the steps.`, and the next join tries again. For `Setup` the restart
+runs before the first step, so a failed restart writes nothing and returns `Run the
+setup again, or close the run: the relay did not start again after the steps.`; a
+`Setup` while a container of the run may still run returns the `ContainerKept` text.
+
+`RunStep` writes one step of kind `container` named `spec.Name` with the run's masker
+applied, the command's output as its lines on `stdout` and `stderr`, and its end:
+
+| The command | `step_exited` | `StepResult` |
+|---|---|---|
+| exits 0 | `succeeded`, 0 | `ExitCode` 0 |
+| exits with N | `failed`, N | `ExitCode` N; for N from 129 to 192, `Signal` N-128 |
+| ends at the memory limit | `failed`, reason `out_of_memory` | `OOMKilled` |
+| runs past `Timeout` | `cancelled`, reason `timeout` | `TimedOut` |
+| adds more than 10 GiB, or leaves under 1 GiB free | `cancelled`, reason `timeout` | `TimedOut`, and the error below |
+| is stopped by `ctx` or `Close` | `cancelled` | the stop's cause as the error |
+| never starts in the container | `failed`, -1 | the error below |
+
+`Signal` is a signal or an exit. Under the step container's init, a command that
+signal N ends exits with 128+N, and a command that exits with 128+N itself looks the
+same: an exit of 137 may be `SIGKILL` or `exit 137`. So `Signal` is set only for 129 to
+192, the Linux signals 1 to 64, and stays 0 for 193 to 255.
+
+A program that the image does not have is the command's failure: the init of the Docker
+wall's step container exits 127, and the step ends `failed`, 127. When the engine starts
+nothing in the container, `RunStep` returns `Check the step's command and the run's
+image: the step container did not start.`, and the engine's message is in the step's
+lines and in `Output`.
+
+Before a step starts, `RunStep` adds up the disk space that the files in the step's
+writable places take, `Dir` and each writable mount: the baseline. Every 2 seconds while
+the step runs, it adds up that disk space again and adds the bytes in the step
+container's writable layer, as the engine reports them with `docker inspect --size`.
+When the total passes the baseline by more than 10 GiB, the step is stopped as at
+`Timeout`, so a step cannot fill the machine's disk. Files that were there before the
+step, such as a clone, do not count. `RunStep` returns the result and the error `Make
+the step write less: it wrote more than 10 GiB.`, with `The step was stopped after <n>
+s; its files stay in <Dir>.` on its second line, and the step's last line on `stderr`
+has the same text. The step can pass the cap by up to what it writes in 2 seconds.
+
+A file counts the blocks it takes on the disk, so a sparse file counts only its written
+blocks, and a file with several names counts once. The count stops at the cap, so a
+large folder is not read to its end. A folder that Forager cannot read counts 0: when
+the wall runs the containers as a user other than this machine's, a folder of mode
+`0700` that a test makes is such a folder.
+
+The same check also stops the step, with the same second line, when the file system of a
+writable place, or of the engine's folder of writable layers (`StepDataDir`), has under
+1 GiB free, as `statfs` reports it on Linux and macOS: `Free disk space on the machine,
+or make the step write less: under 1 GiB was left.` This stops a step that fills the
+disk where no count of files sees it: in a folder that Forager cannot read, or through
+files it deleted but keeps open. The step stops also when other programs of the machine
+took the space. The free space is read every 2 seconds apart from the count of files, so
+a count that takes long, as in a folder of millions of files, does not hold the check
+up. The engine's folder is Docker's `DockerRootDir`, which the wall reads in its engine
+check; a step that deletes a file in its writable layer and keeps it open fills that
+disk, and no count of bytes sees it. On Docker Desktop and with a remote daemon, that
+folder is on the daemon's disk, not this machine's, and is missing here: the check skips
+it, and the daemon's disk has no floor.
+
+`Output` is the first 1 MiB of the masked output of both streams, in the order the bytes
+arrived. `OutputCut` is true when the command wrote more. A stop sends `SIGTERM`, then
+`SIGKILL` 5 seconds later. `RunStep` removes the step container before it returns.
+`Close` during a step stops it, waits for `RunStep` to return, and closes the run.
+
+Each error before the step starts with the fix and writes nothing. A step container that
+could not be removed may still run and write the run's binds: the step ends `failed`
+with -1, `ContainerKept()` is true from then on, and `RunStep`, `Setup`, `Join` and the
+host proxies return an error that matches `wall.ErrContainerKept`: `Remove the kept
+container, then close the run: Forager could not remove it, and it may still run.`, and
+on its second line the container's name and the command that removes it, which the wall
+supplies, such as `docker rm -f <name>` for the Docker wall. When the run's engine
+commands run with an engine selection, the command starts with its variables, such as
+`DOCKER_HOST=tcp://engine.example:2376 docker rm -f <name>`, with no password.
+
 After a build of an image, write the build as a step of kind `event.StepBuild`, then
 write its result with `(*session.Run).Built(b)`. `Built` writes `dev.qory.run.built`
 with the members of `session.Built`:
@@ -679,9 +881,9 @@ answers. A body is at most 4 KiB for next-session, 64 KiB for pushed-commits and
 for POST findings; GET findings has none, and its answer is at most 16 MiB.
 `PostFindings` returns an error for a body over 8 MiB, with nothing sent. Call each at
 any time from `Open` to `Close`, from any goroutine, while a `Join` runs too, and from
-the check of `Run.SetRunAPICheck`. A call waits at most 4 minutes; in the check, it ends
+the check of `Run.SetRunAPICheck`. A call waits at most 6 minutes; in the check, it ends
 with the check's context, after 90 seconds at most. If `PostFindings` returns an error
-after 4 minutes, read the findings before you send it again.
+after 6 minutes, read the findings before you send it again.
 
 No container reaches any of the calls. On one machine, only a gateway started with
 `gateway.Config.NoLinkSocket` keeps them to the process that holds the link in memory:
@@ -750,11 +952,20 @@ follows no redirect.
 `RunAPI` returns an error that starts with the fix in a closed run and in a run with no
 control plane. A request of the client fails once the run is closed.
 
+Qory Apiary gets the number of the session that sent each request, as `?session=<n>`.
+A request of the client has the run's last session whose join the gateway answered
+`200`, and `0` before the first. A request from inside a session has that session's
+number; the contract's README, §The run API, The session, lists who gets which.
+
 Qory Apiary serves only a run of a work item through a gateway's access key. Any other run gets a `404`, and a POST body over 64 KiB on a node's key gets `502` `answer_unverified`.
 
 Inside a session, read the same base URL from `session.EnvRunAPI`, `QORY_RUN_API`, and
-send the request through `HTTP_PROXY`. A setup container gets the variable too. Behind a
-wall, a value a caller passes for the name is `variable_reserved`.
+send the request through `HTTP_PROXY`. A setup container gets the variable too, unless
+it started with `SetupSpec.Unprivileged`. A step container and an unprivileged setup
+container have no run API: the proxy returns `403` `unprivileged` for each of their
+requests, `Run this from the session, not a step: steps and unprivileged setups have
+no run API access.` Behind a wall, a value a caller passes for the
+name is `variable_reserved`.
 
 A file's `200` is chunked. Treat its bytes as unverified until the read ends cleanly: a
 file that fails its signed digest ends in a read error. The contract's README, §The run
@@ -816,25 +1027,27 @@ err := run.SetRunAPICheck(func(ctx context.Context, req session.RunAPIRequest) (
 })
 ```
 
-If you do not call it, the run's forwarder passes every connection of the wall's relay
-through the wall as it arrives, byte for byte, with keep-alive, and no request gets a
-`400` or `431` from the forwarder. The call returns an error, and changes nothing, when
-the check is nil; the run has no wall or no control plane; the run is closed or closing;
-the check is set already; `Setup` or a `Join` passed its checks; or a connection with
-the relay's preamble reached the forwarder before the call, since the forwarder passed
-that connection's requests on unread. A connection without the preamble is closed and
-changes nothing. A connection that shows the preamble during the call shows it either
-before the check is set, and the call returns that error, or after it, and every
-request on it is checked. You may call it beside `Setup`, `Join` or `Close`: whichever
-begins first wins, and `Close` waits for the call.
+If you do not call it, the run's forwarder passes every POST on unchecked. It reads one
+request per connection either way, to set the session on each request to the run API:
+plain-HTTP keep-alive ends, and a head over the limits gets `431`. The call returns an
+error, and changes nothing, when the check is nil; the run has no wall or no control
+plane; the run is closed or closing; the check is set already; `Setup` or a `Join`
+passed its checks; or a connection with the relay's preamble reached the forwarder
+before the call, since the forwarder passed that connection's requests on unchecked. A
+connection without the preamble is closed and changes nothing. A connection that shows
+the preamble during the call shows it either before the check is set, and the call
+returns that error, or after it, and every request on it is checked. You may call it
+beside `Setup`, `Join` or `Close`: whichever begins first wins, and `Close` waits for
+the call.
 
 Close the run when `SetRunAPICheck` returns an error for a run that needs the check: the
 run would otherwise carry its programs' POSTs to the run API unchecked.
 
 The run's forwarder calls the check for every POST to `run-api.qory.invalid` under
-`/v1/runs/<run id>/`, with the path after the run's id, such as `/artifacts`, the
-header without hop-by-hop and `Proxy-` headers, and the whole body. GETs, other methods,
-other hosts and CONNECTs pass unchecked.
+`/v1/runs/<run id>/`, with the path after the run's id, such as `/artifacts`, the header
+without hop-by-hop and `Proxy-` headers, and the whole body. The header has
+`Qory-Session`, the number of the session that sent the POST, `0` for none. GETs, other
+methods, other hosts and CONNECTs pass unchecked.
 
 | The check returns | The program gets | The gateway gets |
 |---|---|---|
@@ -949,7 +1162,8 @@ answers these itself, with `{"error":<code>,"message":<text>}`:
 | `502` `bad_answer` | the answer is over 1 MiB, its status is outside 200 to 599 or is `407`, or the handler panics |
 
 Behind a wall, with `QoryRoute` set, the forwarder reads one plain request per
-connection, as it does with a check set: plain-HTTP keep-alive ends after each request.
+connection, as it does in a run with a run API: plain-HTTP keep-alive ends after each
+request.
 Each request is one `dev.qory.run.egress` with `channel: qory_host` and
 `rule: wall:qory-host`; of the refusals with `400`, `429` and `503`, at most one each a
 second is recorded. The gateway's proxy denies every other request to the host, a
@@ -1501,26 +1715,91 @@ from `QORY_RUN_SYSTEM`'s and `QORY_RUN_REPOSITORIES`', and the forwarders' passw
 
 A masker from `mask.New()` also replaces text in the shape of a known key with a bare
 `***`, its prefix included, whether or not anyone added the key's value. `mask.Shapes()`
-lists the shapes, each a prefix and a token of an alphabet, between a least and a most
-number of characters (`Min` and `Max`):
+returns the default shapes, the ones of `contracts/forager/v1/key-shapes.json`
+(`contracts.KeyShapesFile`, schema `key-shapes.schema.json`), each a prefix and a
+token of an alphabet, between a least and a most number of characters (`Min` and
+`Max`):
 
-| Key | Prefix | Token |
-|---|---|---|
-| Anthropic key | `sk-ant-` | 16 to 256 of `A-Z a-z 0-9 _ -` |
-| GitHub personal access, OAuth, user-to-server, app installation and refresh token | `ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_` | 36 to 256 of `A-Z a-z 0-9` |
-| GitHub fine-grained personal access token | `github_pat_` | 16 to 256 of `A-Z a-z 0-9 _ -` |
-| AWS access key id, long-term and temporary | `AKIA`, `ASIA` | 16 to 256 of `A-Z 0-9` |
-| HTTP bearer token | `bearer` in any case, then 1 to 16 spaces or tabs | 16 to 4096 of `A-Z a-z 0-9 . _ ~ + / = -` |
+| Key | Prefix | Token | Source of the prefix, the alphabet and the least length |
+|---|---|---|---|
+| Anthropic key | `sk-ant-` | 16 to 256 of `A-Z a-z 0-9 _ -` | Anthropic publishes no alphabet or length, so 16 to 256 is the fallback |
+| GitHub personal access, OAuth, user-to-server, app installation and refresh token | `ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_` | 36 to 256 of `A-Z a-z 0-9` | GitHub's token format of 2021: 30 random and 6 checksum characters; a refresh token has 76 |
+| GitHub fine-grained personal access token | `github_pat_` | 16 to 256 of `A-Z a-z 0-9 _ -` | GitHub publishes no length, so 16 to 256 is the fallback |
+| AWS access key id, long-term and temporary | `AKIA`, `ASIA` | 16 to 256 of `A-Z 0-9` | AWS's ids have 20 characters |
+| HTTP bearer token | `bearer` in any case, then 1 to 16 spaces or tabs | 16 to 4096 of `A-Z a-z 0-9 . _ ~ + / = -` | the token68 of RFC 7235 without its padding rule |
+| OpenAI project, service account and admin key | `sk-proj-`, `sk-svcacct-`, `sk-admin-` | 16 to 256 of `A-Z a-z 0-9 _ -` | `sk-admin-` is in the examples of [OpenAI's Admin API keys reference](https://developers.openai.com/api/docs/api-reference/admin-api-keys); `sk-proj-` and `sk-svcacct-` and the alphabet are in the `openai-api-key` rule of [Gitleaks' default rules](https://github.com/gitleaks/gitleaks/blob/master/config/gitleaks.toml). OpenAI publishes no length, so 16 to 256 is the fallback |
+| Google API key | `AIza` | 35 to 256 of `A-Z a-z 0-9 _ -` | [Microsoft Purview's definition of a Google API key](https://learn.microsoft.com/purview/sit-defn-google-api-key): 39 characters, `AIza` and 35 letters, digits, `-` and `_`; the example key of [Google Cloud's API keys page](https://docs.cloud.google.com/docs/authentication/api-keys) has that form |
+| GitLab personal access token | `glpat-` | 20 to 256 of `A-Z a-z 0-9 _ -` | the prefix is in [GitLab's token prefixes](https://docs.gitlab.com/security/tokens/); the alphabet and the least length are those of the commit scan of Qory's harness |
+| Slack token | `xoxa-`, `xoxb-`, `xoxp-`, `xoxr-`, `xoxs-` | 10 to 256 of `A-Z a-z 0-9 -` | `xoxb-` and `xoxp-` are in [Slack's token types](https://docs.slack.dev/authentication/tokens/), whose oldest user tokens have a secret of 10 characters; the other prefixes, the alphabet and the least length are those of the commit scan of Qory's harness |
+| Any other key that starts with `sk-` | `sk-`, at the start of the text, after a byte that is no ASCII letter, digit or `_`, or after an escape such as `\n`, `\042` or `%3D` (`word_start`) | 20 to 256 of `A-Z a-z 0-9 _ -` | the commit scan of Qory's harness, whose pattern starts with a word boundary; it covers the other `sk-` shapes too, and leaves `task-runner-configuration` as it is |
 
 The `***` covers at most `Max` characters of a token: the characters after them stay as
 written, so a writer keeps back at most the prefix, the blanks and `Max`-1 characters.
-The keys' tokens stop at 256 characters, because real keys of those shapes have 20 to
-about 110 characters, and a longer cap makes a stream of a repeated prefix, such as
-`AKIAAKIA…` or `ASIAASIA…`, slow to mask. A bearer token, such as a JSON web token, can have thousands
-of characters, so its cap is 4096, `mask.MaxSecretSize`. A shape is looked for as
-written, not percent-encoded or JSON-escaped; a JSON-escaped `\/` ends a bearer token.
-`Clear` leaves the shapes. A masker that `mask.New()` did not make, such as the zero
-`mask.Masker` or `mask.Proxy`'s, replaces no shape.
+Between two writes, a `mask.Writer` keeps back at most the longest find less one byte,
+and a copy of the 6 bytes written right before them. The longest find of a value
+`AddSecret` adds is 24576 bytes: a value of `mask.MaxSecretSize` (4096) control bytes,
+each JSON-escaped as `\u00XX`. The longest find of a shape is 4176 bytes: a prefix of
+64, 16 blanks and a `max` of 4096. The keys' tokens stop at 256 characters, because real
+keys of those shapes have 20 to about 160 characters, and a longer cap makes a stream of
+a repeated prefix, such as `AKIAAKIA…` or `ASIAASIA…`, slow to mask. A bearer token,
+such as a JSON web token, can have thousands of characters, so its cap is 4096,
+`mask.MaxSecretSize`. A shape is looked for as written, not percent-encoded or
+JSON-escaped; a JSON-escaped `\/` ends a bearer token. Shapes whose prefixes start
+alike, such as `sk-` and `sk-ant-`, give one `***`: of the finds at one place the
+longest wins. `Clear` leaves the shapes. A masker that `mask.New()` or `mask.NewWith`
+did not make, such as the zero `mask.Masker` or `mask.Proxy`'s, replaces no shape.
+
+A deployment adds shapes with `OpenSpec.MaskShapes`, for a run that makes its masker, and
+`gateway.Config.MaskShapes`, for the lines of adapters and tools that the gateway
+reports. Each entry is a `mask.Shape`, whose JSON form is an entry of `key-shapes.json`:
+
+```json
+{"name": "example-token", "prefix": "exk_", "any_case": false, "blank": false,
+ "word_start": false, "alphabet": "A-Za-z0-9_-", "min": 20, "max": 256}
+```
+
+Each member is required, and no other member is allowed.
+
+- `name` is the shape's id: lower-case letters and digits in parts that single hyphens
+  join, at most 64 characters, such as `github-token`.
+- `prefix` is 1 to 64 printable ASCII characters without a space.
+- `word_start` true counts a find only when the prefix starts the text, or the byte
+  before it is not an ASCII letter, digit or `_`, or the prefix follows an escape: `\`
+  and one letter, `\` and one to four octal digits, `\u` and four hex digits, `\x` and
+  two hex digits, or `%` and two hex digits. So `sk-` counts in `\nsk-`, `\42sk-`,
+  `\042sk-`, `\0042sk-`, `\400sk-`, `\u003dsk-` and `api_key%3Dsk-`, and not in
+  `task-runner-configuration`, `foosk-…` or `\082sk-…`. The octal digits have no cap,
+  since decoders differ past `377`: printf reads `\400` as a NUL byte. It also counts
+  after `\\n`, an escaped backslash and `n`, which ends in `\` and a letter, and after
+  `\\042`, which ends in `\` and three octal digits. A `mask.Writer` keeps the last 6
+  bytes of the writes before and compares them with the escapes; after a `Clear`, the
+  stream goes on as at its start. False counts a find wherever the prefix is. A second
+  pass over masked text can replace more: in `***sk-` and 20 characters, the `*` before
+  `sk-` is no letter, digit or `_`.
+- `alphabet` is printable ASCII without a space, written as ranges and single
+  characters: a `-` between two characters is the range from the first up to the
+  second, and a `-` at the end is the character `-` itself.
+- `min` is 8 to 4096, and `max` is from `min` to 4096. A `max` above 256 needs `blank`,
+  or a byte of the prefix that is outside the alphabet, in both cases when `any_case` is
+  true: a prefix that can occur inside its token costs up to `max` steps for each byte a
+  writer keeps back. With a `max` of 4096, 16 KB of `ak-` repeated, in writes of 1 byte,
+  took 15 seconds; with 256, 0.1 seconds.
+
+`mask.Merge(extra)` returns the default shapes and then `extra`, in their order. It
+refuses a value outside the bounds of `key-shapes.schema.json`, a name of a default
+shape or a name twice, and more than `mask.MaxShapes` (64) shapes in all. `Merge`
+reads `mask.Shape` values, so it gets no JSON members: decoding drops an unknown
+member, such as `pattern`, and makes a missing `blank` false. When you decode a
+deployment's list, refuse unknown members with `json.Decoder.DisallowUnknownFields` or
+the `KnownFields(true)` of a YAML decoder, and check the list against
+`key-shapes.schema.json` to refuse a missing member. Each error starts with the fix
+and counts the entries of `extra` from 1, such as `Rename key shape 1: a default shape
+has that name.`
+`session.Open` and `gateway.Start` check the lists with `Merge` and return its error.
+When you pass a `Masker`, make it with `mask.NewWith(shapes)` and the list
+`Merge` returns, and leave `OpenSpec.MaskShapes` empty: `session.Open` refuses both
+together. `mask.NewWith` panics on a list that `Merge` would not return.
+`mask.ShapesJSON(shapes)` writes a list in the form of `key-shapes.json`.
 
 The run's masker does not cover these, and a value in them is sent or written as you or
 the gateway passed it:
@@ -1532,7 +1811,8 @@ the gateway passed it:
 - `dev.qory.run.built`'s `image`, `environment_image`, `base` and `commit`.
 - `dev.qory.run.exited`'s `reason`, and `dev.qory.run.refused`'s `names`.
 - The errors the run's other methods return, such as `HostProxy`, `StackProxy`,
-  `EngineProxy`, `AgentEnv` and `Built`, apart from the engine proxy's password.
+  `EngineProxy`, `AgentEnv`, `SetupEnv` and `Built`, apart from the engine proxy's
+  password.
 - A value split across two calls of `Step.Log`.
 - The files the run writes for the runtime to read, such as the setup script in the
   session's directory, which has the setup commands as given.
@@ -1711,8 +1991,8 @@ credential the join request asks the gateway for, for this session.
   setup container remains. The host steps still write the workspace, so it keeps the
   checks of a writable place, and a settings file in it is refused as in a writable one. A writable
   mount that holds `Dir` is `mount_mode_conflict`; a read-only one is the one
-  bind. `Join` and `AgentEnv` return an error before the join request, and write
-  nothing, in a run with no `Wall`: `Open the run with a wall to mount the workspace
+  bind. `Join`, `AgentEnv` and `SetupEnv` return an error before the join request,
+  and write nothing, in a run with no `Wall`: `Open the run with a wall to mount the workspace
   read-only: a run with no wall starts the agent on this machine.` They do the same
   beside `Setup`, which runs in the agent's container: `Run the setup with Run.Setup, or
   leave SessionSpec.WorkspaceReadOnly unset: SessionSpec.Setup runs in the agent's
@@ -1822,13 +2102,15 @@ credential the join request asks the gateway for, for this session.
     run directory and `HarnessHome`.
   - `OnVariables` receives each name, its source and the values that lost, once, before
     the agent starts.
+  - In a walled run, only a variable of the server, `Variables.Run` or
+    `Variables.Machine` whose name starts with `AGENT_`, in exact case, reaches the
+    agent, by the rest of its name, with the server's `QORY_RUN_SYSTEM` and
+    `QORY_RUN_REPOSITORIES`. See [variables](server.md#variables).
   - `(*session.Run).AgentEnv(spec)` returns the environment a session of `spec` gets
     from the server's variables, `Variables.Run`, `Variables.Machine`,
     `LaunchDefaults` and `Env`, `NAME=value`, sorted by name, in a new slice on every
-    call. To give the setup container the agent's environment, call it before `Setup`
-    with the session's full spec, and pass the result as `SetupSpec.Env`. The result
-    has `QORY_RUN_SYSTEM` and `QORY_RUN_REPOSITORIES` when the server sets them, and
-    `Setup` accepts both. It resolves the variables as `Join` does, with the deny
+    call. The result has `QORY_RUN_SYSTEM` and `QORY_RUN_REPOSITORIES` when the server
+    sets them. It resolves the variables as `Join` does, with the deny
     lists and the placeholders, and leaves out the names Forager, the proxy, the wall,
     the bundle and `LaunchFixed` set, the placeholders, and a name of
     `denied-variables.json` that `Env` has, such as `PATH`, which `Join` passes to the
@@ -1842,6 +2124,43 @@ credential the join request asks the gateway for, for this session.
     checks the places of a run whose image is a reference, or as it resolves the
     variables, such as `variable_reserved` or `placeholder_conflict`, or that the run
     is closed, or that another call of the run is running.
+  - `(*session.Run).SetupEnv(spec)` returns the setup container's environment, as
+    `AgentEnv` does, but with each value of those three sources without the prefix
+    under its name, and each `AGENT_X` as `X`, not as `AGENT_X`, when no value of `X`
+    is set. Call it before `Setup` with the session's full spec, and pass the result as
+    `SetupSpec.Env`; `Setup` accepts `QORY_RUN_SYSTEM` and `QORY_RUN_REPOSITORIES`. For
+    a forge token or a model key passed by a name without `AGENT_`, it reports the fix
+    through `OpenSpec.Report` once per run, on the first call that returns no error.
+- `Inactivity` is how long the runtime may run with no progress, counted from its
+  start. Zero means no limit. Each of these is progress:
+  - a transcript of the session grows: the main one, or a subagent's, which the session
+    measures every second;
+  - the runtime writes output, any bytes of it, a part of a line too, or a setup
+    command writes a line;
+  - a record other than the measure reaches the run socket, such as a hook's.
+
+  At the limit, the session stops the runtime as at `Timeout`, with `StopSignal` and
+  `StopGrace`, and sets `Inactive` in the result. Set it longer than the longest single
+  shell call of the harness: during one shell call, nothing shows progress. A `Timeout`
+  that falls first wins.
+
+  Without a wall, the session measures the main transcript and each file that the
+  descriptor's `resume.subagent_path` matches. With `{session_id}` in it, a file under
+  another working directory's slug counts too, as after a resume. Without
+  `{session_id}`, a file that existed before the runtime's start does not count, and
+  one that another session creates after the start does. Behind a wall, the session
+  measures every file in the session's transcript directory, at most 8 directories
+  down; for an absolute `resume.prefix` in a writable mount, every file below the
+  prefix in that mount, other sessions' files too.
+
+  Once half of the limit passed with no other progress, the session measures every
+  second, and growth since the last measure counts: progress in a transcript may count
+  up to a second late, never early. A measure lists at most 10000 entries; past that,
+  the session reports once that old transcripts should be removed, and from then on
+  lists every entry. A measure that fails counts as progress, and the session reports
+  once that the transcript directories should be made readable, so the limit never
+  stops a runtime because its transcripts could not be measured.
+  See [the descriptor](../contracts/forager/v1/README.md#the-descriptor).
 - `SocketGrace` is how long the run socket keeps accepting after the runtime exits, so
   a hook on its last event is still read. Zero or less means 200 ms. It is for tests:
   production leaves it zero.
@@ -1867,6 +2186,9 @@ credential the join request asks the gateway for, for this session.
   - At `Timeout`, `cancelled` and `timeout`, with `TimedOut`, when the session's stop
     signal reached the runtime at the limit before its exit was observed. A runtime that
     exited by itself before that signal is decided by its exit.
+  - At `Inactivity`, with `Inactive`, the runtime's exit decides, with no reason:
+    `failed` for a runtime the stop killed, `succeeded` for one that exits 0 at it. No
+    event, reason or field on the wire marks this stop.
   - When the run was stopped from where it was started, a Ctrl-C or a signal to the
     caller, which ends the context, `cancelled` and `interrupted`, with `Cancelled`.
     `ExitCode` and `Signal` are the runtime's, whatever they are.
@@ -1899,14 +2221,19 @@ credential the join request asks the gateway for, for this session.
     says, such as `cancelled` and `no_longer_needed`; `batch_refused` as the reason after
     a refused batch; and `failed` with the code as the reason for an end that carries
     no state, `run_closed` among them.
+- `TimedOut` when the session stopped the runtime at `Timeout`, and `Inactive` when it
+  stopped it at `Inactivity`: in each, the session's stop signal reached the runtime
+  before its exit was observed. A runtime that exited by itself before that signal is
+  decided by its exit, and both are false.
 - `Cancelled` when the run's context had ended at the moment the session observed the
   runtime's exit, whatever the exit status or the signal, and whoever stopped the
   runtime: the session at the context's end, or the runtime itself at a Ctrl-C that
   reached both. In a race it is whichever the session saw first. A context that ends
-  after the exit, while the sinks close, leaves it false, as do the time limit, which is `TimedOut`, a run the gateway closed before
-  the context ended, which is `RunClosed`, and a signal from elsewhere while the
-  context lasts: `Cancelled` is never true with `TimedOut` or with `RunClosed`. On
-  pipes, the exit is observed when the runtime's standard output and standard error
+  after the exit, while the sinks close, leaves it false, as do the time limit, which
+  is `TimedOut`, the inactivity limit, which is `Inactive`, a run the gateway closed
+  before the context ended, which is `RunClosed`, and a signal from elsewhere while the
+  context lasts: `Cancelled` is never true with `TimedOut`, `Inactive` or `RunClosed`.
+  On pipes, the exit is observed when the runtime's standard output and standard error
   close: a descendant that holds them open delays it by up to the stop grace, and what
   it writes after the grace is not kept. When it is true, `dev.qory.session.exited` is
   `cancelled` with `interrupted`.
@@ -1916,6 +2243,10 @@ credential the join request asks the gateway for, for this session.
   `batch_refused` when it refused a batch from the run's session. The runtime was stopped as at its time limit. A server's
   `410` closes no run: Qory Apiary records what a run reports and never ends a run it
   did not start.
+- `Duration`, how long the session ran: `duration_ms` of its `dev.qory.session.exited`,
+  to the nanosecond, on every session that returns a result. It counts from
+  `dev.qory.session.started`, so the wall's start and the setup commands are in it, and
+  ends once the runtime exited and `After`, when the spec has one, ended.
 - `After`, for a spec with `After`, the after step's outcome: `Step`, its number;
   `State`, `succeeded`, `failed` or `cancelled`; `ExitCode`, the command's status,
   `127` for a program the helper did not find, `126` for one it could not start or

@@ -117,6 +117,7 @@ type Fake struct {
 	bearers   []string
 	preambles []string
 	proxied   []string
+	sessions  []string
 	connects  []string
 	onConnect Connect
 	joins     []Join
@@ -300,6 +301,14 @@ func (f *Fake) Proxied() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return slices.Clone(f.proxied)
+}
+
+// Sessions are the link.QorySessionHeader values of each request the fake proxy read
+// after a connection's preamble, in order, joined with commas: empty for none.
+func (f *Fake) Sessions() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.sessions)
 }
 
 // Connects are the host:port of each CONNECT the fake proxy received, in order.
@@ -640,6 +649,7 @@ func (f *Fake) answerProxied(w io.ReadWriter, r *bufio.Reader) {
 		io.Copy(io.Discard, req.Body)
 		f.mu.Lock()
 		f.proxied = append(f.proxied, req.Method+" "+req.RequestURI)
+		f.sessions = append(f.sessions, strings.Join(req.Header.Values(link.QorySessionHeader), ","))
 		f.mu.Unlock()
 		if req.Close {
 			io.WriteString(w, "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")

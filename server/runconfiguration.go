@@ -149,6 +149,9 @@ func CheckCredentials(creds []RunCredential, model string) error {
 				}
 			}
 		}
+		if err := checkSteps(c); err != nil {
+			return err
+		}
 		for _, a := range c.Applies() {
 			if a.Scheme == "header" && ReservedHeader(a.Header) {
 				return refusal.New(refusal.RunConfigurationInvalid, refusal.Shown(c.Name),
@@ -182,6 +185,40 @@ func CheckCredentials(creds []RunCredential, model string) error {
 	return nil
 }
 
+// checkSteps refuses a credential's steps that the run's proxy cannot honour, each
+// [refusal.RunConfigurationInvalid] with the credential's name: a value other than
+// [StepsRead], steps on an API credential, on a harness credential or on a push
+// credential, and an apply item with no paths or empty paths, as the schema does for a
+// document read from bytes for all but the purposes. The first line of each is the fix
+// and leaves out the name, so it stays within 100 characters.
+func checkSteps(c RunCredential) error {
+	if c.Steps == "" {
+		return nil
+	}
+	name := accesskey.ShownName(c.Name, true)
+	switch {
+	case c.Steps != StepsRead:
+		return refusal.New(refusal.RunConfigurationInvalid, refusal.Shown(c.Name),
+			"Set steps to read, or remove steps: read is the one value.\nThe credential %s has another value", name)
+	case c.Format != "":
+		return refusal.New(refusal.RunConfigurationInvalid, refusal.Shown(c.Name),
+			"Remove steps from the model key: a model key never reaches a step.\nThe model key %s has steps", name)
+	case c.Harness():
+		return refusal.New(refusal.RunConfigurationInvalid, refusal.Shown(c.Name),
+			"Remove steps from harness credentials: only a work credential reaches a step.\nThe harness credential %s has steps", name)
+	case c.Push():
+		return refusal.New(refusal.RunConfigurationInvalid, refusal.Shown(c.Name),
+			"Remove steps from push credentials: only a work credential reaches a step.\nThe push credential %s has steps", name)
+	}
+	for _, a := range c.Apply {
+		if len(a.Paths) == 0 {
+			return refusal.New(refusal.RunConfigurationInvalid, refusal.Shown(c.Name),
+				"Give paths to every apply item of a credential with steps: a step gets it only on those paths.\nThe credential %s has an item without paths", name)
+		}
+	}
+	return nil
+}
+
 // checkKeyGroups refuses what the schema cannot state of the key groups of creds, each
 // [refusal.RunConfigurationInvalid] with the credential's name: an API credential with
 // no group and a host credential with one, as the schema does for a document read from
@@ -208,7 +245,7 @@ func checkKeyGroups(creds []RunCredential) error {
 		}
 		if member := KeyGroupDiffers(creds[first], c); member != "" {
 			return refusal.New(refusal.RunConfigurationInvalid, refusal.Shown(c.Name),
-				"Give the keys of group %s one format, endpoint and auth.\nThe credentials %s and %s differ in %s", group, accesskey.ShownName(creds[first].Name, true), name, member)
+				"Give all keys of a key group the same format, endpoint and auth.\nThe credentials %s and %s of group %s differ in %s", accesskey.ShownName(creds[first].Name, true), name, group, member)
 		}
 	}
 	return nil

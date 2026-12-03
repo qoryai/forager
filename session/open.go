@@ -92,6 +92,10 @@ type Run struct {
 	joining     sync.Mutex
 	numbered    int
 	maybeJoined bool
+	// accepted is the number of the run's last session whose join the gateway answered
+	// 200, 0 before the first: the session [Run.RunAPI]'s client stamps on its requests.
+	// It is read without the joining lock.
+	accepted atomic.Int64
 	// unflushed is true when the flush at the end of the last join returned before the
 	// gateway accepted the session's last events: behind a separate gateway the next
 	// join is sent only once they are accepted, [Run.tryJoin].
@@ -148,15 +152,38 @@ type Run struct {
 	enclosure  wall.Enclosure
 	wallFwd    *forwarder
 	relayToken string
+	// relayPeer is true when the wall's relay writes the peer line, the address each
+	// connection comes from: for a run with a route or a run API behind a wall that
+	// reports the agent's address.
+	relayPeer bool
+	// windowed is true from [Run.openWindow] to the [Run.endWindow] that restarted the
+	// relay: a step container or an unprivileged setup container ran since the last end.
+	windowed bool
 	// setupFirst and setupLast are the numbers of the first and the last step of
 	// [Run.Setup], 0 until it wrote one, and setupFailed the number of the step of
 	// [Run.Setup] or [Run.RemoveSetup] that failed, 0 for none: no session joins after it.
 	setupFirst, setupLast, setupFailed int
 	// setupUp is the run's setup container from the call of StartSetup until
-	// [Run.RemoveSetup] removes it, nil otherwise.
-	setupUp setupContainer
+	// [Run.RemoveSetup] removes it, nil otherwise; setupUnprivileged is true when the
+	// setup started with SetupSpec.Unprivileged.
+	setupUp           setupContainer
+	setupUnprivileged bool
+	// setupPlaces are the places that the setup container in setupUp binds, as its
+	// plan lists them.
+	setupPlaces []bindSource
+	// stepping is the step that [Run.RunStep] runs, nil for none, which stepMu guards:
+	// Close reads it while RunStep holds the joining lock. stepKept is true once the
+	// removal of a step container failed: it may still run, and no session joins.
+	stepMu   sync.Mutex
+	stepping *runningStep
+	stepKept bool
+	// sessions is the run's session table, which its forwarders read.
+	sessions *sessionTable
 	// route is the run's route to OpenSpec.QoryRoute, nil for a run with none.
 	route *qoryRoute
+	// setupEnvReported is true once a [Run.SetupEnv] of a walled run reported its lines:
+	// a later call reports none, as each would repeat them.
+	setupEnvReported bool
 }
 
 // Open opens a run at its gateway and returns it once dev.qory.run.started and the
@@ -175,10 +202,18 @@ type Run struct {
 func Open(ctx context.Context, spec OpenSpec) (*Run, error) {
 	// The run's masker has the caller's values before the first line is written, and
 	// every Report line and the error pass through it. A run with no masker from the
-	// caller makes one, and overwrites its copies at the close.
+	// caller makes one with the default key shapes and MaskShapes, and overwrites its
+	// copies at the close.
+	shapes, err := mask.Merge(spec.MaskShapes)
+	if err != nil {
+		return nil, err
+	}
 	masker, made := spec.Masker, false
-	if masker == nil {
-		masker, made = mask.New(), true
+	switch {
+	case masker != nil && len(spec.MaskShapes) > 0:
+		return nil, errors.New("Leave OpenSpec.MaskShapes empty beside a Masker, or make the Masker with mask.NewWith.")
+	case masker == nil:
+		masker, made = mask.NewWith(shapes), true
 	}
 	spec.Masker = nil
 	r, err := open(ctx, spec, masker, made)
@@ -250,8 +285,9 @@ func open(ctx context.Context, spec OpenSpec, masker *mask.Masker, made bool) (*
 	spec.Report = func(line string) { report(masker.Replace(line)) }
 	r := &Run{open: spec, local: local, remote: remote, id: runID, dir: filepath.Join(spec.RunsDir, runID), lastExit: -1, masker: masker, madeMasker: made, passwords: &mask.Masker{}}
 	r.closing, r.markClosed = context.WithCancelCause(context.Background())
+	r.sessions = newSessionTable(r.closing, spec.Report)
 	if spec.QoryRoute != nil {
-		r.route = newQoryRoute(spec.QoryRoute, r.closing, r.writeRouteEgress, spec.Report)
+		r.route = newQoryRoute(spec.QoryRoute, r.sessions, r.writeRouteEgress, spec.Report)
 	}
 	if err := r.start(ctx); err != nil {
 		r.markClosed(nil)
@@ -518,7 +554,7 @@ func (r *Run) start(ctx context.Context) (err error) {
 		}
 	}
 	// On one machine the proxy secret opens every connection to the gateway's proxy,
-	// written by a forwarder or by the wall's relay, the stack proxy secret every
+	// written by a forwarder, the stack proxy secret every
 	// connection of the stack proxy's forwarder: one no preamble contains is no run. The
 	// push proxy secret, present for a run with a push credential, passes the schema's
 	// pattern, which is stricter than a preamble's. Behind a separate gateway the run key
@@ -645,7 +681,10 @@ func (r *Run) Image() Image { return r.img }
 
 // AgentEnv is the environment a session of spec gets from the server's variables,
 // Variables.Run, Variables.Machine, LaunchDefaults and SessionSpec.Env, as [Run.Join]
-// resolves it for spec: NAME=value, sorted by name, in a new slice on every call. The
+// resolves it for spec: NAME=value, sorted by name, in a new slice on every call. In a
+// walled run, of the server's variables, Variables.Run and Variables.Machine, only a
+// variable whose name starts with AGENT_, in exact case, reaches the agent, by the rest
+// of its name, with the server's QORY_RUN_SYSTEM and QORY_RUN_REPOSITORIES. The
 // deny lists, the endpoint rule and the run's placeholders apply as in Join. It leaves
 // out the names Forager, the proxy, the wall and the bundle set, LaunchFixed, the
 // placeholders and the access key's variables. The result matches what the agent gets
@@ -657,19 +696,43 @@ func (r *Run) Image() Image { return r.img }
 // the workspace in LaunchDefaults is written at /workspace, as Join writes it.
 // AgentEnv masks no value: apart from that rewrite, it returns each value as the
 // server, the caller or the machine passed it, and no value the gateway holds for a
-// placeholder. A caller that runs the setup passes the result as [SetupSpec.Env]. The result has QORY_RUN_SYSTEM and
-// QORY_RUN_REPOSITORIES when the server sets them, and Setup accepts both. The error
-// is the one Join returns for spec before its join request, as it checks the places of
-// a run whose image is a reference, or as it resolves the variables, the same
-// [refusal.VariableReserved] or [refusal.PlaceholderConflict] among them, or that the
-// run is closed or another call of the run is running.
+// placeholder. The result has QORY_RUN_SYSTEM and QORY_RUN_REPOSITORIES when the
+// server sets them. The error is the one Join returns for spec before its join
+// request, as it checks the places of a run whose image is a reference, or as it
+// resolves the variables, the same [refusal.VariableReserved] or
+// [refusal.PlaceholderConflict] among them, or that the run is closed or another call
+// of the run is running.
 func (r *Run) AgentEnv(spec SessionSpec) ([]string, error) {
+	return r.containerEnv(spec, variables.Agent, "AgentEnv", "the agent's environment")
+}
+
+// SetupEnv is the environment the setup container gets from the server's variables,
+// Variables.Run, Variables.Machine, LaunchDefaults and SessionSpec.Env, for a session of
+// spec: NAME=value, sorted by name, in a new slice on every call. A caller that runs the
+// setup passes the result as [SetupSpec.Env]. It differs from [Run.AgentEnv] in a walled
+// run: each value of the server's variables, Variables.Run and Variables.Machine whose
+// name does not start with AGENT_ reaches the setup under its name, and a value of a
+// name that starts with AGENT_, in exact case, by the rest of the name alone, when no
+// value under that name is set. The server's QORY_RUN_SYSTEM and QORY_RUN_REPOSITORIES
+// are in it when the server sets them, and Setup accepts both. For a variable of those
+// three sources passed by a name without AGENT_ that denied-variables.json lists as a
+// forge token or a model key, the first SetupEnv of the run that returns no error
+// reports the fix through OpenSpec.Report, as Join does for the agent's values. The
+// errors are AgentEnv's.
+func (r *Run) SetupEnv(spec SessionSpec) ([]string, error) {
+	return r.containerEnv(spec, variables.Setup, "SetupEnv", "the setup's environment")
+}
+
+// containerEnv is [Run.AgentEnv] for kind [variables.Agent] and [Run.SetupEnv] for
+// [variables.Setup]; call and what are the call's name and what it returns, as its
+// errors show them.
+func (r *Run) containerEnv(spec SessionSpec, kind variables.Kind, call, what string) ([]string, error) {
 	if !r.joining.TryLock() {
-		return nil, errors.New("call AgentEnv after the run's other call returns: another call of the run is running")
+		return nil, fmt.Errorf("call %s after the run's other call returns: another call of the run is running", call)
 	}
 	defer r.joining.Unlock()
 	if r.closed {
-		return nil, errors.New("open a new run for the agent's environment: the run is closed")
+		return nil, fmt.Errorf("open a new run for %s: the run is closed", what)
 	}
 	s, rt, err := r.checkSession(spec)
 	if err != nil {
@@ -709,7 +772,7 @@ func (r *Run) AgentEnv(spec SessionSpec) ([]string, error) {
 	}
 	prepared := runtimes.Launch{Command: s.Command, Args: s.Args}
 	bundle := names(r.caVars)
-	vars, _, err := resolve(s, rt, r.answer.Values(), credentialHosts, prepared, placeholderNames, r.reserved, r.img.Docker, r.authority != nil, bundle, key)
+	vars, _, err := resolve(s, kind, rt, r.answer.Values(), credentialHosts, prepared, placeholderNames, r.reserved, r.img.Docker, r.authority != nil, bundle, key)
 	if err != nil {
 		return nil, err
 	}
@@ -743,6 +806,22 @@ func (r *Run) AgentEnv(spec SessionSpec) ([]string, error) {
 	out := make([]string, 0, len(last))
 	for _, name := range slices.Sorted(maps.Keys(last)) {
 		out = append(out, name+"="+last[name])
+	}
+	// The agent's container gets no value of these sources passed by a name without
+	// AGENT_, so Join reports none of them: the setup's resolution reports the
+	// credentials the deny list leaves out of them.
+	if kind == variables.Setup && s.Wall != nil && !r.setupEnvReported {
+		r.setupEnvReported = true
+		var unprefixed []variables.Entry
+		for _, e := range vars.Applied {
+			e.Lost = slices.DeleteFunc(slices.Clone(e.Lost), func(l variables.Loss) bool {
+				return l.Given != "" || (l.From != variables.FromApiary && l.From != variables.FromRun && l.From != variables.FromMachine)
+			})
+			unprefixed = append(unprefixed, e)
+		}
+		for _, line := range leftOutCredentials(unprefixed, nil, placeholderNames, key.modelVariables()) {
+			r.open.Report(line)
+		}
 	}
 	return out, nil
 }
@@ -856,18 +935,20 @@ func (r *Run) setApplied(m map[string]any) {
 }
 
 // Close writes the run's dev.qory.run.exited with the caller's outcome, once, and
-// closes the run: a host step still open ends cancelled with -1 first, then the run's
-// wall is removed, the heartbeats and the reloads stop, the sinks are flushed within 15
-// seconds, 180 behind a separate gateway, which may be restarting, and the lock, the
-// registry entry and the link are let go. A wall that could
-// not be removed is reported, and its entry among the walled runs still going stays. A
-// failed outcome with no reason of a run no session joined is written as failed with
-// no_session and -1. A run the gateway closed
-// before the close has its dev.qory.run.exited in the session's record alone, with the
-// state and the reason of the gateway's 410 and the last session's exit code. An error
-// means the outcome is refused, and nothing is written: the run stays open, and Close
-// may be called again; or the run is closed already. The run's masker replaces the
-// run's secrets in the error's text.
+// closes the run: a step of [Run.RunStep] that runs is stopped once the outcome is
+// checked, and Close waits for RunStep to return until ctx ends; a host step still open
+// ends cancelled with -1 first, then the run's wall is removed, the heartbeats and the
+// reloads stop, the sinks are flushed within 15 seconds, 180 behind a separate gateway,
+// which may be restarting, and the lock, the registry entry and the link are let go. A
+// wall that could not be removed is reported, and its entry among the walled runs still
+// going stays. A failed outcome with no reason of a run no session joined is written as
+// failed with no_session and -1. A run the gateway closed before the close has its
+// dev.qory.run.exited in the session's record alone, with the state and the reason of
+// the gateway's 410 and the last session's exit code. An error means the outcome is
+// refused, and nothing is written: the run stays open, and Close may be called again;
+// the run is closed already; or ctx ended while a step stopped, before RunStep
+// returned, and Close may be called again. The run's masker replaces the run's secrets
+// in the error's text.
 func (r *Run) Close(ctx context.Context, out Outcome) (*Closed, error) {
 	res, err := r.close(ctx, out)
 	return res, maskError(r.masker, err)
@@ -875,17 +956,20 @@ func (r *Run) Close(ctx context.Context, out Outcome) (*Closed, error) {
 
 // close is Close with its error unmasked.
 func (r *Run) close(ctx context.Context, out Outcome) (*Closed, error) {
-	if !r.joining.TryLock() {
-		return nil, errors.New("a session of the run is still running: close the run after Join returns")
+	check := func() error {
+		if r.closed {
+			return errors.New("the run is closed already")
+		}
+		return checkOutcome(out, r.numbered > 0 || r.maybeJoined, r.lastReason)
 	}
-	defer r.joining.Unlock()
-	if r.closed {
-		return nil, errors.New("the run is closed already")
-	}
-	joined := r.numbered > 0 || r.maybeJoined
-	if err := checkOutcome(out, joined, r.lastReason); err != nil {
+	if err := r.lockForClose(ctx, check); err != nil {
 		return nil, err
 	}
+	defer r.joining.Unlock()
+	if err := check(); err != nil {
+		return nil, err
+	}
+	joined := r.numbered > 0 || r.maybeJoined
 	if !joined && out.State == event.StateFailed && out.Reason == "" {
 		out.Reason, out.ExitCode = event.ReasonNoSession, -1
 	}

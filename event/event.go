@@ -42,6 +42,9 @@ const (
 	// SessionTranscript is one chunk of the transcript file of a runtime's session, for
 	// a runtime whose descriptor has resume.
 	SessionTranscript = "dev.qory.session.transcript"
+	// SessionResume is whether a session restored the conversation of the paused run
+	// its run continues: at most one per session, right before the launch starts.
+	SessionResume = "dev.qory.session.resume"
 	// StepStarted and StepExited mark one step of a run's host work, such as a fetch
 	// or a compose: its start, and its end with an outcome.
 	StepStarted = "dev.qory.run.step_started"
@@ -59,20 +62,22 @@ const (
 // compose of the harness, a fetch of the run's image, a setup command, the join of a
 // session, the start of a wall or the start or the removal of a setup container, a build
 // of an image, host work that sends the run's commits, the start of the machine the run
-// runs on, host work that copies the session's work out of the wall, and the command
-// SessionSpec.After runs inside the wall once the runtime exits.
+// runs on, host work that copies the session's work out of the wall, the command
+// SessionSpec.After runs inside the wall once the runtime exits, and a command in a step
+// container of the wall.
 const (
-	StepFetch   = "fetch"
-	StepCompose = "compose"
-	StepImage   = "image"
-	StepSetup   = "setup"
-	StepJoin    = "join"
-	StepWall    = "wall"
-	StepBuild   = "build"
-	StepPush    = "push"
-	StepMachine = "machine"
-	StepCopy    = "copy"
-	StepAfter   = "after"
+	StepFetch     = "fetch"
+	StepCompose   = "compose"
+	StepImage     = "image"
+	StepSetup     = "setup"
+	StepJoin      = "join"
+	StepWall      = "wall"
+	StepBuild     = "build"
+	StepPush      = "push"
+	StepMachine   = "machine"
+	StepCopy      = "copy"
+	StepAfter     = "after"
+	StepContainer = "container"
 )
 
 // The states of a write, the state of dev.qory.run.target_write: it began, the system
@@ -197,6 +202,15 @@ const (
 	// that way. It goes with model_key_limit, and in the contract also with
 	// model_key_switch. A control plane can continue the run.
 	StatePaused = "paused"
+)
+
+// The states of dev.qory.session.resume: the session restored the paused run's
+// conversation, the run configuration has resume and the session could not restore
+// it, or the run configuration has no resume.
+const (
+	ResumeRestored    = "restored"
+	ResumeNotRestored = "not_restored"
+	ResumeNotAsked    = "not_asked"
 )
 
 // IsState reports whether s is a state of dev.qory.run.exited and of

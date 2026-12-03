@@ -52,31 +52,34 @@ const endedBeforeJoin = "the session did not start: the run has ended already"
 // include After's step, which the session allows AfterTimeout + 66 seconds: the agent's
 // container's removal and the start of After's container (60 s together), the 5 s
 // between SIGTERM and SIGKILL, and 1 s of output. After a stop from outside it allows
-// StopGrace. It sends the gateway the join request with the names of the variables the session passes a value for and its model key, then checks
-// the session's places, prepares the runtime, resolves the variables, writes
-// dev.qory.session.started and the session's dev.qory.run.policy_applied, behind a
-// wall wraps the launch in the wall that [Open] built, and starts the runtime. Behind
-// the Docker wall the wrap writes the docker run of the agent's container, which
-// starts with the launch, after the wall step, and the session's end removes it; the
-// rest of the wall stays until [Run.Close]. With SessionSpec.After the session removes
-// the agent's container once the runtime exits, then runs After in a new container of the
-// wall, and writes its after step before dev.qory.session.exited. Sessions of one run
-// join one after another.
+// StopGrace. It sends the gateway the join request with the names of the variables the
+// session passes a value for and its model key, then checks the session's places,
+// prepares the runtime, resolves the variables, writes dev.qory.session.started and the
+// session's dev.qory.run.policy_applied, behind a wall wraps the launch in the wall
+// that [Open] built, and starts the runtime. Behind the Docker wall the wrap writes the
+// docker run of the agent's container, which starts with the launch, after the wall
+// step, and the session's end removes it; the rest of the wall stays until [Run.Close].
+// With SessionSpec.After the session removes the agent's container once the runtime
+// exits, then runs After in a new container of the wall, and writes its after step
+// before dev.qory.session.exited. Sessions of one run join one after another.
 //
 // An error means the session did not start. An error before the join request, of a
-// spec the session refuses or of a run whose setup step of [Run.Setup] failed, writes
-// nothing. A join the gateway refuses with a 403, or that fails the session's checks,
-// writes dev.qory.session.exited, failed with -1, the refusal's code as its reason when
-// the session decides that code, and duration_ms 0; a refusal with a code is a
-// [*Refusal]. A failure in the image or the wall step, such as an image that runs as
-// root, an image that cannot be fetched or a launch the wall cannot wrap, writes
+// spec the session refuses, of a run whose setup step of [Run.Setup] failed, or of a
+// run whose setup container started with SetupSpec.Unprivileged and was not removed,
+// writes nothing. The first join after a step container or an unprivileged setup
+// container starts the wall's relay again with a new token, in its wall step: a restart
+// that fails fails the session as a launch the wall cannot wrap does. A join the gateway
+// refuses with a 403, or that fails the session's checks, writes
+// dev.qory.session.exited, failed with -1, the refusal's code as its reason when the
+// session decides that code, and duration_ms 0; a refusal with a code is a [*Refusal].
+// A failure in the image or the wall step, such as an image that runs as root, an image
+// that cannot be fetched or a launch the wall cannot wrap, writes
 // dev.qory.session.started, then dev.qory.session.exited, failed with -1, with the
 // refusal's code as its reason when the wall refused with a code the session decides,
 // and no reason otherwise; a failure with no reason has its text as a dev.qory.run.log
 // chunk of the session on stderr before that dev.qory.session.exited. A docker run of
 // the agent's container that fails ends the session with docker's exit status as the
-// runtime's.
-// The run stays open: what follows is the caller's.
+// runtime's. The run stays open: what follows is the caller's.
 //
 // Every dev.qory.run.log, dev.qory.run.resized and dev.qory.runtime.* event of the
 // session has the session's number as session.
@@ -127,6 +130,11 @@ func (r *Run) join(ctx context.Context, spec SessionSpec) (*Result, error) {
 		if spec.Runtime != nil {
 			return nil, fmt.Errorf("exit step %d before the join: only a session with no runtime joins during a copy step", h.n)
 		}
+	}
+	// The agent's container gets credentials, and every connection of the relay is
+	// unprivileged while an unprivileged setup container may run.
+	if r.setupUp != nil && r.setupUnprivileged {
+		return nil, errors.New("Call RemoveSetup before the join: the setup container runs with Unprivileged.")
 	}
 	// A wall whose removal failed may still run, with the places its entry lists: a
 	// join would rewrite that entry with the join's places alone.
@@ -191,6 +199,14 @@ func (r *Run) checkSession(spec SessionSpec) (runSpec, runtimes.Runtime, error) 
 	if err := checkVariables(spec.Variables); err != nil {
 		return runSpec{}, nil, err
 	}
+	// Behind a wall the join request passes AGENT_X by both names, and the gateway's
+	// refusal of X would not cite AGENT_X: the session returns placeholder_conflict for
+	// such a value before the join request.
+	if s.Wall != nil {
+		if err := variables.CheckAgentPlaceholders(slices.Concat(spec.Variables.Run, spec.Variables.Machine), r.answer.Placeholders); err != nil {
+			return runSpec{}, nil, err
+		}
+	}
 	if err := checkHarnessHome(spec.HarnessHome); err != nil {
 		return runSpec{}, nil, err
 	}
@@ -243,8 +259,8 @@ func (r *Run) checkSession(spec SessionSpec) (runSpec, runtimes.Runtime, error) 
 	if s.StopGrace == 0 {
 		s.StopGrace = DefaultStopGrace
 	}
-	if s.Timeout < 0 || s.StopGrace < 0 {
-		return runSpec{}, nil, errors.New("the timeout or the stop grace is negative")
+	if s.Timeout < 0 || s.Inactivity < 0 || s.StopGrace < 0 {
+		return runSpec{}, nil, errors.New("the timeout, the inactivity limit or the stop grace is negative")
 	}
 	if err := CheckStopSignal(s.StopSignal); err != nil {
 		return runSpec{}, nil, err
@@ -265,6 +281,7 @@ func (r *Run) joinRequest(ctx context.Context, s runSpec, step *Step) (*server.L
 	answer, unanswered, err := r.tryJoin(ctx, server.LinkJoinRequest{Passes: passes(s), ModelKey: s.Runtime != nil, ModelProviderCredentialName: s.ModelProviderCredentialName})
 	if err == nil {
 		r.numbered = answer.Session
+		r.accepted.Store(int64(answer.Session))
 		return answer, answer.Session, nil
 	}
 	if e, ok := server.Ended(err); ok {
@@ -406,12 +423,16 @@ func joinUnanswered(err error) bool {
 	return !errors.As(err, &ref) && !errors.As(err, &status) && !errors.As(err, &doc)
 }
 
-// wallKept is the error of a call that must not run beside the wall of a session whose
-// removal failed, nil for a run with no such wall: [Run.Join], since the wall may still
-// run, and [Run.HostProxy], since the agent's container may still change what a push
-// sends. A timed-out or cancelled session ends by killing the docker client, which does
-// not prove the container stopped.
+// wallKept is the error of a call that must not run beside the wall of a session or a
+// step container whose removal failed, nil for a run with no such wall: [Run.Join],
+// since the wall may still run, and [Run.HostProxy] and [Run.PushProxy], since the
+// agent's container or the step container may still change what a push sends. A
+// timed-out or cancelled session ends by killing the docker client, which does not
+// prove the container stopped.
 func (r *Run) wallKept() error {
+	if r.stepKept {
+		return wall.ContainerKeptError(r.keptError())
+	}
 	if r.keptBy > 0 {
 		return fmt.Errorf("Open a new run. The wall of session %d could not be removed and may still run, so this run takes no more sessions.", r.keptBy)
 	}
@@ -646,11 +667,12 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 	// binds, and nothing else of the run directory: the settings are read from it, the
 	// record is not the agent's to read or rewrite, and another session's settings are
 	// not its to read. The runtime learns whether the run is walled, and the
-	// placeholders the run sets, with or without a wall. A file the runtime reads from this machine is refused
-	// when a walled run could have written it: one in a place of SessionSpec.Written, in
-	// a writable bind of another walled run in the registry or, behind a wall, in the
-	// workspace, in a writable bind of this session's or in one of the setup container's.
-	// A directory the runtime passes is refused as well when it contains such a place. The places are worked out once, for both.
+	// placeholders the run sets, with or without a wall. A file the runtime reads from
+	// this machine is refused when a walled run could have written it: one in a place
+	// of SessionSpec.Written, in a writable bind of another walled run in the registry
+	// or, behind a wall, in the workspace, in a writable bind of this session's or in
+	// one of the setup container's. A directory the runtime passes is refused as well
+	// when it contains such a place. The places are worked out once, for both.
 	written := sync.OnceValues(func() ([]string, error) {
 		return writtenPlaces(spec, r.id, plan, slices.Concat(r.wallOwn, r.setupBinds))
 	})
@@ -714,7 +736,7 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 	// The harness's values are Forager's to write as the enclosure sees them.
 	harness := spec
 	harness.LaunchFixed, harness.LaunchDefaults = insideValues(spec.LaunchFixed, inside), insideValues(spec.LaunchDefaults, inside)
-	vars, unset, err := resolve(harness, rt, r.answer.Values(), credentialHosts, prepared, placeholderNames, r.reserved, r.img.Docker, r.authority != nil, names(r.caVars), key)
+	vars, unset, err := resolve(harness, variables.Agent, rt, r.answer.Values(), credentialHosts, prepared, placeholderNames, r.reserved, r.img.Docker, r.authority != nil, names(r.caVars), key)
 	if err != nil {
 		return fail(err)
 	}
@@ -765,13 +787,13 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 		}
 	}
 	// The run's first session whose runtime has resume continues the runtime session of
-	// the paused run in the run answer's resume: the launch writes its transcript under
-	// the runtime's home and resumes it. A failure starts the runtime without a resume,
-	// with resumeLine on stderr once the session started.
+	// the paused run in the run answer's resume: the session writes its transcript
+	// before the launch, and the launch resumes it. A failure starts the runtime without a resume,
+	// with the outcome's line on stderr once the session started.
 	// The resume arguments go before an argument of the launch, so the arguments are
 	// checked again with them: in exec --enable -cx=y, --enable takes -cx=y as its value,
 	// and resume <id> before the last argument leaves -cx=y alone, a pair that sets x.
-	prepared, resumeLine, restore, err := r.resumeLaunch(runCtx, resume, sessionDir, spec.Wall != nil, transcriptAt, inside, prepared,
+	prepared, resumed, restore, err := r.resumeLaunch(runCtx, rt.Name(), resume, spec.Wall != nil, transcriptAt, wrapEnv, prepared,
 		func(at int, added []string) error {
 			if c, ok := rt.(runtimes.ArgsChecker); ok {
 				return c.CheckArgs(resumedArgs(base, settingsArgs, at, added))
@@ -803,8 +825,14 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 	if spec.OnVariables != nil {
 		spec.OnVariables(applied(vars.Applied))
 	}
-	for _, line := range leftOutCredentials(vars.Applied, prepared.LeftOut, placeholderNames, key.modelVariables()) {
+	for _, line := range slices.Concat(leftOutCredentials(vars.Applied, prepared.LeftOut, placeholderNames, key.modelVariables()), unnamedLines(vars.Applied)) {
 		r.open.Report(line)
+	}
+	// Setup commands in the agent's container get the agent's variables alone.
+	if spec.Wall != nil && len(spec.SessionSpec.Setup) > 0 {
+		if line := insideSetupLine(vars.ToPrefix, slices.Concat(placeholderNames, key.modelVariables())); line != "" {
+			r.open.Report(line)
+		}
 	}
 	// password is what the first request of every connection to an unwalled forwarder
 	// must contain, the password of the agent's proxy URL, a secret of this session's
@@ -819,17 +847,18 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 		}
 		r.addPassword(password)
 	}
-	// routePassword, behind a wall with the route, is the password of the agent's proxy
-	// URL, which the wall writes into the proxy variables inside: the run's forwarder
-	// serves a request to the route only with it, and only from the address of the
-	// agent's container, so the setup container, which shares the relay, never reaches
-	// the handler.
-	var routePassword string
-	if spec.Wall != nil && route != nil {
-		if routePassword, err = newForwarderSecret(); err != nil {
+	// walledPassword, behind a wall with the route or a run API, is the password of the
+	// agent's proxy URL, which the wall writes into the proxy variables inside: the run's
+	// forwarder serves a request to the route only with it, and only from the address of
+	// the agent's container, so the setup container, which shares the relay, never
+	// reaches the handler; and it stamps a request to the run API with this session only
+	// with it.
+	var walledPassword string
+	if spec.Wall != nil && (route != nil || r.answer.RunAPI != "") {
+		if walledPassword, err = newForwarderSecret(); err != nil {
 			return fail(err)
 		}
-		r.addPassword(routePassword)
+		r.addPassword(walledPassword)
 	}
 	// The session masks with the run's masker even while it is empty: a reload may add
 	// a server's variable value to it while the session runs.
@@ -851,8 +880,8 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 	endStep(event.StateSucceeded)
 	started, start = true, time.Now()
 	r.write(event.SessionStarted, r.sessionStarted(spec, rt, n, prepared, shown, neutral, interactive, cols, rows))
-	if resumeLine != "" {
-		r.writeLog("stderr", n, 0, []byte(neutral(resumeLine)+"\n"))
+	if line := resumed.line(); line != "" {
+		r.writeLog("stderr", n, 0, []byte(neutral(line)+"\n"))
 	}
 	// A resume.prefix inside a read-only mount gets no transcript: one line, as for a
 	// transcript directory the wall does not bind.
@@ -889,8 +918,9 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 			return fail(err)
 		}
 		// The image step, for an image by reference no step fetched yet, spans the
-		// check of the image's manifest, the wall's pull and the check of its user. After a fetch, the wall finds
-		// the image by its digest and the join writes no image step.
+		// check of the image's manifest, the wall's pull and the check of its user.
+		// After a fetch, the wall finds the image by its digest and the join writes no
+		// image step.
 		if puller, ok := spec.Wall.(wall.Puller); ok && r.byReference && r.imageStep == 0 {
 			open = r.startStep(event.StepImage, r.imageShown())
 			if err := r.pullImage(runCtx, puller); err != nil {
@@ -985,6 +1015,9 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 	summaries, _ := rt.(runtimes.Summaries)
 	// tr sends the runtime's transcript, for a runtime with resume; nil otherwise.
 	var tr *transcript
+	// shared is tr for the goroutines of the socket and the output, which start before
+	// tr is set: it is stored once tr is ready, before the launch starts.
+	var shared atomic.Pointer[transcript]
 	// resumedID is the restored session id, a string, once the launch keeps the resume
 	// arguments the session added. The runtime's first dev.qory.runtime.started then
 	// has source resume where its rule sets startup, as Codex's thread.started does
@@ -1003,8 +1036,10 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 				e.Data = maps.Clone(e.Data)
 				e.Data["source"] = "resume"
 			}
-			if id, ok := e.Data["session_id"].(string); ok && tr != nil {
-				tr.started(id)
+			if t, id := shared.Load(), e.Data["session_id"]; t != nil {
+				if id, ok := id.(string); ok {
+					t.started(id)
+				}
 			}
 			if id, ok := e.Data["session_id"].(string); ok && e.Data["agent_id"] == nil {
 				launchThread.Store(id)
@@ -1020,9 +1055,21 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 	// is drained counts, and only behind a wall: without one there is no enclosure.
 	var measureMu sync.Mutex
 	var measure map[string]any
+	// activity is the timer of SessionSpec.Inactivity, nil for none: a record of the
+	// run socket other than the measure, each read of the runtime's output and the
+	// growth of a transcript are progress. It starts with the runtime, beside the time
+	// limit.
+	clock := spec.idleClock
+	if clock == nil {
+		clock = time.Now
+	}
+	activity := newIdle(spec.Inactivity, clock)
 	// records returns an error for a setup record that is not recorded; Serve counts it
 	// against the cap on a connection's bad lines.
 	records := func(rec runtimes.Record) error {
+		if rec.Source != runtimes.SourceMeasure {
+			activity.progress()
+		}
 		switch rec.Source {
 		case runtimes.SourceSetup:
 			return setupSteps.handle(rec)
@@ -1034,8 +1081,8 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 			}
 			return nil
 		}
-		if tr != nil {
-			tr.record(rec)
+		if t := shared.Load(); t != nil {
+			t.record(rec)
 		}
 		mapper.Handle(rec)
 		return nil
@@ -1048,8 +1095,9 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 	// Behind a wall the enclosure works out, once the image is there, whether it binds
 	// the session's transcript directory where the agent's user can write it. When it
 	// does not, the session binds no directory, takes off the resume arguments it added,
-	// sends no transcript and writes one line, and with a restored transcript a second
-	// one: the runtime starts without a resume.
+	// sends no transcript and writes the line of a continuation, and with a restored
+	// transcript the two lines of a failed resume first: the runtime starts without a
+	// resume.
 	if checker, ok := enclosure.(wall.TranscriptChecker); ok && transcriptAt.bind != "" {
 		unbound, err := checker.CheckTranscript(runCtx, wrapEnv, transcriptAt.wallTranscript())
 		if err != nil {
@@ -1064,7 +1112,8 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 					return fail(errors.New(resumeArgsKept(unbound.Fix, unbound.Cause)))
 				}
 				prepared.Args = slices.Delete(slices.Clone(prepared.Args), end-len(added), end)
-				r.writeLog("stderr", n, 0, []byte(neutral(resumeFailed(r.answer.Resume.RunID, unbound.Fix, unbound.Cause))+"\n"))
+				resumed = notRestored(unbound.Fix, unbound.Cause)
+				r.writeLog("stderr", n, 0, []byte(neutral(resumed.line())+"\n"))
 				restore = nil
 			}
 			r.writeLog("stderr", n, 0, []byte(neutral(noResume(unbound.Fix, unbound.Cause))+"\n"))
@@ -1116,13 +1165,18 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 		if err := r.listed.update(slices.Concat(again.sources, binds, installBinds, r.wallOwn, r.setupBinds)); err != nil {
 			return fail(err)
 		}
+		// No connection of a step container or an unprivileged setup container reaches
+		// the proxy unmarked once the agent's container can connect.
+		if err := r.endWindow(runCtx, "join"); err != nil {
+			return fail(err)
+		}
 		inner, innerArgs := withExec(spec.Exec, unset, command, args)
 		launch, err = enclosure.Wrap(runCtx, wall.Launch{
 			Command: inner, Args: innerArgs, Dir: shown.Dir, Interactive: interactive,
 			Env:   wrapEnv,
 			CA:    r.authority,
 			Proxy: fwd.Addr(), Socket: sock.Path(), Mounts: shown.Mounts, Limits: spec.Limits,
-			ProxyToken: r.relayToken, ProxyPassword: routePassword, ProxyPeer: r.route != nil,
+			ProxyToken: r.relayToken, ProxyPassword: walledPassword, ProxyPeer: r.relayPeer,
 			Transcript: transcriptAt.wallTranscript(),
 			Runtime:    runtimeFolder(spec, rt),
 		})
@@ -1135,6 +1189,14 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 	// run under runCtx, and whatever they reached ends here.
 	if errors.Is(context.Cause(runCtx), errRunClosed) {
 		return fail(errRunClosed)
+	}
+	// The join's last check is above: the session's dev.qory.session.resume comes right
+	// before the launch starts, with the outcome of the resume, the wall's transcript
+	// check included, so a session whose join fails has none. The session's setup
+	// commands run inside the launch, after it. A later session of a run whose earlier
+	// session tried has none either.
+	if resumed.state != "" {
+		r.write(event.SessionResume, r.resumeData(n, resumed, neutral))
 	}
 	// The wall step ends as the launch starts: the setup commands, each in its setup
 	// step, then the runtime, which runs in none of the join's steps.
@@ -1161,16 +1223,21 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 	// Codex's usage is each rollout's tokens since this point, before the launch
 	// starts and after a restore.
 	if tr != nil && rt.Name() == codex.Name {
-		tr.codexBaseline(restore)
+		tr.codexBaseline()
 	}
 	// The transcript's reads end before the join returns, on every path: the end of
 	// the runtime below, and a panic in between.
 	endTranscript := func() {}
 	if tr != nil {
+		if activity != nil {
+			tr.progress, tr.quiet = activity.progress, activity.quiet
+			tr.subagentBaseline()
+		}
+		shared.Store(tr)
 		endTranscript = tr.start(cmp.Or(spec.transcriptPoll, transcriptPoll))
 	}
 	defer endTranscript()
-	proc := &process{stop: runtimes.StopSignal(spec.StopSignal), grace: spec.StopGrace, command: launch.Command, args: launch.Args, env: launch.Env, dir: launch.Dir, stdin: spec.Stdin, stdout: stdout, stderr: stderr, logs: logs, masker: masker, harness: hidden, output: output, cols: cols, rows: rows, resized: resized}
+	proc := &process{progress: activity.progressFunc(), stop: runtimes.StopSignal(spec.StopSignal), grace: spec.StopGrace, command: launch.Command, args: launch.Args, env: launch.Env, dir: launch.Dir, stdin: spec.Stdin, stdout: stdout, stderr: stderr, logs: logs, masker: masker, harness: hidden, output: output, cols: cols, rows: rows, resized: resized}
 	// The limit ends the runtime and nothing else: the wall is closed on the caller's
 	// context, as after any exit. The run being closed from outside ends it the same
 	// way.
@@ -1187,16 +1254,18 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 		stopLimit = func() { limit.Stop() }
 	}
 	defer stopLimit()
+	activity.arm(func() { cancelLimitCause(errInactive) })
+	defer activity.stop()
 	r.stops.arm(stopRuntime)
-	// Whether the session was cancelled, and whether it timed out, is decided the moment
-	// the runtime's exit is observed. Cancelled: the caller's context had ended by then,
-	// and neither the limit nor the gateway's close had ended the runtime's context
-	// first; the first end is the cause. Timed out: the limit ended it first, and its
-	// stop signal reached the runtime before the exit was observed; a runtime that
-	// exited by itself before that signal, whatever its status, is decided by its exit.
-	// What ends the context later changes nothing. A stop in the gateway's answer to a
-	// batch is decided after the exit, below.
-	var cancelled, timedOut bool
+	// Whether the session was cancelled, and whether it timed out or was inactive, is
+	// decided the moment the runtime's exit is observed. Cancelled: the caller's context
+	// had ended by then, and neither a limit nor the gateway's close had ended the
+	// runtime's context first; the first end is the cause. Timed out, or inactive: that
+	// limit ended it first, and its stop signal reached the runtime before the exit was
+	// observed; a runtime that exited by itself before that signal, whatever its status,
+	// is decided by its exit. What ends the context later changes nothing. A stop in the
+	// gateway's answer to a batch is decided after the exit, below.
+	var cancelled, timedOut, inactive bool
 	// postingAtExit is the count of events on the link in batches whose post began when
 	// the runtime's exit was observed, -1 until then.
 	var postingAtExit atomic.Int64
@@ -1204,8 +1273,9 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 	decide := sync.OnceFunc(func() {
 		postingAtExit.Store(int64(r.posts.Posting()))
 		cause := context.Cause(limited)
-		cancelled = ctx.Err() != nil && !errors.Is(cause, errTimeout) && !errors.Is(cause, errRunClosed) && !errors.Is(cause, errModelKeyStop)
+		cancelled = ctx.Err() != nil && !errors.Is(cause, errTimeout) && !errors.Is(cause, errInactive) && !errors.Is(cause, errRunClosed) && !errors.Is(cause, errModelKeyStop)
 		timedOut = errors.Is(cause, errTimeout) && proc.stopped.Load()
+		inactive = errors.Is(cause, errInactive) && proc.stopped.Load()
 	})
 	proc.exited = func() {
 		decide()
@@ -1214,18 +1284,19 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 		}
 	}
 	// The setup's records are recorded once the launch starts; a command that exits
-	// otherwise than 0 once the session stops the launch, at the limit, the context's
+	// otherwise than 0 once the session stops the launch, at a limit, the context's
 	// end or the run's close, was cancelled. The end of limited once the launch exited
 	// is no stop.
 	setupSteps.start(func() bool {
 		cause := context.Cause(limited)
-		return errors.Is(cause, errTimeout) || errors.Is(cause, errModelKeyStop) || ctx.Err() != nil || errors.Is(context.Cause(runCtx), errRunClosed)
+		return errors.Is(cause, errTimeout) || errors.Is(cause, errInactive) || errors.Is(cause, errModelKeyStop) || ctx.Err() != nil || errors.Is(context.Cause(runCtx), errRunClosed)
 	})
 	afterSteps.start(func() bool { return false })
 	var exit exitStatus
-	// The route to OpenSpec.QoryRoute is open to this session while its launch runs,
-	// and closes before anything of the session's end is written.
-	closeRoute := route.open(n, routePassword)
+	// The session counts as the one that runs while its launch runs, with the route to
+	// OpenSpec.QoryRoute open to it, until before anything of the session's end is
+	// written.
+	closeRoute := r.sessions.open(n, walledPassword, route != nil)
 	defer closeRoute()
 	if interactive {
 		exit, err = proc.runPTY(limited)
@@ -1233,6 +1304,7 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 		exit, err = proc.runPipes(limited)
 	}
 	closeRoute()
+	activity.stop()
 	// A run closed from outside has nothing further posted, whatever the runtime's
 	// status.
 	closed := errors.Is(context.Cause(runCtx), errRunClosed)
@@ -1260,7 +1332,7 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 		codexUsage = tr.codexUsage(codexThread)
 	}
 	// A setup step still open when the launch ended has no exit status.
-	setupSteps.finish(closed || timedOut || cancelled)
+	setupSteps.finish(closed || timedOut || inactive || cancelled)
 	if err != nil && !closed {
 		r.stops.end()
 		if writesResult {
@@ -1283,7 +1355,7 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 	// event queued so far was in a batch whose post began before the exit, the session
 	// writes a heartbeat for that batch. The gateway takes a stop back once it accepts
 	// dev.qory.session.exited, so the answer is read before that event is written.
-	if !closed && !timedOut && !cancelled {
+	if !closed && !timedOut && !inactive && !cancelled {
 		if at := postingAtExit.Load(); at < 0 || int64(r.posts.Queued()) == at {
 			r.beat()
 		}
@@ -1293,11 +1365,11 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 	}
 	stopReason := r.stops.end()
 	// After runs in a new container once the runtime exited, whatever ended it: its exit
-	// with any status, 125 included, the time limit, a stop in a batch's answer (a pause,
-	// or model_key_unauthorized), or a stop from outside. Only a run closed from outside
-	// starts none. When the launch failed before any container existed, After still
-	// starts, on the unchanged workspace. The step ends before the session's
-	// dev.qory.session.exited.
+	// with any status, 125 included, the time limit, the inactivity limit, a stop in a
+	// batch's answer (a pause, or model_key_unauthorized), or a stop from outside. Only
+	// a run closed from outside starts none. When the launch failed before any
+	// container existed, After still starts, on the unchanged workspace. The step ends
+	// before the session's dev.qory.session.exited.
 	if len(spec.After) > 0 && !closed {
 		r.runAfter(afterRun{
 			ctx: ctx, runCtx: runCtx, spec: spec, enclosure: enclosure, unwrapAgent: unwrapAgent,
@@ -1313,6 +1385,12 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 	case timedOut:
 		// The time limit stopped the runtime before it said how it went.
 		state, reason = event.StateCancelled, event.ReasonTimeout
+	case inactive:
+		// The inactivity limit stopped the runtime. No reason on the wire stands for
+		// this stop: the runtime's exit decides, before a stop in a batch's answer.
+		if exit.code == 0 {
+			state = event.StateSucceeded
+		}
 	case cancelled:
 		// It was stopped from where it was started, a Ctrl-C, before it said how it went.
 		state, reason = event.StateCancelled, event.ReasonInterrupted
@@ -1324,7 +1402,8 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 	case exit.code == 0:
 		state = event.StateSucceeded
 	}
-	exited := map[string]any{"session": n, "state": state, "exit_code": exit.code, "duration_ms": time.Since(start).Milliseconds()}
+	elapsed := time.Since(start)
+	exited := map[string]any{"session": n, "state": state, "exit_code": exit.code, "duration_ms": elapsed.Milliseconds()}
 	if exit.signal != "" {
 		exited["signal"] = exit.signal
 	}
@@ -1347,7 +1426,7 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 	if writesResult && !closed {
 		r.writeCodexResult(n, codexThread, state, codexUsage, masker, hidden, neutralText)
 	}
-	res := &Result{RunID: r.id, Dir: dir, SessionDir: sessionDir, Session: n, ExitCode: exit.code, Signal: exit.signal, State: state, Reason: reason, TimedOut: timedOut && !closed, Cancelled: cancelled, RunClosed: closed, After: afterSteps.result()}
+	res := &Result{RunID: r.id, Dir: dir, SessionDir: sessionDir, Session: n, ExitCode: exit.code, Signal: exit.signal, State: state, Reason: reason, TimedOut: timedOut && !closed, Inactive: inactive && !closed, Cancelled: cancelled, RunClosed: closed, Duration: elapsed, After: afterSteps.result()}
 	switch {
 	case closed:
 		// The gateway wrote the session's dev.qory.session.exited in its stream when it
@@ -1359,6 +1438,10 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 		r.own(event.SessionExited, exited)
 	case timedOut:
 		r.open.Report(fmt.Sprintf("the runtime was stopped at the limit of %s", spec.Timeout))
+		r.write(event.SessionExited, exited)
+	case inactive:
+		// The inactivity limit came first: a stop in a batch's answer during the grace
+		// set neither the state nor a report.
 		r.write(event.SessionExited, exited)
 	case stopReason != "":
 		r.open.Report(stopReports[stopReason])
@@ -1544,44 +1627,54 @@ func (r *Run) launchLine(spec runSpec, n int, prepared runtimes.Launch) string {
 // forge_tokens or model_keys and whose value a source passed and the run left out: a
 // value of the record the deny list left out, and a name of settings, what the runtime
 // left out of the file it copied. A name has a line for the server's value, whose fix
-// is in the run configuration, and one for the node's sources, whose fix is in
-// forager.yaml; each line has its sources in the record's order, the highest source
-// first, then the env of --settings. A placeholder of the run, and a model key's
-// variable the session sets or leaves out for the default model provider credential,
-// model, have no line: the gateway already has the credential.
+// is in the run configuration, and one for the node's sources, whose fix is to remove it
+// from them; each line has its sources in the record's order, then the env of
+// --settings. A line cites the name the value was passed by: for AGENT_GH_TOKEN, which
+// the agent's container would get as GH_TOKEN, the server's line has both names. A placeholder
+// of the run, and a model key's variable the session sets or leaves out for the default
+// model provider credential, model, have no line: the gateway already has the
+// credential.
 func leftOutCredentials(entries []variables.Entry, settings, placeholderNames, model []string) []string {
 	builtin, err := variables.Builtin()
 	if err != nil {
 		return nil
 	}
-	server, node := map[string]bool{}, map[string][]string{}
+	// Each name as passed, the name the container would get, and its sources.
+	server, node, as := map[string]bool{}, map[string][]string{}, map[string]string{}
 	var names []string
-	add := func(name, from string) {
+	add := func(name, given, from string) {
 		if slices.Contains(placeholderNames, name) || slices.Contains(model, name) {
 			return
 		}
-		if !server[name] && node[name] == nil {
-			names = append(names, name)
+		if !server[given] && node[given] == nil {
+			names = append(names, given)
 		}
+		as[given] = name
 		if from == variables.FromApiary {
-			server[name] = true
-		} else if source := sourceOf(from); !slices.Contains(node[name], source) {
-			node[name] = append(node[name], source)
+			server[given] = true
+		} else if source := sourceOf(from); !slices.Contains(node[given], source) {
+			node[given] = append(node[given], source)
 		}
 	}
 	for _, e := range entries {
 		for _, l := range e.Lost {
-			if l.Why == variables.WhyDenied {
-				add(e.Name, l.From)
+			if l.Why != variables.WhyDenied {
+				continue
 			}
+			given := l.Given
+			if given == "" {
+				given = e.Name
+			}
+			add(e.Name, given, l.From)
 		}
 	}
 	for _, name := range settings {
-		add(name, fromSettings)
+		add(name, name, fromSettings)
 	}
 	slices.Sort(names)
 	var lines []string
-	for _, name := range names {
+	for _, given := range names {
+		name := as[given]
 		kind := "forge token"
 		if !slices.ContainsFunc(builtin.ForgeTokens, func(c string) bool { return strings.EqualFold(c, name) }) {
 			if !slices.ContainsFunc(builtin.ModelKeys, func(c string) bool { return strings.EqualFold(c, name) }) {
@@ -1589,16 +1682,25 @@ func leftOutCredentials(entries []variables.Entry, settings, placeholderNames, m
 			}
 			kind = "model key"
 		}
-		shown := accesskey.ShownName(name, false)
-		if server[name] {
+		shown := accesskey.ShownName(given, false)
+		switch {
+		case server[given] && given != name:
+			lines = append(lines, fmt.Sprintf("Define %s as a credential in the run configuration, not as a variable.\nThe agent's container would get it as %s, which denied-variables.json lists as a %s.", shown, accesskey.ShownName(name, false), kind))
+		case server[given]:
 			lines = append(lines, fmt.Sprintf("Define %s as a credential in the run configuration, not as a variable: the run leaves out the value that the server passes, since denied-variables.json lists it as a %s.", shown, kind))
 		}
-		if from := node[name]; len(from) > 0 {
-			what := "the value that " + from[0] + " passes"
-			if len(from) > 1 {
-				what = "the values that " + strings.Join(from, " and ") + " pass"
+		if from := node[given]; len(from) > 0 {
+			sources := strings.Join(from, " and ")
+			credential := "token"
+			if kind == "model key" {
+				credential = "key"
 			}
-			lines = append(lines, fmt.Sprintf("Move %s to the gateway's credentials in forager.yaml: the run leaves out %s, since denied-variables.json lists it as a %s.", shown, what, kind))
+			define := "Without a run key, define the " + credential + " under gateway.credentials in forager.yaml."
+			if given != name {
+				lines = append(lines, fmt.Sprintf("Remove %s from %s: without the AGENT_ prefix it is %s, and the gateway gives the agent its %s.\n%s", shown, sources, accesskey.ShownName(name, false), kind, define))
+			} else {
+				lines = append(lines, fmt.Sprintf("Remove %s from %s: the gateway gives the agent its %s.\n%s", shown, sources, kind, define))
+			}
 		}
 	}
 	return lines
@@ -1606,6 +1708,44 @@ func leftOutCredentials(entries []variables.Entry, settings, placeholderNames, m
 
 // fromSettings is the source of a name the runtime left out of the file it copied.
 const fromSettings = "settings"
+
+// unnamedLines is a line for each server's variable of entries whose name starts with
+// AGENT_ and whose rest is not a variable's name, which no container gets. The prefix
+// is removed once, so the server's AGENT_AGENT_9X applies as AGENT_9X: no line is
+// written for the server's AGENT_9X then, as every container has a variable of that
+// name.
+func unnamedLines(entries []variables.Entry) []string {
+	var lines []string
+	for _, e := range entries {
+		if _, prefixed, ok := variables.AgentName(e.Name); !prefixed || ok || e.From != "" {
+			continue
+		}
+		if slices.Contains(e.Lost, variables.Loss{From: variables.FromApiary, Why: variables.WhyNotAgent}) {
+			lines = append(lines, fmt.Sprintf("Rename %s in the run configuration's variables: the run leaves it out of every container.", accesskey.ShownName(e.Name, false)))
+		}
+	}
+	return lines
+}
+
+// insideSetupLine is the line for a walled session whose setup commands run in the
+// agent's container, and so get only the agent's variables: it lists toPrefix, the
+// names the agent's resolution lists in [variables.Resolved.ToPrefix], but those of
+// fixed. Empty when no name is listed.
+func insideSetupLine(toPrefix, fixed []string) string {
+	var names []string
+	for _, name := range toPrefix {
+		if !slices.Contains(fixed, name) {
+			names = append(names, accesskey.ShownName(name, false))
+		}
+	}
+	switch len(names) {
+	case 0:
+		return ""
+	case 1:
+		return fmt.Sprintf("Prefix %s with AGENT_ for the setup in the agent's container.\nThat setup gets only the agent's variables, so the run leaves %s out of it.", names[0], names[0])
+	}
+	return fmt.Sprintf("Prefix these with AGENT_ for the setup in the agent's container: %s.\nThat setup sees only the agent's variables, so these are left out of it.", orList(names, ", ", " and "))
+}
 
 // sourceOf is how a line names a source of the record.
 func sourceOf(from string) string {

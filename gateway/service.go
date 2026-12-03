@@ -81,12 +81,13 @@ func checkService(cfg *Config) (*certFiles, error) {
 
 // relayWords are the words a bound connection's first line may open with, each followed
 // by a space and a run key, and the proxy of the run each opens: the relay's preamble
-// the run's proxy, [link.StackPreamble] its stack proxy and [link.PushPreamble] its push
-// proxy.
+// the run's proxy, [link.UnprivilegedPreamble] the run's proxy for a connection with no
+// credential and no run API, [link.StackPreamble] its stack proxy and
+// [link.PushPreamble] its push proxy.
 var relayWords = []struct {
 	word string
 	to   relayTo
-}{{link.RelayPreamble, toRunProxy}, {link.StackPreamble, toStackProxy}, {link.PushPreamble, toPushProxy}}
+}{{link.RelayPreamble, toRunProxy}, {link.UnprivilegedPreamble, toUnprivileged}, {link.StackPreamble, toStackProxy}, {link.PushPreamble, toPushProxy}}
 
 // maxRelayRunKey is the longest line of word with a run key, its newline included:
 // word, a space, a run key of at most [runkey.MaxLength] characters and a newline.
@@ -168,7 +169,7 @@ func (g *Gateway) startService(certs *certFiles) (*service, error) {
 	s.tls = &tls.Config{MinVersion: tls.VersionTLS13, MaxVersion: tls.VersionTLS13, GetCertificate: certs.get, NextProtos: []string{"http/1.1"}}
 	// OPTIONS * goes to the handler too, which refuses it for its run key: no request
 	// without one keeps a connection open.
-	s.edge = &http.Server{Handler: routine.Handler(g.report, g.edgeHandler(s.side)), ReadHeaderTimeout: link.PreambleWait, ReadTimeout: edgeReadWait, MaxHeaderBytes: edgeMaxHeader,
+	s.edge = &http.Server{Handler: routine.Handler(g.report, g.edgeHandler(s.side)), ReadHeaderTimeout: link.PreambleWait, ReadTimeout: g.cfg.edgeReadWaitOf(), MaxHeaderBytes: edgeMaxHeader,
 		IdleTimeout: serviceIdle, DisableGeneralOptionsHandler: true, ErrorLog: quietLog(),
 		ConnContext: func(ctx context.Context, c net.Conn) context.Context {
 			if b, ok := c.(*boundConn); ok {
@@ -417,7 +418,9 @@ func bearer(values []string) (string, bool) {
 // the connection closed unanswered when it is not; then the link's handler, with the
 // run key in the request's context and no Authorization left on it, every answer of
 // it other than a 2xx with Connection: close, once the rest of its body is read within
-// [refusedWait], and the connection closed unanswered when it is not. The connection is
+// [refusedWait], and the connection closed unanswered when it is not. The body of a
+// request other than a POST, which no signature covers, is never read: its refusal or its
+// answer other than a 2xx closes the connection right after it. The connection is
 // admitted once the gateway sends a 2xx to a run request, a reload, a transcript
 // request, a join, a host call (next-session, pushed-commits or findings) or a batch
 // ([forLiveRun]), after the answer; a run request's counts in all only from the start
@@ -465,9 +468,10 @@ func (g *Gateway) edgeHandler(s *side) http.Handler {
 			// A run key that passed, of a run that ended or that the server refused among
 			// them: the connection goes with the answer, signed over a body read whole
 			// within [refusedWait]; one that is not gets no answer, as a refused run key's.
+			// A body the signature does not cover is not read at all.
 			sw.header.Set("Connection", "close")
 			rc := http.NewResponseController(w)
-			rc.SetReadDeadline(time.Now().Add(refusedWait))
+			rc.SetReadDeadline(refusedDeadline(r, body))
 			if !sw.flush(true) {
 				rc.SetReadDeadline(time.Now())
 				panic(http.ErrAbortHandler)
@@ -496,17 +500,36 @@ func forLiveRun(r *http.Request) bool {
 }
 
 // readRefused reads the body of a request refused for its run key, through body, within
-// [refusedWait], and reports whether it is whole and at most [refusedBody].
+// [refusedWait], and reports whether it is whole and at most [refusedBody]. The body of a
+// request other than a POST, which the signature does not cover, is not read: the
+// connection closes after the refusal.
 func readRefused(w http.ResponseWriter, r *http.Request, body *capturedBody) bool {
-	if r.ContentLength > refusedBody {
-		return false
-	}
 	if r.ContentLength == 0 {
 		return true
+	}
+	if !body.post {
+		http.NewResponseController(w).SetReadDeadline(refusedDeadline(r, body))
+		return true
+	}
+	if r.ContentLength > refusedBody {
+		return false
 	}
 	http.NewResponseController(w).SetReadDeadline(time.Now().Add(refusedWait))
 	n, err := io.Copy(io.Discard, io.LimitReader(body, refusedBody+1))
 	return err == nil && n <= refusedBody
+}
+
+// refusedDeadline is the read deadline of a request r whose answer is no 2xx: now for a
+// body that the answer's signature does not cover, one of a request other than a POST, so
+// net/http reads none of it and the connection closes after the answer; otherwise
+// [refusedWait] from now, for the rest of the body the signature covers. A request with no
+// body gets [refusedWait] too: net/http's background read has started, and a deadline of
+// now would end it before the answer.
+func refusedDeadline(r *http.Request, body *capturedBody) time.Time {
+	if !body.post && r.ContentLength != 0 {
+		return time.Now()
+	}
+	return time.Now().Add(refusedWait)
 }
 
 // maxBound is the most of a request's body a bound answer's signature covers: a batch's

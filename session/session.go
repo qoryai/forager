@@ -53,6 +53,9 @@ const MaxLabels = server.MaxLabels
 // errTimeout is the cause of the runtime's context ending at the spec's Timeout.
 var errTimeout = errors.New("the run's time limit")
 
+// errInactive is the cause of the runtime's context ending at the spec's Inactivity.
+var errInactive = errors.New("the session's inactivity limit")
+
 // errRunClosed is the cause of the run's context ending when the gateway closes the
 // run: a 410 on the link, or the gateway's 400 to a batch.
 var errRunClosed = errors.New("the run was closed")
@@ -360,14 +363,23 @@ func loopback(addr string) bool {
 }
 
 // shownVariables are the run's variables as its dev.qory.run.policy_applied sends them:
-// each entry as it is, with its name as accesskey.ShownName shows it, bare, in the
-// order of the names before. Two names that give one phrase are two entries with that
-// phrase.
+// each entry as it is, with its name, and each name a value was passed by, as
+// accesskey.ShownName shows it, bare, in the order of the names before. Two names that
+// give one phrase are two entries with that phrase.
 func shownVariables(applied []variables.Entry) []variables.Entry {
 	out := make([]variables.Entry, len(applied))
 	for i, e := range applied {
 		out[i] = e
 		out[i].Name = accesskey.ShownName(e.Name, false)
+		if e.Given != "" {
+			out[i].Given = accesskey.ShownName(e.Given, false)
+		}
+		out[i].Lost = slices.Clone(e.Lost)
+		for j, l := range e.Lost {
+			if l.Given != "" {
+				out[i].Lost[j].Given = accesskey.ShownName(l.Given, false)
+			}
+		}
 	}
 	return out
 }

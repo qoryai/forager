@@ -109,9 +109,12 @@ func TestAHostCallHasItsMethod(t *testing.T) {
 		serveHostCalls(o.f)
 		o.f.reset()
 		base := "/v1/run-configuration/" + o.a.RunID
-		for method, body := range map[string][]byte{http.MethodGet: nil, http.MethodPost: []byte(`{"a":1}`)} {
-			if status, _ := sendRaw(t, o.h, method, base+"/findings", body); status != http.StatusOK {
-				t.Errorf("%s findings: %d", method, status)
+		for _, c := range []struct {
+			method string
+			body   []byte
+		}{{http.MethodGet, nil}, {http.MethodPost, []byte(`{"a":1}`)}} {
+			if status, _ := sendRaw(t, o.h, c.method, base+"/findings", c.body); status != http.StatusOK {
+				t.Errorf("%s findings: %d", c.method, status)
 			}
 		}
 		for _, path := range []string{"/next-session", "/pushed-commits"} {
@@ -505,6 +508,29 @@ func TestAFullBudgetRefusesAFindingsCall(t *testing.T) {
 	})
 }
 
+// TestTheSignedCopyOfAnAnswerCounts pins the copy of a 2xx that the one address keeps
+// to sign it: with room in the memory budget for the answer's read alone, the one address
+// refuses the answer with 429 rate_limited from the gateway and drops it, and the local
+// link, which keeps no copy, passes it. The budget is free after each.
+func TestTheSignedCopyOfAnAnswerCounts(t *testing.T) {
+	const size = 2 * freeBytes
+	budgetWays(t, func(*gateway.Config) {}, func(t *testing.T, at *budgetAt) {
+		at.f.answers(func(w http.ResponseWriter, r *http.Request, _ []byte) {
+			at.f.sign(w, r, http.StatusOK, bytes.Repeat([]byte(" "), size))
+		})
+		release := fill(t, at.g, size-freeBytes)
+		status, code, message, from := at.call(http.MethodGet, nil)
+		release()
+		switch {
+		case at.remote && (status != http.StatusTooManyRequests || code != "rate_limited" || from != "gateway" || !strings.HasSuffix(message, "The gateway dropped the answer.")):
+			t.Errorf("an answer whose copy has no room: %d %s from %s: %s", status, code, from, message)
+		case !at.remote && status != http.StatusOK:
+			t.Errorf("an answer with room for its read: %d %s", status, code)
+		}
+		isFree(t, "after the answer", at.g)
+	})
+}
+
 // TestAFindingsBodyCountsBeforeItIsSigned pins the order on a POST findings: the body is
 // bounded and counted as it arrives, and only then signed and sent. A body over the
 // budget's room ends the count with nothing sent while its last bytes are still to come;
@@ -676,10 +702,44 @@ func TestAFindingsAnswerCountsUntilItIsWritten(t *testing.T) {
 	})
 }
 
+// TestAFindingsAnswerCountsAsItArrives pins that a GET findings answer counts past its
+// first 1 MiB as its bytes arrive from the control plane, before it is whole, and that
+// the count is free once the caller has it.
+func TestAFindingsAnswerCountsAsItArrives(t *testing.T) {
+	const size, half = 16 << 20, 8 << 20
+	budgetWays(t, func(*gateway.Config) {}, func(t *testing.T, at *budgetAt) {
+		let := make(chan struct{})
+		at.f.answers(func(w http.ResponseWriter, r *http.Request, _ []byte) {
+			body := make([]byte, size)
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set(server.HeaderSignature, at.f.c.signer.SignAnswer(accesskey.Answer{Status: http.StatusOK, RequestSignature: r.Header.Get(server.HeaderSignature), Body: body}))
+			w.WriteHeader(http.StatusOK)
+			w.Write(body[:half])
+			http.NewResponseController(w).Flush()
+			select {
+			case <-let:
+			case <-r.Context().Done():
+			}
+			w.Write(body[half:])
+		})
+		got := make(chan int, 1)
+		go func() {
+			status, _, _, _ := at.call(http.MethodGet, nil)
+			got <- status
+		}()
+		eventually(t, "the half that arrived counted", func() bool { return !hasRoom(at.g, memoryBudget-(half-freeBytes)+1) })
+		close(let)
+		if status := <-got; status != http.StatusOK {
+			t.Errorf("the answer: %d", status)
+		}
+		isFree(t, "after the answer", at.g)
+	})
+}
+
 // TestAFindingsGETWithABodyIsRefused pins the refusal of a GET findings with a body, by
 // its Content-Length and chunked: 400 invalid_request from the gateway while the caller
-// holds the body back, with nothing sent and nothing counted; on the local link the
-// connection closes after the 400. The refused GET takes no place of the run, so the
+// holds the body back, with nothing sent and nothing counted; on both links the
+// connection closes right after the 400. The refused GET takes no place of the run, so the
 // run's next GET findings, with no body, passes while the first caller keeps its
 // connection open.
 func TestAFindingsGETWithABodyIsRefused(t *testing.T) {
@@ -700,16 +760,7 @@ func TestAFindingsGETWithABodyIsRefused(t *testing.T) {
 			if status, code, message, from := at.refusalOf(answer{status: resp.StatusCode, body: body}); status != http.StatusBadRequest || code != "invalid_request" || from != "gateway" || message != want {
 				t.Errorf("a GET with %q: %d %s from %s: %q", head, status, code, from, message)
 			}
-			if !at.remote {
-				// net/http reads up to 256 KiB of a body left unread after the handler. Behind
-				// a separate gateway, that read ends at [refusedWait], 10 seconds, so the check
-				// runs on the local link alone.
-				conn.SetReadDeadline(time.Now().Add(2 * time.Second))
-				_, err = io.Copy(io.Discard, br)
-				if ne, ok := err.(net.Error); ok && ne.Timeout() {
-					t.Errorf("a GET with %q: the connection is open 2 seconds after the 400", head)
-				}
-			}
+			closesAtOnce(t, fmt.Sprintf("a GET with %q", head), conn, br)
 			if status, code, _, _ := at.call(http.MethodGet, nil); status != http.StatusOK {
 				t.Errorf("a GET with no body after one with %q: %d %s", head, status, code)
 			}
@@ -718,6 +769,45 @@ func TestAFindingsGETWithABodyIsRefused(t *testing.T) {
 			t.Errorf("the control plane got %d requests", len(seen))
 		}
 		isFree(t, "after the GETs", at.g)
+	})
+}
+
+// closesAtOnce fails the test unless conn, read through br after an answer, closes
+// within 2 seconds: the gateway waits for no body that the caller holds back.
+func closesAtOnce(t *testing.T, what string, conn net.Conn, br *bufio.Reader) {
+	t.Helper()
+	conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	_, err := io.Copy(io.Discard, br)
+	if ne, ok := err.(net.Error); ok && ne.Timeout() {
+		t.Errorf("%s: the connection is open 2 seconds after the answer", what)
+	}
+}
+
+// TestAFindingsGETWithABodyOfARunThatEndedClosesAtOnce pins that a GET findings with a
+// body, by its Content-Length and chunked, of a run that ended at the gateway gets the
+// run's 410 while the caller holds the body back, and the connection closes right after
+// it, on both links.
+func TestAFindingsGETWithABodyOfARunThatEndedClosesAtOnce(t *testing.T) {
+	budgetWays(t, func(*gateway.Config) {}, func(t *testing.T, at *budgetAt) {
+		at.end(0)
+		eventually(t, "the run's end", func() bool { return at.send(0, http.MethodGet, "/findings", nil).status == http.StatusGone })
+		for _, head := range []string{"Content-Length: 1\r\n", "Transfer-Encoding: chunked\r\n"} {
+			conn := at.dial()
+			defer conn.Close()
+			io.WriteString(conn, at.head(http.MethodGet)+head+"\r\n")
+			conn.SetReadDeadline(time.Now().Add(20 * time.Second))
+			br := bufio.NewReader(conn)
+			resp, err := http.ReadResponse(br, nil)
+			if err != nil {
+				t.Errorf("a GET with %q: no answer: %v", head, err)
+				continue
+			}
+			io.Copy(io.Discard, resp.Body)
+			if resp.StatusCode != http.StatusGone {
+				t.Errorf("a GET with %q of a run that ended: %d", head, resp.StatusCode)
+			}
+			closesAtOnce(t, fmt.Sprintf("a GET with %q of a run that ended", head), conn, br)
+		}
 	})
 }
 

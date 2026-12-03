@@ -8,6 +8,7 @@ import (
 
 	"github.com/qoryai/forager/accesskey"
 	"github.com/qoryai/forager/gateway/internal/run"
+	"github.com/qoryai/forager/mask"
 )
 
 // Config is what a gateway is given: the server it is the node toward, the machine's
@@ -104,6 +105,11 @@ type Config struct {
 	// written to swap: gateway.lock_memory of qory's configuration. Start fails when the
 	// lock fails, and on any other system when LockMemory is true. False locks nothing.
 	LockMemory bool
+	// MaskShapes are the key shapes the deployment adds to the default ones, mask.Shapes:
+	// the gateway replaces a match of either with *** in the lines of an adapter and of
+	// a tool that it reports. Start checks them with mask.Merge and refuses a shape that
+	// Merge refuses, such as one with a name of a default shape. Empty adds none.
+	MaskShapes []mask.Shape
 
 	// quiet, when not zero, replaces three intervals as the time after which a run
 	// whose session sends nothing ends; closeWait, when not zero, bounds each run's
@@ -143,6 +149,9 @@ type Config struct {
 	// hostCallTime, when not zero, replaces [server.HostCallTime], the most time one
 	// host call has at Qory Apiary. Tests set it.
 	hostCallTime time.Duration
+	// edgeReadWait, when not zero, replaces [edgeReadWait], how long a request on the one
+	// address may take to arrive whole. Tests set it.
+	edgeReadWait time.Duration
 	// openWaits and openWindow, when set, replace openWaits and openWindow, the tries
 	// of Qory Apiary as a run opens. Tests set them.
 	openWaits  []time.Duration

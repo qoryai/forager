@@ -212,9 +212,9 @@ func (l *RunAPILimits) charge(n int64) bool {
 	return true
 }
 
-// ChargeBody is r, the body of a request, charged to the memory budget as it is read
-// ([chargedBody]), and the func that ends the charge: the caller calls release once it
-// keeps the body no more, and a second call does nothing.
+// ChargeBody is r, the body of a request or of a host call's answer, charged to the
+// memory budget as it is read ([chargedBody]), and the func that ends the charge: the
+// caller calls release once it keeps the body no more, and a second call does nothing.
 func (l *RunAPILimits) ChargeBody(r io.Reader) (body io.Reader, release func()) {
 	b := &chargedBody{r: r, limits: l}
 	return b, b.release
@@ -235,9 +235,9 @@ func (l *RunAPILimits) ChargeAnswer(n int) (release func(), ok bool) {
 	return func() { l.used.Add(-over) }, true
 }
 
-// chargedBody reads a POST artifacts body or a host call's and charges [RunAPILimits] for
-// each byte past [runAPIFreeBytes] as it arrives, so a head with a Content-Length and no
-// bytes costs nothing. A read that would pass the budget ends in [ErrRunAPIBudget].
+// chargedBody reads a POST artifacts body, a host call's body or a host call's answer,
+// and charges [RunAPILimits] for each byte past [runAPIFreeBytes] as it arrives, so a
+// head with a Content-Length and no bytes costs nothing. A read that would pass the budget ends in [ErrRunAPIBudget].
 // release ends the charge.
 type chargedBody struct {
 	r       io.Reader
@@ -270,8 +270,11 @@ func (b *chargedBody) release() {
 type RunAPI struct {
 	RunID string
 	// Send signs one request and sends it, as [server.Client.RunAPI] does. path is
-	// escaped and starts after the run's id.
-	Send func(ctx context.Context, method, path string, body []byte, file bool) (*server.RunAPIAnswer, error)
+	// escaped and starts after the run's id, and session is the number of the session
+	// that sent the request, 0 for none.
+	Send func(ctx context.Context, method, path string, session int, body []byte, file bool) (*server.RunAPIAnswer, error)
+	// Joined reports whether the gateway answered the join of session n 200.
+	Joined func(n int) bool
 	// Limits are the limits the run shares with the gateway's other runs.
 	Limits *RunAPILimits
 
@@ -355,9 +358,10 @@ func shownSegment(s string) string {
 // target over [maxRunAPITarget], a path over [maxRunAPIPath] once
 // escaped, a query, a fragment, user information, a scheme other than http, a port other than 80, a segment that fails
 // [segmentClean], another run's id, another method, and an HTTP/1.0 request that reaches
-// the proxy, which has no way to end a file's stream with a read error. A forwarder
-// without a wall sends every plain request as HTTP/1.1, so only a walled program's
-// HTTP/1.0 reaches the proxy as it is.
+// the proxy, which has no way to end a file's stream with a read error. The forwarder
+// sends every plain request it reads as HTTP/1.1, and it reads every request to the run
+// API's host of a run with a run API but one of a step or an unprivileged setup, which
+// gets the 403 first.
 func (a *RunAPI) target(r *http.Request) (runAPITarget, bool) {
 	port := r.URL.Port()
 	if len(r.RequestURI) > maxRunAPITarget || r.URL.Scheme != "http" || r.URL.User != nil || (port != "" && port != "80") ||
@@ -505,7 +509,7 @@ func (a *RunAPI) take(ctx context.Context) error {
 // from its send. sent is false when nothing was signed: err is [errRunAPIBusy] or
 // [errRunAPIWaiting] when a limit had no room, or ctx's error, for a wait that ended
 // early or a context that ended after it.
-func (a *RunAPI) send(ctx context.Context, method string, t runAPITarget, body []byte) (ans *server.RunAPIAnswer, sent bool, err error) {
+func (a *RunAPI) send(ctx context.Context, method string, t runAPITarget, session int, body []byte) (ans *server.RunAPIAnswer, sent bool, err error) {
 	if t.artifacts && int64(len(body)) > runAPIFreeBytes {
 		if err := a.Limits.enter(ctx); err != nil {
 			return nil, false, err
@@ -518,7 +522,7 @@ func (a *RunAPI) send(ctx context.Context, method string, t runAPITarget, body [
 	if err := ctx.Err(); err != nil {
 		return nil, false, err
 	}
-	ans, err = a.Send(ctx, method, t.path, body, t.file)
+	ans, err = a.Send(ctx, method, t.path, session, body, t.file)
 	return ans, true, err
 }
 
@@ -534,6 +538,25 @@ func (a *RunAPI) wait(t runAPITarget) time.Duration {
 		return a.postWait
 	}
 	return runAPIPostWait
+}
+
+// session reads the session that sent a request from h, the request's header: exactly
+// one link.QorySessionHeader, whose value is 0 or the decimal number, with no sign or
+// leading zero, of a session whose join the gateway answered 200 ([RunAPI.Joined]). The
+// run's forwarder sets it on every request it reads, in place of any the caller sent.
+func (a *RunAPI) session(h http.Header) (int, bool) {
+	v := h.Values(link.QorySessionHeader)
+	if len(v) != 1 || v[0] == "" || strings.Trim(v[0], "0123456789") != "" || len(v[0]) > 1 && v[0][0] == '0' {
+		return 0, false
+	}
+	n, err := strconv.Atoi(v[0])
+	switch {
+	case err != nil:
+		return 0, false
+	case n == 0:
+		return 0, true
+	}
+	return n, a.Joined != nil && a.Joined(n)
 }
 
 // runAPIError writes one of the route's answers: JSON, its message starting with the fix.
@@ -559,6 +582,12 @@ const (
 	runAPIUnverified  = "Check the clock of the gateway's host, its access key in Qory Apiary, and its pin, apiary_public_key. The answer to this request was a 401 or failed verification under the pin, and the gateway dropped it."
 	runAPITooLarge    = "Check the size of the work item's data in Qory Apiary: the answer is over the bound the gateway reads, 16 MiB for a 200 and 64 KiB for any other status, and the gateway dropped the answer."
 	runAPIUnavailable = "Retry the request: the gateway did not reach Qory Apiary, or the request timed out."
+	// runAPIUnprivileged is the text of the 403 to a request from a step container or an
+	// unprivileged setup container.
+	runAPIUnprivileged = "Run this from the session, not a step: steps and unprivileged setups have no run API access."
+	// runAPIBadSession is the text of the 400 to a request with no Qory-Session of 0 or a
+	// session of the run, which reaches the proxy only past the session's forwarder.
+	runAPIBadSession = "Send run API requests through the run's proxy, from a session of this run.\nThe request reached the gateway with no number of a session that joined the run."
 )
 
 // The texts of a 403 to the host: on a proxy with the route, which a CONNECT reaches, and
@@ -597,8 +626,9 @@ func shownMethod(s string) string {
 }
 
 // serveRunAPI serves one request of the route: it reads the five shapes
-// ([RunAPI.target]), takes a token of the run's bucket, checks the limits, and sends the
-// request built from the parsed parts, so no header of the caller's crosses. A request
+// ([RunAPI.target]), takes a token of the run's bucket, reads the session that sent the
+// request ([RunAPI.session]), checks the limits, and sends the request built from the
+// parsed parts and that session, so no header of the caller's crosses. A request
 // that fails a check gets a JSON error, and nothing is signed or sent. The answer passes
 // once it verifies, with its status, its body and the headers [runAPIHeaders] lists.
 // Every request writes one decision, with no body and no header value in it: a request
@@ -623,6 +653,15 @@ func (p *Proxy) serveRunAPI(w http.ResponseWriter, r *http.Request, a *RunAPI) {
 			p.observe(d)
 		}
 		runAPIError(w, http.StatusTooManyRequests, "rate_limited", runAPIBucket)
+		return
+	}
+	if isUnprivileged(r.Context()) {
+		refuse(http.StatusForbidden, "unprivileged", runAPIUnprivileged)
+		return
+	}
+	session, ok := a.session(r.Header)
+	if !ok {
+		refuse(http.StatusBadRequest, "bad_request", runAPIBadSession)
 		return
 	}
 	if !inside {
@@ -693,7 +732,7 @@ func (p *Proxy) serveRunAPI(w http.ResponseWriter, r *http.Request, a *RunAPI) {
 		}
 		rc.SetReadDeadline(time.Time{})
 	}
-	ans, sent, err := a.send(ctx, r.Method, t, body)
+	ans, sent, err := a.send(ctx, r.Method, t, session, body)
 	if !sent {
 		switch {
 		case errors.Is(err, errRunAPIBusy):

@@ -57,6 +57,9 @@ type process struct {
 	// exited is called the moment the runtime's exit is observed, when Wait returns,
 	// before what it wrote last is flushed; nil for nothing.
 	exited func()
+	// progress is called on each read of at least one byte of the runtime's output,
+	// before the masker or a log keeps any of it back; nil for nothing.
+	progress func()
 	// stopped is set once the stop signal reached the process, at the end of the
 	// context it runs under, before its exit was observed.
 	stopped atomic.Bool
@@ -183,14 +186,17 @@ func (p *process) runPipes(ctx context.Context) (exitStatus, error) {
 	out := p.logWriter("stdout", false)
 	errs := p.logWriter("stderr", false)
 	stdout, stderr := mask.NewWriter(p.stdout, p.masker), mask.NewWriter(p.stderr, p.masker)
-	writers := []io.Writer{out, stdout}
+	writers, errWriters := []io.Writer{out, stdout}, []io.Writer{errs, stderr}
+	if p.progress != nil {
+		writers, errWriters = append(writers, progressWriter(p.progress)), append(errWriters, progressWriter(p.progress))
+	}
 	var lines *lineParser
 	if p.output != nil {
 		lines = &lineParser{on: p.output}
 		writers = append(writers, lines)
 	}
 	cmd.Stdout = io.MultiWriter(writers...)
-	cmd.Stderr = io.MultiWriter(errs, stderr)
+	cmd.Stderr = io.MultiWriter(errWriters...)
 	if err := cmd.Start(); err != nil {
 		return exitStatus{}, fmt.Errorf("%w: %v", ErrNotStarted, accesskey.ShownError(err))
 	}
@@ -237,7 +243,11 @@ func (p *process) runPTY(ctx context.Context) (exitStatus, error) {
 	}()
 	done := make(chan struct{})
 	stdout := mask.NewWriter(p.stdout, p.masker)
-	out := &gate{w: io.MultiWriter(log, stdout)}
+	writers := []io.Writer{log, stdout}
+	if p.progress != nil {
+		writers = append(writers, progressWriter(p.progress))
+	}
+	out := &gate{w: io.MultiWriter(writers...)}
 	go func() {
 		defer close(done)
 		io.Copy(out, ptmx)
@@ -255,6 +265,18 @@ func (p *process) runPTY(ctx context.Context) (exitStatus, error) {
 	log.Flush()
 	stdout.Flush()
 	return status(cmd, err)
+}
+
+// progressWriter calls the function on each write of at least one byte, and writes
+// nothing.
+type progressWriter func()
+
+// Write calls the function when b is not empty.
+func (f progressWriter) Write(b []byte) (int, error) {
+	if len(b) > 0 {
+		f()
+	}
+	return len(b), nil
 }
 
 // gate writes to w until shut, and drops every write after it. shut waits for a write
