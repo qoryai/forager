@@ -19,7 +19,8 @@ type reloader struct {
 	link          *server.Link
 	runURL, runID string
 	report        func(string)
-	// answered is the run-configuration digest of the link's last answer to a reload.
+	// answered is the run-configuration digest of the link's last answer to a reload
+	// or a switch of the run's image.
 	answered func() string
 	ctx      context.Context
 	cancel   context.CancelFunc

@@ -265,7 +265,7 @@ and the log lines of each step.
 - `dev.qory.run.step_started` has `step`, the step's number in the run from 1, `name`,
   a readable name such as `fetch github.com/example-org/app`, and `kind`: `fetch`,
   `compose`, `image`, `setup`, `join`, `build_join`, `wall`, `build`, `push`,
-  `machine` or `copy`.
+  `machine`, `copy`, `after` or `container`.
 - `dev.qory.run.step_exited` has the same `step`, `state` (`succeeded`, `failed` or
   `cancelled`), `exit_code`, -1 when no process exit status exists, and `duration_ms`.
 - Each host line of a step is a `dev.qory.run.log` with the step's number in `step`,

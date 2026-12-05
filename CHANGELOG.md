@@ -1750,10 +1750,10 @@ release may change what an existing document does, and says so under Upgrading.
   join's step (kind `build_join`) exited and before any other join. The built image
   runs under the default image's runtime with no nested Docker. A credential with
   `build_only: true` is set only until the switch: then the gateway drops it, closes
-  every connection that carried it, and leaves it out after every reload. The switch's
-  answer has the run's `credential_hosts` without it, which the session uses from then
-  on. While the run
-  holds one and has not switched, the gateway takes only the build join. New codes:
+  every terminated tunnel to its hosts, and leaves it out after every reload. On each
+  of its hosts it may share a path with one other credential. The switch's answer has
+  the run's `credential_hosts` without it, which the session uses from then on. While
+  the run holds one and has not switched, the gateway takes only the build join. New codes:
   `join_in_build_phase`, `build_join_used`, `build_join_after_switch`,
   `switch_not_ready`, `switch_after_join`, `image_switched` and `image_not_pinned`.
   Behind a separate gateway the switch is kept in `image-switch.json`, and a restarted
@@ -3720,18 +3720,29 @@ release may change what an existing document does, and says so under Upgrading.
 #### Added
 
 - `TestDockerNestedConforms` has the case "a build join's docker pushes to a host the
-  run's proxy answers with the run's authority, and its build finds the proxy with no
-  password". The build join's docker pulls a base and pushes the image it builds to a
-  registry's front over HTTPS. The run's proxy answers that host with the run's
-  authority, so the push succeeds only when the nested daemon trusts it. The run then
-  switches to the pushed image by its digest, and a session in it reads the proxy
-  that a RUN step of the build wrote: `HTTP_PROXY` and `HTTPS_PROXY` have no user
-  name or password. An adapter's test with `Docker` passes the registry in the new
+  run's proxy answers with the run's authority". The build join's docker pulls a base
+  and pushes the image it builds to a registry's front over HTTPS. The run's proxy
+  answers that host with the run's authority, so the push succeeds only when the
+  nested daemon trusts it. The run then switches to the pushed image by its digest,
+  and a session in it reads the proxy that a RUN step of the build wrote: `HTTP_PROXY`
+  and `HTTPS_PROXY` have no user name or password. An adapter's test with `Docker` passes the registry in the new
   `e2e.Options` field `Registry`, an `e2e.Registry`: `Push`, the front's host:port, the
   helper started with `e2e.RegistryFrontArgs` and `e2e.RecorderEnv()`, which listens
   on `e2e.RegistryFrontPort`; `Pull`, the registry's loopback host:port over HTTP; and
   `Base`, an image with a shell in it. Without `Registry` or `Recorders` the case
   skips, and fails under `QORY_WALL_REQUIRE`.
+- With nested Docker, the case "the route to host.qory.invalid is reached from inside
+  the wall" also runs a `docker build` from the agent's session, whose RUN step
+  writes `HTTP_PROXY` and `HTTPS_PROXY`: both must have no user name or password,
+  while the session's own proxy has its password.
+- `TestDockerConforms` has the case "the agent's user and group have names": in
+  busybox, whose `/etc/passwd` has no line for the uid that runs the tests, the agent's
+  user is `qory` and its group has a name, busybox's lines stay, the files stay
+  read-only, and `HOME` is `/`.
+- `TestDockerConforms` has the case "an enclosure closed and prepared again under its
+  run id runs", as the session does when a run switches its image: the second
+  enclosure makes its networks and relay again, runs the agent, and its close removes
+  them.
 - `TestDockerNodeUsesTheRunsProxy` runs Node 24 behind the wall in the image of
   `QORY_WALL_NODE_IMAGE`, and fails under `QORY_WALL_REQUIRE` without it. In a setup
   container, a step container and a session, Node's built-in `fetch` gets `200` from

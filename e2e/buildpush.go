@@ -92,12 +92,13 @@ const (
 // buildPushes checks, with nested Docker, the build join of a run that builds its
 // image: its docker pulls the base and pushes the image it builds by the name of a host
 // the run's proxy answers with the run's authority, so the push succeeds only when the
-// nested daemon trusts that authority; the registry then holds the image; and a RUN
-// step of the build finds the proxy with no user name and no password. The run then
-// switches to the pushed image by its digest and joins a session that reads what the
-// RUN step wrote.
+// nested daemon trusts that authority; and the registry then holds the image. The run
+// then switches to the pushed image by its digest and joins a session in it. That
+// session reads the proxy a RUN step of the build wrote, which has no password because
+// the build session has none; that Nest leaves a session's password out of what it
+// passes on, qoryHostThroughTheWall checks with an agent session that has one.
 func buildPushes(t *testing.T, o Options) {
-	const name = "a build join's docker pushes to a host the run's proxy answers with the run's authority, and its build finds the proxy with no password"
+	const name = "a build join's docker pushes to a host the run's proxy answers with the run's authority"
 	switch {
 	case !o.Docker:
 		// A plain skip, also where the wall is required: the run of the suite with nested
@@ -135,7 +136,6 @@ func buildPush(t *testing.T, o Options) {
 	t.Setenv(registryTokenVar, "walltest-registry-token")
 	runID := event.NewRunID()
 	tag := "walltest/built:" + runID
-	// The run has a control plane: a gateway without one cannot take a switch yet.
 	g, closeGateway := startGateway(t, gateway.Config{Version: "walltest", Server: variablesServer(t, nil),
 		Policy: &gateway.Policy{Version: 1, Egress: gateway.PolicyEgress{Mode: "enforce", Allow: []string{front, pullHost}},
 			Credentials: []gateway.PolicyCredential{{Name: registryCred}}, Image: "suite"},

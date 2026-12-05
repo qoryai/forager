@@ -390,7 +390,7 @@ func (r *Run) start(ctx context.Context) (err error) {
 		undo = append(undo, r.listed.release)
 	}
 	// answered is the run-configuration digest of the link's last answer to a
-	// discovery, a run request or a reload.
+	// discovery, a run request, a reload or a switch of the run's image.
 	var answeredMu sync.Mutex
 	var answered server.Digests
 	digests := func(d server.Digests) {

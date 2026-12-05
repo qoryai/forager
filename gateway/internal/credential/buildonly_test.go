@@ -9,10 +9,10 @@ import (
 )
 
 // TestABuildOnlyCredentialMayShareAPathWithOneOther pins the overlap rule of a
-// build-only credential: it may claim a host and path with one credential that is not
-// build-only, each use keeping its BuildOnly; with two such credentials, or beside
-// another build-only credential, the run is refused, and so are two plain credentials
-// on one path.
+// build-only credential: it may claim each host and path with one credential that is
+// not build-only, each use keeping its BuildOnly; with two such credentials on one host,
+// or beside another build-only credential, the run is refused, and so are two plain
+// credentials on one path.
 func TestABuildOnlyCredentialMayShareAPathWithOneOther(t *testing.T) {
 	item := func(paths ...string) StoredApply {
 		return StoredApply{Hosts: []string{"apiary.example"}, Scheme: "basic", Username: "u", Paths: paths}
@@ -35,6 +35,19 @@ func TestABuildOnlyCredentialMayShareAPathWithOneOther(t *testing.T) {
 	held, err = resolve(stored("registry", false, item("/registry/token")), stored("registry_build", true, item("/registry/*")))
 	if err != nil {
 		t.Fatalf("one other and then one build-only: %v", err)
+	}
+	held.Close()
+	// One other per host: a registry on one host and a mirror on another, each beside
+	// the build-only credential over both hosts.
+	at := func(paths string, hosts ...string) StoredApply {
+		return StoredApply{Hosts: hosts, Scheme: "basic", Username: "u", Paths: []string{paths}}
+	}
+	both := []string{"apiary.example", "mirror.example"}
+	held, err = ResolveWith(context.Background(), nil, nil, []Stored{stored("registry_build", true, at("/registry/*", both...)),
+		stored("registry", false, at("/registry/token", both[0])), stored("mirror", false, at("/registry/token", both[1]))},
+		"", policy.Enforce, both, func(l string) { t.Log(l) }, nil)
+	if err != nil {
+		t.Fatalf("a registry and a mirror on two hosts: %v", err)
 	}
 	held.Close()
 	for _, c := range []struct {
@@ -60,3 +73,4 @@ func TestABuildOnlyCredentialMayShareAPathWithOneOther(t *testing.T) {
 		}
 	}
 }
+

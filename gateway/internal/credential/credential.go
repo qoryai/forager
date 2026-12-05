@@ -510,16 +510,19 @@ func keyGroups(stored []Stored) []KeyGroup {
 // whose methods and paths match a request. For a credential with one value, such as
 // the server's, that is the same value set the same way; of an adapter's items with a
 // token each, the first item's token.
-// A build-only credential ([Use.BuildOnly]) may claim a host and paths together with
-// one other credential that is not build-only, which the proxy sets once the run
-// switches its image; a build-only credential that claims them with two others, or with
-// another build-only credential, is refused.
+// A build-only credential ([Use.BuildOnly]) may claim each of its hosts and its paths
+// together with one other credential that is not build-only, which the proxy sets once
+// the run switches its image; one other per host, so a registry on one host and a
+// mirror on another may each share it. A build-only credential that claims a host with
+// two others, or with another build-only credential, is refused.
 // Under enforce it refuses a host the run's allow list does not cover, a model key's
 // host being its endpoint's: a credential for a host the run never reaches is a
 // mistake to hear of before the run, not during it.
 func (h *Held) check(mode policy.Mode, allow []string) error {
-	// beside is the one credential each build-only credential claims a host with.
-	beside := map[string]string{}
+	// beside is the one credential a build-only credential claims a host of its own
+	// with, by the build-only credential's name and that host.
+	type claim struct{ build, host string }
+	beside := map[claim]string{}
 	for i, u := range h.Uses {
 		for _, host := range u.Hosts {
 			for _, other := range h.Uses[:i] {
@@ -537,15 +540,16 @@ func (h *Held) check(mode policy.Mode, allow []string) error {
 						}
 						continue
 					}
-					build, plain := u, other
+					build, plain, at := u, other, host
 					if other.BuildOnly {
-						build, plain = other, u
+						build, plain, at = other, u, theirs
 					}
-					if was, ok := beside[build.Name]; ok && was != plain.Name {
+					key := claim{build.Name, at}
+					if was, ok := beside[key]; ok && was != plain.Name {
 						return fmt.Errorf("claim %s in the build-only credential %s and one other credential; it claims it with %s and %s",
-							accesskey.ShownValue(host, false), accesskey.ShownName(build.Name, false), accesskey.ShownName(was, false), accesskey.ShownName(plain.Name, false))
+							accesskey.ShownValue(at, false), accesskey.ShownName(build.Name, false), accesskey.ShownName(was, false), accesskey.ShownName(plain.Name, false))
 					}
-					beside[build.Name] = plain.Name
+					beside[key] = plain.Name
 				}
 			}
 			if mode != policy.Enforce {

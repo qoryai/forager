@@ -662,15 +662,17 @@ registry. Mark that credential `build_only: true`:
 
 - The run sets it only for the build join, the one session that builds the image. Then
   the session switches the run to the built image. From the switch on, the gateway
-  drops the value, closes every connection that carried it, and leaves it out after
+  drops the value, closes every terminated tunnel to its hosts, and leaves it out after
   every reload and after a restart.
 - Until the switch, the gateway takes no join but the build join.
-- It may share a host and path with one other credential, such as the registry's read
-  credential: the build-only one is set until the switch, the other one after it.
+- On each of its hosts it may share a path with one other credential, such as the
+  registry's read credential: the build-only one is set until the switch, the other one
+  after it. A second other credential on the same host stops the run with an error that
+  names the host.
 - A run has at most one. The run stops with `run_configuration_invalid` for:
   - a second one: "Mark one credential build_only.";
-  - one with a `purpose`: "Remove build_only from the credential <name>, or its
-    purpose.";
+  - one with a `purpose` other than `work`: "Remove build_only from the credential
+    <name>, or its purpose.";
   - one with `placeholders` or `steps`: "Remove placeholders and steps from the
     credential <name>.".
 

@@ -1676,15 +1676,16 @@ run.
             "paths": ["/token"]}]}
 ```
 
-- A run has at most one build-only credential. It is a work credential: no `purpose`,
-  no `placeholders` and no `steps`. Each of these is `run_configuration_invalid`.
-- It may claim a host and path that one other credential claims too, such as the read
-  credential of the same registry. Until the switch the proxy sets the build-only
-  credential there; after it, the other one. A second credential on that host and path
-  is refused as any overlap is.
+- A run has at most one build-only credential. It is a work credential: `purpose`
+  `work` or none, no `placeholders` and no `steps`. Anything else is
+  `run_configuration_invalid`.
+- On each of its hosts it may claim a path that one other credential claims too, such
+  as the read credential of the same registry. Until the switch the proxy sets the
+  build-only credential there; after it, the other one. A second credential on that
+  host and path is refused as any overlap is, and the error names the host.
 - A run that holds a build-only credential is in its build phase until it switches its
   image. At the switch the gateway drops the credential's value, stops its renewal, and
-  closes every connection of the run's proxy that carried it. Every
+  closes every terminated tunnel of the run's proxy to the credential's hosts. Every
   `dev.qory.run.policy_applied` after the switch leaves it out, and so does a reopened
   run after the switch.
 
@@ -5605,7 +5606,7 @@ without the build-only credential; absent means the run holds none.
 - Behind a separate gateway, the gateway writes `image-switch.json` before it answers
   (The record files).
 - The switch puts a new policy in force, as a reload does. The proxy leaves the
-  build-only credential out and closes every connection that carried it. The digest on
+  build-only credential out and closes every terminated tunnel to its hosts. The digest on
   the answer changes, so the session reloads and writes the
   `dev.qory.run.policy_applied` of the reload's `applied`.
 - From the switch on, a reload answer has the switched image.

@@ -196,8 +196,8 @@ func (lr *linkRun) buildEnded() {
 // allowed prefixes 403 image_not_allowed. On the one address the switch goes to the
 // record's image-switch.json before anything changes; a write that fails is 500
 // internal, and nothing changes. Then, as a reload puts a policy in force, the proxy
-// leaves the build-only credential out, which closes every connection that carried it,
-// and the members of policy_applied without it are given. A body the schema refuses,
+// leaves the build-only credential out, which closes every terminated tunnel to its
+// hosts, and the members of policy_applied without it are given. A body the schema refuses,
 // and a run without a wall, are 400 invalid_request; a run that ended is 410.
 func (g *Gateway) switchImage(s *side, w http.ResponseWriter, r *http.Request, runID string) {
 	lr := g.linkRunOf(s, w, r, runID)

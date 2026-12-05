@@ -126,6 +126,10 @@ const (
 	// modeRunAPIPush is the program of a session that sends one POST of artifacts to the
 	// run API, [runAPIPush].
 	modeRunAPIPush = "run-api-push"
+	// modeBuildProxies is the program of a RUN step of a docker build inside the nest,
+	// which writes the proxy the build passes it into the file of its argument,
+	// [writeBuildProxies].
+	modeBuildProxies = "build-proxies"
 )
 
 // HoldArgs are the arguments that make the helper keep the setup container running.
@@ -304,6 +308,8 @@ func Main() {
 		os.Exit(setupRoute())
 	case modeRunAPIPush:
 		os.Exit(runAPIPush())
+	case modeBuildProxies:
+		os.Exit(writeBuildProxies(os.Args[2:]))
 	case modeStep:
 		os.Exit(stepProbe(os.Args[2:]))
 	case modeStepBinds:

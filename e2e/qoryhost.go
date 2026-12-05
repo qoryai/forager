@@ -1,12 +1,15 @@
 package e2e
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -48,6 +51,70 @@ type nestProxy struct {
 	// Daemon is the HttpProxy and HttpsProxy the inner daemon reports in its info, with
 	// a user name and password shown as xxxxx:xxxxx.
 	Daemon []string `json:"daemon"`
+	// Build is the HTTP_PROXY and HTTPS_PROXY a RUN step of a docker build that the agent
+	// starts finds, [buildProxies].
+	Build []string `json:"build"`
+}
+
+// buildProxies runs a docker build as the agent does, with the image's docker command
+// and the agent's environment: from the probe's own image, a RUN step writes the proxy
+// the build passes it into /proxies, which is then copied out of the built image. It
+// returns HTTP_PROXY and HTTPS_PROXY as the RUN step found them, or the error.
+func buildProxies() []string {
+	if err := importSelf(dockerClient(30 * time.Second)); err != nil {
+		return []string{"the probe's image: " + err.Error()}
+	}
+	docker, err := exec.LookPath("docker")
+	if err != nil {
+		return []string{"the image contains no docker command: " + err.Error()}
+	}
+	dir, err := os.MkdirTemp("", "walltest-build-")
+	if err != nil {
+		return []string{err.Error()}
+	}
+	defer os.RemoveAll(dir)
+	dockerfile := "FROM " + probeImage + "\nRUN [\"/probe\", \"" + modeBuildProxies + "\", \"/proxies\"]\n"
+	if err := os.WriteFile(filepath.Join(dir, "Dockerfile"), []byte(dockerfile), 0o644); err != nil {
+		return []string{err.Error()}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	const built, container = "walltest-probe:proxies", "walltest-build-proxies"
+	run := func(args ...string) error {
+		if out, err := exec.CommandContext(ctx, docker, args...).CombinedOutput(); err != nil {
+			return fmt.Errorf("docker %s: %v: %s", args[0], err, bytes.TrimSpace(out))
+		}
+		return nil
+	}
+	if err := run("build", "--no-cache", "--tag", built, dir); err != nil {
+		return []string{err.Error()}
+	}
+	if err := run("create", "--name", container, built, "/probe"); err != nil {
+		return []string{err.Error()}
+	}
+	defer run("rm", container)
+	if err := run("cp", container+":/proxies", filepath.Join(dir, "proxies")); err != nil {
+		return []string{err.Error()}
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "proxies"))
+	if err != nil {
+		return []string{err.Error()}
+	}
+	return strings.Split(strings.TrimSpace(string(b)), "\n")
+}
+
+// writeBuildProxies is [modeBuildProxies]'s program: it writes HTTP_PROXY and
+// HTTPS_PROXY, one line each, into the file args names.
+func writeBuildProxies(args []string) int {
+	if len(args) != 1 {
+		fmt.Fprintln(os.Stderr, "build-proxies: give one path")
+		return 2
+	}
+	if err := os.WriteFile(args[0], []byte(os.Getenv("HTTP_PROXY")+"\n"+os.Getenv("HTTPS_PROXY")+"\n"), 0o644); err != nil {
+		fmt.Fprintln(os.Stderr, "build-proxies:", err)
+		return 1
+	}
+	return 0
 }
 
 // probeNestProxy reads what [nestProxy] reports.
@@ -74,6 +141,7 @@ func probeNestProxy() *nestProxy {
 	} else {
 		n.Daemon = []string{info.HTTPProxy, info.HTTPSProxy}
 	}
+	n.Build = buildProxies()
 	return n
 }
 
@@ -139,8 +207,8 @@ func qoryHostThroughTheWall(t *testing.T, o Options, h hosts, outside string) {
 			t.Error("a tunnel to the route's host opened")
 		}
 		// With nested Docker, the agent's proxy has the session's password, and the proxy
-		// the daemon and the docker configuration pass on has none, so no image the agent
-		// builds can contain it.
+		// the daemon, the docker configuration and a RUN step of a docker build get has
+		// none, so no image the agent builds can contain it.
 		if o.Docker {
 			n := p.Nest
 			switch {
@@ -148,10 +216,10 @@ func qoryHostThroughTheWall(t *testing.T, o Options, h hosts, outside string) {
 				t.Error("the probe reported nothing of nested Docker's proxy")
 			case !n.Password:
 				t.Error("the agent's HTTP_PROXY has no password, so the check of nested Docker's proxy shows nothing")
-			case len(n.Config) != 2 || len(n.Daemon) != 2 || slices.ContainsFunc(slices.Concat(n.Config, n.Daemon), func(v string) bool {
+			case len(n.Config) != 2 || len(n.Daemon) != 2 || len(n.Build) != 2 || slices.ContainsFunc(slices.Concat(n.Config, n.Daemon, n.Build), func(v string) bool {
 				return !strings.HasPrefix(v, "http://") || strings.Contains(v, "@")
 			}):
-				t.Errorf("nested Docker passes on a proxy with a user name or none: the docker configuration %q, the daemon %q", n.Config, n.Daemon)
+				t.Errorf("nested Docker passes on a proxy with a user name or none: the docker configuration %q, the daemon %q, a build's RUN step %q", n.Config, n.Daemon, n.Build)
 			}
 		}
 		mu.Lock()

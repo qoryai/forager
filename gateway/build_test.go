@@ -361,8 +361,8 @@ func TestAReopenWithTheBuildJoinOpen(t *testing.T) {
 // TestARunThatBuildsClosesWithNoSession pins the close rules after a build join and a
 // switch with no agent join: the build join is no numbered join, so a run.exited with
 // image_missing, failed, exit code -1, and one with no_session are accepted, also after
-// a restart. A
-// run.exited while the build join is open is refused, and the run ends batch_refused.
+// a restart. A run.exited while the build join is open is refused, and the run ends
+// batch_refused.
 func TestARunThatBuildsClosesWithNoSession(t *testing.T) {
 	for reason, data := range map[string]map[string]any{
 		"image_missing": {"state": "failed", "exit_code": -1, "duration_ms": 5, "reason": "image_missing"},
@@ -389,6 +389,9 @@ func TestARunThatBuildsClosesWithNoSession(t *testing.T) {
 	}
 	if got := b.e.post(t, exited(b.id)); got.status != http.StatusBadRequest {
 		t.Errorf("a run.exited while the build join is open: %d %s", got.status, got.body)
+	}
+	if got := b.e.post(t, heartbeat(b.id)); got.status != http.StatusGone || got.refusal()["error"] != "batch_refused" || got.refusal()["reason"] != "batch_refused" {
+		t.Errorf("a heartbeat after the refused run.exited: %d %s; want 410 batch_refused", got.status, got.body)
 	}
 }
 
