@@ -221,7 +221,7 @@ const hostOnly = "QORY_WALLTEST_HOST_ONLY"
 // Main makes the test binary the helper when it was started as one: the relay, the hook
 // forwarder, the setup runner, the run's setup command, the probe, the start of a Docker
 // daemon inside the agent's container, the probe in a container the agent started, the search for
-// neighbours in one, a recorder, the probe of a sealed credential, the hold of the setup
+// neighbours in one, a recorder, a registry's front, the probe of a sealed credential, the hold of the setup
 // container, the service a setup command starts in it, the setup command that reaches
 // that service, or the setup's program that sends requests to the route to the caller.
 // It returns at once otherwise.
@@ -262,6 +262,8 @@ func Main() {
 		os.Exit(neighboursProbe())
 	case modeRecorder:
 		os.Exit(serveRecorder())
+	case modeRegistryFront:
+		os.Exit(serveRegistryFront(os.Args[2:]))
 	case modeSealed:
 		os.Exit(sealedProbe(os.Args[2:]))
 	case modeHold:
@@ -440,6 +442,10 @@ type Options struct {
 	// must come within Run; from then on, for the rest of the process, it trusts only
 	// the suite's authority.
 	Recorders []Recorder
+	// Registry, with Docker and Recorders, is the registry the case of a build join
+	// that pushes the image it builds pulls from and pushes to. Without it that case is
+	// skipped, which [EnvRequire] turns into a failure.
+	Registry Registry
 }
 
 // Run checks the adapter against the guarantees.
@@ -727,6 +733,7 @@ func Run(t *testing.T, o Options) {
 	}
 
 	byReference(t, o, origin, outside)
+	buildPushes(t, o)
 	setupOutside(t, o, origin, outside)
 	readOnlyWorkspace(t, o, origin, outside)
 	setupRemoved(t, o, origin, outside)
