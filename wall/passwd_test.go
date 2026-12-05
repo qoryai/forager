@@ -5,6 +5,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -93,7 +94,9 @@ func boundFiles(t *testing.T, args []string) map[string]string {
 // when no line has it, the launch's HOME, else the image's, else / as the home, and no
 // bind for a file that has the line, is a symbolic link or lies in an /etc that is one,
 // is too large to copy whole, or that a mount of the launch shows something at, nor for
-// a wall's user given by name.
+// a wall's user given by name. With nested Docker the home is root's in the image, since
+// the agent keeps root's HOME. For an image by reference the files are read out of the
+// container of the run's image that is never started.
 func TestTheWallsUserGetsALine(t *testing.T) {
 	const passwd = "root:x:0:0:root:/root:/bin/sh\nnobody:x:65534:65534:nobody:/:/bin/false\n"
 	const group = "root:x:0:\nnobody:x:65534:\n"
@@ -101,9 +104,24 @@ func TestTheWallsUserGetsALine(t *testing.T) {
 	for name, c := range map[string]struct {
 		rec  func(t *testing.T) *recorder
 		user string
+		req  Request
 		edit func(l *Launch)
 		want map[string]string
 	}{
+		"nested Docker": {
+			rec:  func(t *testing.T) *recorder { return etcRecorder(t, passwd, group) },
+			req:  Request{Runtime: "sysbox-runc", Docker: true},
+			want: map[string]string{passwdFile: passwd + "qory:x:1000:1000::/root:/bin/sh\n", groupFile: group + "qory:x:1000:\n"},
+		},
+		"an image by reference": {
+			rec: func(t *testing.T) *recorder {
+				r := etcRecorder(t, passwd, group)
+				r.held = []string{byReference}
+				return r
+			},
+			req:  Request{Image: byReference, RelayImage: "example.com/agent:1", Pull: true},
+			want: map[string]string{passwdFile: passwd + "qory:x:1000:1000::/:/bin/sh\n", groupFile: group + "qory:x:1000:\n"},
+		},
 		"neither has a line": {
 			rec:  func(t *testing.T) *recorder { return etcRecorder(t, passwd, group) },
 			want: map[string]string{passwdFile: passwd + "qory:x:1000:1000::/:/bin/sh\n", groupFile: group + "qory:x:1000:\n"},
@@ -185,8 +203,13 @@ func TestTheWallsUserGetsALine(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			rec := c.rec(t)
-			d := &Docker{Helper: "/opt/qory/qory-linux", RelayArgs: []string{"relay"}, User: c.user, sys: rec}
-			e, err := d.Prepare(context.Background(), Request{RunID: runID, Image: "example.com/agent:1"})
+			d := &Docker{Helper: "/opt/qory/qory-linux", RelayArgs: []string{"relay"}, NestArgs: []string{"nest"}, User: c.user, sys: rec}
+			req := c.req
+			req.RunID = runID
+			if req.Image == "" {
+				req.Image = "example.com/agent:1"
+			}
+			e, err := d.Prepare(context.Background(), req)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -202,6 +225,9 @@ func TestTheWallsUserGetsALine(t *testing.T) {
 			got := boundFiles(t, wrapped.Args)
 			if len(got) != len(c.want) {
 				t.Errorf("bound %q; want %q", got, c.want)
+			}
+			if c.req.Pull && slices.ContainsFunc(rec.lines, func(l string) bool { return strings.Contains(l, "-relay:/etc") }) {
+				t.Errorf("commands %q; want the image's files read out of the container of the run's image alone", rec.lines)
 			}
 			for p, want := range c.want {
 				if got[p] != want {
