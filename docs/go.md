@@ -214,6 +214,54 @@ local link. Behind a separate gateway the forwarder reaches the gateway's one ad
 over TLS instead, where a bound connection opens the run's proxy with the run key: see
 [the session behind a separate gateway](#the-session-behind-a-separate-gateway).
 
+### The build join and the switch of the image
+
+A run that builds its image runs its build session first, then switches to the image the
+build made, then runs its agent sessions in that image:
+
+```go
+run, err := session.Open(ctx, openSpec) // the machine's image with nested Docker, by name
+// ...
+_, err = run.Join(ctx, session.SessionSpec{Build: true, Command: "/qory/helper", Args: buildArgs, Dir: work,
+	Mounts: []wall.Mount{{Path: out}}})
+img, err := run.SwitchImage(ctx, "registry.example/build/app@sha256:…")
+err = run.FetchImage(ctx)                // fetches img.Ref, as for any image by reference
+res, err := run.Join(ctx, agentSpec)     // session 1, in the switched image
+```
+
+1. **The build join.** A `Join` with `SessionSpec.Build` is the run's build join, before
+   any other join. Leave `Runtime`, `Setup` and `After` empty: `Join` refuses each. The
+   join request has `build: true` and no model key, and the gateway gives the build join
+   no number, so the agent's join after it is session 1. The session writes one step of
+   kind `build_join`, `build join`, from before the join request until the build
+   session's launch exits: the launch's output is the step's log and its exit status the
+   step's `exit_code`. It writes no `join`, `image` or `wall` step, no
+   `dev.qory.session.started`, `dev.qory.session.exited`, `dev.qory.session.resume` or
+   session `dev.qory.run.policy_applied`. The result has `Session` 0 and `SessionDir`
+   `sessions/build/` (`session.BuildDir`). The build session gets `QORY_RUN_ID`, and
+   neither `QORY_SESSION`, `QORY_RUN_API` nor `QORY_HOST_URL`; behind a wall it gets no
+   proxy password.
+2. **The switch.** `Run.SwitchImage(ctx, ref)` sends the link's `switch_image` with ref,
+   a reference pinned by digest, and returns the image the gateway decided: ref, under
+   the runtime of the machine's default image, with no nested Docker. The session then
+   removes the run's wall and starts it again for that image, and reloads the run's
+   configuration, which no longer has the build-only credential, and records its
+   `dev.qory.run.policy_applied`. The same ref again returns the same image. Another ref
+   after a switch returns "Open a new run to switch to another image". The gateway's
+   refusals keep their codes: `image_not_pinned`, `image_not_allowed`,
+   `switch_not_ready`, `switch_after_join` and `image_switched`.
+3. **Before the switch.** In a run that had its build join, `Join`, `RunStep`, `Setup`
+   and `FetchImage` return "Call SwitchImage before …" and write nothing, and so does a
+   second build join ("Open a new run to build again"). `SwitchImage` refuses a run with
+   no build join, a run a session joined, a setup container that still runs, and a call
+   while the build session runs. When the wall did not start again in the switched
+   image, call `SwitchImage` again with the same ref: until then, joins and steps return
+   "Call SwitchImage again".
+4. **A read-only session after a build.** A join with `WorkspaceReadOnly` whose `Dir` is,
+   contains or lies inside the build join's `Dir` or one of its writable `Mounts` is a
+   refused join, `workspace_shared_with_build`, with its `dev.qory.session.exited`. A
+   read-only mount of the build join is no such place.
+
 ### The host proxy
 
 `(*session.Run).HostProxy` starts a forwarder on loopback for programs on the host,
@@ -2180,7 +2228,8 @@ credential the join request asks the gateway for, for this session.
   record. See [the record](events.md#where-the-record-is).
 - `SessionDir`, the session's directory in `Dir`, `sessions/<n>/` with `<n>` its
   number, `session.SessionsDir` and the number: the session's `output.log`, its
-  `preparation.sh` and the files its runtime writes.
+  `preparation.sh` and the files its runtime writes. The build join's is
+  `sessions/build/`, and its `Session` is 0.
 - `ExitCode` and `Signal`, the runtime's, whatever the session's state.
 - `State` and `Reason`, the state and the reason of the session's
   `dev.qory.session.exited`, how the session ended:

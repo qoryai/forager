@@ -2613,8 +2613,14 @@ the close. The caller writes the lines of a `machine` step from a file the machi
 wrote. Its `duration_ms` is the time to write the lines; the start's times are in the
 lines. A run that builds its image writes one `build_join` step around its build join,
 before any other join: from before the build join's request until the build session
-has exited. Its `dev.qory.run.step_exited` ends the build join at the gateway (§The
-gateway's link, The build join). Each join writes its steps:
+has exited. Its name is `build join`, its lines are the build session's output, as
+`dev.qory.run.log` events with `step` and no `session`, and its `exit_code` is the
+build session's exit status, `-1` for none. It ends `succeeded` on `0`, `cancelled`
+when the run was closed, the time limit or the caller stopped the build session, and
+`failed` otherwise, also for a join the gateway or the session's checks refused, with
+the failure's line first. The build join writes no other step and no session event.
+Its `dev.qory.run.step_exited` ends the build join at the gateway (§The gateway's link,
+The build join). Each other join writes its steps:
 
 1. **The join step**, `join`, with the name `join session <n>`, the number the gateway
    gives the next join. It spans the join request and the session's checks, and ends right
@@ -5559,6 +5565,10 @@ The answer is a `200` with `build` and no session number:
 - The session writes a step of kind `build_join` around it (§The events). The build
   join is open from its `200` until the gateway receives that step's
   `dev.qory.run.step_exited`. A `dev.qory.run.exited` while it is open is refused.
+- The build session runs in the run's opening image, with no runtime
+  (`SessionSpec.Build`, `SessionSpec.Runtime` nil), in `sessions/build/` of the run
+  directory. It gets `QORY_RUN_ID` and no `QORY_SESSION`, `QORY_RUN_API` or
+  `QORY_HOST_URL`, and behind a wall no proxy password.
 - It has no number in `joins.jsonl`, in the session events or in the close rules: a
   run with a build join and no other join closes as a run with no join, for example
   with `no_session` or `image_missing`.
@@ -5596,6 +5606,12 @@ Docker, and `reference: true`.
   the answer changes, so the session reloads and writes the
   `dev.qory.run.policy_applied` of the reload's `applied`.
 - From the switch on, a reload answer has the switched image.
+- After the switch's `200` the session removes the run's wall, made for the opening
+  image, and starts it again for the switched image: its networks, the relay and the
+  run's forwarder. It then reloads the run's configuration, as for a batch's answer with
+  a new digest. Until the switch, the session itself refuses any other join, a step
+  container, the setup and the image's fetch; it refuses a switch to another reference
+  after a switch without a request.
 
 | Status | Code | When |
 |---|---|---|
@@ -5736,7 +5752,8 @@ when any of its events:
   `image_access_denied`, `image_rate_limited`, `image_registry_unreachable`,
   `variable_reserved`, `placeholder_conflict`, `model_key_missing`,
   `mount_contains_forager_files`, `mount_mode_conflict`, `mount_target_conflict`,
-  `mount_shared_with_run`, `mount_through_link` and `engine_unreachable`. So a
+  `mount_shared_with_run`, `mount_through_link`, `engine_unreachable` and
+  `workspace_shared_with_build`. So a
   gateway's code `run_id_used`, the old codes `run_credential_refused`,
   `target_differs_from_credential` and `differs_from_credential`, the gateway's
   `run_closed` and every code of the server's are refused; and so is a `dev.qory.run.refused` with a name of the form
@@ -7610,7 +7627,12 @@ up in its parent, so two binds of one root are allowed:
   writable mount that holds the workspace, is the same place or lies inside it is
   `mount_mode_conflict`; a read-only mount that holds it is its one bind. Such a session needs a wall and no `SessionSpec.Setup`, which runs in
   the agent's container: `Run.Join` returns an error before the join request, and
-  writes nothing, for either;
+  writes nothing, for either. In a run that had a build join (§The gateway's link, The
+  build join), such a session whose workspace is, contains or lies inside the build
+  join's workspace or one of its writable mounts, each as it resolves, is a refused
+  join, `workspace_shared_with_build`, with the workspace and that place as its names:
+  the build session could write there. A read-only mount of the build join is no such
+  place;
 - a place, of either mode, whose path goes through a link inside a writable place of
   the run's and that does not resolve into it is no run, `mount_through_link`: the
   agent that writes the link would choose what is bound. Its names are the place as

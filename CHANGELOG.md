@@ -2832,11 +2832,30 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Added
 
-- `session.SessionSpec.Build` marks a session that builds an image, such as qory's
-  prebuild. Behind a wall it gets no proxy password: its proxy variables are
-  `http://qory-proxy:3128`, so no process of its container can read a password and
-  write it into the image. Its requests to `host.qory.invalid` go to the gateway's
-  proxy, which denies them, and its requests to the run API carry session `0`.
+- `session.SessionSpec.Build` makes the join the run's build join: the session that
+  builds the run's image, such as qory's prebuild, before any other join. Its join
+  request has `build: true` and no model key, and it has no session number: the next
+  join is session 1. It writes one step of kind `build_join`, from before the join
+  request until the build session exits, with the build session's output as the
+  step's log, and no `join`, `image` or `wall` step and no session event. It runs
+  with no runtime, in `sessions/build/` (`session.BuildDir`), with `QORY_RUN_ID` and
+  without `QORY_SESSION`, `QORY_RUN_API` and `QORY_HOST_URL`; `Join` refuses one with a
+  `Runtime`, `Setup` or `After`, and a second one. Behind a wall it gets no proxy
+  password: its proxy variables are `http://qory-proxy:3128`, so no process of its
+  container can read a password and write it into the image. Its requests to
+  `host.qory.invalid` go to the gateway's proxy, which denies them, and its requests
+  to the run API carry session `0`.
+- `session.Run.SwitchImage(ctx, ref)` switches the run's image once, after its build
+  join, to ref, the image the build made, pinned by digest, and returns the image the
+  gateway decided. The session then starts the run's wall again for that image and
+  reloads the run's configuration. `FetchImage` then fetches it, and steps and joins run
+  in it. Before the switch, a run that had its build join refuses any other join,
+  `RunStep`, `Setup` and `FetchImage`, and writes nothing.
+- A join with `SessionSpec.WorkspaceReadOnly` whose workspace is, contains or lies
+  inside the build join's workspace or one of its writable mounts is a refused join,
+  `workspace_shared_with_build`: the build session could write there. The code is in
+  `refusal.Decides` and in the `reason` and `code` enums of `link-batch.schema.json`
+  and `events/run.refused.schema.json`.
 - `session.OpenSpec.MaskShapes`: the key shapes a deployment adds to the default ones
   for a run that makes its masker, which then replaces a match of either with `***`.
   `session.Open` checks them with `mask.Merge` and returns its error, and refuses
