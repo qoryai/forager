@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/qoryai/forager/gateway"
 	"github.com/qoryai/forager/internal/linktest"
 	refusals "github.com/qoryai/forager/refusal"
+	"github.com/qoryai/forager/server"
 	"github.com/qoryai/forager/session"
 	"github.com/qoryai/forager/wall"
 )
@@ -58,13 +60,32 @@ func openBuild(t *testing.T, sp runSpec) (*session.Run, *pullingWall, *session.R
 // it: the build join is one step of kind build_join with the build session's output
 // as its log and no session event; the join request has build and no model key; the
 // switch starts the wall again in the switched image; FetchImage fetches it; and the
-// agent's join is session 1, in that image.
+// agent's join is session 1, in that image. On one machine and behind a separate
+// gateway.
 func TestABuildJoinHasNoNumber(t *testing.T) {
 	defer session.SetManifestCheck(func(context.Context, string) error { return nil })()
+	for _, separate := range []bool{false, true} {
+		name := "one machine"
+		if separate {
+			name = "separate gateway"
+		}
+		t.Run(name, func(t *testing.T) { buildJoinHasNoNumber(t, separate) })
+	}
+}
+
+func buildJoinHasNoNumber(t *testing.T, separate bool) {
 	sp, g := specGateway(t, "FAKE_EXIT=0")
+	if separate {
+		g = startRemote(t)
+		g.SetInterval(30)
+		sp.Gateway = session.RemoteGateway{RunKey: g.RunKey(t, event.NewRunID()), TLS: server.RemoteTLS{CAFile: g.CAFile()}}
+	}
 	r, w, res := openBuild(t, sp)
 	if res.Session != 0 || res.ExitCode != 0 || res.State != event.StateSucceeded || res.SessionDir != filepath.Join(r.Dir(), session.SessionsDir, session.BuildDir) {
 		t.Errorf("the build join's result %+v", res)
+	}
+	if b, err := os.ReadFile(filepath.Join(res.SessionDir, "output.log")); err != nil || string(b) != "built\n" {
+		t.Errorf("the build join's output.log: %q %v", b, err)
 	}
 	ctx := context.Background()
 	img, err := r.SwitchImage(ctx, built)
@@ -439,4 +460,145 @@ func TestTheBuildSessionWritesNoRuntimeEvent(t *testing.T) {
 			t.Errorf("the build session wrote %s %v", typ, data(e))
 		}
 	}
+}
+
+// TestABuildJoinThatFailsHasNoSessionEvent pins the build join's ends other than
+// success: a 403 of the gateway's to its join request, a check of its places that fails
+// after the 200, a build that exits 3, and a run the gateway closes during the build.
+// Each ends the build_join step alone, writes no session event, and leaves the run with
+// no numbered join: a close as failed with no reason is no_session.
+func TestABuildJoinThatFailsHasNoSessionEvent(t *testing.T) {
+	for _, c := range []struct {
+		name        string
+		prepare     func(t *testing.T, sp *runSpec, g *linktest.Fake, b *session.SessionSpec)
+		code        string // the refusal's code, when Join fails
+		state, last string // the step's end, and the step's last line, when it has one
+		exit        float64
+	}{
+		{name: "the gateway's 403", code: "placeholder_conflict", state: "failed", exit: -1,
+			prepare: func(_ *testing.T, _ *runSpec, g *linktest.Fake, _ *session.SessionSpec) {
+				g.OnJoin(func(linktest.Join) linktest.Reply {
+					return linktest.Reply{Status: http.StatusForbidden, Body: linktest.Refusal("placeholder_conflict", "gateway")}
+				})
+			}},
+		{name: "a check of its places", code: refusals.MountModeConflict, state: "failed", exit: -1,
+			last: "the workspace",
+			prepare: func(_ *testing.T, _ *runSpec, _ *linktest.Fake, b *session.SessionSpec) {
+				b.Mounts = []wall.Mount{{Path: b.Dir, ReadOnly: true}}
+			}},
+		{name: "a build that exits 3", state: "failed", exit: 3, last: "building",
+			prepare: func(_ *testing.T, _ *runSpec, _ *linktest.Fake, b *session.SessionSpec) {
+				b.Args = []string{"-c", "echo building; exit 3"}
+			}},
+		{name: "a run closed during the build", state: "cancelled", exit: -1,
+			prepare: func(t *testing.T, _ *runSpec, g *linktest.Fake, b *session.SessionSpec) {
+				marker := filepath.Join(t.TempDir(), "started")
+				b.Args = []string{"-c", `touch "$0"; exec sleep 30`, marker}
+				g.SetInterval(1)
+				g.OnBatch(func([]map[string]any) linktest.Reply {
+					if _, err := os.Stat(marker); err != nil {
+						return linktest.Reply{Status: http.StatusOK}
+					}
+					return *gone("stopped", "cancelled", "no_longer_needed")
+				})
+			}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			sp, g := specGateway(t)
+			sp.Wall, sp.Image = &openWall{}, "example.com/agent:1"
+			b := buildSpec(sp, "true")
+			c.prepare(t, &sp, g, &b)
+			ctx := context.Background()
+			r, err := session.Open(ctx, opened(sp))
+			if err != nil {
+				t.Fatal(err)
+			}
+			res, err := r.Join(ctx, b)
+			switch {
+			case c.code != "":
+				refusalOf(t, c.code, err)
+			case err != nil:
+				t.Fatal(err)
+			case res.Session != 0 || res.ExitCode != int(c.exit) || res.State != c.state:
+				t.Errorf("the result %+v", res)
+			}
+			steps := stepOrder(events(t, &session.Result{Dir: r.Dir()}))
+			if len(steps) < 2 || steps[0] != "step 1 build_join build join" || steps[len(steps)-1] != "step 1 "+c.state+" "+fmtFloat(c.exit) {
+				t.Errorf("the steps %q", steps)
+			}
+			if c.last != "" && (len(steps) < 3 || !strings.Contains(steps[len(steps)-2], c.last)) {
+				t.Errorf("the step's last line is not %q: %q", c.last, steps)
+			}
+			for _, e := range events(t, &session.Result{Dir: r.Dir()}) {
+				if typ := e["type"].(string); strings.HasPrefix(typ, "dev.qory.session.") {
+					t.Errorf("the build join wrote %s %v", typ, data(e))
+				}
+			}
+			if c.state == "cancelled" {
+				return
+			}
+			closed, err := r.Close(ctx, session.Outcome{State: event.StateFailed})
+			if err != nil || closed.Reason != event.ReasonNoSession {
+				t.Errorf("the close: %+v %v, want no_session", closed, err)
+			}
+		})
+	}
+}
+
+// fmtFloat is an exit code as stepOrder writes it.
+func fmtFloat(f float64) string { return strconv.FormatFloat(f, 'f', -1, 64) }
+
+// TestARunWithABuildJoinAloneCloses pins the close of a run whose one join is its build
+// join, as qory's prebuild run is: through a real gateway on the local link, a close as
+// succeeded is the run's dev.qory.run.exited, succeeded, nothing is undelivered and the
+// gateway reports nothing; a close as failed with no reason is no_session.
+func TestARunWithABuildJoinAloneCloses(t *testing.T) {
+	for _, out := range []session.Outcome{{State: event.StateSucceeded}, {State: event.StateFailed}} {
+		t.Run(out.State, func(t *testing.T) {
+			sp := spec(t)
+			sp.Wall, sp.Image, sp.Images = &openWall{}, "with-docker", images
+			rg := startGateway(t, &sp, gateway.Config{Version: "test", Heartbeat: time.Second,
+				Policy: &gateway.Policy{Version: 1, Egress: gateway.PolicyEgress{Mode: "enforce", Allow: []string{"api.example"}}}})
+			ctx := context.Background()
+			r, err := session.Open(ctx, opened(sp))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := r.Join(ctx, buildSpec(sp, "echo built")); err != nil {
+				t.Fatal(err)
+			}
+			closed, err := r.Close(ctx, out)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := out
+			if out.State == event.StateFailed {
+				want = session.Outcome{State: event.StateFailed, Reason: event.ReasonNoSession, ExitCode: -1}
+			}
+			if closed.State != want.State || closed.Reason != want.Reason || closed.ExitCode != want.ExitCode || closed.Undelivered != 0 || closed.RunClosed {
+				t.Errorf("closed %+v, want %+v", closed, want)
+			}
+			if d := rg.close(t); d != (gateway.Delivery{}) {
+				t.Errorf("delivery %+v", d)
+			}
+			rg.mu.Lock()
+			reports := rg.reports
+			rg.mu.Unlock()
+			if len(reports) > 0 {
+				t.Errorf("the gateway reported %q", reports)
+			}
+			exited := ofType(record(t, &session.Result{Dir: r.Dir()}), event.RunExited)
+			if len(exited) != 1 || data(exited[0])["state"] != want.State || data(exited[0])["reason"] != nilIfEmpty(want.Reason) {
+				t.Errorf("the gateway's run.exited %v", exited)
+			}
+		})
+	}
+}
+
+// nilIfEmpty is s, or nil for an empty s: a member an event leaves out.
+func nilIfEmpty(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
 }
