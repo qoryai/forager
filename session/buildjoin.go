@@ -143,7 +143,7 @@ func (r *Run) sharedWithBuild(spec SessionSpec) error {
 // returns the same image, and starts the wall again only when its start failed the
 // first time. An error before the request means nothing changed: the run has no wall, a
 // call of the run is running, the run is closed, a host step is open, the run had no
-// build join, the run switched to another ref already, a session joined, the setup
+// build join, the run switched to another ref already, the setup
 // container runs, or a container of the run could not be removed. The run's masker
 // replaces the run's secrets in the error.
 func (r *Run) SwitchImage(ctx context.Context, ref string) (img Image, err error) {
@@ -164,8 +164,6 @@ func (r *Run) SwitchImage(ctx context.Context, ref string) (img Image, err error
 		return Image{}, errors.New("Join the build session first, with SessionSpec.Build, then switch the image: the run had no build join.")
 	case r.switched != "" && ref != r.switched:
 		return Image{}, fmt.Errorf("Open a new run to switch to another image: the run switched to %s, and switches once.", r.imageShown())
-	case r.switched == "" && (r.numbered > 0 || r.maybeJoined):
-		return Image{}, errors.New("Open a new run to switch the image: a session joined the run, and its image is fixed from then on.")
 	case r.setupUp != nil:
 		return Image{}, errors.New("Call RemoveSetup before the switch: the setup container runs in the wall of the opening image.")
 	case r.wallFailed.Load():

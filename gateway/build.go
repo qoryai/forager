@@ -293,10 +293,9 @@ func refuseSwitch(w http.ResponseWriter, err error) {
 	answerRefusal(w, status, linkRefusal{Error: ref.Code, Names: accesskey.ShownNames(ref.Names), Message: message(err.Error()), From: accesskey.FromGateway})
 }
 
-// keptSwitch is image-switch.json: the reference the run switched its image to, without
-// user information, and BuildOver, true: the run's build phase is over, so a reopen
-// starts the run in that image, without its build-only credential, and refuses a build
-// join.
+// keptSwitch is image-switch.json: the reference the run switched its image to, and
+// BuildOver, true: the run's build phase is over, so a reopen starts the run in that
+// image, without its build-only credential, and refuses a build join.
 type keptSwitch struct {
 	Version   int    `json:"version"`
 	Ref       string `json:"ref"`
@@ -311,7 +310,7 @@ const (
 
 // writeSwitch puts the switch to ref in dir's [switchFile] whole ([replaceKept]).
 func writeSwitch(dir, ref string) error {
-	b, err := json.Marshal(keptSwitch{Version: 1, Ref: policy.ImageWithoutUserInfo(ref), BuildOver: true})
+	b, err := json.Marshal(keptSwitch{Version: 1, Ref: ref, BuildOver: true})
 	if err != nil {
 		return err
 	}

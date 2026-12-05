@@ -759,13 +759,11 @@ func (r *Run) SwitchImage(ctx context.Context, ref string) (*Decision, error) {
 	switched := r.switched
 	r.mu.Unlock()
 	if switched != nil {
-		// A reopened run has the reference as its record has it, without user
-		// information.
-		if policy.ImageWithoutUserInfo(switched.Ref) == policy.ImageWithoutUserInfo(ref) {
+		if switched.Ref == ref {
 			return &Decision{Unchanged: true, Policy: r.Policy(), Image: *switched}, nil
 		}
 		shown := accesskey.ShownName(ref, false)
-		return nil, refusal.New(CodeImageSwitched, []string{shown}, "the run switched its image to %s already, and takes one switch", accesskey.ShownName(policy.ImageWithoutUserInfo(switched.Ref), false))
+		return nil, refusal.New(CodeImageSwitched, []string{shown}, "the run switched its image to %s already, and takes one switch", accesskey.ShownName(switched.Ref, false))
 	}
 	img, err := r.cfg.Images.switchTo(ref)
 	if err != nil {

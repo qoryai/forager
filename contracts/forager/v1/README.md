@@ -3295,9 +3295,8 @@ A restart). The local link writes none of them.
   has `build: true` and no `session`.
 - `image-switch.json`: present once the run switched its image, written before the
   switch's answer: `{"version": 1, "ref": "registry.example/build/app@sha256:…",
-  "build_over": true}`, with the reference without its user information. A reopen
-  starts the run in that image, without its build-only credential. A reopen that cannot
-  read it fails for good.
+  "build_over": true}`. A reopen starts the run in that image, without its build-only
+  credential. A reopen that cannot read it fails for good.
 - `model-key-limit`: present while the run's proxy has passed a model provider's limit
   refusal or a `401` to the session (§The gateway's link, A stop in a batch's answer):
   one JSON object, `{"version": 1, "groups": [{"group": "con_49cey7zrc2eb9qgn",
