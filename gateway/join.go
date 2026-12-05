@@ -28,8 +28,11 @@ const joinsPath = "/sessions"
 // join is one join request of a run that the gateway answered 200 or 403, numbered in
 // the order the requests arrived.
 type join struct {
-	// session is the join's number in the run, from 1.
+	// session is the join's number in the run, from 1; 0 for a build join.
 	session int
+	// build says the join is the run's build join ([server.LinkJoinRequest.Build]):
+	// it has no session number, and is never among the run's joins.
+	build bool
 	// accepted says the gateway answered the join 200; a join answered 403 has no
 	// dev.qory.session.started, only its dev.qory.session.exited.
 	accepted bool
@@ -67,7 +70,7 @@ func (lr *linkRun) answered(n int) bool {
 // numbered, and req has its passes, model_key and model_provider_credential_name. The
 // session writes the session.exited of a join answered 403 once it has the 403.
 func (j *join) replays(req *server.LinkJoinRequest) bool {
-	return !j.started && !j.exited && slices.Equal(j.passes, req.Passes) && j.noKey == !req.ModelKey && j.credential == req.ModelProviderCredentialName
+	return !j.started && !j.exited && j.build == req.Build && slices.Equal(j.passes, req.Passes) && j.noKey == !req.ModelKey && j.credential == req.ModelProviderCredentialName
 }
 
 // passing reports whether an open join of the run passes a value for the variable:
@@ -81,10 +84,19 @@ func (lr *linkRun) passing(name string) bool {
 			return true
 		}
 	}
-	return false
+	return lr.buildOpen() && slices.Contains(lr.build.passes, name)
 }
 
-// openJoin is the run's open join, nil for none. Called with lr.mu held.
+// buildOpen reports whether the run's build join is open: answered 200, and the
+// dev.qory.run.step_exited of its step not accepted. Called with lr.mu held.
+func (lr *linkRun) buildOpen() bool { return lr.build != nil && lr.build.open() }
+
+// buildUsed reports whether the gateway answered a build join of the run 200. Called
+// with lr.mu held.
+func (lr *linkRun) buildUsed() bool { return lr.build != nil && lr.build.accepted }
+
+// openJoin is the run's open join, nil for none; a build join is never one. Called
+// with lr.mu held.
 func (lr *linkRun) openJoin() *join {
 	for _, j := range lr.joins {
 		if j.open() {
@@ -206,7 +218,16 @@ func (g *Gateway) joinSession(s *side, w http.ResponseWriter, r *http.Request, r
 	// The session sends a join again when it had no answer, for example from a gateway
 	// that stopped while it wrote the answer: the same answer, and nothing more
 	// numbered. A refused join whose passes no longer conflict, after a reload, is
-	// numbered anew.
+	// numbered anew. A build join is sent again before any other join.
+	if b := lr.build; req.Build && lr.remote && b != nil && len(lr.joins) == 0 && b.replays(req) && (b.accepted || conflict != nil) {
+		lr.mu.Unlock()
+		if !b.accepted {
+			refuseOpen(w, conflict)
+			return
+		}
+		lr.buildAnswer(s, w, r)
+		return
+	}
 	if n := len(lr.joins); lr.remote && n > 0 && lr.joins[n-1].replays(req) && (lr.joins[n-1].accepted || conflict != nil) {
 		last := *lr.joins[n-1]
 		digest := lr.reloadDigest
@@ -218,9 +239,22 @@ func (g *Gateway) joinSession(s *side, w http.ResponseWriter, r *http.Request, r
 		lr.joinAnswer(s, w, r, digest, last.session, last.model)
 		return
 	}
-	if lr.openJoin() != nil {
+	if code, text := lr.buildRule(req); code != "" {
+		lr.mu.Unlock()
+		status := http.StatusConflict
+		if code == server.CodeInvalidRequest {
+			status = http.StatusBadRequest
+		}
+		refuse(w, status, code, nil, accesskey.FromGateway, text)
+		return
+	}
+	if lr.openJoin() != nil || lr.buildOpen() {
 		lr.mu.Unlock()
 		refuse(w, http.StatusBadRequest, server.CodeInvalidRequest, nil, accesskey.FromGateway, joinWhileOpen)
+		return
+	}
+	if req.Build {
+		lr.joinBuild(s, w, r, req, conflict)
 		return
 	}
 	if grouped {

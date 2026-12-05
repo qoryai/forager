@@ -768,6 +768,8 @@ func (lr *linkRun) check(body []byte, evs []event.Event) string {
 	for _, j := range lr.joins {
 		joins[j.session] = *j
 	}
+	// The build join, as the batch's step events change it.
+	buildOpen, buildStep := lr.buildOpen(), lr.buildStep
 	lr.mu.Unlock()
 	fresh := map[string]bool{}
 	for _, ev := range evs {
@@ -814,7 +816,18 @@ func (lr *linkRun) check(body []byte, evs []event.Event) string {
 					return "a run.exited while a join is open"
 				}
 			}
+			if buildOpen {
+				return "a run.exited while the build join is open"
+			}
 			final = true
+		case event.StepStarted, event.StepExited:
+			switch n, started := buildStepOf(ev.Type, data); {
+			case n == 0:
+			case started:
+				buildStep = n
+			case n == buildStep:
+				buildOpen = false
+			}
 		case event.SessionStarted:
 			n := sessionOf(data)
 			j, ok := joins[n]
@@ -891,6 +904,11 @@ func (lr *linkRun) accepted(evs []event.Event) bool {
 			lr.startedAt, _ = time.Parse(time.RFC3339Nano, ev.Time)
 		case event.SessionStarted, event.SessionExited:
 			lr.joined(ev)
+		case event.StepStarted, event.StepExited:
+			var data map[string]any
+			if raw, ok := ev.Data.(json.RawMessage); ok && json.Unmarshal(raw, &data) == nil && lr.stepped(ev.Type, data) && !lr.ended {
+				lr.buildEnded()
+			}
 		case event.RunExited, event.RunRefused:
 			lr.final, final = true, true
 		}

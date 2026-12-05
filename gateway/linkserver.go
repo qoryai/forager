@@ -220,6 +220,9 @@ func (g *Gateway) handler(s *side) http.Handler {
 		case r.Method == http.MethodPost && isJoin(r.URL.Path, runs):
 			id, _ := joinRun(r.URL.Path, runs)
 			g.joinSession(s, w, r, id)
+		case r.Method == http.MethodPost && isSwitch(r.URL.Path, runs):
+			id, _ := switchRun(r.URL.Path, runs)
+			g.switchImage(s, w, r, id)
 		case r.Method == http.MethodGet && isTranscript(r.URL.Path, runs):
 			id, _ := transcriptRun(r.URL.Path, runs)
 			g.transcript(s, w, r, id)

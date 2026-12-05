@@ -203,7 +203,18 @@ func (g *Gateway) reopenSteps(runID string, p presented) (lr *linkRun, final boo
 	if err := lr.rebuild(re.Record, joins, given); err != nil {
 		return fail(true, err)
 	}
-	numbered := len(joins) > 0
+	// A build join has no number; like a numbered join, its request closed the stack
+	// proxy, and the members given since then list no harness credential.
+	lr.mu.Lock()
+	numbered := len(lr.joins) > 0 || lr.build != nil
+	lr.mu.Unlock()
+	// A switch in the record starts the run in the switched image, without its
+	// build-only credential; one that does not read ends the run, so it never reopens
+	// with that credential.
+	switched, err := readSwitch(dir)
+	if err != nil {
+		return fail(true, err)
+	}
 	// The run's authority, read before the attach, so a record whose CA files do not
 	// read back ends the run before the gateway sends Qory Apiary an attach or an event
 	// again.
@@ -267,7 +278,7 @@ func (g *Gateway) reopenSteps(runID string, p presented) (lr *linkRun, final boo
 	}
 	// The steps past the attach end when Close starts too, with ask: a reopen Close cuts
 	// fails in a way that may pass, and the record stays for the next gateway.
-	ca, err = lr.decide(ctx, ask, decision{wall: req.Wall, narrowing: req.Narrowing, images: req.Images, fetched: &run.Fetched{URL: conf.Run.URL, Digest: digest, Document: rc}, labels: labels, revoked: revoked, pending: pending},
+	ca, err = lr.decide(ctx, ask, decision{wall: req.Wall, narrowing: req.Narrowing, images: req.Images, fetched: &run.Fetched{URL: conf.Run.URL, Digest: digest, Document: rc}, labels: labels, revoked: revoked, pending: pending, switched: switched},
 		func(*run.Run) (*proxy.CA, error) {
 			if ca == nil {
 				return nil, fmt.Errorf("start a new run: this run needs its certificate authority, and its record has no %s or %s", proxy.CACertFile, proxy.CAKeyFile)
@@ -314,6 +325,9 @@ func (g *Gateway) reopenSteps(runID string, p presented) (lr *linkRun, final boo
 	}
 	lr.mu.Lock()
 	open := lr.openJoin()
+	if lr.buildOpen() {
+		open = lr.build
+	}
 	lr.mu.Unlock()
 	switch held := lr.r.Held(); {
 	case open != nil && open.noKey && held != nil && held.DefaultCredential != "":
@@ -470,14 +484,18 @@ func signed4xx(err error) bool {
 
 // rebuild sets what the gateway holds of a reopened run from its record, every whole
 // event in sequence order, its join decisions and the members given: the joins, with
-// their session.started and session.exited; the members given; run.started's id and
-// time; and every id numbered, so a batch the session sends again is numbered once.
-// A join out of order in joins is an error.
+// their session.started and session.exited; the build join, with the end of its step;
+// the members given; run.started's id and time; and every id numbered, so a batch the
+// session sends again is numbered once. A join out of order in joins is an error.
 func (lr *linkRun) rebuild(record []stream.Line, joins []keptJoin, given []map[string]any) error {
 	lr.mu.Lock()
 	defer lr.mu.Unlock()
 	for i, k := range joins {
-		if k.Session != i+1 {
+		if k.Build {
+			lr.build = k.join()
+			continue
+		}
+		if k.Session != len(lr.joins)+1 {
 			return fmt.Errorf("line %d of %s is session %d", i+1, joinsFile, k.Session)
 		}
 		lr.joins = append(lr.joins, k.join())
@@ -491,6 +509,11 @@ func (lr *linkRun) rebuild(record []stream.Line, joins []keptJoin, given []map[s
 		case event.RunStarted:
 			lr.startedID = l.ID
 			lr.startedAt, _ = time.Parse(time.RFC3339Nano, l.Time)
+		case event.StepStarted, event.StepExited:
+			var data map[string]any
+			if json.Unmarshal(l.Data, &data) == nil {
+				lr.stepped(l.Type, data)
+			}
 		case event.SessionStarted, event.SessionExited:
 			var data map[string]any
 			if json.Unmarshal(l.Data, &data) != nil {

@@ -635,9 +635,9 @@ func syncDirs(dirs ...string) error {
 // the run's CA certificate and key, the policy members given, the join decisions, the
 // mark of a model key past its limit or out of use after a 401 and the temporary file
 // of its write, the keys out of use after a 401 and the temporary file of their write,
-// and the egress held at a suspend
-// ([heldFile]). [Run.Discard] and [Stream.Reclaim] remove them by name.
-var keptFiles = []string{"request.json", "ca.pem", "ca.key", "given.jsonl", "joins.jsonl", "model-key-limit", "model-key-limit.tmp", "model-keys-unauthorized.json", "model-keys-unauthorized.json.tmp", heldFile}
+// the switch of the run's image and the temporary file of its write, and the egress
+// held at a suspend ([heldFile]). [Run.Discard] and [Stream.Reclaim] remove them by name.
+var keptFiles = []string{"request.json", "ca.pem", "ca.key", "given.jsonl", "joins.jsonl", "model-key-limit", "model-key-limit.tmp", "model-keys-unauthorized.json", "model-keys-unauthorized.json.tmp", "image-switch.json", "image-switch.json.tmp", heldFile}
 
 // KeptFiles is the names of the files [RemoveKept] removes, in order.
 func KeptFiles() []string { return slices.Clone(keptFiles) }
