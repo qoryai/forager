@@ -286,3 +286,14 @@ func RealmUseHosts(r *Run) []string {
 	}
 	return out
 }
+
+// RunAPICheckSet reports whether the walled run's forwarder has the check of
+// Run.SetRunAPICheck.
+func RunAPICheckSet(r *Run) bool {
+	if r.wallFwd == nil {
+		return false
+	}
+	r.wallFwd.mu.Lock()
+	defer r.wallFwd.mu.Unlock()
+	return r.wallFwd.check != nil
+}

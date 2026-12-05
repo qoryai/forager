@@ -26,7 +26,10 @@ release may change what an existing document does, and says so under Upgrading.
   session, and signs nothing. `server.Client.RunAPI` takes the session. Behind a wall,
   every session of a run with a run API gets a proxy password, apart from a build
   session (`session.SessionSpec.Build`), and the forwarder reads
-  one request per connection. As in a run with a check, this touches only plain HTTP
+  one request per connection. Behind a wall a request that no running session sent
+  reaches neither the gateway nor Qory Apiary: the forwarder answers it `403`
+  `run_api_no_session`, so `0` comes only from host work before the first session and
+  from a host proxy. As in a run with a check, this touches only plain HTTP
   through the forwarder: keep-alive ends, the head limits apply, and a sender that ends
   its side of the connection before the reply gets no reply. HTTPS goes through
   `CONNECT` and does not change.
@@ -2063,6 +2066,12 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Changed
 
+- The link takes a second kind of `dev.qory.run.egress` from a session's batch: its
+  forwarder's refusal of a run API request that no session sent, only with `channel:
+  run_api`, `rule: wall:run-api`, `host: run-api.qory.invalid`, `port: 80`, `method:
+  HTTP`, `decision: denied`, `outcome: refused` and `status: 403`, and no `credential`,
+  `tool` or `path_rule`. Any other `run_api` egress from a session is refused as
+  before, and the report line names the first field that differs.
 - The gateway accepts a session's `dev.qory.run.exited` with a starter's reason when
   it is `failed`, before or after the gateway numbered a join of the run. A starter's
   reason is a code of the reason's pattern that is none of Forager's reserved codes
@@ -2744,7 +2753,8 @@ release may change what an existing document does, and says so under Upgrading.
   and the docker command passed it to every container the agent started and to every
   `docker build` as a build argument, so a `RUN` step could write it into a layer of
   an image the agent pushed. Through that proxy, containers the agent starts no longer
-  reach the route to the caller, and their requests to the run API carry session `0`.
+  reach the route to the caller, and their requests to the run API get the forwarder's
+  `403` `run_api_no_session`.
 
 ### Session
 
@@ -2848,7 +2858,7 @@ release may change what an existing document does, and says so under Upgrading.
   password: its proxy variables are `http://qory-proxy:3128`, so no process of its
   container can read a password and write it into the image. Its requests to
   `host.qory.invalid` go to the gateway's proxy, which denies them, and its requests
-  to the run API carry session `0`.
+  to the run API get the forwarder's `403` `run_api_no_session`.
 - `session.Run.SwitchImage(ctx, ref)` switches the run's image once, after its build
   join, to ref, the image the build made, pinned by digest, and returns the image the
   gateway decided. The session then starts the run's wall again for that image and
@@ -3699,6 +3709,20 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Security
 
+- Behind a wall, the forwarder of a run with a run API passes a request to the run API
+  only when it carries the proxy password of the session that runs, from that session's
+  agent container's address. It answers any other `403` with the body
+  `{"error":"run_api_no_session","message":"Send run API requests from the agent's
+  container of the session that runs, ..."}` (`link.RunAPINoSession`), sends nothing
+  of it on, and writes a `dev.qory.run.egress` with `channel: run_api`, `rule:
+  wall:run-api`, `decision: denied`, `outcome: refused` and `status: 403`, at most one a
+  second. Before, such a request went on with session `0`, which Qory Apiary reads as
+  the newest session, so the build session, the setup container, After's container or a
+  container the agent started with nested Docker could post artifacts or a verdict for
+  the run. A failed call for the agent container's addresses now refuses the request
+  too; its report line reads "The request to run-api.qory.invalid got 403
+  run_api_no_session: no session it could come from." `Run.RunAPI`'s client and a host
+  proxy do not change.
 - The run socket, `QORY_RUN_SOCKET`, refuses a record of the `output` source: the
   session skips it, writes no event for it and reports "socket: refused a record of the
   output source: output records come only from the runtime's standard output". So a

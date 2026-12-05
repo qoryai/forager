@@ -85,8 +85,10 @@ const (
 //
 // On every head it reads, the forwarder takes off each link.QorySessionHeader the
 // program sent, and sets the header on a plain request to link.RunAPIHost: the number of
-// the session that sent it, read when the head is read, and 0 for none. Without a wall
-// the number is the session's that the forwarder serves. Any reading of the host
+// the session that sent it, read when the head is read. Behind a wall it answers a
+// request that no running session sent a 403 link.RunAPINoSession, and sends nothing of
+// it on. Without a wall the number is the session's that the forwarder serves, and a
+// host proxy's is 0. Any reading of the host
 // counts, the Host header among them, as for the check: a request to another host
 // with Host: run-api.qory.invalid gets the header too.
 //
@@ -188,7 +190,8 @@ type forwarding struct {
 	// Proxy-Authorization off the head, and stamps each plain request to
 	// link.RunAPIHost with link.QorySessionHeader: the session whose proxy password is in
 	// the one Proxy-Authorization while that session runs, from an address of its
-	// agent's container by the relay's peer line, and 0 for any other.
+	// agent's container by the relay's peer line. It answers any other a 403
+	// link.RunAPINoSession, which it records, and nothing of it reaches the proxy.
 	sessions *sessionTable
 	// peer is true when the wall's relay writes its peer line after the preamble, which
 	// the forwarder reads before the request.
@@ -511,13 +514,18 @@ func (f *forwarder) serve(c net.Conn, hop string, marked bool) {
 			stamp = way.sessions.stampOf(f.ctx, logins, peer)
 		}
 		switch {
+		case stamp == 0:
+			// No running session sent it: the build session, the setup container, a
+			// container the agent started, or a session that ended.
+			way.sessions.refuseRunAPI(c, head, rest)
+			return
 		case connectHead(head):
 			src = io.MultiReader(bytes.NewReader(closingHead(head)), rest)
 		case routed != 0:
 			way.route.serve(c, head, rest, routed)
 			return
 		case way.check != nil && forRunAPIPost(head):
-			if stamp >= 0 {
+			if stamp > 0 {
 				head = withHeader(head, sessionHeader(stamp))
 			}
 			if checked, from = way.check.pass(f.ctx, c, head, rest), rest; checked == nil {
@@ -528,7 +536,7 @@ func (f *forwarder) serve(c net.Conn, hop string, marked bool) {
 				badRequest(c, errUnreadableHead)
 				return
 			}
-			if stamp >= 0 {
+			if stamp > 0 {
 				plain.req.Header.Set(link.QorySessionHeader, strconv.Itoa(stamp))
 			}
 		}

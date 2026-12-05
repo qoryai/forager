@@ -300,6 +300,7 @@ func open(ctx context.Context, spec OpenSpec, masker *mask.Masker, made bool) (*
 	r := &Run{open: spec, local: local, remote: remote, id: runID, dir: filepath.Join(spec.RunsDir, runID), lastExit: -1, masker: masker, madeMasker: made, passwords: &mask.Masker{}}
 	r.closing, r.markClosed = context.WithCancelCause(context.Background())
 	r.sessions = newSessionTable(r.closing, spec.Report)
+	r.sessions.record = r.writeRouteEgress
 	if spec.QoryRoute != nil {
 		r.route = newQoryRoute(spec.QoryRoute, r.sessions, r.writeRouteEgress, spec.Report)
 	}
@@ -875,8 +876,8 @@ func (r *Run) write(typ string, data any) {
 	r.record(typ, data)
 }
 
-// writeRouteEgress writes data, a decision of the route to link.QoryHost, as a
-// dev.qory.run.egress, with the mode of the policy in force. The run's masker replaces
+// writeRouteEgress writes data, a decision of the route to link.QoryHost or the
+// forwarder's refusal of a request to link.RunAPIHost, as a dev.qory.run.egress, with the mode of the policy in force. The run's masker replaces
 // a secret of the run in the path, as in the runtime's events.
 func (r *Run) writeRouteEgress(data map[string]any) {
 	if p, ok := data["path"].(string); ok {

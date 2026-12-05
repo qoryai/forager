@@ -38,7 +38,9 @@ session has a password of that session, `http://qory:<password>@qory-proxy:3128`
 session with `SessionSpec.Build` set, one that builds an image, gets
 `http://qory-proxy:3128` with no password, so no password can reach the image it builds.
 It reaches the hosts the policy allows, but not `host.qory.invalid`, and its requests to
-the run API carry session `0`.
+the run API get the forwarder's `403` `run_api_no_session`: the run API takes a request
+only from the agent's container of the session that runs, with that session's
+password.
 
 A value that the server, the run, the machine or the harness passes for any of these
 names is denied: see the contract's
@@ -1260,8 +1262,9 @@ wall, separate from the machine's:
   `HTTPS_PROXY` build arguments. A `RUN` step that writes its environment into a layer
   writes no proxy password. Through that proxy, those containers and builds reach the
   hosts the policy allows, but not `host.qory.invalid`, and their requests to the run
-  API carry session `0`. The agent's environment keeps the session's password: a
-  container that the agent passes it to reaches both.
+  API get the forwarder's `403` `run_api_no_session`. The agent's environment keeps the
+  session's password: a container that the agent passes it to reaches the route, and
+  the run API while its requests come from the agent container's address.
 - Unless the enclosure's environment has a non-empty `DOCKER_CONFIG`, the image's
   included, the agent's docker configuration is `/run/qory/docker` and its
   `config.json`, the agent's, 0700 and 0600, in a `/run/qory` that is root's, mode

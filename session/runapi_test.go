@@ -533,8 +533,9 @@ func (s *syncWriter) has(part string) bool {
 
 // TestAFilesEndReachesTheCallerOnEveryPath pins that the abort of a file that fails its
 // digest stays a read error at the caller on each path from the gateway: the client of
-// Run.RunAPI, the forwarder of a run without a wall, and the wall's relay with the
-// run's forwarder for a wall, on one machine and behind a separate gateway.
+// Run.RunAPI and the forwarder of a run without a wall, on one machine and behind a
+// separate gateway. Through the wall's relay with the run's forwarder for a wall, with
+// no session running, each file request gets the 403 run_api_no_session.
 func TestAFilesEndReachesTheCallerOnEveryPath(t *testing.T) {
 	ctx := context.Background()
 	check := func(t *testing.T, sp runSpec) {
@@ -561,7 +562,16 @@ func TestAFilesEndReachesTheCallerOnEveryPath(t *testing.T) {
 			}
 			fileEnds(t, throughProxy(u), base)
 		})
-		t.Run("the wall's relay", func(t *testing.T) { fileEnds(t, throughRelay(t, r), base) })
+		// With no session running, the wall's forwarder sends nothing of a request to the
+		// run API on; e2e reads a file through the wall from a session.
+		t.Run("the wall's relay", func(t *testing.T) {
+			c := throughRelay(t, r)
+			for _, name := range []string{"good", "bad"} {
+				if status, b, _ := readFile(t, c, base, name); status != http.StatusForbidden || !bytes.Contains(b, []byte(link.RunAPINoSession)) {
+					t.Errorf("the %s file with no session: %d %s", name, status, b)
+				}
+			}
+		})
 	}
 	t.Run("on one machine", func(t *testing.T) {
 		c := newControl(t)
@@ -578,16 +588,49 @@ func TestAFilesEndReachesTheCallerOnEveryPath(t *testing.T) {
 	})
 }
 
-// TestASetupContainersPostToTheRunAPIIsChecked pins Run.SetRunAPICheck, called after
-// Open, for the setup container, which reaches the proxy through the run's forwarder as
-// the agent does: a POST under QORY_RUN_API for which the check returns a refusal gets
-// the refusal and never reaches the gateway's proxy, and one for which it returns nil,
-// nil reaches it.
-func TestASetupContainersPostToTheRunAPIIsChecked(t *testing.T) {
-	sp, g := specGateway(t, "FAKE_EXIT=0")
-	hasRunAPI(g)
-	w := &setupWall{}
+// runningAgent opens sp's run behind a launchWall, runs before on it when set, then
+// starts a join of sp's session, which sleeps, and returns the run, the wall and the
+// session's proxy password once the wall wrapped its launch. The join ends, and the
+// run closes, at the test's end.
+func runningAgent(t *testing.T, sp runSpec, before func(*session.Run, *launchWall)) (*session.Run, *launchWall, string) {
+	t.Helper()
+	sleeps(&sp, 30*time.Second)
+	sp.Timeout = 20 * time.Second
+	w := &launchWall{launched: make(chan wall.Launch, 1)}
 	sp.Wall, sp.Image = w, "example.com/agent:1"
+	ctx, cancel := context.WithCancel(context.Background())
+	r, err := session.Open(ctx, opened(sp))
+	if err != nil {
+		cancel()
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { r.Close(context.Background(), session.Outcome{State: event.StateCancelled}) })
+	if before != nil {
+		before(r, w)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		r.Join(ctx, sp.SessionSpec)
+	}()
+	t.Cleanup(func() { cancel(); <-done })
+	select {
+	case l := <-w.launched:
+		return r, w, l.ProxyPassword
+	case <-time.After(10 * time.Second):
+		t.Fatal("the session's launch was not wrapped")
+		return nil, nil, ""
+	}
+}
+
+// TestAnAgentsPostToTheRunAPIIsChecked pins Run.SetRunAPICheck, called after Open: a
+// POST of the running session's agent under QORY_RUN_API for which the check returns a
+// refusal gets the refusal and never reaches the gateway's proxy, and one for which it
+// returns nil, nil reaches it. The setup container's POST gets the 403
+// run_api_no_session and reaches neither the check nor the proxy.
+func TestAnAgentsPostToTheRunAPIIsChecked(t *testing.T) {
+	sp, g := specGateway(t)
+	hasRunAPI(g)
 	var mu sync.Mutex
 	var paths []string
 	check := func(_ context.Context, req session.RunAPIRequest) (*session.RunAPIRefusal, error) {
@@ -599,34 +642,20 @@ func TestASetupContainersPostToTheRunAPIIsChecked(t *testing.T) {
 		}
 		return nil, nil
 	}
-	ctx := context.Background()
-	r, err := session.Open(ctx, opened(sp))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer r.Close(ctx, session.Outcome{State: event.StateCancelled})
-	if err := r.SetRunAPICheck(check); err != nil {
-		t.Fatal(err)
-	}
-	if err := r.Setup(ctx, session.SetupSpec{Dir: sp.Dir, Commands: twoCommands[:1]}); err != nil {
-		t.Fatal(err)
-	}
-	target := link.RunAPIURL(r.ID()) + "/artifacts"
-	// send writes body in a POST to the setup container's proxy, after the relay's
-	// preamble, as the wall's relay sends it, and returns the reply.
-	send := func(body string) string {
-		c, err := net.Dial("tcp", w.setup.Proxy)
-		if err != nil {
+	r, w, password := runningAgent(t, sp, func(r *session.Run, w *launchWall) {
+		if err := r.SetRunAPICheck(check); err != nil {
 			t.Fatal(err)
 		}
-		defer c.Close()
-		fmt.Fprintf(c, "%sPOST %s HTTP/1.1\r\nHost: %s\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s",
-			relayLines(w.setup.ProxyToken, w.setup.ProxyPeer), target, link.RunAPIHost, len(body), body)
-		c.SetReadDeadline(time.Now().Add(10 * time.Second))
-		b, _ := io.ReadAll(c)
-		return string(b)
+		if err := r.Setup(context.Background(), session.SetupSpec{Dir: sp.Dir, Commands: twoCommands[:1]}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	target := link.RunAPIURL(r.ID()) + "/artifacts"
+	post := func(body string) string {
+		return fmt.Sprintf("POST %s HTTP/1.1\r\nHost: %s\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s", target, link.RunAPIHost, len(body), body)
 	}
-	out := send(`{"artifacts":[{"name":"failing"}]}`)
+	addr, token := r.WallProxy()
+	out := fromAgent(t, addr, token, password, post(`{"artifacts":[{"name":"failing"}]}`))
 	if !strings.HasPrefix(out, "HTTP/1.1 422 Unprocessable Entity\r\n") ||
 		!strings.HasSuffix(out, `{"error":"push_checks_failed","message":"Fix the failing test, then push again."}`) {
 		t.Errorf("the refused POST got %q", out)
@@ -634,7 +663,13 @@ func TestASetupContainersPostToTheRunAPIIsChecked(t *testing.T) {
 	if got := g.Proxied(); slices.Contains(got, "POST "+target) {
 		t.Errorf("the refused POST reached the proxy: %q", got)
 	}
-	if out := send(`{"artifacts":[{"name":"report.md"}]}`); !strings.HasPrefix(out, "HTTP/1.1 200 OK\r\n") {
+	if out := relayed(t, w.setup.Proxy, w.setup.ProxyToken, w.setup.ProxyPeer, post(`{"artifacts":[{"name":"report.md"}]}`)); !strings.HasPrefix(out, "HTTP/1.1 403 Forbidden\r\n") || !strings.Contains(out, link.RunAPINoSession) {
+		t.Errorf("the setup container's POST got %q", out)
+	}
+	if got := g.Proxied(); slices.Contains(got, "POST "+target) {
+		t.Errorf("the setup container's POST reached the proxy: %q", got)
+	}
+	if out := fromAgent(t, addr, token, password, post(`{"artifacts":[{"name":"report.md"}]}`)); !strings.HasPrefix(out, "HTTP/1.1 200 OK\r\n") {
 		t.Errorf("the POST the check let pass got %q", out)
 	}
 	if got := g.Proxied(); !slices.Contains(got, "POST "+target) {
@@ -648,38 +683,30 @@ func TestASetupContainersPostToTheRunAPIIsChecked(t *testing.T) {
 }
 
 // TestACheckedPostThatExpectsAContinueReachesTheRoute pins Expect: 100-continue through
-// the forwarder with a check and a real gateway's run API route: the program reads the
-// forwarder's 100 Continue, sends the body, then reads the route's 100 Continue and the
-// route's reply, the control plane's 201.
+// the forwarder with a check and a real gateway's run API route: the running session's
+// agent reads the forwarder's 100 Continue, sends the body, then reads the route's 100
+// Continue and the route's reply, the control plane's 201.
 func TestACheckedPostThatExpectsAContinueReachesTheRoute(t *testing.T) {
 	c := newControl(t)
 	c.runAPI.Store(true)
-	sp := spec(t, "FAKE_EXIT=0")
-	sp.Timeout = 20 * time.Second
+	sp := spec(t)
 	sp.RunID = event.NewRunID()
 	startGateway(t, &sp, gateway.Config{Server: c.server(), Heartbeat: time.Second})
-	w := &setupWall{}
-	sp.Wall, sp.Image = w, "example.com/agent:1"
-	ctx := context.Background()
-	r, err := session.Open(ctx, opened(sp))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer r.Close(ctx, session.Outcome{State: event.StateCancelled})
-	if err := r.SetRunAPICheck(func(context.Context, session.RunAPIRequest) (*session.RunAPIRefusal, error) { return nil, nil }); err != nil {
-		t.Fatal(err)
-	}
-	if err := r.Setup(ctx, session.SetupSpec{Dir: sp.Dir, Commands: twoCommands[:1]}); err != nil {
-		t.Fatal(err)
-	}
-	conn, err := net.Dial("tcp", w.setup.Proxy)
+	r, _, password := runningAgent(t, sp, func(r *session.Run, _ *launchWall) {
+		if err := r.SetRunAPICheck(func(context.Context, session.RunAPIRequest) (*session.RunAPIRefusal, error) { return nil, nil }); err != nil {
+			t.Fatal(err)
+		}
+	})
+	addr, token := r.WallProxy()
+	conn, err := net.Dial("tcp", addr)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer conn.Close()
 	const body = `{"artifacts":[]}`
-	fmt.Fprintf(conn, "%sPOST %s/artifacts HTTP/1.1\r\nHost: %s\r\nContent-Type: application/json\r\nExpect: 100-continue\r\nContent-Length: %d\r\n\r\n",
-		relayLines(w.setup.ProxyToken, w.setup.ProxyPeer), link.RunAPIURL(r.ID()), link.RunAPIHost, len(body))
+	login := "Proxy-Authorization: Basic " + base64.StdEncoding.EncodeToString([]byte(link.ProxyUser+":"+password))
+	fmt.Fprintf(conn, "%s%sPOST %s/artifacts HTTP/1.1\r\n%s\r\nHost: %s\r\nContent-Type: application/json\r\nExpect: 100-continue\r\nContent-Length: %d\r\n\r\n",
+		link.RelayLine(token), link.RelayPeerLine(agentAddr), link.RunAPIURL(r.ID()), login, link.RunAPIHost, len(body))
 	conn.SetReadDeadline(time.Now().Add(15 * time.Second))
 	br := bufio.NewReader(conn)
 	readContinue := func(who string) {
@@ -734,35 +761,26 @@ func relayed(t *testing.T, addr, token string, peer bool, what string) string {
 }
 
 // TestAWalledRunWithoutTheCheckPassesPostsUnchecked pins a walled run with a control
-// plane whose caller never calls Run.SetRunAPICheck: the setup container's POST to the
+// plane whose caller never calls Run.SetRunAPICheck: the running session's POST to the
 // run API reaches the gateway's proxy unchecked and gets its reply. The forwarder reads
 // one request per connection all the same, to set the session on it: a GET kept alive
 // after the POST gets nothing, and a GET whose head is over the forwarder's limits gets
 // 431.
 func TestAWalledRunWithoutTheCheckPassesPostsUnchecked(t *testing.T) {
-	sp, g := specGateway(t, "FAKE_EXIT=0")
+	sp, g := specGateway(t)
 	hasRunAPI(g)
-	w := &setupWall{}
-	sp.Wall, sp.Image = w, "example.com/agent:1"
-	ctx := context.Background()
-	r, err := session.Open(ctx, opened(sp))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer r.Close(ctx, session.Outcome{State: event.StateCancelled})
-	if err := r.Setup(ctx, session.SetupSpec{Dir: sp.Dir, Commands: twoCommands[:1]}); err != nil {
-		t.Fatal(err)
-	}
+	r, _, password := runningAgent(t, sp, nil)
+	addr, token := r.WallProxy()
 	target := link.RunAPIURL(r.ID()) + "/artifacts"
 	const body = `{"artifacts":[{"name":"failing"}]}`
-	out := relayed(t, w.setup.Proxy, w.setup.ProxyToken, w.setup.ProxyPeer,
+	out := fromAgent(t, addr, token, password,
 		fmt.Sprintf("POST %s HTTP/1.1\r\nHost: %s\r\nContent-Length: %d\r\n\r\n%s", target, link.RunAPIHost, len(body), body)+
 			"GET http://api.example/kept HTTP/1.1\r\nHost: api.example\r\nConnection: close\r\n\r\n")
 	if n := strings.Count(out, "HTTP/1.1 200 OK\r\n"); n != 1 {
 		t.Errorf("the program got %d replies of 200: %q", n, out)
 	}
 	big := strings.Repeat("a", 10<<10)
-	out = relayed(t, w.setup.Proxy, w.setup.ProxyToken, w.setup.ProxyPeer,
+	out = fromAgent(t, addr, token, password,
 		"GET http://api.example/large HTTP/1.1\r\nHost: api.example\r\nX-Large: "+big+"\r\nConnection: close\r\n\r\n")
 	if !strings.HasPrefix(out, "HTTP/1.1 431 ") {
 		t.Errorf("the large head got %q", out)
@@ -832,13 +850,17 @@ func TestSetRunAPICheckIsRefusedWhenItCannotCheckEveryRequest(t *testing.T) {
 			t.Fatalf("the early request got %q", out)
 		}
 		refused(t, r.SetRunAPICheck(pass), "Call SetRunAPICheck before the wall's relay connects to the run's proxy")
-		// The forwarder is as it was: a POST after the call passes unchecked.
+		// The forwarder is as it was: it has no check, and a POST with no session running
+		// gets the 403 run_api_no_session.
+		if session.RunAPICheckSet(r) {
+			t.Error("the forwarder has a check after the refused call")
+		}
 		target := link.RunAPIURL(r.ID()) + "/artifacts"
 		out := relayed(t, addr, token, r.RelayPeer(), fmt.Sprintf("POST %s HTTP/1.1\r\nHost: %s\r\nContent-Length: 2\r\n\r\n{}", target, link.RunAPIHost))
-		if !strings.HasPrefix(out, "HTTP/1.1 200 OK\r\n") {
+		if !strings.HasPrefix(out, "HTTP/1.1 403 Forbidden\r\n") || !strings.Contains(out, link.RunAPINoSession) {
 			t.Errorf("the POST after the call got %q", out)
 		}
-		if got := g.Proxied(); !slices.Contains(got, "POST "+target) {
+		if got := g.Proxied(); slices.Contains(got, "POST "+target) {
 			t.Errorf("the proxy got %q", got)
 		}
 	})
@@ -859,9 +881,14 @@ func TestSetRunAPICheckIsRefusedWhenItCannotCheckEveryRequest(t *testing.T) {
 		if err := r.SetRunAPICheck(refuse); err != nil {
 			t.Fatal(err)
 		}
+		if !session.RunAPICheckSet(r) {
+			t.Error("the forwarder has no check after the call")
+		}
+		// With no session running, the POST gets the 403 run_api_no_session before the
+		// check.
 		target := link.RunAPIURL(r.ID()) + "/artifacts"
 		out := relayed(t, addr, token, r.RelayPeer(), fmt.Sprintf("POST %s HTTP/1.1\r\nHost: %s\r\nContent-Length: 2\r\n\r\n{}", target, link.RunAPIHost))
-		if !strings.HasPrefix(out, "HTTP/1.1 422 Unprocessable Entity\r\n") {
+		if !strings.HasPrefix(out, "HTTP/1.1 403 Forbidden\r\n") || !strings.Contains(out, link.RunAPINoSession) {
 			t.Errorf("the POST after the call got %q", out)
 		}
 		if got := g.Proxied(); slices.Contains(got, "POST "+target) || slices.Contains(got, "GET http://api.example/stray") {
@@ -892,9 +919,11 @@ func TestSetRunAPICheckIsRefusedWhenItCannotCheckEveryRequest(t *testing.T) {
 }
 
 // TestSetRunAPICheckBesideSetupJoinAndClose pins Run.SetRunAPICheck called while a Setup,
-// a Join or a Close of the run begins, from another goroutine: either the call fails, or
-// a POST to the run API through the run's forwarder after the Setup or the Join is
-// checked; and the Close never fails because of the call. Run it with -race.
+// a Join or a Close of the run begins, from another goroutine: either the call fails and
+// the run's forwarder has no check, or it succeeds and the forwarder has it; a POST to
+// the run API after the Setup or the Join, with no session running, gets the 403
+// run_api_no_session either way; and the Close never fails because of the call. Run it
+// with -race.
 func TestSetRunAPICheckBesideSetupJoinAndClose(t *testing.T) {
 	ctx := context.Background()
 	refuse := func(context.Context, session.RunAPIRequest) (*session.RunAPIRefusal, error) {
@@ -922,21 +951,26 @@ func TestSetRunAPICheckBesideSetupJoinAndClose(t *testing.T) {
 		wg.Wait()
 		return r, g, callErr, otherErr
 	}
-	// checked sends a POST to the run API through the run's forwarder and reports whether
-	// the check refused it, as the call succeeded, or it reached the proxy, as it failed.
+	// checked reports whether the run's forwarder has the check, as the call succeeded,
+	// or has none, as it failed; and sends a POST to the run API through the forwarder
+	// with no session running, which gets the 403 run_api_no_session before any check
+	// and reaches no proxy.
 	checked := func(t *testing.T, r *session.Run, g *linktest.Fake, callErr error, fix string) {
 		t.Helper()
+		set := session.RunAPICheckSet(r)
 		addr, token := r.WallProxy()
 		target := link.RunAPIURL(r.ID()) + "/artifacts"
 		out := relayed(t, addr, token, r.RelayPeer(), fmt.Sprintf("POST %s HTTP/1.1\r\nHost: %s\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}", target, link.RunAPIHost))
-		reached := slices.Contains(g.Proxied(), "POST "+target)
+		if slices.Contains(g.Proxied(), "POST "+target) || !strings.HasPrefix(out, "HTTP/1.1 403 ") || !strings.Contains(out, link.RunAPINoSession) {
+			t.Errorf("the POST with no session got %q", out)
+		}
 		switch {
-		case callErr == nil && (reached || !strings.HasPrefix(out, "HTTP/1.1 422 ")):
-			t.Errorf("the call succeeded, and the POST got %q, reaching the proxy %v", out, reached)
+		case callErr == nil && !set:
+			t.Error("the call succeeded, and the forwarder has no check")
 		case callErr != nil && !strings.HasPrefix(callErr.Error(), fix):
 			t.Errorf("the call returned %v, want an error that starts %q", callErr, fix)
-		case callErr != nil && !reached:
-			t.Errorf("the call failed, and the POST got %q without reaching the proxy", out)
+		case callErr != nil && set:
+			t.Errorf("the call failed with %v, and the forwarder has a check", callErr)
 		}
 	}
 	t.Run("Setup", func(t *testing.T) {
@@ -981,7 +1015,8 @@ func TestSetRunAPICheckBesideSetupJoinAndClose(t *testing.T) {
 // TestAWalledRunWithARunAPIStampsTheSession pins the wiring of a walled run with a
 // control plane and no route: the relay writes the peer line, the session's launch has a
 // proxy password, and a request to the run API with that password reaches the proxy with
-// Qory-Session: 1 from the agent's address and 0 from the setup container's.
+// Qory-Session: 1 from the agent's address; from the setup container's it gets the 403
+// run_api_no_session, reaches no proxy, and the run's record has its refusal.
 func TestAWalledRunWithARunAPIStampsTheSession(t *testing.T) {
 	sp, g := specGateway(t)
 	hasRunAPI(g)
@@ -1021,7 +1056,7 @@ func TestAWalledRunWithARunAPIStampsTheSession(t *testing.T) {
 	password, _ := u.User.Password()
 	login := "Proxy-Authorization: Basic " + base64.StdEncoding.EncodeToString([]byte(u.User.Username()+":"+password)) + "\r\n"
 	get := "GET " + link.RunAPIURL(r.ID()) + "/work-item HTTP/1.1\r\nHost: " + link.RunAPIHost + "\r\n" + login + "\r\n"
-	for _, peer := range []netip.Addr{agentAddr, setupPeer} {
+	for peer, want := range map[netip.Addr]string{agentAddr: "HTTP/1.1 200 OK\r\n", setupPeer: "HTTP/1.1 403 Forbidden\r\n"} {
 		c, err := net.Dial("tcp", w.setup.Proxy)
 		if err != nil {
 			t.Fatal(err)
@@ -1030,12 +1065,21 @@ func TestAWalledRunWithARunAPIStampsTheSession(t *testing.T) {
 		c.SetReadDeadline(time.Now().Add(10 * time.Second))
 		b, _ := io.ReadAll(c)
 		c.Close()
-		if !strings.HasPrefix(string(b), "HTTP/1.1 200 OK\r\n") {
+		if !strings.HasPrefix(string(b), want) || (peer == setupPeer && !strings.Contains(string(b), `"error":"`+link.RunAPINoSession+`"`)) {
 			t.Errorf("from %s: %q", peer, b)
 		}
 	}
-	if got := g.Sessions(); !slices.Equal(got, []string{"1", "0"}) {
-		t.Errorf("the proxy got Qory-Session %q, want 1 from the agent's address and 0 from the setup container's", got)
+	if got := g.Sessions(); !slices.Equal(got, []string{"1"}) {
+		t.Errorf("the proxy got Qory-Session %q, want 1 from the agent's address alone", got)
+	}
+	refusals := 0
+	for _, e := range ofType(events(t, &session.Result{Dir: r.Dir()}), event.RunEgress) {
+		if d, _ := e["data"].(map[string]any); d["channel"] == link.RunAPIChannel && d["decision"] == "denied" && d["status"] == float64(http.StatusForbidden) {
+			refusals++
+		}
+	}
+	if refusals != 1 {
+		t.Errorf("the run's record has %d refusals of the run API, want 1", refusals)
 	}
 	os.WriteFile(done, nil, 0o600)
 	if err := <-results; err != nil {
@@ -1049,8 +1093,8 @@ func TestAWalledRunWithARunAPIStampsTheSession(t *testing.T) {
 // TestABuildSessionHasNoProxyPassword pins a walled build session, SessionSpec.Build,
 // in a run with a route and a run API: its launch gets a proxy URL with no user name or
 // password; its request to the route goes to the gateway's proxy and reaches no
-// handler; its request to the run API reaches the proxy with Qory-Session: 0; and its
-// request to an ordinary host reaches the proxy as any session's does.
+// handler; its request to the run API gets the 403 run_api_no_session and reaches no
+// proxy; and its request to an ordinary host reaches the proxy as any session's does.
 func TestABuildSessionHasNoProxyPassword(t *testing.T) {
 	sp, g := specGateway(t)
 	hasRunAPI(g)
@@ -1081,18 +1125,18 @@ func TestABuildSessionHasNoProxyPassword(t *testing.T) {
 		return string(b)
 	}
 	runAPI := link.RunAPIURL(s.r.ID()) + "/work-item"
-	if out := send(runAPI, link.RunAPIHost); !strings.HasPrefix(out, "HTTP/1.1 200 OK\r\n") {
+	if out := send(runAPI, link.RunAPIHost); !strings.HasPrefix(out, "HTTP/1.1 403 Forbidden\r\n") || !strings.Contains(out, `"error":"`+link.RunAPINoSession+`"`) {
 		t.Errorf("the run API: %q", out)
 	}
 	if out := send("http://example.com/", "example.com"); !strings.HasPrefix(out, "HTTP/1.1 200 OK\r\n") {
 		t.Errorf("an ordinary host: %q", out)
 	}
-	want := []string{"GET " + link.QoryHostURL + "/tests", "GET " + runAPI, "GET http://example.com/"}
+	want := []string{"GET " + link.QoryHostURL + "/tests", "GET http://example.com/"}
 	if got := g.Proxied(); !slices.Equal(got, want) {
 		t.Errorf("the proxy got %q, want %q", got, want)
 	}
-	if got := g.Sessions(); !slices.Equal(got, []string{"", "0", ""}) {
-		t.Errorf("the proxy got Qory-Session %q, want 0 on the run API request alone", got)
+	if got := g.Sessions(); !slices.Equal(got, []string{"", ""}) {
+		t.Errorf("the proxy got Qory-Session %q, want none", got)
 	}
 	if got := h.got(); len(got) != 0 {
 		t.Errorf("the handler got %q from a build session", got)

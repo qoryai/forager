@@ -3,6 +3,7 @@ package session
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -185,37 +186,108 @@ func TestAConnectionHeaderKeepsTheStamp(t *testing.T) {
 	}
 }
 
-// TestRequestsOfNoSessionAreStampedZero pins the stamp 0: no password, as the setup
-// container sends a request; the session's password from another address than the
-// agent container's; another password; two passwords; and the password of a session
-// that ended. A wall that reports no address counts the password alone.
-func TestRequestsOfNoSessionAreStampedZero(t *testing.T) {
-	s, closeOne := stampTable()
-	f, st, _ := stampedForwarder(t, s, nil)
-	setup := netip.MustParseAddr("10.89.0.9")
-	send := func(peer netip.Addr, header ...string) {
-		readAllOf(relayFrom(t, f, peer, toRunAPI("GET", "/work-item", "", header...)))
+// noSession fails the test unless out is the forwarder's 403 run_api_no_session.
+func noSession(t *testing.T, what, out string) {
+	t.Helper()
+	if status, code := errorOf(t, out); status != http.StatusForbidden || code != link.RunAPINoSession {
+		t.Errorf("%s: %q, want the 403 %s", what, out, link.RunAPINoSession)
 	}
-	send(agentAddr)
-	send(setup, loginOf(routePassword))
-	send(agentAddr, loginOf(routePassword2))
-	send(agentAddr, loginOf(routePassword), loginOf(routePassword))
-	send(agentAddr, loginOf(routePassword))
+}
+
+// TestRequestsOfNoSessionAreRefused pins the refusal of a request to the run API that
+// no running session sent, a GET and a checked POST alike: no password from the agent
+// container's address, as a container the agent starts with nested Docker sends it; no
+// password from another address, as the setup container sends it; the session's
+// password from another address; another password; two passwords; and the password of
+// a session that ended. Each gets the 403 run_api_no_session, nothing of it reaches the
+// proxy or the check, and the run's record gets one refusal a second. The running
+// session's own request goes on with its number, and so does that of session 2, which
+// starts after session 1 ended, with its own password from its own container's
+// address. A wall that reports no address counts the password alone.
+func TestRequestsOfNoSessionAreRefused(t *testing.T) {
+	agent2 := netip.MustParseAddr("127.0.0.2")
+	setup := netip.MustParseAddr("10.89.0.9")
+	running := agentAddr
+	s := newSessionTable(context.Background(), nil)
+	s.agent = func(context.Context) ([]netip.Addr, error) { return []netip.Addr{running}, nil }
+	now := time.Unix(1000, 0)
+	s.now = func() time.Time { return now }
+	recs := &routeRecords{}
+	s.record = recs.record
+	closeOne := s.open(1, routePassword, false)
+	calls := &checkCalls{}
+	f, st, _ := stampedForwarder(t, s, &runAPICheck{check: calls.check, runID: checkRunID})
+	send := func(peer netip.Addr, method string, header ...string) string {
+		path := "/work-item"
+		if method == http.MethodPost {
+			path = "/verdict"
+		}
+		return readAllOf(relayFrom(t, f, peer, toRunAPI(method, path, "{}", header...)))
+	}
+	refused := []struct {
+		what   string
+		peer   netip.Addr
+		header []string
+	}{
+		{"no password from the agent's address", agentAddr, nil},
+		{"no password from the setup container", setup, nil},
+		{"the password from another address", setup, []string{loginOf(routePassword)}},
+		{"another password", agentAddr, []string{loginOf(routePassword2)}},
+		{"two passwords", agentAddr, []string{loginOf(routePassword), loginOf(routePassword)}},
+	}
+	for _, c := range refused {
+		noSession(t, c.what+", a GET", send(c.peer, http.MethodGet, c.header...))
+		noSession(t, c.what+", a POST", send(c.peer, http.MethodPost, c.header...))
+	}
+	if got := recs.got(); len(got) != 1 {
+		t.Errorf("the record got %d refusals within a second, want 1", len(got))
+	} else if want := map[string]any{"host": link.RunAPIHost, "port": 80, "method": "HTTP", "request_method": "GET", "path": stampPath("/work-item"),
+		"channel": link.RunAPIChannel, "rule": link.RunAPIRule, "decision": "denied", "outcome": "refused", "status": http.StatusForbidden}; !recordHas(got[0], want) {
+		t.Errorf("the refusal's record %v, want %v", got[0], want)
+	}
+	now = now.Add(time.Second)
+	noSession(t, "a second later", send(agentAddr, http.MethodGet))
+	if got := recs.got(); len(got) != 2 {
+		t.Errorf("the record got %d refusals in two seconds, want 2", len(got))
+	}
+	send(agentAddr, http.MethodGet, loginOf(routePassword))
+	send(agentAddr, http.MethodPost, loginOf(routePassword))
 	closeOne()
+	noSession(t, "the password of a session that ended", send(agentAddr, http.MethodGet, loginOf(routePassword)))
+	running = agent2
 	s.open(2, routePassword2, false)
-	send(agentAddr, loginOf(routePassword))
-	if got, want := st.of(stampPath("/work-item")), []string{"0", "0", "0", "0", "1", "0"}; !slices.Equal(got, want) {
-		t.Errorf("Qory-Session %q, want %q", got, want)
+	noSession(t, "session 1's password while session 2 runs", send(agentAddr, http.MethodGet, loginOf(routePassword)))
+	noSession(t, "session 2's password from session 1's address", send(agentAddr, http.MethodGet, loginOf(routePassword2)))
+	send(agent2, http.MethodGet, loginOf(routePassword2))
+	send(agent2, http.MethodPost, loginOf(routePassword2))
+	if got, want := st.of(stampPath("/work-item")), []string{"1", "2"}; !slices.Equal(got, want) {
+		t.Errorf("the proxy got the GETs with Qory-Session %q, want %q", got, want)
+	}
+	if got, want := st.of(stampPath("/verdict")), []string{"1", "2"}; !slices.Equal(got, want) {
+		t.Errorf("the proxy got the POSTs with Qory-Session %q, want %q", got, want)
+	}
+	if got := calls.got(); len(got) != 2 || !slices.Equal(got[0].Header.Values(link.QorySessionHeader), []string{"1"}) || !slices.Equal(got[1].Header.Values(link.QorySessionHeader), []string{"2"}) {
+		t.Errorf("the check got %+v, want the POSTs of sessions 1 and 2", got)
 	}
 
 	s, _ = stampTable()
 	s.agent = nil
 	f, st, _ = stampedForwarder(t, s, nil)
-	send(setup, loginOf(routePassword))
-	send(setup)
-	if got, want := st.of(stampPath("/work-item")), []string{"1", "0"}; !slices.Equal(got, want) {
+	readAllOf(relayFrom(t, f, setup, toRunAPI("GET", "/work-item", "", loginOf(routePassword))))
+	noSession(t, "no password, a wall with no addresses", readAllOf(relayFrom(t, f, setup, toRunAPI("GET", "/work-item", ""))))
+	if got, want := st.of(stampPath("/work-item")), []string{"1"}; !slices.Equal(got, want) {
 		t.Errorf("a wall with no addresses: Qory-Session %q, want %q", got, want)
 	}
+}
+
+// recordHas reports whether rec has each member of want, numbers compared as ints.
+func recordHas(rec, want map[string]any) bool {
+	for k, v := range want {
+		if fmt.Sprint(rec[k]) != fmt.Sprint(v) {
+			return false
+		}
+	}
+	return true
 }
 
 // TestTheStampReadsOneRequestPerConnection pins a walled run with a run API and
@@ -293,10 +365,11 @@ func TestASessionTheRouteWasNotOpenToMissesTheRoute(t *testing.T) {
 	}
 }
 
-// TestAFailedLookupStampsZero pins the stamp after a failed call for the agent's
-// addresses: the request gets 0, and the report has the fix and the stamp's line, within
-// the same second as the route's report of a failed call, which keeps its line.
-func TestAFailedLookupStampsZero(t *testing.T) {
+// TestAFailedLookupRefusesTheRequest pins the stamp after a failed call for the agent's
+// addresses: the request gets 0, which the forwarder refuses, and the report has the fix
+// and the refusal's line, within the same second as the route's report of a failed
+// call, which keeps its line.
+func TestAFailedLookupRefusesTheRequest(t *testing.T) {
 	var lines []string
 	s := newSessionTable(context.Background(), func(l string) { lines = append(lines, l) })
 	now := time.Unix(1000, 0)
@@ -310,7 +383,7 @@ func TestAFailedLookupStampsZero(t *testing.T) {
 		t.Errorf("the stamp after a failed call is %d, want 0", n)
 	}
 	fix := "Check that the agent's container of session 1 runs: the wall returned no address."
-	want := []string{fix, routeLookupLine, fix, "The request to " + link.RunAPIHost + " went on with session 0, the number for no session."}
+	want := []string{fix, routeLookupLine, fix, "The request to " + link.RunAPIHost + " got 403 " + link.RunAPINoSession + ": no session it could come from."}
 	if !slices.Equal(lines, want) {
 		t.Errorf("the report has %q, want %q", lines, want)
 	}

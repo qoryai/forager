@@ -3,9 +3,11 @@ package session_test
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -23,6 +25,7 @@ import (
 	"github.com/qoryai/forager/link"
 	"github.com/qoryai/forager/server"
 	"github.com/qoryai/forager/session"
+	"github.com/qoryai/forager/wall"
 )
 
 // The tests of this file pin the link's host calls from the session's side,
@@ -277,6 +280,44 @@ func TestHostCallsBehindASeparateGateway(t *testing.T) {
 	}
 }
 
+// launchWall is a setupWall that sends each launch it wraps on launched, when there is
+// room, so a test reads the session's proxy password while the session runs.
+type launchWall struct {
+	setupWall
+	launched chan wall.Launch
+}
+
+func (w *launchWall) Prepare(ctx context.Context, req wall.Request) (wall.Enclosure, error) {
+	w.setupWall.Prepare(ctx, req)
+	return w, nil
+}
+
+func (w *launchWall) Wrap(ctx context.Context, l wall.Launch) (wall.Launch, error) {
+	select {
+	case w.launched <- l:
+	default:
+	}
+	return w.setupWall.Wrap(ctx, l)
+}
+
+// fromAgent writes what to addr as the wall's relay does for a connection from the
+// agent's container, agentAddr, with the session's proxy password in a
+// Proxy-Authorization line after the request line, and returns the reply.
+func fromAgent(t *testing.T, addr, token, password, what string) string {
+	t.Helper()
+	line, rest, _ := strings.Cut(what, "\r\n")
+	login := "Proxy-Authorization: Basic " + base64.StdEncoding.EncodeToString([]byte(link.ProxyUser+":"+password))
+	c, err := net.Dial("tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	io.WriteString(c, link.RelayLine(token)+link.RelayPeerLine(agentAddr)+line+"\r\n"+login+"\r\n"+rest)
+	c.SetReadDeadline(time.Now().Add(10 * time.Second))
+	b, _ := io.ReadAll(c)
+	return string(b)
+}
+
 // TestFindingsCallsInARunAPICheck pins the findings calls inside the check of
 // Run.SetRunAPICheck while a Join runs, on one machine and behind a separate gateway: the
 // check of a program's POST reads and sends findings, and each call returns well within
@@ -296,7 +337,8 @@ func TestFindingsCallsInARunAPICheck(t *testing.T) {
 				sp.RunID = event.NewRunID()
 				startGateway(t, &sp, gateway.Config{Server: c.server(), Heartbeat: time.Second})
 			}
-			sp.Wall, sp.Image = &setupWall{}, "example.com/agent:1"
+			w := &launchWall{launched: make(chan wall.Launch, 1)}
+			sp.Wall, sp.Image = w, "example.com/agent:1"
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			r, err := session.Open(ctx, opened(sp))
@@ -320,11 +362,14 @@ func TestFindingsCallsInARunAPICheck(t *testing.T) {
 				defer close(done)
 				r.Join(ctx, sp.SessionSpec)
 			}()
-			waitFor(t, func() bool {
-				return len(ofType(events(t, &session.Result{Dir: r.Dir()}), event.SessionStarted)) == 1
-			})
+			var launch wall.Launch
+			select {
+			case launch = <-w.launched:
+			case <-time.After(10 * time.Second):
+				t.Fatal("the session's launch was not wrapped")
+			}
 			addr, token := r.WallProxy()
-			out := relayed(t, addr, token, r.RelayPeer(), fmt.Sprintf("POST %s/artifacts HTTP/1.1\r\nHost: %s\r\nContent-Length: 2\r\n\r\n{}", link.RunAPIURL(r.ID()), link.RunAPIHost))
+			out := fromAgent(t, addr, token, launch.ProxyPassword, fmt.Sprintf("POST %s/artifacts HTTP/1.1\r\nHost: %s\r\nContent-Length: 2\r\n\r\n{}", link.RunAPIURL(r.ID()), link.RunAPIHost))
 			cancel()
 			<-done
 			if !strings.HasPrefix(out, "HTTP/1.1 422 ") {
@@ -438,7 +483,9 @@ func TestHostCallsInAClosedRun(t *testing.T) {
 
 // reachesNoHostCall fails the test unless no request of c, a client of a container's
 // way out, reaches a host call of the run runID: the run API route returns 404 for
-// each, and the proxy 403 for the local link's paths and the one address's.
+// each, or, through the wall's relay with no session running, the forwarder its 403
+// run_api_no_session; and the proxy 403 for the local link's paths and the one
+// address's.
 func reachesNoHostCall(t *testing.T, what string, c *http.Client, runID, oneAddress string) {
 	t.Helper()
 	var urls []string
@@ -471,8 +518,9 @@ func reachesNoHostCall(t *testing.T, what string, c *http.Client, runID, oneAddr
 			resp.Body.Close()
 			switch {
 			case strings.HasPrefix(u, link.RunAPIURL(runID)):
-				if resp.StatusCode != http.StatusNotFound || !bytes.Contains(b, []byte(`"not_found"`)) {
-					t.Errorf("%s: %s %s: %d %s, want the route's 404", what, method, u, resp.StatusCode, b)
+				noSession := resp.StatusCode == http.StatusForbidden && bytes.Contains(b, []byte(`"`+link.RunAPINoSession+`"`))
+				if !noSession && (resp.StatusCode != http.StatusNotFound || !bytes.Contains(b, []byte(`"not_found"`))) {
+					t.Errorf("%s: %s %s: %d %s, want the route's 404 or the forwarder's 403", what, method, u, resp.StatusCode, b)
 				}
 			case resp.StatusCode != http.StatusForbidden:
 				t.Errorf("%s: %s %s: %d %s, want the proxy's 403", what, method, u, resp.StatusCode, b)

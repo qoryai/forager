@@ -255,7 +255,8 @@ func eachNoContainerKept(err error) bool {
 // with an authority, the bundle, read-only: no harness home, run directory, hook socket
 // or engine socket. Its environment is the relay's proxy variables, the bundle's
 // variables, QORY_RUN_API for a run with a control plane and a setup without
-// Unprivileged, the run's placeholders, and then Env, which a caller fills from
+// Unprivileged, though its requests to the run API get the forwarder's 403
+// link.RunAPINoSession since no session sends them, the run's placeholders, and then Env, which a caller fills from
 // [Run.SetupEnv]. Env is refused before any step when it has a value for one of the
 // run's placeholders, [refusal.PlaceholderConflict]; a QORY_ name other than
 // QORY_RUN_SYSTEM and QORY_RUN_REPOSITORIES, or a name the machine's credentials are

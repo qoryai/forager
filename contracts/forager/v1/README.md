@@ -5701,12 +5701,16 @@ when any of its events:
   local link, or its run key's behind a separate gateway;
 - has a type the gateway writes, `dev.qory.run.registered` or
   `dev.qory.run.target_write`;
-- is a `dev.qory.run.egress` that is not a decision of the route to
-  `host.qory.invalid`: the gateway takes one only with `channel: qory_host`,
+- is a `dev.qory.run.egress` that is neither a decision of the route to
+  `host.qory.invalid` nor the forwarder's refusal of a run API request that no session
+  sent: the gateway takes the first only with `channel: qory_host`,
   `rule: wall:qory-host`, `host: host.qory.invalid`, `port: 80` and `method: HTTP`,
-  and with no `credential`, `tool` or `path_rule`. Its report line contains the first
-  field that differs and its value, such as `a run.egress from the session whose port
-  is 443, not 80`;
+  and the second only with `channel: run_api`, `rule: wall:run-api`,
+  `host: run-api.qory.invalid`, `port: 80`, `method: HTTP`, `decision: denied`,
+  `outcome: refused` and `status: 403` (§The run API, The record); each with no
+  `credential`, `tool` or `path_rule`. Its report line contains the first field that
+  differs and its value, such as `a run.egress from the session whose port is 443, not
+  80`;
 - is a `dev.qory.run.started` whose `opened_by` is not `run`, or whose `labels`
   differ from the run's labels as the gateway holds them, none behind a separate
   gateway;
@@ -6222,21 +6226,27 @@ takes off nothing of the forwarder's.
   the caller, Which program reaches it). `n` is the session whose password is in the
   request's one `Proxy-Authorization`, while that session runs, when the request comes
   from an address of that session's agent container by the relay's peer line. Behind a
-  wall that reports no agent address, the password alone counts. Every other request
-  gets `0`: one of the setup container, which has no password, one with no password or
-  another, and one with the password of a session that ended.
-- Setup commands in the agent's container get that session's number.
+  wall that reports no agent address, the password alone counts.
+- Behind a wall, every other request gets a `403` from the forwarder and goes no
+  further: no number is set, and nothing reaches the gateway or Qory Apiary. Such are
+  one with no password or another, from another address, or with the password of a
+  session that ended, and so one of the setup container, of After's container, of a
+  build session (`SessionSpec.Build` in Go), which has no proxy password, and of a
+  container or a build that the agent starts with nested Docker, through the proxy
+  nested Docker sets, which has no password (§The wall, Nested Docker). The `403` has
+  the JSON body `{"error":"run_api_no_session","message":"..."}` of a refusal of the
+  route (The record, below), with the message `Send run API requests from the agent's
+  container of the session that runs, through that session's proxy URL with its
+  password: the run API takes no request that no session sent, such as one from the
+  build session, the setup container or a container the agent started.` A failed call
+  for the agent container's addresses gets it too.
+- Setup commands in the agent's container get that session's number. So does a
+  container that the agent passes its proxy URL with the password to, while its
+  requests come from the agent container's address.
 - Without a wall, `n` is the session that the forwarder serves.
 - In host work, `Run.RunAPI`'s client sends the run's last session whose join the
   gateway answered `200`, `0` before the first.
 - A request through `Run.HostProxy` gets `0`.
-- After's container gets `0`: it starts after its session ended, and it has no proxy
-  password.
-- A build session, `SessionSpec.Build` in Go, gets `0`: it has no proxy password. It
-  has no setup commands.
-- A container or a build that the agent starts with nested Docker gets `0` through the
-  proxy nested Docker sets, which has no password (§The wall, Nested Docker). One that
-  the agent passes its proxy URL with the password to gets the session's number.
 - A step container and a setup with `Unprivileged` get no number: the gateway answers
   their requests `403` before it reads the header.
 
@@ -6423,7 +6433,13 @@ the `429` at once.
 
 **The record.** Each request writes one `dev.qory.run.egress` with `method: HTTP`,
 `channel: run_api`, `request_method`, `path`, `status` and the rule `wall:run-api`, in
-either mode. `decision` is `allowed` for a request the gateway sent, and `denied` for a
+either mode. The forwarder's `403` `run_api_no_session` behind a wall (The session,
+above) writes one too, in the session's batch, at most one a second: host
+`run-api.qory.invalid`, port `80`, `decision: denied`, `outcome: refused`, `status:
+403`, a `request_id`, and `request_method` and `path` as the route to the caller writes
+them (§The route to the caller), the path without the query, each segment decoded and
+escaped again, a secret as its phrase, cut at 1024 bytes. The gateway takes no other
+`run_api` decision from a session. `decision` is `allowed` for a request the gateway sent, and `denied` for a
 request it kept. For a request inside the five, `path` is `/v1/runs/<run_id>` and the
 path after it, each segment decoded and escaped again, with a phrase in place of a
 segment that decodes to a secret. A file request's `path` has the version id and the
@@ -8072,7 +8088,8 @@ starts and, as `HTTP_PROXY` and `HTTPS_PROXY` build arguments, to every build, s
 `RUN` step that writes its environment into a layer writes no proxy password. Through
 that proxy a container the agent starts reaches the hosts the policy allows; its
 requests to the route to the caller go to the gateway's proxy (§The route to the
-caller), and its requests to the run API are stamped `0`. The agent's environment keeps
+caller), and its requests to the run API get the forwarder's `403`
+`run_api_no_session` (§The run API, The session). The agent's environment keeps
 the session's proxy password: an agent that copies it into an image on purpose can, and
 the password works only while that session runs and from its agent container's address.
 The directory and its `config.json` belong to the agent's user, mode 0700 and 0600,

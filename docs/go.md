@@ -1105,7 +1105,8 @@ run would otherwise carry its programs' POSTs to the run API unchecked.
 The run's forwarder calls the check for every POST to `run-api.qory.invalid` under
 `/v1/runs/<run id>/`, with the path after the run's id, such as `/artifacts`, the header
 without hop-by-hop and `Proxy-` headers, and the whole body. The header has
-`Qory-Session`, the number of the session that sent the POST, `0` for none. GETs, other
+`Qory-Session`, the number of the session that sent the POST. A POST that no running
+session sent gets the forwarder's `403` `run_api_no_session` before the check. GETs, other
 methods, other hosts and CONNECTs pass unchecked.
 
 | The check returns | The program gets | The gateway gets |

@@ -30,8 +30,8 @@ type RunAPIRequest struct {
 	// Header is the request's header as the program sent it, without the hop-by-hop
 	// headers, the headers its Connection lists and every Proxy- header. It has the
 	// forwarder's link.QorySessionHeader in place of any the program sent, the number of
-	// the session that sent the POST, 0 for none, also when the program's Connection
-	// lists that header.
+	// the session that sent the POST, also when the program's Connection lists that
+	// header: behind a wall a POST that no running session sent never reaches the check.
 	Header http.Header
 	// Body is the whole body. The forwarder keeps a copy of it, so a change to Body
 	// changes nothing that the gateway gets.

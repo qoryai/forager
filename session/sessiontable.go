@@ -1,11 +1,17 @@
 package session
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net"
+	"net/http"
 	"net/netip"
+	"net/url"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -47,6 +53,11 @@ type sessionTable struct {
 	// lookupReported is when a failed call of agent was last reported, by the report's
 	// second line, so the route and the stamp each have their limit.
 	lookupReported map[string]time.Time
+	// record, when set, writes the forwarder's refusal of a request to the run API that
+	// no running session sent, a dev.qory.run.egress; refusedAt is when it last wrote
+	// one, so it writes at most one a second.
+	record    func(map[string]any)
+	refusedAt time.Time
 }
 
 // sessionPassword is the password of a walled session's proxy URL, and routed is true
@@ -199,14 +210,15 @@ func (s *sessionTable) reportLookup(n int, err error, then string) {
 
 // stampLookupLine is the second Report line of a failed call for the agent's addresses
 // of a request to the run API.
-var stampLookupLine = fmt.Sprintf("The request to %s went on with session 0, the number for no session.", link.RunAPIHost)
+var stampLookupLine = fmt.Sprintf("The request to %s got 403 %s: no session it could come from.", link.RunAPIHost, link.RunAPINoSession)
 
 // stampOf is the session that sent a request to the run API, which the forwarder
 // stamps on it: the walled session whose proxy URL's password is in logins, exactly
 // one, Basic, while that session runs, and from an address of its agent's container,
 // peer, when the table has agent. A wall that reports no addresses leaves agent unset,
 // and the password alone counts. It is 0 for none, and for a session that ended, whose
-// agent's container is gone.
+// agent's container is gone: the forwarder then refuses the request,
+// [sessionTable.refuseRunAPI].
 func (s *sessionTable) stampOf(ctx context.Context, logins []string, peer netip.Addr) int {
 	n := s.stampOfLogins(ctx, logins, peer)
 	if s.stamped != nil {
@@ -238,4 +250,49 @@ func (s *sessionTable) stampOfLogins(ctx context.Context, logins []string, peer 
 		return 0
 	}
 	return found
+}
+
+// runAPINoSessionText is the message of the forwarder's 403 to a request to the run API
+// that no running session sent.
+var runAPINoSessionText = "Send run API requests from the agent's container of the session that runs, through that session's proxy URL with its password: the run API takes no request that no session sent, such as one from the build session, the setup container or a container the agent started."
+
+// refuseRunAPI answers a walled run's request to the run API that no running session
+// sent, head with the rest of the connection in from, with a 403 run_api_no_session,
+// and writes the refusal to the run's record, at most one a second: a loop of a program
+// that is refused fills no record. Nothing of the request reaches the proxy.
+func (s *sessionTable) refuseRunAPI(c net.Conn, head []byte, from io.Reader) {
+	s.mu.Lock()
+	now := time.Now()
+	if s.now != nil {
+		now = s.now()
+	}
+	write := s.record != nil && (s.refusedAt.IsZero() || now.Sub(s.refusedAt) >= qoryHostRecordEvery || now.Before(s.refusedAt))
+	if write {
+		s.refusedAt = now
+	}
+	s.mu.Unlock()
+	if write {
+		s.record(runAPIRefusal(head))
+	}
+	replyRunAPI(c, from, -1, http.StatusForbidden, &RunAPIRefusal{Code: link.RunAPINoSession, Message: runAPINoSessionText})
+}
+
+// runAPIRefusal is the record of the forwarder's refusal of head, a request to the run
+// API that no running session sent: a dev.qory.run.egress of the run API's channel and
+// rule, denied with 403, with the request's method and path as the route's records
+// have them, and outside for a path it cannot read.
+func runAPIRefusal(head []byte) map[string]any {
+	line, _, _ := bytes.Cut(head, []byte("\n"))
+	method, rest, _ := strings.Cut(string(bytes.TrimSuffix(line, []byte("\r"))), " ")
+	target, _, _ := strings.Cut(rest, " ")
+	path := "outside"
+	if u, err := url.ParseRequestURI(target); err == nil {
+		path = shownQoryPath(u)
+	}
+	return map[string]any{
+		"host": link.RunAPIHost, "port": 80, "method": "HTTP",
+		"request_method": shownQoryMethod(method), "path": path, "request_id": newQoryRequestID(),
+		"channel": link.RunAPIChannel, "rule": link.RunAPIRule,
+		"decision": "denied", "outcome": "refused", "status": http.StatusForbidden,
+	}
 }

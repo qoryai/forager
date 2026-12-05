@@ -478,7 +478,8 @@ type SessionSpec struct {
 	// with no user name or password, so no process of its container can read a password
 	// and write it into the image. It reaches the hosts the policy allows as any session
 	// does. Its requests to host.qory.invalid go to the gateway's proxy, which denies
-	// them, and its requests to the run API are stamped session 0.
+	// them, and its requests to the run API get the forwarder's 403
+	// link.RunAPINoSession: no session sent them.
 	Build bool
 	// ForagerFiles are the absolute paths of the caller's files that are Forager's,
 	// such as the directory of qory's forager.yaml with the access key secret. A walled
