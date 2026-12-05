@@ -648,6 +648,35 @@ push proxy."
 - Every `dev.qory.run.policy_applied`, the open's and each join's, lists each item of a
   push credential with `purpose: push`.
 
+### Build-only credentials
+
+A run can build its image first and then run the agent in it. The build may need a
+credential that the agent must never get, such as one that pushes to the image
+registry. Mark that credential `build_only: true`:
+
+```json
+{"name": "registry_build", "build_only": true,
+ "apply": [{"hosts": ["registry.example"], "scheme": "basic", "username": "build",
+            "paths": ["/token"]}]}
+```
+
+- The run sets it only for the build join, the one session that builds the image. Then
+  the session switches the run to the built image. From the switch on, the gateway
+  drops the value, closes every connection that carried it, and leaves it out after
+  every reload and after a restart.
+- Until the switch, the gateway takes no join but the build join.
+- It may share a host and path with one other credential, such as the registry's read
+  credential: the build-only one is set until the switch, the other one after it.
+- A run has at most one. The run stops with `run_configuration_invalid` for:
+  - a second one: "Mark one credential build_only.";
+  - one with a `purpose`: "Remove build_only from the credential <name>, or its
+    purpose.";
+  - one with `placeholders` or `steps`: "Remove placeholders and steps from the
+    credential <name>.".
+
+The link side is in the contract, §The gateway's link, The build join and Switching
+the image.
+
 ### Package sources for steps
 
 Add `steps: "read"` to a host credential when a step must download from a private

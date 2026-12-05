@@ -1742,6 +1742,19 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Added
 
+- A run can build its image and then switch to it. A join request with `build: true`
+  is the build join: the gateway answers it with no session number, and the agent's
+  join after it is session 1. A new `POST <run.url>/<run_id>/image`, switch_image,
+  switches the run once to a pinned reference under `images.allow`, after the build
+  join's step (kind `build_join`) exited and before any other join. The built image
+  runs under the default image's runtime with no nested Docker. A credential with
+  `build_only: true` is set only until the switch: then the gateway drops it, closes
+  every connection that carried it, and leaves it out after every reload. While the run
+  holds one and has not switched, the gateway takes only the build join. New codes:
+  `join_in_build_phase`, `build_join_used`, `build_join_after_switch`,
+  `switch_not_ready`, `switch_after_join`, `image_switched` and `image_not_pinned`.
+  Behind a separate gateway the switch is kept in `image-switch.json`, and a restarted
+  gateway reopens the run in the switched image.
 - `gateway.Config.MaskShapes`: the key shapes a deployment adds to the default ones. The
   gateway replaces a match of either with `***` in the lines of an adapter and of a tool
   that it reports. `gateway.Start` checks them with `mask.Merge` and returns its error,
