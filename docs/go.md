@@ -247,9 +247,10 @@ res, err := run.Join(ctx, agentSpec)     // session 1, in the switched image
    removes the run's wall and starts it again for that image, and reloads the run's
    configuration, which no longer has the build-only credential, and records its
    `dev.qory.run.policy_applied`. The same ref again returns the same image. Another ref
-   after a switch returns "Open a new run to switch to another image". The gateway's
-   refusals keep their codes: `image_not_pinned`, `image_not_allowed`,
-   `switch_not_ready`, `switch_after_join` and `image_switched`.
+   after a switch returns "Open a new run to switch to another image", with no request.
+   A reference the gateway refuses is a `*session.Refusal` with its code:
+   `image_not_pinned` for one not pinned by digest, `image_not_allowed` for one under
+   none of the machine's allowed prefixes.
 3. **Before the switch.** In a run that had its build join, `Join`, `RunStep`, `Setup`
    and `FetchImage` return "Call SwitchImage before …" and write nothing, and so does a
    second build join ("Open a new run to build again"). `SwitchImage` refuses a run with

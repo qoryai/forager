@@ -273,6 +273,8 @@ One run, on a developer machine, with a server configured:
    URL for a run with a control plane (§The run API), `QORY_HOST_URL` to
    `http://host.qory.invalid` for a run with a route to its caller (§The route to the
    caller), and `QORY_HARNESS_HOME` to the harness's home when the launch spec has one.
+   The build join's session gets neither `QORY_SESSION`, `QORY_RUN_API` nor
+   `QORY_HOST_URL` (§The gateway's link, The build join).
    `QORY_SESSION` is the number the gateway assigns to the session's join, counted from
    1 in the run; the gateway also numbers a join that it refuses. Nothing else of
    Forager's enters the environment but the variables (§Variables) and the placeholders;
@@ -6217,8 +6219,8 @@ takes off nothing of the forwarder's.
 - A request through `Run.HostProxy` gets `0`.
 - After's container gets `0`: it starts after its session ended, and it has no proxy
   password.
-- A build session, `SessionSpec.Build` in Go, gets `0`, its setup commands too: it has
-  no proxy password.
+- A build session, `SessionSpec.Build` in Go, gets `0`: it has no proxy password. It
+  has no setup commands.
 - A container or a build that the agent starts with nested Docker gets `0` through the
   proxy nested Docker sets, which has no password (§The wall, Nested Docker). One that
   the agent passes its proxy URL with the password to gets the session's number.
