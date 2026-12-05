@@ -2850,7 +2850,7 @@ release may change what an existing document does, and says so under Upgrading.
 - `session.Run.SwitchImage(ctx, ref)` switches the run's image once, after its build
   join, to ref, the image the build made, pinned by digest, and returns the image the
   gateway decided. The session then starts the run's wall again for that image and
-  reloads the run's configuration. `FetchImage` then fetches it, and steps and joins run
+  reloads the run's configuration before it returns. `FetchImage` then fetches it, and steps and joins run
   in it. Before the switch, a run that had its build join refuses any other join,
   `RunStep`, `Setup`, `FetchImage`, `AgentEnv` and `SetupEnv`, and writes nothing. A
   run with no wall takes no build join. A build join whose request got no answer

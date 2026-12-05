@@ -71,6 +71,8 @@ func (r *Run) imageReady(what string) error {
 		return fmt.Errorf("Call SwitchImage before %s: the run had its build join, and runs nothing else until it switches to the image the build made.", what)
 	case r.switched != "" && r.enclosure == nil:
 		return fmt.Errorf("Call SwitchImage again with %s before %s: the wall did not start in the switched image.", r.imageShown(), what)
+	case r.switchUnloaded:
+		return fmt.Errorf("Call SwitchImage again with %s before %s: the run's policy after the switch did not load.", r.imageShown(), what)
 	}
 	return nil
 }
@@ -156,12 +158,15 @@ func (r *Run) sharedWithBuild(spec SessionSpec) error {
 // after it runs in it. The switch puts a new policy in force at the gateway, which
 // leaves the run's build-only credential out: the session takes the run's credential
 // hosts from the switch's answer, and reloads the policy and writes the reload's
-// dev.qory.run.policy_applied.
+// dev.qory.run.policy_applied before SwitchImage returns. A reload that fails is an
+// error, and every join and step returns one until SwitchImage with the same ref
+// loads it.
 //
 // A run switches once: after its build join exited, and before any other join or
 // step. The same ref again after a switch that succeeded sends the request again and
 // returns the same image, and starts the wall again only when its start failed the
-// first time. An error before the request means nothing changed: the run has no wall, a
+// first time, and reloads the policy again. An error before the request means nothing
+// changed: the run has no wall, a
 // call of the run is running, the run is closed, a host step is open, the run had no
 // build join, the run switched to another ref already, the setup
 // container runs, or a container of the run could not be removed. The run's masker
@@ -203,7 +208,8 @@ func (r *Run) SwitchImage(ctx context.Context, ref string) (img Image, err error
 		}
 		r.unflushed = false
 	}
-	sw, err := r.link.SwitchImage(ctx, r.disc.Run.URL, r.id, ref)
+	var sw *server.LinkSwitchImageAnswer
+	r.reload.exclusive(func() { sw, err = r.link.SwitchImage(ctx, r.disc.Run.URL, r.id, ref) })
 	if err != nil {
 		if e, ok := server.Ended(err); ok {
 			r.end(e)
@@ -220,7 +226,7 @@ func (r *Run) SwitchImage(ctx context.Context, ref string) (img Image, err error
 	// with none means the run holds none.
 	r.answer.CredentialHosts = sw.CredentialHosts
 	if r.switched != "" && r.enclosure != nil {
-		return r.img, nil
+		return r.img, r.reloadSwitched(ctx)
 	}
 	r.img = Image{Name: a.Name, Ref: a.Ref, Runtime: a.Runtime, Docker: a.Docker}
 	r.byReference, r.switched, r.imageStep = true, ref, 0
@@ -235,8 +241,26 @@ func (r *Run) SwitchImage(ctx context.Context, ref string) (img Image, err error
 		r.closeWall(context.WithoutCancel(ctx))
 		return Image{}, fmt.Errorf("Call SwitchImage again with the same reference: the wall did not start in the switched image.\n%w", err)
 	}
-	r.reload.now()
+	if err := r.reloadSwitched(ctx); err != nil {
+		return Image{}, err
+	}
 	return r.img, nil
+}
+
+// reloadSwitched fetches and records the policy the switch put in force, before the
+// switch returns: until it is recorded, the run's members still list the build-only
+// credential, which the agent's join, the check of a registry's token realm and the
+// image's fetch read. A reload that fails leaves the switch to be called again.
+func (r *Run) reloadSwitched(ctx context.Context) error {
+	err := r.reload.sync(ctx)
+	r.switchUnloaded = err != nil
+	if err == nil {
+		return nil
+	}
+	if e, ok := server.Ended(err); ok {
+		return &Refusal{Code: e.Code, Status: http.StatusGone, From: e.From, Text: "the run's policy after the switch was not loaded: the run has ended already"}
+	}
+	return fmt.Errorf("Call SwitchImage again with the same reference: the run's policy after the switch did not load.\n%w", err)
 }
 
 // buildStepState is the state the build join's step ends with: cancelled when the run

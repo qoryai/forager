@@ -3,12 +3,14 @@ package session_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -337,25 +339,82 @@ func TestAReadRunSharesNoPlaceWithTheBuild(t *testing.T) {
 }
 
 // TestTheSwitchReloadsThePolicy pins the reload after the switch: the switch's answer
-// has another run-configuration digest, and the session fetches the run's
-// configuration and writes its dev.qory.run.policy_applied without waiting for a
-// batch's answer.
+// has another run-configuration digest, and SwitchImage fetches the run's configuration
+// and writes its dev.qory.run.policy_applied before it returns, even when the reload
+// is slow. So the image's fetch and the agent's join right after it see the members
+// without the build-only credential. A reload that fails is an error of the switch,
+// joins wait for it, and the same switch again loads it.
 func TestTheSwitchReloadsThePolicy(t *testing.T) {
+	defer session.SetManifestCheck(func(context.Context, string) error { return nil })()
 	sp, g := specGateway(t, "FAKE_EXIT=0")
 	g.SetRunDigest("sha256:" + strings.Repeat("a", 64))
+	applied := func(creds ...string) map[string]any {
+		var list []any
+		for _, c := range creds {
+			host := "registry.example"
+			if c == "registry_build" {
+				host = "build.registry.example"
+			}
+			list = append(list, map[string]any{"name": c, "hosts": []string{host}, "scheme": "basic"})
+		}
+		return map[string]any{"mode": "enforce", "allow": []string{"registry.example", "build.registry.example"}, "source": "config", "digest": strings.Repeat("c", 64), "credentials": list,
+			"terminated": []string{"registry.example", "build.registry.example"}}
+	}
+	g.OnRun(func(req server.LinkRunRequest) linktest.Reply {
+		a := linktest.RunAnswer(req)
+		a["applied"] = applied("registry_build", "registry")
+		return linktest.Reply{Status: http.StatusOK, Body: a}
+	})
 	g.OnSwitch(func(s linktest.Switch) linktest.Reply {
 		g.SetRunDigest("sha256:" + strings.Repeat("b", 64))
 		return linktest.Reply{Status: http.StatusOK, Body: map[string]any{"version": 1, "image": map[string]any{"ref": s.Ref, "reference": true}}}
 	})
+	var mu sync.Mutex
+	reloads := 0
+	g.OnReload(func(string) linktest.Reply {
+		mu.Lock()
+		reloads++
+		first := reloads == 1
+		mu.Unlock()
+		if first {
+			return linktest.Reply{Status: http.StatusServiceUnavailable}
+		}
+		time.Sleep(300 * time.Millisecond)
+		return linktest.Reply{Status: http.StatusOK, Body: map[string]any{"version": 1, "applied": applied("registry")}}
+	})
 	r, _, _ := openBuild(t, sp)
-	applied := func() int {
-		return len(ofType(events(t, &session.Result{Dir: r.Dir()}), event.PolicyApplied))
+	ctx := context.Background()
+	policies := func() []map[string]any {
+		return ofType(events(t, &session.Result{Dir: r.Dir()}), event.PolicyApplied)
 	}
-	before := applied()
-	if _, err := r.SwitchImage(context.Background(), built); err != nil {
+	before := len(policies())
+	if _, err := r.SwitchImage(ctx, built); err == nil || !strings.HasPrefix(err.Error(), "Call SwitchImage again with the same reference: the run's policy after the switch did not load") {
+		t.Fatalf("a switch whose reload failed: %v", err)
+	}
+	if _, err := r.Join(ctx, sp.SessionSpec); err == nil || !strings.HasPrefix(err.Error(), "Call SwitchImage again with") {
+		t.Errorf("a join before the switch's policy loaded: %v", err)
+	}
+	if _, err := r.SwitchImage(ctx, built); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, func() bool { return len(g.Reloads()) > 0 && applied() == before+1 })
+	if got := policies(); len(got) != before+1 || strings.Contains(fmt.Sprint(data(got[len(got)-1])), "registry_build") {
+		t.Fatalf("after the switch returned, the policies %v", got)
+	}
+	if err := r.FetchImage(ctx); err != nil {
+		t.Fatal(err)
+	}
+	res, err := r.Join(ctx, sp.SessionSpec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range ofType(events(t, res), event.PolicyApplied)[before:] {
+		if strings.Contains(fmt.Sprint(data(e)), "registry_build") {
+			t.Errorf("a policy_applied after the switch lists the build-only credential: %v", data(e))
+		}
+	}
+	if creds := session.RealmUseHosts(r); !slices.Equal(creds, []string{"registry.example"}) {
+		t.Errorf("the realm check holds %q", creds)
+	}
 }
 
 // TestTheSwitchReplacesTheCredentialHosts pins the run's credential hosts after the

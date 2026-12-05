@@ -133,11 +133,13 @@ type Run struct {
 	// and its writable mounts, as they resolved. switched is the reference
 	// [Run.SwitchImage] switched the run's image to, empty before the switch. buildMaybe
 	// is true once a build join failed in a way that leaves unknown whether the gateway
-	// took it: the run then takes no other call but Close.
-	buildJoin   int
-	buildPlaces []shown
-	switched    string
-	buildMaybe  bool
+	// took it: the run then takes no other call but Close. switchUnloaded is true
+	// after a switch whose reload of the policy failed, until one loads it.
+	buildJoin      int
+	buildPlaces    []shown
+	switched       string
+	buildMaybe     bool
+	switchUnloaded bool
 	// wallFailed is true once removing a container of the run's wall failed, and stays
 	// true: the close copies it to [Closed.WallKept]. Join, RemoveSetup and Close set it
 	// under the joining lock; [Run.ContainerKept] reads it without that lock, which a

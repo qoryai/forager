@@ -5618,8 +5618,9 @@ without the build-only credential; absent means the run holds none.
   nor for a join.
 - After the switch's `200` the session removes the run's wall, made for the opening
   image, and starts it again for the switched image: its networks, the relay and the
-  run's forwarder. It then reloads the run's configuration, as for a batch's answer with
-  a new digest. Until the switch, the session itself refuses any other join, a step
+  run's forwarder. It then reloads the run's configuration and records the reload's
+  `dev.qory.run.policy_applied` before the switch returns, so nothing after it reads
+  the build-only credential. Until the switch, the session itself refuses any other join, a step
   container, the setup and the image's fetch; it refuses a switch to another reference
   after a switch without a request.
 
