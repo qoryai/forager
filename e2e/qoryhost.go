@@ -1,11 +1,13 @@
 package e2e
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -29,6 +31,50 @@ type qoryHostReport struct {
 	// Tunnel is the error of a GET of https://host.qory.invalid/, empty when it got an
 	// answer.
 	Tunnel string `json:"tunnel"`
+	// Nest is what the probe found of the proxy that nested Docker passes on, when
+	// PROBE_DOCKER is 1 too.
+	Nest *nestProxy `json:"nest,omitempty"`
+}
+
+// nestProxy is the proxy of the agent's session and the proxy that nested Docker
+// passes on, as the agent's user sees them: an error in place of a value it could not
+// read.
+type nestProxy struct {
+	// Password is true when the agent's HTTP_PROXY has a user name and password.
+	Password bool `json:"password"`
+	// Config is the httpProxy and httpsProxy of the agent's docker configuration, which
+	// the docker command passes to every container and build it starts.
+	Config []string `json:"config"`
+	// Daemon is the HttpProxy and HttpsProxy the inner daemon reports in its info, with
+	// a user name and password shown as xxxxx:xxxxx.
+	Daemon []string `json:"daemon"`
+}
+
+// probeNestProxy reads what [nestProxy] reports.
+func probeNestProxy() *nestProxy {
+	n := &nestProxy{}
+	if u, err := url.Parse(os.Getenv("HTTP_PROXY")); err == nil && u.User != nil {
+		n.Password = true
+	}
+	var config struct {
+		Proxies struct {
+			Default struct{ HTTPProxy, HTTPSProxy string } `json:"default"`
+		} `json:"proxies"`
+	}
+	if b, err := os.ReadFile(filepath.Join(os.Getenv("DOCKER_CONFIG"), "config.json")); err != nil {
+		n.Config = []string{err.Error()}
+	} else if err := json.Unmarshal(b, &config); err != nil {
+		n.Config = []string{err.Error()}
+	} else {
+		n.Config = []string{config.Proxies.Default.HTTPProxy, config.Proxies.Default.HTTPSProxy}
+	}
+	var info struct{ HTTPProxy, HTTPSProxy string }
+	if err := getJSON(dockerClient(30*time.Second), "http://docker/info", &info); err != nil {
+		n.Daemon = []string{err.Error()}
+	} else {
+		n.Daemon = []string{info.HTTPProxy, info.HTTPSProxy}
+	}
+	return n
 }
 
 // probeQoryHost reaches the route at QORY_HOST_URL through the proxy, as a script in
@@ -49,6 +95,9 @@ func probeQoryHost() *qoryHostReport {
 		r.Tunnel = err.Error()
 	} else {
 		resp.Body.Close()
+	}
+	if os.Getenv("PROBE_DOCKER") == "1" {
+		r.Nest = probeNestProxy()
 	}
 	return r
 }
@@ -88,6 +137,22 @@ func qoryHostThroughTheWall(t *testing.T, o Options, h hosts, outside string) {
 		}
 		if p.Tunnel == "" {
 			t.Error("a tunnel to the route's host opened")
+		}
+		// With nested Docker, the agent's proxy has the session's password, and the proxy
+		// the daemon and the docker configuration pass on has none, so no image the agent
+		// builds can contain it.
+		if o.Docker {
+			n := p.Nest
+			switch {
+			case n == nil:
+				t.Error("the probe reported nothing of nested Docker's proxy")
+			case !n.Password:
+				t.Error("the agent's HTTP_PROXY has no password, so the check of nested Docker's proxy shows nothing")
+			case len(n.Config) != 2 || len(n.Daemon) != 2 || slices.ContainsFunc(slices.Concat(n.Config, n.Daemon), func(v string) bool {
+				return !strings.HasPrefix(v, "http://") || strings.Contains(v, "@")
+			}):
+				t.Errorf("nested Docker passes on a proxy with a user name or none: the docker configuration %q, the daemon %q", n.Config, n.Daemon)
+			}
 		}
 		mu.Lock()
 		calls := slices.Clone(got)

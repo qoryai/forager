@@ -1146,7 +1146,10 @@ inside. The wall's relay writes the address each connection comes from
 (`wall.Launch.ProxyPeer`), and the forwarder serves a request to the route only with the
 password and from the address of the session's agent container, which the enclosure
 reports (`wall.AgentAddresser`). The setup container's requests go to the gateway, which
-denies them, also with the session's password. `Open` fails for a run with a route
+denies them, also with the session's password. A session with `SessionSpec.Build` set,
+one that builds an image, gets no proxy password, so no password can reach the image:
+its requests to the route go to the gateway too, and its requests to the run API carry
+`Qory-Session: 0`. `Open` fails for a run with a route
 behind a wall that is no `wall.AgentAddresser`. The handler gets the method,
 the path, the query, `Content-Type`, the body read whole, and `Qory-Session`, and its
 context ends after 30 seconds, at the session's end or at the run's close. The forwarder

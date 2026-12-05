@@ -24,7 +24,8 @@ release may change what an existing document does, and says so under Upgrading.
   work sends the run's last session whose join the gateway answered `200`. The gateway
   answers `400` `bad_request` to a request without one `Qory-Session` of `0` or of such a
   session, and signs nothing. `server.Client.RunAPI` takes the session. Behind a wall,
-  every session of a run with a run API gets a proxy password, and the forwarder reads
+  every session of a run with a run API gets a proxy password, apart from a build
+  session (`session.SessionSpec.Build`), and the forwarder reads
   one request per connection. As in a run with a check, this touches only plain HTTP
   through the forwarder: keep-alive ends, the head limits apply, and a sender that ends
   its side of the connection before the reply gets no reply. HTTPS goes through
@@ -2719,6 +2720,15 @@ release may change what an existing document does, and says so under Upgrading.
   the containers might still run. A failed `docker network rm` still counts `no such`
   and `not found` as gone.
 
+#### Security
+
+- With nested Docker, the daemon and the agent's docker configuration get the proxy
+  URL with no user name or password. Before, they got the session's proxy password,
+  and the docker command passed it to every container the agent started and to every
+  `docker build` as a build argument, so a `RUN` step could write it into a layer of
+  an image the agent pushed. Containers the agent starts no longer reach the route to
+  the caller, and their requests to the run API carry session `0`.
+
 ### Session
 
 #### Upgrading
@@ -2809,6 +2819,11 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Added
 
+- `session.SessionSpec.Build` marks a session that builds an image, such as qory's
+  prebuild. Behind a wall it gets no proxy password: its proxy variables are
+  `http://qory-proxy:3128`, so no process of its container can read a password and
+  write it into the image. Its requests to `host.qory.invalid` go to the gateway's
+  proxy, which denies them, and its requests to the run API carry session `0`.
 - `session.OpenSpec.MaskShapes`: the key shapes a deployment adds to the default ones
   for a run that makes its masker, which then replaces a match of either with `***`.
   `session.Open` checks them with `mask.Merge` and returns its error, and refuses

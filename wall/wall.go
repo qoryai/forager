@@ -207,8 +207,8 @@ type Launch struct {
 	// ProxyPassword, when not empty, is the password of the agent's proxy URL: given to
 	// Wrap, the proxy variables inside are http://qory:<password>@ and the relay's
 	// address, so every request of the agent carries it in its Proxy-Authorization.
-	// The session sets it for a run with a route to its caller or a run API, and the
-	// run's forwarder serves a request to host.qory.invalid, and stamps a request to the
+	// The session sets it for a run with a route to its caller or a run API, apart from
+	// a build session (session.SessionSpec.Build), and the run's forwarder serves a request to host.qory.invalid, and stamps a request to the
 	// run API with the session, only with the password of a session's launch, from the
 	// address of the agent's container ([Launch.ProxyPeer]).
 	// StartSetup does not read it, so no environment of the setup container has it.

@@ -852,9 +852,10 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 	// forwarder serves a request to the route only with it, and only from the address of
 	// the agent's container, so the setup container, which shares the relay, never
 	// reaches the handler; and it stamps a request to the run API with this session only
-	// with it.
+	// with it. A build session (SessionSpec.Build) gets none, so no password can reach
+	// the image it builds.
 	var walledPassword string
-	if spec.Wall != nil && (route != nil || r.answer.RunAPI != "") {
+	if spec.Wall != nil && !spec.Build && (route != nil || r.answer.RunAPI != "") {
 		if walledPassword, err = newForwarderSecret(); err != nil {
 			return fail(err)
 		}

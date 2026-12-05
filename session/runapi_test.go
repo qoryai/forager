@@ -1046,6 +1046,65 @@ func TestAWalledRunWithARunAPIStampsTheSession(t *testing.T) {
 	}
 }
 
+// TestABuildSessionHasNoProxyPassword pins a walled build session, SessionSpec.Build,
+// in a run with a route and a run API: its launch gets a proxy URL with no user name or
+// password; its request to the route goes to the gateway's proxy and reaches no
+// handler; its request to the run API reaches the proxy with Qory-Session: 0; and its
+// request to an ordinary host reaches the proxy as any session's does.
+func TestABuildSessionHasNoProxyPassword(t *testing.T) {
+	sp, g := specGateway(t)
+	hasRunAPI(g)
+	w := &openWall{}
+	sp.Wall, sp.Image = w, "example.com/agent:1"
+	sp.Build = true
+	h := &recorder{}
+	s := startRouteSession(t, sp, h)
+	defer s.r.Close(context.Background(), session.Outcome{State: event.StateSucceeded})
+	if u, err := url.Parse(s.proxy); err != nil || u.User != nil || u.Host == "" {
+		t.Errorf("the launch's proxy URL %q has a user or no host", s.proxy)
+	}
+	addr, token := s.r.WallProxy()
+	if status, _, body := relayedRoute(t, addr, token, agentAddr, s.proxy); status != http.StatusOK || body != "ok" {
+		t.Errorf("the route: %d %q, want the proxy's 200", status, body)
+	}
+	// send writes a plain GET of target to the forwarder, from the agent's address as the
+	// wall's relay sends it, with no Proxy-Authorization, and returns the reply.
+	send := func(target, host string) string {
+		c, err := net.Dial("tcp", addr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+		io.WriteString(c, link.RelayLine(token)+link.RelayPeerLine(agentAddr)+"GET "+target+" HTTP/1.1\r\nHost: "+host+"\r\n\r\n")
+		c.SetReadDeadline(time.Now().Add(10 * time.Second))
+		b, _ := io.ReadAll(c)
+		return string(b)
+	}
+	runAPI := link.RunAPIURL(s.r.ID()) + "/work-item"
+	if out := send(runAPI, link.RunAPIHost); !strings.HasPrefix(out, "HTTP/1.1 200 OK\r\n") {
+		t.Errorf("the run API: %q", out)
+	}
+	if out := send("http://example.com/", "example.com"); !strings.HasPrefix(out, "HTTP/1.1 200 OK\r\n") {
+		t.Errorf("an ordinary host: %q", out)
+	}
+	want := []string{"GET " + link.QoryHostURL + "/tests", "GET " + runAPI, "GET http://example.com/"}
+	if got := g.Proxied(); !slices.Equal(got, want) {
+		t.Errorf("the proxy got %q, want %q", got, want)
+	}
+	if got := g.Sessions(); !slices.Equal(got, []string{"", "0", ""}) {
+		t.Errorf("the proxy got Qory-Session %q, want 0 on the run API request alone", got)
+	}
+	if got := h.got(); len(got) != 0 {
+		t.Errorf("the handler got %q from a build session", got)
+	}
+	if res := s.end(t); res == nil || res.State != event.StateSucceeded {
+		t.Errorf("the session's result %+v", res)
+	}
+	if w.got.ProxyPassword != "" {
+		t.Errorf("the launch's password %q, want none", w.got.ProxyPassword)
+	}
+}
+
 // TestHostWorkSendsTheLastAcceptedSession pins the session of a request of Run.RunAPI's
 // client: 0 before the first join, 1 after session 1, and 1 still after a second join
 // the gateway refused with 403, whose number the gateway never answered 200.

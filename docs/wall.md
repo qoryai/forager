@@ -33,6 +33,13 @@ limits:
   and `NO_PROXY` from the docker command's configuration, and not `NODE_USE_ENV_PROXY`:
   pass `--env NODE_USE_ENV_PROXY=1` to `docker run`.
 
+Behind a wall, in a run with a route to its caller or a run API, the proxy URL of each
+session has a password of that session, `http://qory:<password>@qory-proxy:3128`. A
+session with `SessionSpec.Build` set, one that builds an image, gets
+`http://qory-proxy:3128` with no password, so no password can reach the image it builds.
+It reaches the hosts the policy allows, but not `host.qory.invalid`, and its requests to
+the run API carry session `0`.
+
 A value that the server, the run, the machine or the harness passes for any of these
 names is denied: see the contract's
 [denied names](../contracts/forager/v1/README.md#variables).
@@ -1246,8 +1253,14 @@ wall, separate from the machine's:
 - `wall.Nest` starts `dockerd`, and the daemon starts `containerd`, `runc` and
   `iptables`, from the image's system directories, `/usr/local/sbin`, `/usr/local/bin`,
   `/usr/sbin`, `/usr/bin`, `/sbin` and `/bin`: these are the daemon's `PATH`.
-- Of the run's environment, the daemon gets the proxy and, when the run has one, the
-  run's certificate bundle.
+- Of the run's environment, the daemon gets the proxy, with no user name or password,
+  and, when the run has one, the run's certificate bundle.
+- The agent's docker configuration sets the proxy, with no user name or password, for
+  every container the agent starts and for every `docker build`, as the `HTTP_PROXY` and
+  `HTTPS_PROXY` build arguments. A `RUN` step that writes its environment into a layer
+  writes no proxy password. Those containers and builds reach the hosts the policy
+  allows, but not `host.qory.invalid`, and their requests to the run API carry session
+  `0`.
 - Unless the enclosure's environment has a non-empty `DOCKER_CONFIG`, the image's
   included, the agent's docker configuration is `/run/qory/docker` and its
   `config.json`, the agent's, 0700 and 0600, in a `/run/qory` that is root's, mode

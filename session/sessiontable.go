@@ -65,6 +65,7 @@ func newSessionTable(done context.Context, report func(string)) *sessionTable {
 // to it when routed, and returns what ends that again, before the session's end is
 // written. password, behind a wall, is the password of the session's proxy URL;
 // without a wall it is empty, since the session's forwarder serves that session alone.
+// It is empty for a build session too, which then gets neither the route nor a stamp.
 func (s *sessionTable) open(n int, password string, routed bool) (closeSession func()) {
 	ctx, cancel := context.WithCancel(s.done)
 	s.mu.Lock()

@@ -457,6 +457,16 @@ type SessionSpec struct {
 	// write nothing, for WorkspaceReadOnly in a run with no Wall and beside Setup, which
 	// runs in the agent's container.
 	WorkspaceReadOnly bool
+	// Build marks a session that builds an image, such as qory's prebuild. Behind a
+	// Wall it gets no proxy password: its proxy variables inside are
+	// http://qory-proxy:3128 with no user name or password, so no process of its
+	// container can read a password and write it into the image. It reaches the hosts
+	// the policy allows as any session does. Its requests to host.qory.invalid go to
+	// the gateway's proxy, which denies them, and its requests to the run API are
+	// stamped session 0, its setup commands' too. QORY_HOST_URL and QORY_RUN_API stay
+	// set as for any session. Without a Wall, Build changes nothing: the session's
+	// forwarder serves that session alone and needs its password on every connection.
+	Build bool
 	// ForagerFiles are the absolute paths of the caller's files that are Forager's,
 	// such as the directory of qory's forager.yaml with the access key secret. A walled
 	// session refuses a mount, or a workspace, that is, contains or lies inside one of

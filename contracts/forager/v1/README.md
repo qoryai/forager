@@ -264,7 +264,10 @@ One run, on a developer machine, with a server configured:
    answers. It sets `NODE_USE_ENV_PROXY=1` as well, without which Node's `fetch` and
    `https` connect directly and ignore the other variables. Without a wall the proxy
    URL contains a password that only the run's forwarder has, which the forwarder
-   checks (§The gateway's link, Agent traffic). It opens the
+   checks (§The gateway's link, Agent traffic). Behind a wall, a session of a run with a
+   route or a run API gets a proxy URL with a password as well (§The route to the
+   caller), apart from a build session, `SessionSpec.Build` in Go, whose image no
+   password may reach: its proxy URL is `http://qory-proxy:3128`. It opens the
    local socket and sets `QORY_RUN_SOCKET` to its path, `QORY_RUN_ID` to the run id,
    `QORY_SESSION` to the join answer's `session`, `QORY_RUN_API` to the run API's base
    URL for a run with a control plane (§The run API), `QORY_HOST_URL` to
@@ -6078,14 +6081,14 @@ forwarder reads the number when it reads the request's head, before any wait, an
 `Qory-Session` the program sent, in any case, and a `Connection` that lists the header
 takes off nothing of the forwarder's.
 
-- Behind a wall, every session of a run with a run API gets a proxy URL with a password
-  of that session alone, as with a route (§The route to the caller, Which program
-  reaches it). `n` is the session whose password is in the request's one
-  `Proxy-Authorization`, while that session runs, when the request comes from an address
-  of that session's agent container by the relay's peer line. Behind a wall that reports
-  no agent address, the password alone counts. Every other request gets `0`: one of the
-  setup container, which has no password, one with no password or another, and one with
-  the password of a session that ended.
+- Behind a wall, every session of a run with a run API, apart from a build session,
+  gets a proxy URL with a password of that session alone, as with a route (§The route to
+  the caller, Which program reaches it). `n` is the session whose password is in the
+  request's one `Proxy-Authorization`, while that session runs, when the request comes
+  from an address of that session's agent container by the relay's peer line. Behind a
+  wall that reports no agent address, the password alone counts. Every other request
+  gets `0`: one of the setup container, which has no password, one with no password or
+  another, and one with the password of a session that ended.
 - Setup commands in the agent's container get that session's number.
 - Without a wall, `n` is the session that the forwarder serves.
 - In host work, `Run.RunAPI`'s client sends the run's last session whose join the
@@ -6093,6 +6096,10 @@ takes off nothing of the forwarder's.
 - A request through `Run.HostProxy` gets `0`.
 - After's container gets `0`: it starts after its session ended, and it has no proxy
   password.
+- A build session, `SessionSpec.Build` in Go, gets `0`, its setup commands too: it has
+  no proxy password.
+- A container or a build that the agent starts with nested Docker gets `0`: nested
+  Docker passes on the proxy with no password (§The wall, Nested Docker).
 - A step container and a setup with `Unprivileged` get no number: the gateway answers
   their requests `403` before it reads the header.
 
@@ -6379,10 +6386,13 @@ gateway's proxy, which denies the host with `403` and rule `wall:qory-host`: a r
 of the setup container, which shares the wall's relay, never reaches the handler, also
 when it carries the session's password, such as one a program read from the workspace.
 A container of an earlier session that the wall leaves running has that session's
-password, and gets `503` `session_not_running` while a later session runs. The
-forwarder takes every `Proxy-Authorization` off a request before anything of it
-reaches the gateway. A run with a route behind a wall that does not report the agent's
-address does not open.
+password, and gets `503` `session_not_running` while a later session runs. A build
+session, `SessionSpec.Build` in Go, gets a proxy URL with no password,
+`http://qory-proxy:3128`, so no password can reach the image it builds: its requests to
+the route go to the gateway's proxy, as the setup container's do. Nested Docker passes
+on the proxy with no password too (§The wall, Nested Docker). The forwarder takes every
+`Proxy-Authorization` off a request before anything of it reaches the gateway. A run
+with a route behind a wall that does not report the agent's address does not open.
 
 **What the handler gets.** The method, the path, the query, `Content-Type`, the body,
 read whole first, and `Qory-Session`, the number of the session that sent the request.
@@ -7882,15 +7892,15 @@ set of capabilities the runtime grants it inside its user namespace, which the d
 needs; the wall's helper, not the image, starts it: `dockerd` on its Unix socket alone,
 never a port of the enclosure's network, the socket in the agent's group, the daemon's
 output in a separate file. The daemon and what it starts run with the system directories
-§Images lists as their `PATH` and, of the run's environment, only the proxy and the
-run's bundle; the rest of the run's environment, such as a `PATH` into the workspace or
-`LD_PRELOAD`, reaches the agent alone. Once the daemon answers, the helper drops every
-capability, the bounding set included, becomes the agent's user, and clears the
-inheritable and ambient sets. The daemon's store is a volume of the run's, removed with
-the enclosure, with no size limit of the run's: the run's limits do not bound it. A
-daemon that exits during the run is not started again, and its output is root's inside
-the enclosure, not the agent's to read. Three guarantees read differently under it, and
-every other stands as written:
+§Images lists as their `PATH` and, of the run's environment, only the proxy, with no
+user name or password, and the run's bundle; the rest of the run's environment, such as
+a `PATH` into the workspace or `LD_PRELOAD`, reaches the agent alone. Once the daemon
+answers, the helper drops every capability, the bounding set included, becomes the
+agent's user, and clears the inheritable and ambient sets. The daemon's store is a
+volume of the run's, removed with the enclosure, with no size limit of the run's: the
+run's limits do not bound it. A daemon that exits during the run is not started again,
+and its output is root's inside the enclosure, not the agent's to read. Three guarantees
+read differently under it, and every other stands as written:
 
 - *no added capabilities*: the agent has none, and none to gain. The enclosure's root has
   every capability inside its user namespace, and nothing of the machine's;
@@ -7908,12 +7918,20 @@ and nothing else, and what they reach is decided and recorded as the agent's tra
 The daemon pulls through the proxy, so a registry is a host the policy allows. Those
 containers do not resolve the relay's name: the agent's docker configuration,
 `DOCKER_CONFIG` at `/run/qory/docker` unless the enclosure's environment has a non-empty
-`DOCKER_CONFIG`, the image's included, sets the proxy for them by its address. The
-directory and its `config.json` belong to the agent's user, mode 0700 and 0600, inside
-`/run/qory`, which belongs to root with mode 0755: the agent's user passes through it
-and cannot write in it. The helper sets these owners and modes whatever the umask, and
-on a `/run/qory` already in the image, and refuses a link in either place. The
-containers the agent starts get the run's bundle only when the agent mounts it into
+`DOCKER_CONFIG`, the image's included, sets the proxy for them by its address, with no
+user name or password. The docker command passes that proxy to every container it
+starts and, as `HTTP_PROXY` and `HTTPS_PROXY` build arguments, to every build, so a
+`RUN` step that writes its environment into a layer writes no proxy password. Through
+that proxy a container the agent starts reaches the hosts the policy allows; its
+requests to the route to the caller go to the gateway's proxy (§The route to the
+caller), and its requests to the run API are stamped `0`. The agent's environment keeps
+the session's proxy password: an agent that copies it into an image on purpose can, and
+the password works only while that session runs and from its agent container's address.
+The directory and its `config.json` belong to the agent's user, mode 0700 and 0600,
+inside `/run/qory`, which belongs to root with mode 0755: the agent's user passes
+through it and cannot write in it. The helper sets these owners and modes whatever the
+umask, and on a `/run/qory` already in the image, and refuses a link in either place.
+The containers the agent starts get the run's bundle only when the agent mounts it into
 them, and they inherit `no-new-privileges`, so a setuid program in them gains nothing.
 Docker in Docker with `--privileged`, and the machine's socket, stay refused. gVisor
 breaks the list: its daemon inside starts only with every capability added.
