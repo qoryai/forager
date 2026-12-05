@@ -125,8 +125,14 @@ func passes(spec runSpec) []string {
 // when the run has one, authority. Without a wall, bundle are the names Forager sets to
 // the run's bundle. When the run has a default model provider credential, key, its
 // endpoint variable is one of the run's fixed names: every other value of it is left
-// out, the harness's computed ones included, and the endpoint rule does not apply.
+// out, the harness's computed ones included, and the endpoint rule does not apply. A
+// build join's spec (SessionSpec.Build) is resolved as [variables.Build], whatever
+// kind: the build session gets none of the server's variables, Variables.Run,
+// Variables.Machine or LaunchDefaults.
 func resolve(spec runSpec, kind variables.Kind, rt runtimes.Runtime, served map[string]string, credentials []server.LinkCredentialHosts, prepared runtimes.Launch, placeholderNames, reserved []string, docker, authority bool, bundle []string, key keyed) (variables.Resolved, []string, error) {
+	if spec.Build {
+		kind = variables.Build
+	}
 	var decl runtimes.Declarations
 	if s, ok := rt.(runtimes.Secrets); ok {
 		decl = s.Secrets()

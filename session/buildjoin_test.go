@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -937,5 +938,94 @@ func TestNoSetupContainerRunsBesideTheBuildJoin(t *testing.T) {
 	}
 	if w.starts != 1 {
 		t.Errorf("the setup container started %d times, want once", w.starts)
+	}
+}
+
+// buildVariables is a run configuration with a name the agent does not get, its AGENT_
+// name, and the run's system and repositories.
+const buildVariables = `{"variables":{"SERVER_X":{"value":"server-x"},"AGENT_SERVER_X":{"value":"server-agent-x"},` +
+	`"QORY_RUN_SYSTEM":{"value":"tickets"},"QORY_RUN_REPOSITORIES":{"value":"github.com/example-org/app"}}}`
+
+// buildNames are the names the build variables test reads in an environment.
+var buildNames = []string{"SERVER_X", "AGENT_SERVER_X", "RUN_X", "AGENT_RUN_X", "MACHINE_X", "AGENT_MACHINE_X", "DEFAULT_X",
+	"QORY_RUN_SYSTEM", "QORY_RUN_REPOSITORIES", "FIXED_X", "SHELL_X"}
+
+// TestTheBuildSessionGetsNoRunVariables pins the build session's variables: none of the
+// server's, Variables.Run, Variables.Machine or LaunchDefaults reach it, by any name,
+// AGENT_ names and the server's QORY_RUN_SYSTEM and QORY_RUN_REPOSITORIES among them,
+// and OnVariables records each as lost to build; LaunchFixed, SessionSpec.Env,
+// QORY_RUN_ID and the wall's proxy variable, with no password, still reach it, and
+// AgentEnv returns the same for the build join's spec. Session 1 after the switch gets
+// the agent's variables as in any run.
+func TestTheBuildSessionGetsNoRunVariables(t *testing.T) {
+	defer session.SetManifestCheck(func(context.Context, string) error { return nil })()
+	sp, g := specGateway(t, "FAKE_EXIT=0")
+	hasRunAPI(g)
+	answerVariables(g, buildVariables)
+	w := &pullingWall{}
+	sp.Wall, sp.Image, sp.Images, sp.ImagesAllow = w, "base", images, []string{"registry.example/agents/"}
+	sp.Variables = session.Variables{Run: []string{"RUN_X=run", "AGENT_RUN_X=agent-run"}, Machine: []string{"MACHINE_X=machine", "AGENT_MACHINE_X=agent-machine"}}
+	sp.LaunchDefaults = []string{"DEFAULT_X=default"}
+	sp.LaunchFixed = []string{"FIXED_X=fixed"}
+	sp.Env = append(sp.Env, "SHELL_X=shell")
+	ctx := context.Background()
+	r, err := session.Open(ctx, opened(sp))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close(ctx, session.Outcome{State: event.StateSucceeded})
+	out := filepath.Join(t.TempDir(), "env")
+	b := buildSpec(sp, `env > "$0"`, out)
+	var record session.Applied
+	b.OnVariables = func(a session.Applied) { record = a }
+	agentEnv, err := r.AgentEnv(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Join(ctx, b); err != nil {
+		t.Fatal(err)
+	}
+	only := map[string]string{"FIXED_X": "fixed", "SHELL_X": "shell"}
+	inBuild := envOf(t, out)
+	if got := pick(inBuild, buildNames...); !maps.Equal(got, only) {
+		t.Errorf("the build session has %v, want %v", got, only)
+	}
+	if got := pick(asMap(agentEnv), buildNames...); !maps.Equal(got, map[string]string{"SHELL_X": "shell"}) {
+		t.Errorf("AgentEnv of the build join's spec has %v, want SHELL_X alone", got)
+	}
+	if inBuild[session.EnvRunID] != r.ID() || !strings.HasPrefix(inBuild["HTTP_PROXY"], "http://127.0.0.1:") || strings.Contains(inBuild["HTTP_PROXY"], "@") {
+		t.Errorf("the build session has %s=%q and HTTP_PROXY=%q", session.EnvRunID, inBuild[session.EnvRunID], inBuild["HTTP_PROXY"])
+	}
+	lost := map[string]string{}
+	for _, e := range record {
+		for _, l := range e.Lost {
+			if l.Why == session.WhyBuild {
+				lost[e.Name] = l.From
+			}
+		}
+		if e.From != "" && e.From != session.FromFixed && e.From != session.FromShell {
+			t.Errorf("OnVariables has %s from %s, want no value of the server, the run, the machine or the defaults", e.Name, e.From)
+		}
+	}
+	wantLost := map[string]string{"SERVER_X": session.FromApiary, "AGENT_SERVER_X": session.FromApiary, "QORY_RUN_SYSTEM": session.FromApiary,
+		"QORY_RUN_REPOSITORIES": session.FromApiary, "RUN_X": session.FromRun, "AGENT_RUN_X": session.FromRun, "MACHINE_X": session.FromMachine,
+		"AGENT_MACHINE_X": session.FromMachine, "DEFAULT_X": session.FromHarness}
+	if !maps.Equal(lost, wantLost) {
+		t.Errorf("OnVariables has the losses to build %v, want %v", lost, wantLost)
+	}
+	if _, err := r.SwitchImage(ctx, built); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.FetchImage(ctx); err != nil {
+		t.Fatal(err)
+	}
+	agentOut := dumpsEnv(t, &sp)
+	if _, err := r.Join(ctx, sp.SessionSpec); err != nil {
+		t.Fatal(err)
+	}
+	agent := map[string]string{"SERVER_X": "server-agent-x", "RUN_X": "agent-run", "MACHINE_X": "agent-machine", "DEFAULT_X": "default",
+		"QORY_RUN_SYSTEM": "tickets", "QORY_RUN_REPOSITORIES": "github.com/example-org/app", "FIXED_X": "fixed", "SHELL_X": "shell"}
+	if got := pick(envOf(t, agentOut), buildNames...); !maps.Equal(got, agent) {
+		t.Errorf("session 1 has %v, want %v", got, agent)
 	}
 }

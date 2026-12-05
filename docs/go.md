@@ -247,6 +247,14 @@ res, err := run.Join(ctx, agentSpec)     // session 1, in the switched image
    session `dev.qory.run.policy_applied`. The result has `Session` 0 and `SessionDir`
    `sessions/build/` (`session.BuildDir`). The build session gets `QORY_RUN_ID`, and
    neither `QORY_SESSION`, `QORY_RUN_API` nor `QORY_HOST_URL`, and no proxy password.
+   It gets none of the run's variables: none of the server's, `Variables.Run`,
+   `Variables.Machine` or `LaunchDefaults`, also by an `AGENT_` name, the server's
+   `QORY_RUN_SYSTEM` and `QORY_RUN_REPOSITORIES` among them. `OnVariables` records each
+   as lost, `session.WhyBuild` (`build`), and `AgentEnv` of the build join's spec
+   leaves them out too. `LaunchFixed` and `Env` reach it as they reach any session, so
+   pass there only what the build needs. The names Forager, the wall and nested Docker
+   set still reach it: the proxy variables, `NO_PROXY`, the CA variables and
+   `DOCKER_CONFIG`.
    A run with no wall takes no build join, since it cannot switch: "Open the run with a
    wall for the build join". A run whose setup container still runs takes none either,
    since the container would get the build-only credential: "Call RemoveSetup before
@@ -2174,7 +2182,9 @@ credential the join request asks the gateway for, for this session.
     occurrence of it in `command` and `args`, as it has `<run>` and `<home>` for the
     run directory and `HarnessHome`.
   - `OnVariables` receives each name, its source and the values that lost, once, before
-    the agent starts.
+    the agent starts. For the build join (`SessionSpec.Build`) every value of the
+    server, `Variables.Run`, `Variables.Machine` and `LaunchDefaults` is lost as
+    `session.WhyBuild`.
   - In a walled run, only a variable of the server, `Variables.Run` or
     `Variables.Machine` whose name starts with `AGENT_`, in exact case, reaches the
     agent, by the rest of its name, with the server's `QORY_RUN_SYSTEM` and

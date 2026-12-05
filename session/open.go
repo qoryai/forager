@@ -704,9 +704,11 @@ func (r *Run) Image() Image { return r.img }
 // resolves it for spec: NAME=value, sorted by name, in a new slice on every call. In a
 // walled run, of the server's variables, Variables.Run and Variables.Machine, only a
 // variable whose name starts with AGENT_, in exact case, reaches the agent, by the rest
-// of its name, with the server's QORY_RUN_SYSTEM and QORY_RUN_REPOSITORIES. The
-// deny lists, the endpoint rule and the run's placeholders apply as in Join. It leaves
-// out the names Forager, the proxy, the wall and the bundle set, LaunchFixed, the
+// of its name, with the server's QORY_RUN_SYSTEM and QORY_RUN_REPOSITORIES. A build
+// join's spec (SessionSpec.Build) gets none of the server's variables, Variables.Run,
+// Variables.Machine or LaunchDefaults, as in Join, from AgentEnv and from SetupEnv.
+// The deny lists, the endpoint rule and the run's placeholders apply as in Join. It
+// leaves out the names Forager, the proxy, the wall and the bundle set, LaunchFixed, the
 // placeholders and the access key's variables. The result matches what the agent gets
 // from those sources, apart from a name the runtime preparation sets, which overrides
 // the value in the agent: AgentEnv runs no runtime preparation, writes nothing and
@@ -717,9 +719,9 @@ func (r *Run) Image() Image { return r.img }
 // AgentEnv masks no value: apart from that rewrite, it returns each value as the
 // server, the caller or the machine passed it, and no value the gateway holds for a
 // placeholder. The result has QORY_RUN_SYSTEM and QORY_RUN_REPOSITORIES when the
-// server sets them. The error is the one Join returns for spec before its join
-// request, as it checks the places of a run whose image is a reference, or as it
-// resolves the variables, the same [refusal.VariableReserved] or
+// server sets them, but for a build join's spec. The error is the one Join returns for
+// spec before its join request, as it checks the places of a run whose image is a
+// reference, or as it resolves the variables, the same [refusal.VariableReserved] or
 // [refusal.PlaceholderConflict] among them, or that the run is closed or another call
 // of the run is running. A build join's spec (SessionSpec.Build) gets the checks of a
 // build join, and the places of sessions/build/. In a run that had its build join,
@@ -839,7 +841,7 @@ func (r *Run) containerEnv(spec SessionSpec, kind variables.Kind, call, what str
 	// The agent's container gets no value of these sources passed by a name without
 	// AGENT_, so Join reports none of them: the setup's resolution reports the
 	// credentials the deny list leaves out of them.
-	if kind == variables.Setup && s.Wall != nil && !r.setupEnvReported {
+	if kind == variables.Setup && s.Wall != nil && !s.Build && !r.setupEnvReported {
 		r.setupEnvReported = true
 		var unprefixed []variables.Entry
 		for _, e := range vars.Applied {

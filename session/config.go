@@ -98,6 +98,7 @@ const (
 	WhyFixed      = variables.WhyFixed
 	WhyUnwalled   = variables.WhyUnwalled
 	WhyNotAgent   = variables.WhyNotAgent
+	WhyBuild      = variables.WhyBuild
 
 	WhyEndpointUncovered  = variables.WhyEndpointUncovered
 	WhyEndpointUnreadable = variables.WhyEndpointUnreadable

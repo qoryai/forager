@@ -483,6 +483,15 @@ type SessionSpec struct {
 	// and its one step holds no other step. It gets QORY_RUN_ID, and no QORY_SESSION,
 	// QORY_RUN_API or QORY_HOST_URL.
 	//
+	// It gets none of the run's variables: none of the server's, Variables.Run,
+	// Variables.Machine or LaunchDefaults, by any name, an AGENT_ name and the server's
+	// QORY_RUN_SYSTEM and QORY_RUN_REPOSITORIES among them. OnVariables records each as
+	// lost, [WhyBuild]. LaunchFixed and Env reach it as they reach any session, so pass
+	// there only what the build needs; the names Forager, the wall and nested Docker set,
+	// such as the proxy variables, NO_PROXY, the CA variables and DOCKER_CONFIG, reach it
+	// too. The refusals of the variables, such as variable_reserved, apply as for any
+	// join.
+	//
 	// It gets no proxy password: its proxy variables inside are http://qory-proxy:3128
 	// with no user name or password, so no process of its container can read a password
 	// and write it into the image. It reaches the hosts the policy allows as any session

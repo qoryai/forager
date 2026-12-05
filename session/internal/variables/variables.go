@@ -78,16 +78,18 @@ const (
 
 // Why a source's value of a name lost: another source's value won, the deny list
 // matched it, the name is one of the run's fixed names, the run has no wall and takes
-// none of the server's, the value does not reach the agent's container, or, of the
-// endpoint's variable under the endpoint rule, the value's host is none of the hosts of
-// the run's model credential or the value is not an https URL with a host
-// [policy.EndpointHost] reads.
+// none of the server's, the value does not reach the agent's container, the container
+// is the build session's, which takes none of the server's, the run's, the machine's
+// or the harness's defaults, or, of the endpoint's variable under the endpoint rule,
+// the value's host is none of the hosts of the run's model credential or the value is
+// not an https URL with a host [policy.EndpointHost] reads.
 const (
 	WhyOverridden         = "overridden"
 	WhyDenied             = "denied"
 	WhyFixed              = "fixed"
 	WhyUnwalled           = "unwalled"
 	WhyNotAgent           = "not_agent"
+	WhyBuild              = "build"
 	WhyEndpointUncovered  = "endpoint_uncovered"
 	WhyEndpointUnreadable = "endpoint_unreadable"
 )
@@ -100,15 +102,18 @@ const AgentPrefix = "AGENT_"
 // Kind is the container of a walled run whose variables a resolution is for.
 type Kind int
 
-// The two kinds of container. Agent, the zero Kind, is the agent's container: of the
+// The three kinds of container. Agent, the zero Kind, is the agent's container: of the
 // server's, the run's and the machine's values, only those whose name starts with
 // [AgentPrefix] reach it, by the rest of the name, with the server's QORY_RUN_SYSTEM and
 // QORY_RUN_REPOSITORIES. Setup is the setup container: it gets those values under their
 // names, and each value of an AGENT_ name by the rest of the name, which a value under
-// that name wins over.
+// that name wins over. Build is the build session's container: it gets none of the
+// server's, the run's and the machine's values, by any name, and none of the harness's
+// defaults; each is lost as [WhyBuild] under the name it was passed by.
 const (
 	Agent Kind = iota
 	Setup
+	Build
 )
 
 // nameShape is a variable's name: a letter or an underscore, then letters, digits and
@@ -149,7 +154,8 @@ type Inputs struct {
 	Walled bool
 	// Kind is the container of a walled run the resolution is for; an unwalled run
 	// ignores it. The server's, the run's and the machine's values are split by it
-	// ([split]); the fixed names, Defaults and Shell are not.
+	// ([split]); the fixed names, Defaults and Shell are not. [Build] leaves out
+	// Defaults too.
 	Kind Kind
 	// Unwalled is how an unwalled run takes the server's variables: [Accept], or
 	// [Ignore], which empty means.
@@ -269,7 +275,8 @@ type value struct {
 // whose rest is not a variable's name is in plain under the name as passed, lost as
 // [WhyNotAgent]: no container gets it. For [Agent], every other value of plain is lost
 // as WhyNotAgent too, but the server's QORY_RUN_SYSTEM and QORY_RUN_REPOSITORIES, by
-// these names exactly; server is true when m is the server's.
+// these names exactly; server is true when m is the server's. For [Build], every value
+// is in plain under the name as passed, lost as [WhyBuild].
 func split(kind Kind, walled, server bool, m map[string]string) (plain, agent map[string]value) {
 	plain, agent = map[string]value{}, map[string]value{}
 	for given, v := range m {
@@ -277,6 +284,8 @@ func split(kind Kind, walled, server bool, m map[string]string) (plain, agent ma
 		switch {
 		case !walled:
 			plain[given] = value{v: v, given: given}
+		case kind == Build:
+			plain[given] = value{v: v, given: given, why: WhyBuild}
 		case !ok:
 			plain[given] = value{v: v, given: given, why: WhyNotAgent}
 		case prefixed:
@@ -344,9 +353,10 @@ func checkAgentNames(env []string) error {
 // the caller sets none of them.
 //
 // Behind a wall, the server's, the run's and the machine's values are first split by
-// in.Kind ([split]), and every rule above reads the name the container gets. A run's or
-// a machine's value whose name starts with AGENT_ and whose rest is not a variable's
-// name is an error, with the fix first; the server's such value is left out as
+// in.Kind ([split]), and every rule above reads the name the container gets. For
+// [Build], each of them and each of the harness's defaults is left out as [WhyBuild].
+// A run's or a machine's value whose name starts with AGENT_ and whose rest is not a
+// variable's name is an error, with the fix first; the server's such value is left out as
 // [WhyNotAgent]. The exemptions of QORY_RUN_SYSTEM, QORY_RUN_REPOSITORIES, QORY_RUN_ID
 // and QORY_RUN_SOCKET hold only for a value passed by these names.
 func Resolve(in Inputs) (Resolved, error) {
@@ -465,6 +475,13 @@ func Resolve(in Inputs) (Resolved, error) {
 	runPlain, runAgent := split(in.Kind, in.Walled, false, byName(in.Run))
 	machinePlain, machineAgent := split(in.Kind, in.Walled, false, byName(in.Machine))
 	defaults, shell := byName(in.Defaults), byName(in.Shell)
+	harness := unsplit(defaults)
+	if in.Walled && in.Kind == Build {
+		for name, v := range harness {
+			v.why = WhyBuild
+			harness[name] = v
+		}
+	}
 	rungs := []struct {
 		from  string
 		m     map[string]value
@@ -472,7 +489,7 @@ func Resolve(in Inputs) (Resolved, error) {
 	}{
 		{FromApiary, serverPlain, false}, {FromRun, runPlain, false}, {FromMachine, machinePlain, false},
 		{FromApiary, serverAgent, true}, {FromRun, runAgent, true}, {FromMachine, machineAgent, true},
-		{FromHarness, unsplit(defaults), false},
+		{FromHarness, harness, false},
 	}
 	names := map[string]bool{}
 	for name := range deniedFixed {

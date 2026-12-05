@@ -5592,8 +5592,14 @@ The answer is a `200` with `build` and no session number:
   machine's build image, with nested Docker, and the image of the switch still starts
   under the default's runtime (§Images, The start image). The build session runs in
   `sessions/build/` of the run directory. It gets `QORY_RUN_ID` and no `QORY_SESSION`,
-  `QORY_RUN_API` or `QORY_HOST_URL`, and no proxy password. A run without a wall cannot
-  switch, and the session refuses its build join before the request.
+  `QORY_RUN_API` or `QORY_HOST_URL`, and no proxy password. It gets none of the run's
+  variables (§Variables): none of the server's, the run's, the machine's or the
+  harness's defaults, also by an `AGENT_` name, `QORY_RUN_SYSTEM` and
+  `QORY_RUN_REPOSITORIES` among them. The names Forager, the wall and nested Docker set
+  still reach it, such as the proxy variables, `NO_PROXY`, the CA variables and
+  `DOCKER_CONFIG`, and so do the harness's computed values and the environment the
+  session inherits: qory passes there only what the build needs. A run without a wall
+  cannot switch, and the session refuses its build join before the request.
 - A build join whose request got no answer may have reached the gateway. The session
   then takes no other call of the run but its close.
 - It has no number in `joins.jsonl`, in the session events or in the close rules: a

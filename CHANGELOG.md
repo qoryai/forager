@@ -2883,7 +2883,12 @@ release may change what an existing document does, and says so under Upgrading.
   password: its proxy variables are `http://qory-proxy:3128`, so no process of its
   container can read a password and write it into the image. Its requests to
   `host.qory.invalid` go to the gateway's proxy, which denies them, and its requests
-  to the run API get the forwarder's `403` `run_api_no_session`.
+  to the run API get the forwarder's `403` `run_api_no_session`. It gets none of the
+  run's variables: none of the server's, `Variables.Run`, `Variables.Machine` or
+  `LaunchDefaults`, also by an `AGENT_` name, so a server's `AGENT_X` no longer
+  reaches it as `X`. `OnVariables` records each as lost, `session.WhyBuild`, and
+  `AgentEnv` of the build join's spec leaves them out. `LaunchFixed`, `Env` and the
+  names Forager, the wall and nested Docker set still reach it.
 - `session.Run.SwitchImage(ctx, ref)` switches the run's image once, after its build
   join, to ref, the image the build made, pinned by digest, and returns the image the
   gateway decided. The session then starts the run's wall again for that image and
