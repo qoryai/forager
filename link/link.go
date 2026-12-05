@@ -103,9 +103,9 @@ const QoryHostURL = "http://" + QoryHost
 // run's forwarder sets it on each request to [RunAPIHost] too, in place of any the
 // program sent: behind a wall the number of the session that runs, for a request with
 // that session's proxy password from its agent's container, and without a wall the
-// number of the session it serves; a host program's request through Run.RunAPI or a
-// host proxy has the run's last session or 0. Behind a wall a request that no running
-// session sent gets [RunAPINoSession] and goes no further. The gateway takes the
+// number of the session it serves; a host program's request through Run.RunAPI has the
+// run's last session or 0. A request that no running session sent, behind a wall or
+// through a host proxy, gets [RunAPINoSession] and goes no further. The gateway takes the
 // number to Qory Apiary as ?session=<n>.
 const QorySessionHeader = "Qory-Session"
 

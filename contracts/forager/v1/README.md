@@ -6242,15 +6242,19 @@ takes off nothing of the forwarder's.
   route (The record, below), with the message `Send run API requests from the agent's
   container of the session that runs, through that session's proxy URL with its
   password: the run API takes no request that no session sent, such as one from the
-  build session, the setup container or a container the agent started.` A failed call
-  for the agent container's addresses gets it too.
+  build session, the setup container, a container the agent started or a program on the
+  host.` A failed call for the agent container's addresses gets it too.
 - Setup commands in the agent's container get that session's number. So does a
   container that the agent passes its proxy URL with the password to, while its
   requests come from the agent container's address.
 - Without a wall, `n` is the session that the forwarder serves.
 - In host work, `Run.RunAPI`'s client sends the run's last session whose join the
   gateway answered `200`, `0` before the first.
-- A request through `Run.HostProxy` gets `0`.
+- A plain request through `Run.HostProxy`, the push proxy, the stack proxy or the
+  engine proxy gets the same `403` `run_api_no_session` from that forwarder, which the
+  run's record has as a refused `dev.qory.run.egress` of the run API, at most one a
+  second: no session sent it, and nothing reaches the gateway or Qory Apiary. Host work
+  sends run API requests through `Run.RunAPI`'s client.
 - A step container and a setup with `Unprivileged` get no number: the gateway answers
   their requests `403` before it reads the header.
 

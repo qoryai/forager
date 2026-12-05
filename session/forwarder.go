@@ -87,8 +87,9 @@ const (
 // program sent, and sets the header on a plain request to link.RunAPIHost: the number of
 // the session that sent it, read when the head is read. Behind a wall it answers a
 // request that no running session sent a 403 link.RunAPINoSession, and sends nothing of
-// it on. Without a wall the number is the session's that the forwarder serves, and a
-// host proxy's is 0. Any reading of the host
+// it on. Without a wall the number is the session's that the forwarder serves; a
+// forwarder of no session, such as a host proxy's, answers the 403 as well. Any reading
+// of the host
 // counts, the Host header among them, as for the check: a request to another host
 // with Host: run-api.qory.invalid gets the header too.
 //
@@ -193,6 +194,12 @@ type forwarding struct {
 	// agent's container by the relay's peer line. It answers any other a 403
 	// link.RunAPINoSession, which it records, and nothing of it reaches the proxy.
 	sessions *sessionTable
+	// refuse, when set with a password and no session, is the run's session table, whose
+	// refuseRunAPI answers a plain request to link.RunAPIHost with a 403
+	// link.RunAPINoSession and records it: a forwarder of the host, such as
+	// [Run.HostProxy]'s, serves no session, and nothing of such a request reaches the
+	// proxy. Unset, the request gets the 403 and no record.
+	refuse *sessionTable
 	// peer is true when the wall's relay writes its peer line after the preamble, which
 	// the forwarder reads before the request.
 	peer bool
@@ -565,6 +572,10 @@ func (f *forwarder) serve(c net.Conn, hop string, marked bool) {
 			src = io.MultiReader(bytes.NewReader(closingHead(head)), rest)
 		} else if way.route != nil && forQoryHost(head) {
 			way.route.serve(c, head, rest, way.session)
+			return
+		} else if way.session == 0 && forRunAPIHost(head) {
+			// No session sent it: a program on the host, through a host proxy.
+			way.refuse.refuseRunAPI(c, head, rest)
 			return
 		} else if plain = plainRequest(head, rest); plain == nil {
 			return

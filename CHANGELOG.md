@@ -28,8 +28,11 @@ release may change what an existing document does, and says so under Upgrading.
   session (`session.SessionSpec.Build`), and the forwarder reads
   one request per connection. Behind a wall a request that no running session sent
   reaches neither the gateway nor Qory Apiary: the forwarder answers it `403`
-  `run_api_no_session`, so `0` comes only from host work before the first session and
-  from a host proxy. As in a run with a check, this touches only plain HTTP
+  `run_api_no_session`, so `0` comes only from host work before the first session. A
+  plain request to the run API through `Run.HostProxy`, the push proxy, the stack proxy
+  or the engine proxy gets the same `403` from that forwarder, recorded as a refused
+  `dev.qory.run.egress`: host work sends run API requests through `Run.RunAPI`'s client.
+  As in a run with a check, this touches only plain HTTP
   through the forwarder: keep-alive ends, the head limits apply, and a sender that ends
   its side of the connection before the reply gets no reply. HTTPS goes through
   `CONNECT` and does not change.

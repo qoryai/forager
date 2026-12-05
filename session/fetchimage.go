@@ -139,9 +139,9 @@ func (r *Run) listenEngine(p *EngineProxy) (*forwarder, error) {
 	var fwd *forwarder
 	var err error
 	if r.remote == nil {
-		fwd, err = listenForwarder(p.Addr, r.disc.Proxy.Address, r.answer.ProxySecret, p.Password)
+		fwd, err = listenForwarding(p.Addr, forwarding{dial: dialTCP(r.disc.Proxy.Address), secret: r.answer.ProxySecret, password: p.Password, refuse: r.sessions})
 	} else {
-		fwd, err = listenForwarding(p.Addr, forwarding{dial: r.link.DialProxy, hold: gatewayHold, password: p.Password})
+		fwd, err = listenForwarding(p.Addr, forwarding{dial: r.link.DialProxy, hold: gatewayHold, password: p.Password, refuse: r.sessions})
 	}
 	if err != nil {
 		return nil, unlistened(p.Addr, err)

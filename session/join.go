@@ -1081,9 +1081,9 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 	if spec.Wall == nil {
 		// The session's forwarder serves the run's route for this session alone.
 		if r.remote == nil {
-			fwd, err = listenForwarding(link.Loopback, forwarding{dial: dialTCP(r.disc.Proxy.Address), secret: r.answer.ProxySecret, password: password, route: route, session: n})
+			fwd, err = listenForwarding(link.Loopback, forwarding{dial: dialTCP(r.disc.Proxy.Address), secret: r.answer.ProxySecret, password: password, route: route, session: n, refuse: r.sessions})
 		} else {
-			fwd, err = listenForwarding(link.Loopback, forwarding{dial: r.link.DialProxy, hold: gatewayHold, password: password, route: route, session: n})
+			fwd, err = listenForwarding(link.Loopback, forwarding{dial: r.link.DialProxy, hold: gatewayHold, password: password, route: route, session: n, refuse: r.sessions})
 		}
 		if err != nil {
 			return fail(err)

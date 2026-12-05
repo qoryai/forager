@@ -254,13 +254,18 @@ func (s *sessionTable) stampOfLogins(ctx context.Context, logins []string, peer 
 
 // runAPINoSessionText is the message of the forwarder's 403 to a request to the run API
 // that no running session sent.
-var runAPINoSessionText = "Send run API requests from the agent's container of the session that runs, through that session's proxy URL with its password: the run API takes no request that no session sent, such as one from the build session, the setup container or a container the agent started."
+var runAPINoSessionText = "Send run API requests from the agent's container of the session that runs, through that session's proxy URL with its password: the run API takes no request that no session sent, such as one from the build session, the setup container, a container the agent started or a program on the host."
 
 // refuseRunAPI answers a walled run's request to the run API that no running session
 // sent, head with the rest of the connection in from, with a 403 run_api_no_session,
 // and writes the refusal to the run's record, at most one a second: a loop of a program
-// that is refused fills no record. Nothing of the request reaches the proxy.
+// that is refused fills no record. Nothing of the request reaches the proxy. A nil s
+// answers the 403 and writes nothing.
 func (s *sessionTable) refuseRunAPI(c net.Conn, head []byte, from io.Reader) {
+	if s == nil {
+		replyRunAPI(c, from, -1, http.StatusForbidden, &RunAPIRefusal{Code: link.RunAPINoSession, Message: runAPINoSessionText})
+		return
+	}
 	s.mu.Lock()
 	now := time.Now()
 	if s.now != nil {

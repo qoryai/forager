@@ -532,10 +532,11 @@ func (s *syncWriter) has(part string) bool {
 }
 
 // TestAFilesEndReachesTheCallerOnEveryPath pins that the abort of a file that fails its
-// digest stays a read error at the caller on each path from the gateway: the client of
-// Run.RunAPI and the forwarder of a run without a wall, on one machine and behind a
-// separate gateway. Through the wall's relay with the run's forwarder for a wall, with
-// no session running, each file request gets the 403 run_api_no_session.
+// digest stays a read error at the caller of Run.RunAPI's client, on one machine and
+// behind a separate gateway. Through a Run.HostProxy, which serves no session, and
+// through the wall's relay with the run's forwarder for a wall, with no session
+// running, each file request gets the 403 run_api_no_session, and the host proxy's
+// refusal is a refused run.egress of the run API in the run's record.
 func TestAFilesEndReachesTheCallerOnEveryPath(t *testing.T) {
 	ctx := context.Background()
 	check := func(t *testing.T, sp runSpec) {
@@ -550,7 +551,7 @@ func TestAFilesEndReachesTheCallerOnEveryPath(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Run("the client of Run.RunAPI", func(t *testing.T) { fileEnds(t, client, base) })
-		t.Run("the forwarder of a run without a wall", func(t *testing.T) {
+		t.Run("a host proxy", func(t *testing.T) {
 			h, err := r.HostProxy()
 			if err != nil {
 				t.Fatal(err)
@@ -560,7 +561,20 @@ func TestAFilesEndReachesTheCallerOnEveryPath(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			fileEnds(t, throughProxy(u), base)
+			if status, b, _ := readFile(t, throughProxy(u), base, "good"); status != http.StatusForbidden || !bytes.Contains(b, []byte(link.RunAPINoSession)) {
+				t.Errorf("the file through a host proxy: %d %.200s", status, b)
+			}
+			refused := false
+			for _, ev := range ofType(events(t, &session.Result{Dir: r.Dir()}), event.RunEgress) {
+				d, _ := ev["data"].(map[string]any)
+				if d["channel"] == link.RunAPIChannel && d["outcome"] == "refused" && d["status"] == float64(http.StatusForbidden) {
+					refused = true
+				}
+			}
+			if !refused {
+				t.Error("no refused run.egress of the run API in the record")
+			}
+			fileEnds(t, client, base)
 		})
 		// With no session running, the wall's forwarder sends nothing of a request to the
 		// run API on; e2e reads a file through the wall from a session.

@@ -149,9 +149,9 @@ func (r *Run) startForwarder(secret string, dial func(context.Context) (net.Conn
 	r.addPassword(password)
 	var fwd *forwarder
 	if r.remote == nil {
-		fwd, err = listenForwarder(link.Loopback, r.disc.Proxy.Address, secret, password)
+		fwd, err = listenForwarding(link.Loopback, forwarding{dial: dialTCP(r.disc.Proxy.Address), secret: secret, password: password, refuse: r.sessions})
 	} else {
-		fwd, err = listenForwarding(link.Loopback, forwarding{dial: dial, hold: gatewayHold, password: password})
+		fwd, err = listenForwarding(link.Loopback, forwarding{dial: dial, hold: gatewayHold, password: password, refuse: r.sessions})
 	}
 	if err != nil {
 		return HostProxy{}, err
