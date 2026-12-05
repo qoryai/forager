@@ -27,8 +27,9 @@ const (
 	// ToolUnknown is a tool the machine does not define, or one a server selects that
 	// the node's policy leaves out.
 	ToolUnknown = "tool_unknown"
-	// ImageUnknown is an image the machine does not define, or a server's image other
-	// than the one the node's policy selects.
+	// ImageUnknown is an image the machine does not define, a server's image other
+	// than the one the node's policy selects, or a start image that names none of the
+	// machine's images.
 	ImageUnknown = "image_unknown"
 	// ImageNotAllowed is an image a policy names by its reference pinned by digest
 	// that no prefix of the machine's images.allow covers: its name is the reference.

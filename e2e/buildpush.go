@@ -177,7 +177,9 @@ func buildPush(t *testing.T, o Options) {
 		t.Fatalf("the registry does not hold %s: %v; the build join's output:\n%s", tag, err, built.String())
 	}
 	ref := o.Registry.Pull + "/walltest/built@" + digest
-	if img, err := r.SwitchImage(ctx, ref); err != nil || img.Ref != ref {
+	// The pushed image starts under the default's runtime, the engine's for a default by
+	// reference, with no Docker: not under the build image's.
+	if img, err := r.SwitchImage(ctx, ref); err != nil || img.Ref != ref || img.Runtime != "" || img.Docker {
 		r.Close(ctx, session.Outcome{State: event.StateFailed, ExitCode: -1})
 		t.Fatalf("the switch to %s: %+v %v", ref, img, err)
 	}

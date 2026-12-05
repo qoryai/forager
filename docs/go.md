@@ -1733,7 +1733,7 @@ Two packages add to the contract's runtimes what a descriptor cannot contain:
 
 ## The spec
 
-`session.OpenSpec` has the run's fields: `Gateway`, `Wall`, `CAEnv`, `Image`, `Images`,
+`session.OpenSpec` has the run's fields: `Gateway`, `Wall`, `CAEnv`, `Image`, `StartImage`, `Images`,
 `ImagesAllow`, `RunsDir`, `ForagerVersion`, `RunID`, `Labels`, `About`, `Machine`,
 `Setup`, `Report`, `HarnessHidden` and `Masker`. `Machine` is the adapter that made the run's machine, such as
 `aws-ec2`, or `none` when no adapter made it. `Setup` is where the run's setup commands

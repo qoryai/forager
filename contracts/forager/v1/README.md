@@ -551,7 +551,7 @@ With a server's policy and no node policy, the server's applies as it is.
 | `egress.paths` | a host either side lists is terminated, and a request to it must match an entry of every side that lists its host. The run's mode decides what a miss does: under `enforce` it is denied; under `observe` it passes; either way it is recorded with an empty `path_rule`. A request every such side matches is recorded with the narrowest entry that matched |
 | `tools` | the server's selection, narrowed by the node's `tools` member: absent, it leaves the selection as it is; present, each selected tool must be listed in it by name, and by argument when the node's entry has one, so `tools: []` allows none. A selected tool outside it is no run, `tool_unknown`, as a tool the node does not define |
 | `credentials` | the server's selection, narrowed by the node's `credentials` member as `tools` is; a selected credential outside it is no run; behind a separate gateway, when the server's selects none, a run, with or without a wall, gets the gateway's selection, which lists only credentials that take no argument |
-| `image` | when both sides select one, it must be the same, else no run, `image_unknown`; when one does, that one; else the node's default |
+| `image` | when both sides select one, it must be the same, else no run, `image_unknown`; when one does, that one; else the machine's start image when it has one, else its default |
 | `variables` | the server's, over every source of the node's but the fixed names; the node's apply to the names the server leaves alone (§Variables) |
 
 `image` selects one thing, so its narrowing is agreement: two different selections are
@@ -5052,14 +5052,15 @@ and `about` are the starter's registration's, and the run request carries neithe
 - `images`: the session's images, which the gateway resolves the policy's selection
   against (§Images): `default`, the machine's default, the name of one of `definitions`
   or a reference; `start`, the image the run starts in when its policy selects none, in
-  place of `default`, the name of one of `definitions`; and `definitions`, the images the machine defines, each with `name`,
-  `ref`, its reference, `runtime` when the definition sets one, and `docker: true` for
-  nested Docker; and `allow`, the machine's `images.allow`, the prefixes of the
-  references a policy may name. A reference is not secret, but it may contain a
-  registry's credentials in its user information: the gateway never logs or reports
-  one. The user information of a reference, with a scheme in front of it, is everything
-  up to and with the last `@` before the reference's trailing digest, `@sha256:` or `@blake3:`
-  and 64 lower-case hexadecimal digits or `@sha512:` and 128, or before its end when it has no digest:
+  place of `default`, the name of one of `definitions`; and `definitions`, the images
+  the machine defines, each with `name`, `ref`, its reference, `runtime` when the
+  definition sets one, and `docker: true` for nested Docker; and `allow`, the machine's
+  `images.allow`, the prefixes of the references a policy may name. A reference is not
+  secret, but it may contain a registry's credentials in its user information: the
+  gateway never logs or reports one. The user information of a reference, with a scheme
+  in front of it, is everything up to and with the last `@` before the reference's
+  trailing digest, `@sha256:` or `@blake3:` and 64 lower-case hexadecimal digits or
+  `@sha512:` and 128, or before its end when it has no digest:
   `docker://me@example.com:pa/ss@registry.example/base@sha256:…` has
   `docker://me@example.com:pa/ss@`, `u:p@base:latest` has `u:p@`, while
   `registry.example:5000/base@sha256:…` and `base@sha256:…` have none. These contain
@@ -5069,8 +5070,7 @@ and `about` are the starter's registration's, and the run request carries neithe
   output in them included; a reload's refusal of another image; the refusal of a run
   configuration's image that is not pinned; and a run answer as Go's
   `server.LinkRunAnswer` prints it. The run answer and the wall's pull use the reference
-  whole.
-  Absent means none.
+  whole. Absent means none.
 - `narrowing`, behind a separate gateway alone: the session's narrowing of the policy,
   `egress` with `allow`, `deny` or both, each in the grammar of the policy's
   `egress.allow`, and no other member. It only narrows: it can only remove what the
@@ -5590,10 +5590,10 @@ The answer is a `200` with `build` and no session number:
   (`SessionSpec.Build`, `SessionSpec.Runtime` nil). A building run opens in the run
   request's `images.start` when its policy selects no image: qory sets it to its
   machine's build image, with nested Docker, and the image of the switch still starts
-  under the default's runtime (§Images, The start image). The build session runs in `sessions/build/` of the run
-  directory. It gets `QORY_RUN_ID` and no `QORY_SESSION`, `QORY_RUN_API` or
-  `QORY_HOST_URL`, and no proxy password. A run without a wall cannot switch, and the
-  session refuses its build join before the request.
+  under the default's runtime (§Images, The start image). The build session runs in
+  `sessions/build/` of the run directory. It gets `QORY_RUN_ID` and no `QORY_SESSION`,
+  `QORY_RUN_API` or `QORY_HOST_URL`, and no proxy password. A run without a wall cannot
+  switch, and the session refuses its build join before the request.
 - A build join whose request got no answer may have reached the gateway. The session
   then takes no other call of the run but its close.
 - It has no number in `joins.jsonl`, in the session events or in the close rules: a
@@ -5617,8 +5617,9 @@ run to the image the build made: a `POST` to `<run.url>/<run_id>/image`, with
 
 The answer is a `200` whose body is a `link-switch-image-answer.schema.json` document,
 with the run's image from now on: the reference, the default image's runtime, never
-the start image's, no nested Docker, and `reference: true`. Its `credential_hosts` are the run answer's from now on,
-without the build-only credential; absent means the run holds none.
+the start image's, no nested Docker, and `reference: true`. Its `credential_hosts` are
+the run answer's from now on, without the build-only credential; absent means the run
+holds none.
 
 ```json
 {"version": 1, "image": {"ref": "registry.example/build/app@sha256:…", "runtime": "sysbox-runc", "reference": true},
@@ -7308,12 +7309,12 @@ the runtime of the machine's normal default. Forager reads nothing more into it.
 
 - A start image that names none of the machine's images, a reference included, is
   `image_unknown`, with the start image as its name. The session refuses it before the
-  run request: "Set StartImage to the name of one of Images: the start image <name>
-  names no definition". The gateway refuses a run request whose `images.start` is a
-  name that no definition has with `403` `image_unknown`: "Name one of the machine's
-  images as its start image: the start image <name> names no definition". A `start`
-  written as a reference, or without `definitions`, fails the schema: `400`
-  `invalid_request`.
+  run request: "Set StartImage to the name of one of Images: <name> is not one of their
+  names", with a reference's user information left out. The gateway refuses a run
+  request whose `images.start` is a name that no definition has with `403`
+  `image_unknown`: "Name one of the machine's images as its start image: the start
+  image <name> names no definition". A `start` written as a reference, or without
+  `definitions`, fails the schema: `400` `invalid_request`.
 - The session refuses a start image without a wall before the run request, with no
   code. Without a wall the gateway reads no images.
 

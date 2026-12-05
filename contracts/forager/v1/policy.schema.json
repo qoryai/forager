@@ -87,7 +87,7 @@
       }
     },
     "image": {
-      "description": "The image the run starts in, behind a wall: the machine's name for one of its images, or a reference pinned by digest, NAME@sha256: and 64 lower-case hexadecimal digits, under one of the machine's images.allow prefixes. The machine defines its images, a reference and the runtime the wall starts each under, and the prefixes it allows; the policy selects one and defines none. Absent means the machine's default. A name the machine does not define is no run, image_unknown; a reference with a tag, in upper case or without a digest is no run, run_configuration_invalid, before the schema reads it; a reference under none of the prefixes is no run, image_not_allowed. The image is fixed when the run starts.",
+      "description": "The image the run starts in, behind a wall: the machine's name for one of its images, or a reference pinned by digest, NAME@sha256: and 64 lower-case hexadecimal digits, under one of the machine's images.allow prefixes. The machine defines its images, a reference and the runtime the wall starts each under, and the prefixes it allows; the policy selects one and defines none. Absent means the machine's start image when it has one, else its default. A name the machine does not define is no run, image_unknown; a reference with a tag, in upper case or without a digest is no run, run_configuration_invalid, before the schema reads it; a reference under none of the prefixes is no run, image_not_allowed. The image is fixed when the run starts.",
       "anyOf": [{"$ref": "#/$defs/image_name"}, {"$ref": "#/$defs/image_reference"}]
     }
   },

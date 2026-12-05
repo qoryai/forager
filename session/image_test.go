@@ -238,8 +238,10 @@ func TestARunWhoseImageCannotHoldDoesNotStart(t *testing.T) {
 		"a name defined twice":       {func(s *runSpec) { s.Images = append(s.Images, images[0]) }, nil, "defined twice", false},
 		"a default that is no image": {func(s *runSpec) { s.Image = "" }, nil, "wall open", true},
 		"a start image nobody defined": {func(s *runSpec) { s.StartImage = "nobody-defined" }, nil,
-			`Set StartImage to the name of one of Images: the start image "nobody-defined" names no definition: image_unknown: nobody-defined`, false},
-		"a start image by reference":   {func(s *runSpec) { s.StartImage = "example.com/agent:1-docker" }, nil, "names no definition", false},
+			`Set StartImage to the name of one of Images: "nobody-defined" is not one of their names: image_unknown: nobody-defined`, false},
+		// A reference with a registry's credentials: the refusal leaves them out.
+		"a start image by reference": {func(s *runSpec) { s.StartImage = "u:secret@example.com/agent@sha256:" + strings.Repeat("a", 64) }, nil,
+			`Set StartImage to the name of one of Images: "example.com/agent@sha256:` + strings.Repeat("a", 64) + `" is not one of their names: image_unknown: example.com/agent@sha256:`, false},
 		"a start image without a wall": {func(s *runSpec) { s.Wall, s.StartImage = nil, "with-docker" }, nil, "Set Wall or leave StartImage empty: a start image needs a wall", false},
 	} {
 		w := &failWall{}
@@ -249,8 +251,13 @@ func TestARunWhoseImageCannotHoldDoesNotStart(t *testing.T) {
 		}
 		sp.Wall, sp.Image, sp.Images = w, "base", append([]session.Image(nil), images...)
 		c.change(&sp)
-		if _, err := run(context.Background(), sp); err == nil || !strings.Contains(err.Error(), c.want) {
+		_, err := run(context.Background(), sp)
+		if err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: %v, want %q", name, err, c.want)
+		}
+		var ref *session.Refusal
+		if err != nil && (strings.Contains(err.Error(), "secret") || errors.As(err, &ref) && strings.Contains(strings.Join(ref.Names, " "), "secret")) {
+			t.Errorf("%s: the refusal shows a registry's credentials: %v", name, err)
 		}
 		if asked := len(g.Requests()) > 0; asked != c.asked {
 			t.Errorf("%s: the gateway was asked %v, want %v", name, asked, c.asked)

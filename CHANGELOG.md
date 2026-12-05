@@ -425,8 +425,8 @@ release may change what an existing document does, and says so under Upgrading.
   build join has nested Docker while the image of the switch starts under the runtime
   of the machine's normal default, `OpenSpec.Image`. A policy that selects an image
   wins. The session and the gateway refuse a start image that names none of the
-  machine's images, `image_unknown`, and the session one without a wall. A reopened
-  run starts in the same image: `request.json` keeps `images.start`.
+  machine's images, `image_unknown`. The session also refuses a start image without a
+  wall. A reopened run starts in the same image: `request.json` keeps `images.start`.
 - `Result.Duration`: how long the session ran, on every session that returns a result,
   the same time as `duration_ms` of its `dev.qory.session.exited`.
 - `SessionSpec.Inactivity` and `Result.Inactive`: the session stops the runtime as at
@@ -1757,6 +1757,12 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Added
 
+- The gateway reads the run request's `images.start`: a run whose policy selects no
+  image starts in that definition, not the default. A name no definition has is `403`
+  `image_unknown`; a reference, or a `start` without `definitions`, is `400`
+  `invalid_request`. An image by reference, the image of a switch included, and the
+  relay still use the default. `request.json` keeps `start`, so a reopen starts in
+  the same image.
 - A run can build its image and then switch to it. A join request with `build: true`
   is the build join: the gateway answers it with no session number, and the agent's
   join after it is session 1. A new `POST <run.url>/<run_id>/image`, switch_image,
@@ -2859,6 +2865,11 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Added
 
+- `session.OpenSpec.StartImage`: the name of one of `Images` the run starts in when
+  its policy selects none, in place of `Image`, sent as the run request's
+  `images.start`. `Open` refuses one that names none of `Images`, `image_unknown`,
+  with a reference's user information left out, and one without a `Wall`, before the
+  run request. The switched image still starts under `Image`'s runtime.
 - `session.SessionSpec.Build` makes the join the run's build join: the session that
   builds the run's image, such as qory's prebuild, before any other join. Its join
   request has `build: true` and no model key, and it has no session number: the next

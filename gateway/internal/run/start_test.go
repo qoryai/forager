@@ -16,7 +16,8 @@ var startImages = run.Images{Default: "base", Start: "with-docker", Allow: []str
 
 // TestARunStartsInTheStartImage pins Images.Start: a run whose policy selects no image
 // starts in the start image, and its relay starts from the default; a policy that
-// selects an image wins over the start image.
+// selects an image wins over the start image, and one by reference starts under the
+// default's runtime.
 func TestARunStartsInTheStartImage(t *testing.T) {
 	r := open(t, run.Config{RunID: runID, Wall: true, Images: startImages, Node: &run.Policy{Version: 1, Egress: run.PolicyEgress{Mode: "observe"}}})
 	if r.Image() != images[1] || r.RelayImage() != "example.com/agent:1" {
@@ -25,6 +26,10 @@ func TestARunStartsInTheStartImage(t *testing.T) {
 	r = open(t, run.Config{RunID: runID, Wall: true, Images: startImages, Node: &run.Policy{Version: 1, Egress: run.PolicyEgress{Mode: "observe"}, Image: "base"}})
 	if r.Image() != startImages.Defined[0] {
 		t.Errorf("a policy that selects base: image %+v", r.Image())
+	}
+	r = open(t, run.Config{RunID: runID, Wall: true, Images: startImages, Node: &run.Policy{Version: 1, Egress: run.PolicyEgress{Mode: "observe"}, Image: built}})
+	if want := (run.Image{Ref: built, Runtime: "runc", Reference: true}); r.Image() != want {
+		t.Errorf("a policy that selects a reference: image %+v, want %+v", r.Image(), want)
 	}
 }
 

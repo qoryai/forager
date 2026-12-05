@@ -193,8 +193,10 @@ func checkImages(spec OpenSpec) error {
 		return errors.New("images.allow needs a default image, whose runtime an image by reference starts under")
 	}
 	if spec.StartImage != "" && !seen[spec.StartImage] {
-		return refusal.New(refusal.ImageUnknown, []string{accesskey.ShownName(spec.StartImage, false)},
-			"Set StartImage to the name of one of Images: the start image %s names no definition", accesskey.ShownName(spec.StartImage, true))
+		// A reference here may contain a registry's credentials: leave them out.
+		start := policy.ImageWithoutUserInfo(spec.StartImage)
+		return refusal.New(refusal.ImageUnknown, []string{accesskey.ShownName(start, false)},
+			"Set StartImage to the name of one of Images: %s is not one of their names", accesskey.ShownName(start, true))
 	}
 	return nil
 }

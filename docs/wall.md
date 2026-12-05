@@ -1031,7 +1031,7 @@ signal, so the run's exit status is the same as without the helper.
 The machine defines the images a run may start in, `OpenSpec.Images`, and the session sends
 them with a walled run's request. The run's policy selects one by name, with `image`, as
 it selects credentials and tools; the gateway resolves the selection and its answer
-names the image. Without a selection, the run starts in `Image`.
+names the image. Without a selection, the run starts in `StartImage` when it is set, else in `Image`.
 
 `qory` reads `wall.images` from `forager.yaml`: named images, each with a `ref`, and a
 `runtime` and `docker` when it needs them. It reads `wall.image` too, the image a run
