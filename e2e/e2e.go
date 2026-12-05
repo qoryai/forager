@@ -986,6 +986,86 @@ type result struct {
 	out, errs, reports string
 }
 
+// buildThenSwitch opens a run in the machine's default image, joins its build session,
+// which writes a file to the workspace, switches the run to o.Reference, fetches it and
+// joins one session in it, which reads the file. The build join is the run's first step
+// and is not numbered; the session is session 1, in the switched image; the switch
+// leaves nothing of the first wall, and the close nothing of the second.
+func buildThenSwitch(t *testing.T, o Options) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	dir, runs := t.TempDir(), filepath.Join(t.TempDir(), "runs")
+	if err := os.Chmod(dir, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	host, _, _ := wall.RegistryManifest(o.Reference)
+	name, _, _ := strings.Cut(host, ":")
+	// The run has a control plane: a gateway without one cannot take the switch yet.
+	g, closeGateway := startGateway(t, gateway.Config{Version: "walltest", Server: variablesServer(t, nil),
+		Policy: &gateway.Policy{Version: 1, Egress: gateway.PolicyEgress{Mode: "enforce", Allow: []string{name}}}}, runs)
+	runID := event.NewRunID()
+	r, err := session.Open(ctx, session.OpenSpec{RunsDir: runs, Gateway: g, Wall: o.Wall, Image: o.Image,
+		ImagesAllow: []string{o.Allow}, RunID: runID, ForagerVersion: "walltest"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var built, out strings.Builder
+	join := func(spec session.SessionSpec) *session.Result {
+		t.Helper()
+		res, err := r.Join(ctx, spec)
+		if err != nil {
+			r.Close(ctx, session.Outcome{State: event.StateFailed, ExitCode: -1})
+			t.Fatalf("the join: %v\nbuild:\n%s\nsession:\n%s", err, built.String(), out.String())
+		}
+		return res
+	}
+	spec := session.SessionSpec{Command: "sh", Dir: dir, Forwarder: o.Forwarder, Exec: o.Exec, Stdin: strings.NewReader("")}
+	b := spec
+	b.Build, b.Args, b.Stdout, b.Stderr = true, []string{"-c", "echo built > built.txt; echo built"}, &built, &built
+	if res := join(b); res.Session != 0 || res.ExitCode != 0 {
+		t.Errorf("the build join's result %+v:\n%s", res, built.String())
+	}
+	img, err := r.SwitchImage(ctx, o.Reference)
+	if err != nil || img.Ref != o.Reference {
+		t.Fatalf("the switch: %+v %v", img, err)
+	}
+	if err := r.FetchImage(ctx); err != nil {
+		t.Fatalf("the fetch: %v", err)
+	}
+	a := spec
+	a.Args, a.Stdout, a.Stderr = []string{"-c", "cat built.txt"}, &out, &out
+	res := join(a)
+	if res.Session != 1 || res.ExitCode != 0 || out.String() != "built\n" {
+		t.Errorf("the session in the switched image: %+v %q", res, out.String())
+	}
+	if _, err := r.Close(ctx, session.Outcome{State: event.StateSucceeded}); err != nil {
+		t.Fatal(err)
+	}
+	closeGateway()
+	if o.Leftovers != nil {
+		if left, err := o.Leftovers(runID); err != nil || len(left) != 0 {
+			t.Errorf("the run left %v (%v)", left, err)
+		}
+	}
+	b2, err := os.ReadFile(filepath.Join(res.Dir, "events.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var kinds []string
+	for _, line := range strings.Split(strings.TrimSpace(string(b2)), "\n") {
+		var e map[string]any
+		if err := json.Unmarshal([]byte(line), &e); err != nil {
+			t.Fatal(err)
+		}
+		if d, _ := e["data"].(map[string]any); e["type"] == "dev.qory.run.step_started" {
+			kinds = append(kinds, fmt.Sprint(d["kind"]))
+		}
+	}
+	if len(kinds) < 2 || kinds[0] != "build_join" || slices.Contains(kinds[1:], "build_join") {
+		t.Errorf("the run's steps %q, want the build join first and once", kinds)
+	}
+}
+
 // byReference checks a run whose policy names its image by its reference pinned by
 // digest: one under no prefix of images.allow is refused before anything is made; one
 // whose user is root is refused by the wall, which leaves no container or network; and
@@ -1015,11 +1095,13 @@ func byReference(t *testing.T, o Options, h hosts, outside string) {
 		}
 		for _, name := range []string{"an image whose user is root is refused", "an image the engine holds and its registry does not is refused",
 			"the relay's image is the machine's", "the workspace is at /workspace", "the manifest is checked through the run's proxy",
-			"a name the image sets and the runtime denies is unset", "the image fetched before the join is the run's first step"} {
+			"a name the image sets and the runtime denies is unset", "the image fetched before the join is the run's first step",
+			"a build join then the switch to its image then a join in it"} {
 			t.Run(name, func(t *testing.T) { t.Skip(reason) })
 		}
 		return
 	}
+	t.Run("a build join then the switch to its image then a join in it", func(t *testing.T) { buildThenSwitch(t, o) })
 	t.Run("an image whose user is root is refused", func(t *testing.T) {
 		runID := event.NewRunID()
 		_, err := runIn(t, o, variant{image: o.RootReference, allow: []string{o.Allow}, runID: runID}, false, h, outside)
