@@ -7167,18 +7167,19 @@ with no `/etc/passwd`, cannot be checked and is refused the same way: such an im
 gives its user as a uid. Root is
 `image_user_root`, with the reference as its name: "the image <ref> runs as root; a
 run's image runs as the wall's user". The image's user decides nothing else: the agent
-runs as the wall's numeric uid:gid. A fetch that fails starts no container of the
-image, and the run's close removes the run's containers and networks; an image the
-engine pulled stays in its store. An image its registry does not have, with no manifest
-of the digest or no repository of the name, is `image_missing`, with the reference as
-its name: "the image <ref> is not in its registry". When the engine pulls from the
-image's registry alone, a denied pull, an unreachable registry and a pull that times
-out are failures with no code. On the containerd image store of Docker Engine 29
-(containerd 2.x), a 404 from a mirror is `image_missing` when the upstream cannot be
-reached or its authorization fails; a 403 or another error status from the upstream is
-a failure with no code. The classic image store, and containerd 1.7 in Docker 26 and
-27, return the upstream's error. Docker Hub returns `401` for a repository that does
-not exist, so that case stays a failure with no code.
+runs as the wall's numeric uid:gid, which gets a line in a copy of the image's
+`/etc/passwd` and `/etc/group` when the image has none (§The wall). A fetch that fails
+starts no container of the image, and the run's close removes the run's containers and
+networks; an image the engine pulled stays in its store. An image its registry does not
+have, with no manifest of the digest or no repository of the name, is `image_missing`,
+with the reference as its name: "the image <ref> is not in its registry". When the
+engine pulls from the image's registry alone, a denied pull, an unreachable registry and
+a pull that times out are failures with no code. On the containerd image store of Docker
+Engine 29 (containerd 2.x), a 404 from a mirror is `image_missing` when the upstream
+cannot be reached or its authorization fails; a 403 or another error status from the
+upstream is a failure with no code. The classic image store, and containerd 1.7 in
+Docker 26 and 27, return the upstream's error. Docker Hub returns `401` for a repository
+that does not exist, so that case stays a failure with no code.
 
 **The workspace at `/workspace`.** A run whose policy names its image by reference sees
 the bind that holds its workspace, the outermost, at `/workspace`, and the working
@@ -7620,6 +7621,24 @@ the engine in a virtual machine the network's gateway is the virtual machine's, 
 host's. It forwards no packet between its two networks: IP forwarding is off in its
 namespace, so what it passes on is the connections it copies and nothing routed
 through it.
+
+**The wall's user in the image's files.** Behind `docker`, every container of the run's
+image that runs the agent's work, the agent's, the setup, step and After containers,
+finds its user and group by name: tools such as `whoami`, `git`, `ssh` and Node's
+`os.userInfo()` fail for a uid with no line in `/etc/passwd`. When the wall's user is
+`uid:gid` in numbers and the image's `/etc/passwd` has no line with that uid, the wall
+binds a copy of the file, read-only, with one line added:
+`qory:x:<uid>:<gid>::<home>:/bin/sh`. The home is the `HOME` the container's process
+gets, since the engine sets `HOME` from the line when nothing else sets it: `HOME` of
+the launch's environment, else `HOME` of the image's, else `/`; with nested Docker,
+root's home in the image is the agent's (§The events, A session's transcript). The same
+goes for `/etc/group` and the gid: `qory:x:<gid>:`. The name is `qory-<uid>` or
+`qory-<gid>` when a line of the file already has the name `qory`. Every line of the
+image's file stays as it is, and an image without the file gets one with the line alone.
+The wall's uid and gid alone fill the line; the image's files decide only whether a line
+is added and its name. The wall adds no line for a wall's user given by name or as a uid
+alone, for a file that is a symbolic link or lies in an `/etc` that is one, for a file
+over 16 MiB, or where a mount of the launch shows something at the file's place.
 
 **Setup.** `(*session.Run).Setup` runs a walled run's setup commands in the setup
 container, a separate container of the run's image on the enclosure's internal network,

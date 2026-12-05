@@ -7,10 +7,17 @@ docker create --name qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-relay --label dev
 docker network connect --alias qory-proxy qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-in qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-relay
 docker start qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-relay
 docker logs qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-relay
+docker cp qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-relay:/etc -
+docker cp qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-relay:/etc -
+docker cp qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-relay:/etc/passwd -
+docker cp qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-relay:/etc/passwd -
+docker cp qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-relay:/etc/group -
+docker cp qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-relay:/etc/group -
+docker image inspect --format '{{json .Config}}' example.com/agent:1-docker
 docker rm --force --volumes qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-agent
 docker rm --force --volumes qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-relay
 docker network rm qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-out
 docker network rm qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-in
 
 wrapped:
-docker run --rm --interactive --name qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-agent --label dev.qory.run=0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f --network qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-in --runtime sysbox-runc --user 0:0 --security-opt no-new-privileges --init --mount type=volume,dst=/var/lib/docker --no-healthcheck --env-file ENVFILE --workdir /work --mount type=bind,src=/opt/qory/qory-linux,dst=/qory/qory,readonly --mount type=bind,src=/work,dst=/work --mount type=bind,src=/home/dev/.qory/homes/work,dst=/home/dev/.qory/homes/work,readonly --mount type=bind,src=/work/.qory/runs/0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f,dst=/work/.qory/runs/0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f,readonly --mount type=bind,src=/tmp/qory-run-1,dst=/qory/hooks --entrypoint /qory/qory example.com/agent:1-docker run nest --user 1000:1000 -- claude --settings /work/.qory/runs/0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f/settings.json -p 'say hi'
+docker run --rm --interactive --name qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-agent --label dev.qory.run=0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f --network qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-in --runtime sysbox-runc --user 0:0 --security-opt no-new-privileges --init --mount type=volume,dst=/var/lib/docker --no-healthcheck --env-file ENVFILE --workdir /work --mount type=bind,src=/opt/qory/qory-linux,dst=/qory/qory,readonly --mount type=bind,src=/work,dst=/work --mount type=bind,src=/home/dev/.qory/homes/work,dst=/home/dev/.qory/homes/work,readonly --mount type=bind,src=/work/.qory/runs/0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f,dst=/work/.qory/runs/0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f,readonly --mount type=bind,src=/tmp/qory-run-1,dst=/qory/hooks --mount type=bind,src=PRIVATEDIR/agent-passwd,dst=/etc/passwd,readonly --mount type=bind,src=PRIVATEDIR/agent-group,dst=/etc/group,readonly --entrypoint /qory/qory example.com/agent:1-docker run nest --user 1000:1000 -- claude --settings /work/.qory/runs/0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f/settings.json -p 'say hi'

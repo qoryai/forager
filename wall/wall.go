@@ -55,8 +55,9 @@ type Filer interface {
 
 // Binder is a wall, or an enclosure, that binds files and directories of this machine
 // of its own, beside the launch's mounts: for [Docker], its helper, the hook socket's
-// directory and the private directory that holds the run's environment files and, with
-// a CA, the bundle the enclosure binds. A walled run checks them, as it checks its
+// directory and the private directory that holds the run's environment files, the
+// copies of the image's /etc/passwd and /etc/group and, with a CA, the bundle the
+// enclosure binds. A walled run checks them, as it checks its
 // mounts, against the other walled runs still going: the wall's when the run starts,
 // with a pattern for what the enclosure makes later, and the enclosure's just before
 // it binds them.

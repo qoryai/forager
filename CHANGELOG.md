@@ -2683,6 +2683,10 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Fixed
 
+- Behind the Docker wall, `whoami`, `git`, `ssh` and Node's `os.userInfo()` now work in
+  an image whose `/etc/passwd` has no line for the wall's uid: the agent's, setup, step
+  and After containers get a read-only copy of `/etc/passwd` and `/etc/group` with a
+  line `qory` for the wall's uid and gid added, when the image has none.
 - The Docker wall's errors and refusals print an image's reference without its user
   information: the error of a reference that is not an image reference, a failed
   `docker pull` with its command and the engine's output, a failed `image inspect`

@@ -119,6 +119,11 @@ func statPath(line string) (string, bool) {
 	return inside, ok
 }
 
+// etcRead reports whether p is a path [dockerEnclosure.imageEtc] reads out of the image.
+func etcRead(p string) bool {
+	return p == "/etc" || p == passwdFile || p == groupFile
+}
+
 // dirTar is a tar stream of one directory, as docker cp writes one.
 func dirTar(name string) []byte {
 	return headTar(tar.Header{Name: path.Base(name) + "/", Typeflag: tar.TypeDir, Mode: 0o755})
@@ -368,8 +373,17 @@ func (r *recorder) engine(_ context.Context, argv, env []string) ([]byte, error)
 	}
 	return []byte(r.containers), nil
 }
-func (r *recorder) local(string) bool        { return r.local_ }
-func (r *recorder) tempDir() (string, error) { return r.t.TempDir(), nil }
+func (r *recorder) local(string) bool { return r.local_ }
+
+// tempDir is a directory of the test's named as the adapter names one: a test's name
+// may hold a comma, which a mount's path cannot.
+func (r *recorder) tempDir() (string, error) {
+	dir, err := os.MkdirTemp("", tempPrefix)
+	if err == nil {
+		r.t.Cleanup(func() { os.RemoveAll(dir) })
+	}
+	return dir, err
+}
 func (r *recorder) ids() (int, int)          { return r.uid, 1000 }
 func (r *recorder) checkHelper(string) error { return nil }
 func (r *recorder) socket(p string) bool     { return strings.HasSuffix(p, ".sock") }
@@ -479,7 +493,10 @@ func TestDockerCommandLines(t *testing.T) {
 			if _, err := os.Stat(envFile); err == nil {
 				t.Error("Close left the environment file")
 			}
-			got := strings.Join(rec.lines, "\n") + "\n\nwrapped:\n" + words(append([]string{wrapped.Command}, wrapped.Args...)) + "\n\nenvironment:\n" + string(env)
+			// The private directory's name is random: the binds of the files in it show
+			// PRIVATEDIR.
+			run := strings.ReplaceAll(words(append([]string{wrapped.Command}, wrapped.Args...)), filepath.Dir(envFile), "PRIVATEDIR")
+			got := strings.Join(rec.lines, "\n") + "\n\nwrapped:\n" + run + "\n\nenvironment:\n" + string(env)
 			if rec.relayEnv != RelayInsideEnv+"=10.89.0.0/24\n"+RelayTokenEnv+"=not-a-real-token\n" || strings.Contains(got, "not-a-real-token") {
 				t.Errorf("the proxy's token belongs in the relay's environment file and nowhere else; the file holds %q", rec.relayEnv)
 			}
@@ -691,15 +708,17 @@ func TestDockerNestedCommandLine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	temp := ""
 	for i, a := range wrapped.Args {
 		if a == "--env-file" {
+			temp = filepath.Dir(wrapped.Args[i+1])
 			wrapped.Args[i+1] = "ENVFILE"
 		}
 	}
 	if err := e.Close(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	run := words(append([]string{wrapped.Command}, wrapped.Args...))
+	run := strings.ReplaceAll(words(append([]string{wrapped.Command}, wrapped.Args...)), temp, "PRIVATEDIR")
 	for _, want := range []string{
 		"--runtime sysbox-runc --user 0:0 --security-opt no-new-privileges --init --mount type=volume,dst=/var/lib/docker",
 		"--entrypoint /qory/qory example.com/agent:1-docker run nest --user 1000:1000 -- claude --settings",
@@ -1073,8 +1092,9 @@ func TestATargetThroughALinkInTheImageIsRefused(t *testing.T) {
 			}
 			var read []string
 			for _, line := range rec.lines {
-				// A docker cp of a name the image does not have runs twice.
-				if q, ok := statPath(line); ok && (len(read) == 0 || read[len(read)-1] != q) {
+				// A docker cp of a name the image does not have runs twice. The reads of
+				// the files that name users are left out.
+				if q, ok := statPath(line); ok && !etcRead(q) && (len(read) == 0 || read[len(read)-1] != q) {
 					read = append(read, q)
 				}
 			}

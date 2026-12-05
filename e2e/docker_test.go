@@ -48,6 +48,7 @@ func TestDockerConforms(t *testing.T) {
 	t.Run("a target through a link in the image is refused", targetThroughImageLink)
 	t.Run("a read-only target below a sticky directory of the image is bound", readOnlyTargetBelowSticky)
 	t.Run("a read-only file at /etc/codex/hooks.json stays as it is", codexHooksFileStays)
+	t.Run("the agent's user and group have names", agentUserHasNames)
 }
 
 // TestDockerNestedConforms runs the suite against an image with a Docker of the agent's
@@ -849,6 +850,28 @@ cat "$f"`
 	}
 	if _, err := os.Stat(filepath.Join(dir, "written")); err != nil {
 		t.Errorf("the workspace on this machine: %v", err)
+	}
+}
+
+// agentUserHasNames requires that the agent's user and group in busybox, whose
+// /etc/passwd has no line for the uid of the user that runs the tests, have names: qory
+// for the user, and a name for the group, qory or the image's. busybox's lines stay, root's
+// among them, the files stay read-only, and HOME is /, as for a user with no line.
+func agentUserHasNames(t *testing.T) {
+	command, helper := relayEngine(t)
+	script := `id -un
+id -gn
+grep -c '^root:x:0:0:' /etc/passwd
+echo "HOME=$HOME"
+{ echo x >> /etc/passwd; } 2>/dev/null && echo did write /etc/passwd
+{ echo x >> /etc/group; } 2>/dev/null && echo did write /etc/group`
+	r := startEnclosure(t, command, helper, wall.Request{Image: busybox}, "-c", script)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	out := r.start(ctx, t)()
+	want := regexp.MustCompile(`^qory\n([a-z][a-z0-9_-]*)\n1\nHOME=/\n$`)
+	if !want.MatchString(out) {
+		t.Errorf("the agent printed %q; want qory, a group name, root's line once, HOME=/, and no line with \"did\"", out)
 	}
 }
 

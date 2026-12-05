@@ -11,7 +11,14 @@ docker cp --follow-link qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-relay:/etc/ssl
 docker cp --follow-link qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-relay:/etc/pki/tls/certs/ca-bundle.crt -
 docker cp --follow-link qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-relay:/etc/ssl/ca-bundle.pem -
 docker cp --follow-link qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-relay:/etc/ssl/cert.pem -
-docker create --name qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-step --label dev.qory.run=0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f --network qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-in --runtime crun --user 1000:1000 --cap-drop ALL --security-opt no-new-privileges --init --security-opt seccomp=builtin --no-healthcheck --sysctl net.ipv6.conf.default.disable_ipv6=1 --memory 1g --env-file RELAYENVFILE --workdir /work --mount type=bind,src=/work,dst=/work --mount type=bind,src=/data,dst=/data,readonly --mount type=bind,src=PRIVATEDIR/ca-bundle.pem,dst=/qory/ca-bundle.pem,readonly --entrypoint /bin/sh example.com/agent:1 -c 'make test'
+docker cp qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-relay:/etc -
+docker cp qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-relay:/etc -
+docker cp qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-relay:/etc/passwd -
+docker cp qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-relay:/etc/passwd -
+docker cp qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-relay:/etc/group -
+docker cp qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-relay:/etc/group -
+docker image inspect --format '{{json .Config}}' example.com/agent:1
+docker create --name qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-step --label dev.qory.run=0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f --network qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-in --runtime crun --user 1000:1000 --cap-drop ALL --security-opt no-new-privileges --init --security-opt seccomp=builtin --no-healthcheck --sysctl net.ipv6.conf.default.disable_ipv6=1 --memory 1g --env-file RELAYENVFILE --workdir /work --mount type=bind,src=/work,dst=/work --mount type=bind,src=/data,dst=/data,readonly --mount type=bind,src=PRIVATEDIR/ca-bundle.pem,dst=/qory/ca-bundle.pem,readonly --mount type=bind,src=PRIVATEDIR/step-passwd,dst=/etc/passwd,readonly --mount type=bind,src=PRIVATEDIR/step-group,dst=/etc/group,readonly --entrypoint /bin/sh example.com/agent:1 -c 'make test'
 docker stop -t 5 qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-step
 docker inspect --type container --format '{{.State.Status}} {{.State.ExitCode}} {{.State.OOMKilled}}' qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-step
 docker rm --force --volumes qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-step

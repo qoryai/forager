@@ -62,6 +62,15 @@ names is denied: see the contract's
 - The relay copies a fixed port to the run's forwarder, opening every connection with the
   run's hop token, and decides nothing. It forwards no packet between its networks.
 - Neither the relay nor the agent's container runs the image's health check.
+- The agent's user has a name inside, so `whoami`, `git`, `ssh` and Node's
+  `os.userInfo()` work. When the image's `/etc/passwd` has no line for the wall's uid,
+  the wall binds a read-only copy of it with the line `qory:x:<uid>:<gid>::<home>:/bin/sh`
+  added, where the home is the container's `HOME`, else `/`. `/etc/group` gets
+  `qory:x:<gid>:` the same way. The name is `qory-<uid>` or `qory-<gid>` when the image
+  already has a `qory`. The image's lines stay as they are. The setup, step and After
+  containers get the same lines. There is no line for a wall user given by name or as a
+  uid alone. See the contract's
+  [wall section](../contracts/forager/v1/README.md#the-wall).
 - With `SessionSpec.After`, once the runtime exits the session removes the agent's
   container and starts After's: a container of the same image on the same inside
   network, run as the same user with the same hardening and no health check, that

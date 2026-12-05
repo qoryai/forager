@@ -10,8 +10,16 @@ docker cp --follow-link qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-relay:/etc/ssl
 docker cp --follow-link qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-relay:/etc/pki/tls/certs/ca-bundle.crt -
 docker cp --follow-link qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-relay:/etc/ssl/ca-bundle.pem -
 docker cp --follow-link qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-relay:/etc/ssl/cert.pem -
-docker run --detach --name qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-setup --label dev.qory.run=0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f --network qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-in --network-alias qory-setup --user 1000:1000 --cap-drop ALL --security-opt no-new-privileges --init --no-healthcheck --sysctl net.ipv6.conf.default.disable_ipv6=1 --env-file RELAYENVFILE --workdir /work --mount type=bind,src=/opt/qory/qory-linux,dst=/qory/qory,readonly --mount type=bind,src=/work,dst=/work --mount type=bind,src=PRIVATEDIR/ca-bundle.pem,dst=/qory/ca-bundle.pem,readonly --entrypoint /qory/qory example.com/agent:1 run hold
+docker cp qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-relay:/etc -
+docker cp qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-relay:/etc -
+docker cp qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-relay:/etc/passwd -
+docker cp qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-relay:/etc/passwd -
+docker cp qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-relay:/etc/group -
+docker cp qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-relay:/etc/group -
+docker image inspect --format '{{json .Config}}' example.com/agent:1
+docker run --detach --name qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-setup --label dev.qory.run=0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f --network qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-in --network-alias qory-setup --user 1000:1000 --cap-drop ALL --security-opt no-new-privileges --init --no-healthcheck --sysctl net.ipv6.conf.default.disable_ipv6=1 --env-file RELAYENVFILE --workdir /work --mount type=bind,src=/opt/qory/qory-linux,dst=/qory/qory,readonly --mount type=bind,src=/work,dst=/work --mount type=bind,src=PRIVATEDIR/ca-bundle.pem,dst=/qory/ca-bundle.pem,readonly --mount type=bind,src=PRIVATEDIR/setup-passwd,dst=/etc/passwd,readonly --mount type=bind,src=PRIVATEDIR/setup-group,dst=/etc/group,readonly --entrypoint /qory/qory example.com/agent:1 run hold
 docker exec --user 1000:1000 --workdir /work --env-file SETUPENVFILE qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-setup make deps
+docker image inspect --format '{{json .Config}}' example.com/agent:1
 docker rm --force --volumes qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-agent
 docker rm --force --volumes qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-setup
 docker rm --force --volumes qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-relay

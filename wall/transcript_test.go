@@ -74,9 +74,12 @@ func TestTheTranscriptDirectoryIsBoundWritableAtTheHome(t *testing.T) {
 }
 
 // TestALaunchWithNoTranscriptDirectoryBindsNone pins a launch without one: no bind, and
-// no read of the image's home.
+// no read of the image's home. The image has lines for the wall's uid and gid, so no
+// line is added to its /etc/passwd or /etc/group and no home is read for one.
 func TestALaunchWithNoTranscriptDirectoryBindsNone(t *testing.T) {
-	rec := &recorder{t: t, gateway: "172.30.0.1", uid: 1000, user: `"1000"`}
+	rec := &recorder{t: t, gateway: "172.30.0.1", uid: 1000, user: `"1000"`,
+		heads: map[string]tar.Header{passwdFile: {Typeflag: tar.TypeReg}, groupFile: {Typeflag: tar.TypeReg}},
+		files: map[string]string{passwdFile: "dev:x:1000:1000::/home/dev:/bin/sh\n", groupFile: "dev:x:1000:\n"}}
 	d := &Docker{Helper: "/opt/qory/qory-linux", RelayArgs: []string{"relay"}, sys: rec}
 	e, err := d.Prepare(context.Background(), Request{RunID: runID, Image: "example.com/agent:1"})
 	if err != nil {
@@ -87,7 +90,8 @@ func TestALaunchWithNoTranscriptDirectoryBindsNone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(strings.Join(wrapped.Args, " "), "transcripts") || slices.ContainsFunc(rec.lines, func(l string) bool { return strings.Contains(l, "/etc/passwd") || strings.Contains(l, "image inspect") }) {
+	if strings.Contains(strings.Join(wrapped.Args, " "), "transcripts") || strings.Contains(strings.Join(wrapped.Args, " "), "/etc/") ||
+		slices.ContainsFunc(rec.lines, func(l string) bool { return strings.Contains(l, "image inspect") }) {
 		t.Errorf("commands %q, the agent's docker run %q", rec.lines, wrapped.Args)
 	}
 }
@@ -454,7 +458,7 @@ func TestATranscriptPlaceTheAgentReachesIsBound(t *testing.T) {
 			if _, err := e.Wrap(context.Background(), l); err != nil {
 				t.Fatal(err)
 			}
-			if slices.ContainsFunc(rec.lines[checks:], func(l string) bool { _, ok := statPath(l); return ok }) {
+			if slices.ContainsFunc(rec.lines[checks:], func(l string) bool { p, ok := statPath(l); return ok && !etcRead(p) }) {
 				t.Errorf("commands after the check %q; want no second read of the image's paths", rec.lines[checks:])
 			}
 			if create := agentCreate(rec); !strings.Contains(create, "dst=/srv/agent/.claude/projects ") {

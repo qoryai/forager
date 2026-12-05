@@ -1,4 +1,4 @@
-docker run --rm --name qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-after --label dev.qory.run=0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f --network qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-in --runtime sysbox-runc --user 1000:1000 --cap-drop ALL --security-opt no-new-privileges --init --no-healthcheck --env-file PRIVATEDIR/after-env --workdir /work --mount type=bind,src=/opt/qory/qory-linux,dst=/qory/qory,readonly --mount type=bind,src=/work,dst=/work --mount type=bind,src=/tmp/qory-run-2,dst=/qory/hooks --mount type=bind,src=PRIVATEDIR/ca-bundle.pem,dst=/qory/ca-bundle.pem,readonly --entrypoint /opt/qory/qory-linux example.com/agent:1 exec --after-only --after-timeout 1000 --after-word git
+docker run --rm --name qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-after --label dev.qory.run=0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f --network qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-in --runtime sysbox-runc --user 1000:1000 --cap-drop ALL --security-opt no-new-privileges --init --no-healthcheck --env-file PRIVATEDIR/after-env --workdir /work --mount type=bind,src=/opt/qory/qory-linux,dst=/qory/qory,readonly --mount type=bind,src=/work,dst=/work --mount type=bind,src=/tmp/qory-run-2,dst=/qory/hooks --mount type=bind,src=PRIVATEDIR/ca-bundle.pem,dst=/qory/ca-bundle.pem,readonly --mount type=bind,src=PRIVATEDIR/after-passwd,dst=/etc/passwd,readonly --mount type=bind,src=PRIVATEDIR/after-group,dst=/etc/group,readonly --entrypoint /opt/qory/qory-linux example.com/agent:1 exec --after-only --after-timeout 1000 --after-word git
 
 docker version --format '{{range .Server.Components}}{{if eq .Name "Engine"}}{{.Version}}{{end}}{{end}}'
 docker network create --internal --ipv6 --opt com.docker.network.bridge.gateway_mode_ipv6=isolated --opt com.docker.network.bridge.inhibit_ipv4=true --label dev.qory.run=0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-in
@@ -13,7 +13,15 @@ docker cp --follow-link qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-relay:/etc/ssl
 docker cp --follow-link qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-relay:/etc/pki/tls/certs/ca-bundle.crt -
 docker cp --follow-link qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-relay:/etc/ssl/ca-bundle.pem -
 docker cp --follow-link qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-relay:/etc/ssl/cert.pem -
+docker cp qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-relay:/etc -
+docker cp qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-relay:/etc -
+docker cp qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-relay:/etc/passwd -
+docker cp qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-relay:/etc/passwd -
+docker cp qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-relay:/etc/group -
+docker cp qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-relay:/etc/group -
+docker image inspect --format '{{json .Config}}' example.com/agent:1
 docker rm --force --volumes qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-agent
+docker image inspect --format '{{json .Config}}' example.com/agent:1
 docker rm --force --volumes qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-after
 docker rm --force --volumes qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-relay
 docker network rm qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-out
