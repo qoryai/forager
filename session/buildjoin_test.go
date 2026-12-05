@@ -943,8 +943,9 @@ func TestNoSetupContainerRunsBesideTheBuildJoin(t *testing.T) {
 }
 
 // buildVariables is a run configuration with a name the agent does not get, its AGENT_
-// name, and the run's system and repositories.
+// name, a forge token without the prefix, and the run's system and repositories.
 const buildVariables = `{"variables":{"SERVER_X":{"value":"server-x"},"AGENT_SERVER_X":{"value":"server-agent-x"},` +
+	`"GH_TOKEN":{"value":"a-fake-setup-token"},` +
 	`"QORY_RUN_SYSTEM":{"value":"tickets"},"QORY_RUN_REPOSITORIES":{"value":"github.com/example-org/app"}}}`
 
 // buildNames are the names the build variables test reads in an environment.
@@ -956,8 +957,9 @@ var buildNames = []string{"SERVER_X", "AGENT_SERVER_X", "RUN_X", "AGENT_RUN_X", 
 // AGENT_ names and the server's QORY_RUN_SYSTEM and QORY_RUN_REPOSITORIES among them,
 // and OnVariables records each as lost to build; LaunchFixed, SessionSpec.Env,
 // QORY_RUN_ID and the wall's proxy variable, with no password, still reach it, and
-// AgentEnv returns the same for the build join's spec. Session 1 after the switch gets
-// the agent's variables as in any run.
+// AgentEnv and SetupEnv return the same for the build join's spec, with no report.
+// After the switch, SetupEnv of session 1's spec still reports the forge token's fix
+// once, and session 1 gets the agent's variables as in any run.
 func TestTheBuildSessionGetsNoRunVariables(t *testing.T) {
 	defer session.SetManifestCheck(func(context.Context, string) error { return nil })()
 	sp, g := specGateway(t, "FAKE_EXIT=0")
@@ -969,6 +971,12 @@ func TestTheBuildSessionGetsNoRunVariables(t *testing.T) {
 	sp.LaunchDefaults = []string{"DEFAULT_X=default"}
 	sp.LaunchFixed = []string{"FIXED_X=fixed"}
 	sp.Env = append(sp.Env, "SHELL_X=shell")
+	var reported []string
+	sp.Report = func(l string) {
+		if strings.HasPrefix(l, "Define ") {
+			reported = append(reported, l)
+		}
+	}
 	ctx := context.Background()
 	r, err := session.Open(ctx, opened(sp))
 	if err != nil {
@@ -982,6 +990,9 @@ func TestTheBuildSessionGetsNoRunVariables(t *testing.T) {
 	agentEnv, err := r.AgentEnv(b)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if setupEnv, err := r.SetupEnv(b); err != nil || !slices.Equal(setupEnv, agentEnv) {
+		t.Errorf("SetupEnv of the build join's spec: %q, %v; want AgentEnv's %q", setupEnv, err, agentEnv)
 	}
 	if _, err := r.Join(ctx, b); err != nil {
 		t.Fatal(err)
@@ -1008,7 +1019,10 @@ func TestTheBuildSessionGetsNoRunVariables(t *testing.T) {
 			t.Errorf("OnVariables has %s from %s, want no value of the server, the run, the machine or the defaults", e.Name, e.From)
 		}
 	}
-	wantLost := map[string]string{"SERVER_X": session.FromApiary, "AGENT_SERVER_X": session.FromApiary, "QORY_RUN_SYSTEM": session.FromApiary,
+	if len(reported) != 0 {
+		t.Errorf("the build join reported %q, want nothing", reported)
+	}
+	wantLost := map[string]string{"SERVER_X": session.FromApiary, "AGENT_SERVER_X": session.FromApiary, "GH_TOKEN": session.FromApiary, "QORY_RUN_SYSTEM": session.FromApiary,
 		"QORY_RUN_REPOSITORIES": session.FromApiary, "RUN_X": session.FromRun, "AGENT_RUN_X": session.FromRun, "MACHINE_X": session.FromMachine,
 		"AGENT_MACHINE_X": session.FromMachine, "DEFAULT_X": session.FromHarness}
 	if !maps.Equal(lost, wantLost) {
@@ -1019,6 +1033,13 @@ func TestTheBuildSessionGetsNoRunVariables(t *testing.T) {
 	}
 	if err := r.FetchImage(ctx); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := r.SetupEnv(sp.SessionSpec); err != nil {
+		t.Fatal(err)
+	}
+	define := "Define GH_TOKEN as a credential in the run configuration, not as a variable: the run leaves out the value that the server passes, since denied-variables.json lists it as a forge token."
+	if !slices.Equal(reported, []string{define}) {
+		t.Errorf("SetupEnv of session 1's spec reported %q, want %q", reported, define)
 	}
 	agentOut := dumpsEnv(t, &sp)
 	if _, err := r.Join(ctx, sp.SessionSpec); err != nil {
@@ -1037,12 +1058,40 @@ func TestTheBuildSessionGetsNoRunVariables(t *testing.T) {
 // join, between the build join and the switch, after the switch, or beside the switch,
 // is in force in the switched wall: session 1's POST gets the check's refusal and
 // reaches no proxy. After session 1 joined, the call returns "Call SetRunAPICheck
-// before the first numbered Join", also in a run that set no check. Run it with -race.
+// before the first numbered Join", also in a run that set no check. A check set before
+// the build join is in force after a switch that failed once, when the switched wall's
+// relay did not start or the gateway refused the switch, and then succeeded. Run it
+// with -race.
 func TestTheRunAPICheckFollowsTheSwitch(t *testing.T) {
 	defer session.SetManifestCheck(func(context.Context, string) error { return nil })()
-	for _, when := range []string{"before the build join", "between the build join and the switch", "after the switch", "beside the switch", "after session 1 joined"} {
+	for _, when := range []string{"before the build join", "between the build join and the switch", "after the switch", "beside the switch", "after session 1 joined",
+		"before a switch whose wall fails once", "before a switch the gateway refuses once"} {
 		t.Run(when, func(t *testing.T) { checkFollowsTheSwitch(t, when) })
 	}
+}
+
+// failingRelayWall is a launchWall whose relay starts apart from Wrap, and whose start number
+// fail, counted from 1, returns an error.
+type failingRelayWall struct {
+	launchWall
+	mu     sync.Mutex
+	starts int
+	fail   int
+}
+
+func (w *failingRelayWall) Prepare(ctx context.Context, req wall.Request) (wall.Enclosure, error) {
+	w.launchWall.Prepare(ctx, req)
+	return w, nil
+}
+
+func (w *failingRelayWall) StartRelay(context.Context, wall.Launch) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.starts++
+	if w.starts == w.fail {
+		return errors.New("the relay did not start")
+	}
+	return nil
 }
 
 func checkFollowsTheSwitch(t *testing.T, when string) {
@@ -1050,7 +1099,22 @@ func checkFollowsTheSwitch(t *testing.T, when string) {
 	hasRunAPI(g)
 	sleeps(&sp, 30*time.Second)
 	sp.Timeout = 20 * time.Second
-	w := &launchWall{launched: make(chan wall.Launch, 1)}
+	w := &failingRelayWall{launchWall: launchWall{launched: make(chan wall.Launch, 1)}}
+	switch when {
+	case "before a switch whose wall fails once":
+		// The first start is the opening wall's, the second the switched wall's.
+		w.fail = 2
+	case "before a switch the gateway refuses once":
+		var once sync.Once
+		g.OnSwitch(func(sw linktest.Switch) linktest.Reply {
+			refused := false
+			once.Do(func() { refused = true })
+			if refused {
+				return linktest.Reply{Status: http.StatusForbidden, Body: map[string]any{"error": "image_not_allowed", "from": "gateway", "message": "Use an allowed image."}}
+			}
+			return linktest.Reply{Status: http.StatusOK, Body: map[string]any{"version": 1, "image": map[string]any{"ref": sw.Ref, "reference": true}}}
+		})
+	}
 	sp.Wall, sp.Image, sp.Images, sp.ImagesAllow = w, "base", images, []string{"registry.example/agents/"}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -1085,7 +1149,7 @@ func checkFollowsTheSwitch(t *testing.T, when string) {
 	}
 	target := link.RunAPIURL(r.ID()) + "/artifacts"
 	post := fmt.Sprintf("POST %s HTTP/1.1\r\nHost: %s\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}", target, link.RunAPIHost)
-	if when == "before the build join" {
+	if strings.HasPrefix(when, "before ") {
 		set()
 	}
 	// The build session runs until done exists: meanwhile its container's request
@@ -1121,6 +1185,17 @@ func checkFollowsTheSwitch(t *testing.T, when string) {
 		}
 		if err := <-setErr; err != nil {
 			t.Fatal(err)
+		}
+	}
+	switch when {
+	case "before a switch whose wall fails once":
+		if _, err := r.SwitchImage(ctx, built); err == nil || !strings.HasPrefix(err.Error(), "Call SwitchImage again with the same reference: the wall did not start") {
+			t.Fatalf("the switch whose wall failed: %v", err)
+		}
+	case "before a switch the gateway refuses once":
+		var ref *session.Refusal
+		if _, err := r.SwitchImage(ctx, built); !errors.As(err, &ref) || ref.Code != "image_not_allowed" {
+			t.Fatalf("the refused switch: %v", err)
 		}
 	}
 	if when != "beside the switch" {

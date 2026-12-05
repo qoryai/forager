@@ -239,13 +239,13 @@ func (r *Run) SwitchImage(ctx context.Context, ref string) (img Image, err error
 		return Image{}, wall.ContainerKeptError(errors.New("Close the run: a container of the opening image's wall could not be removed and may still run."))
 	}
 	r.windowed = false
-	err = r.openWall(ctx)
-	if err == nil {
-		err = r.checkSwitched()
-	}
-	if err != nil {
+	if err := r.openWall(ctx); err != nil {
 		r.closeWall(context.WithoutCancel(ctx))
 		return Image{}, fmt.Errorf("Call SwitchImage again with the same reference: the wall did not start in the switched image.\n%w", err)
+	}
+	if err := r.checkSwitched(); err != nil {
+		r.closeWall(context.WithoutCancel(ctx))
+		return Image{}, fmt.Errorf("Call SwitchImage again with the same reference: the run API check was not set on the new forwarder (%v).", err)
 	}
 	if err := r.reloadSwitched(ctx); err != nil {
 		return Image{}, err

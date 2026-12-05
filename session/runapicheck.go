@@ -100,9 +100,10 @@ var ErrRunAPIHold = errors.New("hold the run API POST")
 // with Expect: 100-continue gets the forwarder's 100 Continue, then, once its body goes
 // on, the route's. GETs, other methods and other hosts pass unchecked.
 //
-// SetRunAPICheck may be called from any goroutine, beside Setup, Join and Close too:
-// each of them that begins first makes the call fail, and a Close waits for a call that
-// runs. It returns an error, and changes nothing, when check is nil; the run has no wall
+// SetRunAPICheck may be called from any goroutine, beside Setup, Join, SwitchImage and
+// Close too: each of Setup, Join and Close that begins first makes the call fail, a
+// call beside SwitchImage sets the check for the switched wall, and a Close waits for
+// a call that runs. It returns an error, and changes nothing, when check is nil; the run has no wall
 // or no control plane; the run is closed or closing; the check is set already;
 // [Run.Setup] passed its checks; a [Run.RunStep] passed its checks; a [Run.Join]
 // other than the build join passed its checks; or a connection reached the run's
@@ -135,10 +136,13 @@ func (r *Run) SetRunAPICheck(check func(ctx context.Context, req RunAPIRequest) 
 		return errCheckSet
 	}
 	k := &runAPICheck{check: check, runID: r.id, done: r.closing, report: r.open.Report}
-	// Close writes r.wallFwd only after it set r.checkShut under r.checkMu, and
-	// SwitchImage only while r.forSwitch is true; checkSwitched then sets k on the
-	// switched wall's forwarder.
+	// While r.forSwitch is true, SwitchImage replaces r.wallFwd, and checkSwitched sets k
+	// on the switched wall's forwarder. A run with no forwarder otherwise is closed:
+	// Close removes it only after it set r.checkShut.
 	if !r.forSwitch {
+		if r.wallFwd == nil {
+			return errCheckClosed
+		}
 		if err := r.wallFwd.setCheck(k); err != nil {
 			return err
 		}

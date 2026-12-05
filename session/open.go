@@ -119,12 +119,13 @@ type Run struct {
 	// which a Join holds.
 	ending atomic.Bool
 	// checkMu orders [Run.SetRunAPICheck] against Setup, Join, SwitchImage and Close
-	// without the joining lock, which a Join holds while its session runs: each sets
-	// checkShut under it as it begins, but the build join, and SetRunAPICheck returns
-	// checkShut once it is set. check is the check SetRunAPICheck set, nil before.
-	// forSwitch is true from the build join's 200 until [Run.SwitchImage] started the
-	// wall in the switched image: a check set meanwhile goes to the switched wall's
-	// forwarder alone, and SetRunAPICheck reads no wallFwd, which the switch replaces.
+	// without the joining lock, which a Join holds while its session runs. Each of
+	// Setup, Join and Close but the build join sets checkShut under it as it begins;
+	// SetRunAPICheck returns checkShut once it is set. check is the check
+	// SetRunAPICheck set, nil before. forSwitch is true from the build join's 200 until
+	// [Run.SwitchImage] started the wall in the switched image: a check set meanwhile
+	// goes to the switched wall's forwarder alone. wallFwd changes under checkMu
+	// ([Run.setWallFwd]).
 	checkMu   sync.Mutex
 	checkShut error
 	check     *runAPICheck

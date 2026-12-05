@@ -266,9 +266,10 @@ res, err := run.Join(ctx, agentSpec)     // session 1, in the switched image
 2. **The switch.** `Run.SwitchImage(ctx, ref)` sends the link's `switch_image` with ref,
    a reference pinned by digest, and returns the image the gateway decided: ref, under
    the runtime of the machine's default image, `OpenSpec.Image`, never the
-   `StartImage`'s, with no nested Docker. The session then
-   removes the run's wall and starts it again for that image, and reloads the run's
-   configuration, which no longer has the build-only credential, and records its
+   `StartImage`'s, with no nested Docker. The session then removes the run's wall and
+   starts it again for that image, with a new forwarder that gets the run API check
+   when `SetRunAPICheck` set one, before or after the build join. It then reloads the
+   run's configuration, which no longer has the build-only credential, and records its
    `dev.qory.run.policy_applied`, before `SwitchImage` returns. When that reload fails,
    `SwitchImage` returns "Call SwitchImage again with the same reference", and joins and
    steps return the same until it loads. The run's credential hosts are the switch answer's
@@ -1122,8 +1123,9 @@ connection counts, since the switch's forwarder is new. A
 connection without the preamble is closed and changes nothing. A connection that shows
 the preamble during the call shows it either before the check is set, and the call
 returns that error, or after it, and every request on it is checked. You may call it
-beside `Setup`, `Join` or `Close`: whichever begins first wins, and `Close` waits for
-the call.
+beside `Setup`, `Join`, `SwitchImage` or `Close`. Of `Setup`, `Join` and `Close`,
+whichever begins first wins, and `Close` waits for the call. A call beside
+`SwitchImage` sets the check for the switched wall.
 
 Close the run when `SetRunAPICheck` returns an error for a run that needs the check: the
 run would otherwise carry its programs' POSTs to the run API unchecked.

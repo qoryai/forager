@@ -163,9 +163,9 @@ func (r *Run) join(ctx context.Context, spec SessionSpec) (*Result, error) {
 		return nil, err
 	}
 	// The session may reach the run's forwarder from here on. The build session is the
-	// exception: the forwarder answers its requests to the run API with a 403 before
-	// any check, and the switch starts the wall with a new forwarder, which takes a
-	// check set until the first numbered join.
+	// exception: the forwarder returns a 403 run_api_no_session to its requests to the
+	// run API before any check, and the switch starts the wall with a new forwarder,
+	// which takes a check set until the first numbered join.
 	if !spec.Build {
 		r.shutCheck(errCheckAfterJoin, false)
 	}

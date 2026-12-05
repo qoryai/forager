@@ -147,7 +147,7 @@ func (r *Run) openWall(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	r.wallFwd = fwd
+	r.setWallFwd(fwd)
 	if s, ok := enclosure.(relayStarter); ok {
 		return s.StartRelay(ctx, wall.Launch{Proxy: fwd.Addr(), ProxyToken: r.relayToken, ProxyPeer: r.relayPeer})
 	}
@@ -194,8 +194,17 @@ func (r *Run) closeWall(ctx context.Context) {
 	}
 	if r.wallFwd != nil {
 		r.wallFwd.Close()
-		r.wallFwd = nil
+		r.setWallFwd(nil)
 	}
+}
+
+// setWallFwd replaces the run's forwarder behind the wall under checkMu, which
+// [Run.SetRunAPICheck] reads it under: Open, SwitchImage and Close are the callers, and
+// each holds the joining lock, which every other reader of wallFwd holds too.
+func (r *Run) setWallFwd(fwd *forwarder) {
+	r.checkMu.Lock()
+	defer r.checkMu.Unlock()
+	r.wallFwd = fwd
 }
 
 // closeKeptNothing reports whether err, an error of [wall.Enclosure.Close], leaves no

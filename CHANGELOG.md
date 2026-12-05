@@ -2885,10 +2885,10 @@ release may change what an existing document does, and says so under Upgrading.
   `host.qory.invalid` go to the gateway's proxy, which denies them, and its requests
   to the run API get the forwarder's `403` `run_api_no_session`. It gets none of the
   run's variables: none of the server's, `Variables.Run`, `Variables.Machine` or
-  `LaunchDefaults`, also by an `AGENT_` name, so a server's `AGENT_X` no longer
-  reaches it as `X`. `OnVariables` records each as lost, `session.WhyBuild`, and
-  `AgentEnv` of the build join's spec leaves them out. `LaunchFixed`, `Env` and the
-  names Forager, the wall and nested Docker set still reach it.
+  `LaunchDefaults`, also by an `AGENT_` name. `OnVariables` records each as lost,
+  `session.WhyBuild`, and `AgentEnv` and `SetupEnv` of the build join's spec leave
+  them out. `LaunchFixed`, `Env` and the names Forager, the wall and nested Docker set
+  still reach it.
 - `session.Run.SwitchImage(ctx, ref)` switches the run's image once, after its build
   join, to ref, the image the build made, pinned by digest, and returns the image the
   gateway decided. The session then starts the run's wall again for that image and
@@ -2898,11 +2898,9 @@ release may change what an existing document does, and says so under Upgrading.
   run with no wall takes no build join. A build join whose request got no answer
   leaves the run to `Close` alone, since the gateway may have taken it.
   `Run.SetRunAPICheck` stays open after the build join and after the switch, until
-  `Setup`, a `RunStep` or the first numbered join: the switched wall's forwarder gets
-  the check, also one set before the build join. Before, the build join closed the
-  call ("Call SetRunAPICheck before the first Join", now "before the first numbered
-  Join"), and the switch dropped a check set before the build join, so session 1's
-  POSTs reached the run API unchecked.
+  `Setup`, a `RunStep` or the first numbered join, after which it returns "Call
+  SetRunAPICheck before the first numbered Join". The switched wall's forwarder gets
+  the check, also one set before the build join.
 - A join with `SessionSpec.WorkspaceReadOnly` whose workspace, or one of whose mounts
   of either mode, is, contains or lies inside the build join's workspace or one of its
   writable mounts is a refused join,

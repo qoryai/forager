@@ -1104,3 +1104,36 @@ func TestCheckAgentPlaceholdersCitesEveryName(t *testing.T) {
 		}
 	}
 }
+
+// TestTheBuildGetsNoValueOfTheRunsSources pins the kind Build: every value of the
+// server, the run, the machine and the harness's defaults is lost as build under the
+// name it was passed by, an AGENT_ name whose rest is not a variable's name and a name
+// the deny list matches among them. A fixed value and the inherited environment's value
+// still apply, and no name is listed to prefix.
+func TestTheBuildGetsNoValueOfTheRunsSources(t *testing.T) {
+	got := resolveAsPassed(t, variables.Inputs{
+		Walled: true, Kind: variables.Build, Deny: []string{"PLAIN"},
+		Server:   map[string]string{"PLAIN": "s", "AGENT_X": "a", "AGENT_9X": "x", "GH_TOKEN": "t", "FIXED_NAME": "s"},
+		Run:      []string{"AGENT_RUN=r", "SHELL_NAME=r"},
+		Machine:  []string{"MACHINE=m"},
+		Defaults: []string{"DEFAULT=d"},
+		Fixed:    []string{"FIXED_NAME=f"},
+		Shell:    []string{"SHELL_NAME=sh"},
+	})
+	want(t, "env", got.Env, nil)
+	want(t, "fixed", got.Fixed, []string{"FIXED_NAME=f"})
+	if len(got.ToPrefix) != 0 {
+		t.Errorf("to prefix: %q, want none", got.ToPrefix)
+	}
+	want(t, "record", fullRecord(got.Applied), []string{
+		"AGENT_9X apiary:build",
+		"AGENT_RUN run:build",
+		"AGENT_X apiary:build",
+		"DEFAULT harness:build",
+		"FIXED_NAME<-fixed apiary:build",
+		"GH_TOKEN apiary:build",
+		"MACHINE machine:build",
+		"PLAIN apiary:build",
+		"SHELL_NAME<-shell run:build",
+	})
+}
