@@ -1680,14 +1680,18 @@ run.
   `work` or none, no `placeholders` and no `steps`. Anything else is
   `run_configuration_invalid`.
 - On each of its hosts it may claim a path that one other credential claims too, such
-  as the read credential of the same registry. Until the switch the proxy sets the
-  build-only credential there; after it, the other one. A second credential on that
-  host and path is refused as any overlap is, and the error names the host.
+  as the read credential of the same registry. The proxy sets the build-only
+  credential there only while the build join runs: from the gateway's `200` to the
+  build join until the gateway receives its step's `dev.qory.run.step_exited`. Before
+  and after that, the other one; so a setup container started before the build join
+  never gets the build-only credential. At the build join's start and end the proxy
+  closes every terminated tunnel to its hosts. A second credential on that host and
+  path is refused as any overlap is, and the error names the host.
 - A run that holds a build-only credential is in its build phase until it switches its
   image. At the switch the gateway drops the credential's value, stops its renewal, and
   closes every terminated tunnel of the run's proxy to the credential's hosts. Every
   `dev.qory.run.policy_applied` after the switch leaves it out, and so does a reopened
-  run after the switch.
+  run after the switch, or one whose record has a numbered join.
 
 **Push credentials.** A host credential with `purpose: push` is for qory's push of the
 work item's branch. Qory Apiary lists only the repository's git paths, such as

@@ -2,10 +2,13 @@ package run_test
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/qoryai/forager/gateway/internal/credential"
 	"github.com/qoryai/forager/gateway/internal/run"
 	"github.com/qoryai/forager/refusal"
 )
@@ -39,7 +42,8 @@ func usedNames(r *run.Run) []string {
 }
 
 // TestARunSwitchesItsImageOnce pins the switch: before it the run is in its build phase,
-// its image the opening one, and the proxy sets registry_build first; the switch to the
+// its image the opening one, and the proxy sets registry_build, first, only while the
+// build join is open ([run.Run.SetBuildJoin]); the switch to the
 // built reference gives that reference under the default's runtime with no Docker; once
 // committed, the image is the switched one, the build phase is over and the proxy sets
 // registry alone, with registry_build's value gone; the same reference again is an
@@ -49,8 +53,20 @@ func TestARunSwitchesItsImageOnce(t *testing.T) {
 	if !r.BuildPhase() || r.Image() != images[1] || r.Switched() != "" {
 		t.Fatalf("before the switch: build phase %v, image %+v", r.BuildPhase(), r.Image())
 	}
+	if got := usedNames(r); !slices.Equal(got, []string{"registry"}) {
+		t.Fatalf("before the build join the proxy sets %v", got)
+	}
+	if !r.SetBuildJoin(true) {
+		t.Error("the build join's start changed nothing")
+	}
 	if got := usedNames(r); !slices.Equal(got, []string{"registry_build", "registry"}) || value(r, "registry_build") != "value-of-registry_build" {
-		t.Fatalf("before the switch the proxy sets %v", got)
+		t.Fatalf("during the build join the proxy sets %v", got)
+	}
+	if !r.SetBuildJoin(false) {
+		t.Error("the build join's end changed nothing")
+	}
+	if got := usedNames(r); !slices.Equal(got, []string{"registry"}) {
+		t.Fatalf("after the build join the proxy sets %v", got)
 	}
 	d, err := r.SwitchImage(context.Background(), built)
 	if err != nil {
@@ -74,6 +90,9 @@ func TestARunSwitchesItsImageOnce(t *testing.T) {
 	}
 	if got := usedNames(r); !slices.Equal(got, []string{"registry"}) || value(r, "registry") != "value-of-registry" {
 		t.Errorf("after the switch the proxy sets %v", got)
+	}
+	if r.SetBuildJoin(true) || !slices.Equal(usedNames(r), []string{"registry"}) {
+		t.Errorf("a build join's start after the switch put registry_build back: %v", usedNames(r))
 	}
 	again, err := r.SwitchImage(context.Background(), built)
 	if err != nil || !again.Unchanged || again.Image != want {
@@ -161,5 +180,66 @@ func TestAReopenAfterTheSwitchStartsInTheSwitchedImage(t *testing.T) {
 	cfg := buildConfig(t, &controlPlane{answer: harnessValue}, strings.Replace(built, "registry.example/build/", "elsewhere.example/", 1))
 	if _, err := run.Decide(cfg); err == nil || !strings.Contains(err.Error(), "the image the run switched to") {
 		t.Errorf("a switched image the machine no longer allows: %v", err)
+	}
+}
+
+// TestAReopenWithANumberedJoinLeavesTheBuildOnlyCredentialOut pins Config.BuildOver: a
+// reopened run whose record has a numbered join and no switch, under a run
+// configuration that now lists a build-only credential, is in no build phase; its
+// secrets request leaves registry_build out, and the proxy never sets it, not even
+// during a build join.
+func TestAReopenWithANumberedJoinLeavesTheBuildOnlyCredentialOut(t *testing.T) {
+	s := &controlPlane{answer: harnessValue}
+	cfg := buildConfig(t, s, "")
+	cfg.BuildOver = true
+	r := open(t, cfg)
+	if r.BuildPhase() {
+		t.Error("the reopened run is in its build phase")
+	}
+	if got := s.called(); len(got) != 1 || !slices.Equal(got[0], []string{digest('c'), "registry"}) {
+		t.Errorf("the secrets requests %v, want one for registry alone", got)
+	}
+	if r.SetBuildJoin(true) || !slices.Equal(usedNames(r), []string{"registry"}) {
+		t.Errorf("the proxy sets %v, want registry alone", usedNames(r))
+	}
+}
+
+// TestRenewalsAndReloadsAfterTheSwitchLeaveTheBuildOnlyCredentialOut pins a control
+// plane whose values of both credentials expire, and that seals a value of
+// registry_build whenever it is asked for one: after the build join and the switch, the
+// renewal asks for registry alone, the proxy then sets registry's renewed value alone,
+// and a reload of another run configuration after it leaves registry_build out too.
+func TestRenewalsAndReloadsAfterTheSwitchLeaveTheBuildOnlyCredentialOut(t *testing.T) {
+	c := &fakeClock{now: start}
+	s := &controlPlane{answer: func(name string, call int) (answer, error) {
+		return answer{value: fmt.Sprintf("%s-%d", name, call), expires: start.Add(time.Hour + time.Duration(call)*time.Hour)}, nil
+	}}
+	cfg := buildConfig(t, s, "")
+	cfg.Clock = c
+	n := c.count()
+	r := open(t, cfg)
+	c.idle(t, n)
+	r.SetBuildJoin(true)
+	r.SetBuildJoin(false)
+	d, err := r.SwitchImage(context.Background(), built)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Commit(d)
+	c.step(t, time.Hour-credential.RenewBefore)
+	if got := s.called(); len(got) != 2 || !slices.Equal(got[1], []string{digest('c'), "registry"}) {
+		t.Fatalf("the secrets requests %v; want the renewal of registry alone", got)
+	}
+	if got := usedNames(r); !slices.Equal(got, []string{"registry"}) || value(r, "registry") != "registry-1" || value(r, "registry_build") != "(none)" {
+		t.Errorf("after the renewal the proxy sets %v, registry %s", got, value(r, "registry"))
+	}
+	next := strings.Replace(buildDoc, `"allow":["apiary.example"]`, `"allow":["apiary.example","api.example"]`, 1)
+	d, err = reload(t, r, computed(t, next, digest('2')))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Commit(d)
+	if got := usedNames(r); !slices.Equal(got, []string{"registry"}) || value(r, "registry_build") != "(none)" {
+		t.Errorf("after the reload the proxy sets %v", got)
 	}
 }

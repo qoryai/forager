@@ -207,7 +207,7 @@ func (g *Gateway) reopenSteps(runID string, p presented) (lr *linkRun, final boo
 	// stack proxy, and the members given since then list no harness credential. The
 	// build join has no number, so nothing else here counts it.
 	lr.mu.Lock()
-	joined := len(lr.joins) > 0 || lr.build != nil
+	joined, numbered := len(lr.joins) > 0 || lr.build != nil, len(lr.joins) > 0
 	lr.mu.Unlock()
 	// A switch in the record starts the run in the switched image, without its
 	// build-only credential; one that does not read ends the run, so it never reopens
@@ -279,7 +279,8 @@ func (g *Gateway) reopenSteps(runID string, p presented) (lr *linkRun, final boo
 	}
 	// The steps past the attach end when Close starts too, with ask: a reopen Close cuts
 	// fails in a way that may pass, and the record stays for the next gateway.
-	ca, err = lr.decide(ctx, ask, decision{wall: req.Wall, narrowing: req.Narrowing, images: req.Images, fetched: &run.Fetched{URL: conf.Run.URL, Digest: digest, Document: rc}, labels: labels, revoked: revoked, pending: pending, switched: switched},
+	ca, err = lr.decide(ctx, ask, decision{wall: req.Wall, narrowing: req.Narrowing, images: req.Images, fetched: &run.Fetched{URL: conf.Run.URL, Digest: digest, Document: rc}, labels: labels, revoked: revoked, pending: pending, switched: switched,
+		buildOver: numbered && switched == ""},
 		func(*run.Run) (*proxy.CA, error) {
 			if ca == nil {
 				return nil, fmt.Errorf("start a new run: this run needs its certificate authority, and its record has no %s or %s", proxy.CACertFile, proxy.CAKeyFile)

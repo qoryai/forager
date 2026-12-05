@@ -112,6 +112,10 @@ type control struct {
 	goneAfter atomic.Int32
 	// goneOnFetch answers every registration and reload a signed 410 run_closed.
 	goneOnFetch atomic.Bool
+	// liveDigest makes every 2xx to a delivery of an attached run carry the digest of
+	// the answers the control writes itself, signed again, as Qory Apiary's answer
+	// carries the run configuration in force: a change of it starts a live reload.
+	liveDigest atomic.Bool
 	// drop, when set, closes every delivery's connection unanswered.
 	drop atomic.Bool
 	// fetches counts every request to the run endpoint: registrations and reloads.
@@ -342,6 +346,10 @@ func newControlWith(t *testing.T, accessKey, signer *accesskey.Key) *control {
 			c.reloadAttached(w, r, h)
 			return
 		}
+		if c.liveDigest.Load() && r.URL.Path == "/v1/events" {
+			c.withDigest(w, r, h)
+			return
+		}
 		h.ServeHTTP(w, r)
 	}))
 	t.Cleanup(c.srv.Close)
@@ -509,6 +517,24 @@ func (c *control) withEnd(w http.ResponseWriter, r *http.Request, h http.Handler
 		Configuration: rec.Header().Get(server.HeaderConfiguration), RunConfiguration: rec.Header().Get(server.HeaderRunConfiguration)}))
 	w.WriteHeader(rec.Code)
 	w.Write(body)
+}
+
+// withDigest answers a delivery as the receiver does, and a 2xx with the digest of the
+// answers the control writes itself, signed again.
+func (c *control) withDigest(w http.ResponseWriter, r *http.Request, h http.Handler) {
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, r)
+	maps.Copy(w.Header(), rec.Header())
+	if rec.Code/100 == 2 {
+		c.mu.Lock()
+		digest := c.digest
+		c.mu.Unlock()
+		w.Header().Set(server.HeaderRunConfiguration, digest)
+		w.Header().Set(server.HeaderSignature, c.signer.SignAnswer(accesskey.Answer{Status: rec.Code, RequestSignature: r.Header.Get(server.HeaderSignature), Body: rec.Body.Bytes(),
+			Configuration: rec.Header().Get(server.HeaderConfiguration), RunConfiguration: digest}))
+	}
+	w.WriteHeader(rec.Code)
+	w.Write(rec.Body.Bytes())
 }
 
 // serve makes the control serve a run configuration with the policy. The answers the

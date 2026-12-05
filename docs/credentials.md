@@ -660,8 +660,10 @@ registry. Mark that credential `build_only: true`:
             "paths": ["/token"]}]}
 ```
 
-- The run sets it only for the build join, the one session that builds the image. Then
-  the session switches the run to the built image. From the switch on, the gateway
+- The run's proxy sets it only while the build join runs, the one session that builds
+  the image: from the gateway's answer to the build join until the build join's step
+  ends. A setup container started before the build join does not get it. Then the
+  session switches the run to the built image. From the switch on, the gateway
   drops the value, closes every terminated tunnel to its hosts, and leaves it out after
   every reload and after a restart.
 - Until the switch, the gateway takes no join but the build join.

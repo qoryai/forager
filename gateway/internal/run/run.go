@@ -122,6 +122,10 @@ type Config struct {
 	// run starts in that image, and its build-only credential is out: no secrets
 	// request asks for its value, and the proxy never sets it.
 	Switched string
+	// BuildOver says a reopened run's record has a numbered join and no switch: its
+	// build-only credential, which today's run configuration may list, is out as after a
+	// switch, and the run is in no build phase.
+	BuildOver bool
 }
 
 // Fetched is one run configuration as the server answered it.
@@ -217,6 +221,12 @@ type Run struct {
 	// switched is the image the run switched to ([Run.SwitchImage]), nil before the
 	// switch: from then on it is the run's image, and the build-only credential is out.
 	switched *Image
+	// buildOver is [Config.BuildOver]: the build-only credential is out, as after a
+	// switch.
+	buildOver bool
+	// buildIn says the run's build join is open ([Run.SetBuildJoin]): only then is the
+	// build-only credential among the proxy's uses ([Run.InForce]).
+	buildIn bool
 }
 
 // storedSet is what a run configuration says of the run's credentials: its credentials
@@ -310,6 +320,7 @@ func Decide(cfg Config) (*Run, error) {
 			return nil, err
 		}
 		r.img, r.relay = img, cfg.Images.defaultImage().Ref
+		r.buildOver = cfg.BuildOver
 		if cfg.Switched != "" {
 			to, err := cfg.Images.switchTo(cfg.Switched)
 			if err != nil {
@@ -355,7 +366,7 @@ func (r *Run) Hold(ctx context.Context) error {
 			return err
 		}
 	}
-	held, err := r.hold(ctx, r.start, r.isSwitched())
+	held, err := r.hold(ctx, r.start, r.buildDone())
 	if err != nil {
 		r.clearValues()
 		return err
@@ -647,7 +658,7 @@ func (r *Run) Held() *credential.Held {
 }
 
 // Uses are the held credentials as the proxy sets them.
-func (r *Run) Uses() []proxy.Credential { return ProxyUses(r.Held()) }
+func (r *Run) Uses() []proxy.Credential { return r.InForce(ProxyUses(r.Held())) }
 
 // StackHosts are the stack_hosts of the run configuration the run started with, in
 // its order, nil when it has none: fixed when the run starts, so a reload with other
@@ -718,14 +729,51 @@ func (r *Run) Switched() string {
 	return r.switched.Ref
 }
 
-// isSwitched reports whether the run switched its image.
-func (r *Run) isSwitched() bool { return r.Switched() != "" }
+// buildDone reports whether the run's build-only credential is out for good: the run
+// switched its image, or its record had a numbered join and no switch
+// ([Config.BuildOver]).
+func (r *Run) buildDone() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.switched != nil || r.buildOver
+}
+
+// hasBuildOnly reports whether the run configuration has a build-only credential.
+func (r *Run) hasBuildOnly() bool {
+	return slices.ContainsFunc(r.stored, func(c server.RunCredential) bool { return c.BuildOnly && c.Work() })
+}
 
 // BuildPhase reports whether the run is in its build phase: its run configuration has
-// a build-only credential, and the run has not switched its image. The gateway then
-// takes the build join alone.
-func (r *Run) BuildPhase() bool {
-	return !r.isSwitched() && slices.ContainsFunc(r.stored, func(c server.RunCredential) bool { return c.BuildOnly && c.Work() })
+// a build-only credential, and the run has not switched its image, nor had a numbered
+// join before a reopen. The gateway then takes the build join alone.
+func (r *Run) BuildPhase() bool { return !r.buildDone() && r.hasBuildOnly() }
+
+// SetBuildJoin records whether the run's build join is open, from the gateway's 200 to
+// it until its step's dev.qory.run.step_exited, and reports whether that changes the
+// proxy's uses ([Run.InForce]): only for a run with a build-only credential that is
+// not out for good.
+func (r *Run) SetBuildJoin(open bool) bool {
+	r.mu.Lock()
+	changed := r.buildIn != open && r.switched == nil && !r.buildOver
+	r.buildIn = open
+	r.mu.Unlock()
+	return changed && r.hasBuildOnly()
+}
+
+// InForce are uses, the proxy's credentials of a decision or of the credentials held,
+// as the proxy sets them now: without the build-only credential, apart from while the
+// run's build join is open before the switch. So no setup container started before
+// the build join, and no container after it, gets the build-only credential.
+func (r *Run) InForce(uses []proxy.Credential) []proxy.Credential {
+	r.mu.Lock()
+	in := r.buildIn && r.switched == nil && !r.buildOver
+	r.mu.Unlock()
+	if in {
+		return uses
+	}
+	return slices.DeleteFunc(slices.Clone(uses), func(u proxy.Credential) bool {
+		return slices.ContainsFunc(r.stored, func(c server.RunCredential) bool { return c.Name == u.Name && c.BuildOnly })
+	})
 }
 
 // buildGone reports whether name is the build-only credential of a run that switched
@@ -739,7 +787,7 @@ func (r *Run) buildGone(name string) bool {
 
 // buildGoneLocked is [Run.buildGone], called with r.mu held.
 func (r *Run) buildGoneLocked(name string) bool {
-	return r.switched != nil && slices.ContainsFunc(r.stored, func(c server.RunCredential) bool { return c.Name == name && c.BuildOnly })
+	return (r.switched != nil || r.buildOver) && slices.ContainsFunc(r.stored, func(c server.RunCredential) bool { return c.Name == name && c.BuildOnly })
 }
 
 // SwitchImage decides the switch of the run's image to ref, the image its build join
@@ -1233,7 +1281,7 @@ func (r *Run) decide(ctx context.Context, next *policy.Loaded, named string) (*D
 	} else if next != r.img {
 		return nil, errors.New("the run configuration selects another image than the run started in; a run's image is fixed when it starts")
 	}
-	fresh, err := r.hold(ctx, &in, r.isSwitched())
+	fresh, err := r.hold(ctx, &in, r.buildDone())
 	if err != nil {
 		return nil, err
 	}

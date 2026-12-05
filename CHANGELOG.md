@@ -1749,8 +1749,10 @@ release may change what an existing document does, and says so under Upgrading.
   switches the run once to a pinned reference under `images.allow`, after the build
   join's step (kind `build_join`) exited and before any other join. The built image
   runs under the default image's runtime with no nested Docker. A credential with
-  `build_only: true` is set only until the switch: then the gateway drops it, closes
-  every terminated tunnel to its hosts, and leaves it out after every reload. On each
+  `build_only: true` is set only while the build join runs, from the gateway's `200`
+  to it until its step's `dev.qory.run.step_exited`; at the switch the gateway drops
+  it, closes every terminated tunnel to its hosts, and leaves it out after every
+  reload and after a reopen, also of a run whose record has a numbered join. On each
   of its hosts it may share a path with one other credential. The switch's answer has
   the run's `credential_hosts` without it, which the session uses from then on. While
   the run holds one and has not switched, the gateway takes only the build join. New codes:

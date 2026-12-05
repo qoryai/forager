@@ -121,6 +121,7 @@ func (lr *linkRun) joinBuild(s *side, w http.ResponseWriter, r *http.Request, re
 		refuseOpen(w, conflict)
 		return
 	}
+	lr.setBuildJoin(true)
 	if held := lr.r.Held(); held != nil && held.DefaultCredential != "" {
 		lr.px.SetNoModelKey()
 	}
@@ -177,12 +178,31 @@ func (lr *linkRun) stepped(typ string, data map[string]any) bool {
 }
 
 // buildEnded puts back what the build join's 200 took away: the proxy sets the default
-// model provider credential again, of a key group the group's active key.
+// model provider credential again, of a key group the group's active key, and no
+// longer sets the build-only credential. Called with lr.mu held.
 func (lr *linkRun) buildEnded() {
+	lr.setBuildJoin(false)
 	lr.keys.Resume()
 	if held := lr.r.Held(); held != nil && held.DefaultCredential != "" {
 		lr.px.SetModelKey(held.DefaultCredential)
 	}
+}
+
+// setBuildJoin puts the build-only credential among the proxy's uses as the build join
+// starts, open, and takes it out as the build join ends, with the rest of the policy in
+// force as it is ([run.Run.InForce]). Taking it out closes every terminated tunnel to
+// its hosts, as a reload's change of a host's credentials does; putting it in closes
+// them too, so a connection opened before the build join never carries it. The
+// members of policy_applied stay: they list the credentials the run holds. A run with
+// no build-only credential, or one that switched, changes nothing.
+func (lr *linkRun) setBuildJoin(open bool) {
+	lr.usesMu.Lock()
+	defer lr.usesMu.Unlock()
+	if !lr.r.SetBuildJoin(open) {
+		return
+	}
+	in := lr.r.Policy().Policy.Egress
+	lr.px.SetPolicyOpening(in.Mode, in.AllowFirst, in.Allow, in.Deny, lr.r.GuardNames(), in.Paths, lr.r.Uses())
 }
 
 // switchImage answers a switch_image request of the run runID: 200 with the run's image

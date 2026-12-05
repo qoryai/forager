@@ -12,11 +12,15 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/qoryai/forager/event"
 	"github.com/qoryai/forager/gateway"
+	"github.com/qoryai/forager/gateway/internal/credential"
 	"github.com/qoryai/forager/link"
+	"github.com/qoryai/forager/sealed"
 	"github.com/qoryai/forager/server"
 )
 
@@ -76,7 +80,14 @@ type buildRun struct {
 
 func newBuildRun(t *testing.T, build bool) *buildRun {
 	t.Helper()
-	p := newRemotePush(t, buildRunDoc(build))
+	return newBuildRunWith(t, build, nil)
+}
+
+// newBuildRunWith is newBuildRun with prepare, when set, called on the control and the
+// gateway's Config before the gateway starts.
+func newBuildRunWith(t *testing.T, build bool, prepare func(*control, *gateway.Config)) *buildRun {
+	t.Helper()
+	p := newRemotePushWith(t, buildRunDoc(build), prepare)
 	p.r.c.mu.Lock()
 	p.r.c.secrets = map[string]string{"registry_build": buildSecret, "registry": pullSecret}
 	p.r.c.mu.Unlock()
@@ -156,20 +167,29 @@ func (b *buildRun) token(t *testing.T, c *http.Client) bool {
 // TestABuildJoinThenASwitch pins one run that builds its image behind a separate
 // gateway. In the build phase, an agent's join is 409 join_in_build_phase and the build
 // join is 200 with build and no session number; the same build join again gets the
-// same 200, and another build join is 409 build_join_used, and a switch before the build join's step exited is 409
-// switch_not_ready. The proxy sets registry_build on /registry/token. After the step
-// exited, a tag is 403 image_not_pinned and a reference under no allowed prefix 403
-// image_not_allowed; the switch to the built reference is 200 with that reference
-// under the default's runtime and no Docker and credential hosts without
-// registry_build, and closes the connection that carried
-// registry_build: the next request opens a new one and gets registry. The record keeps
+// same 200, and another build join is 409 build_join_used, and a switch before the
+// build join's step exited is 409 switch_not_ready. The proxy sets registry_build on
+// /registry/token only while the build join is open: a request before it gets
+// registry, the build join's start and end each close the connection opened before,
+// and a request after its end gets registry. After the step exited, a tag is 403
+// image_not_pinned and a reference under no allowed prefix 403 image_not_allowed; the
+// switch to the built reference is 200 with that reference under the default's
+// runtime and no Docker and credential hosts without registry_build, and the next
+// request gets registry. The record keeps
 // image-switch.json. The same switch again is the same 200; another reference is 409
 // image_switched; a build join is 409 build_join_after_switch; the agent's join is
 // session 1. A reload answer has the switched image.
 func TestABuildJoinThenASwitch(t *testing.T) {
 	b := newBuildRun(t, true)
-	if got := gateway.Tokens(b.p.r.g, b.id); !reflect.DeepEqual(got, map[string]string{"registry_build": buildSecret, "registry": pullSecret}) {
-		t.Fatalf("before the switch the proxy sets %v", got)
+	if got := gateway.Tokens(b.p.r.g, b.id); !reflect.DeepEqual(got, map[string]string{"registry": pullSecret}) {
+		t.Fatalf("before the build join the proxy sets %v", got)
+	}
+	// A request before the build join, as from a setup container, gets registry.
+	relayed := b.p.client(t, b.e, link.RelayLine(b.key))
+	relayed.Transport.(*http.Transport).DisableKeepAlives = false
+	b.token(t, relayed)
+	if got := b.p.requests(); len(got) != 1 || got[0] != "GET /registry/token "+pullAuth {
+		t.Errorf("before the build join the origin got %q; want registry's value", got)
 	}
 	refused(t, "an agent's join in the build phase", b.join(t, agentJoin), http.StatusConflict, "join_in_build_phase", "gateway",
 		"Join the build session first, then switch the image: the run builds its image, and the gateway takes no other join until the switch.")
@@ -190,14 +210,18 @@ func TestABuildJoinThenASwitch(t *testing.T) {
 	if got := b.switchTo(t, builtRef); got.status != http.StatusConflict || got.refusal()["error"] != "switch_not_ready" {
 		t.Errorf("a switch while the build join is open: %d %s", got.status, got.body)
 	}
-	relayed := b.p.client(t, b.e, link.RelayLine(b.key))
-	relayed.Transport.(*http.Transport).DisableKeepAlives = false
-	b.token(t, relayed)
+	if got := gateway.Tokens(b.p.r.g, b.id); !reflect.DeepEqual(got, map[string]string{"registry_build": buildSecret, "registry": pullSecret}) {
+		t.Fatalf("during the build join the proxy sets %v", got)
+	}
+	// The build join's start closed the connection that carried registry.
+	if b.token(t, relayed) {
+		t.Error("the token request in the build join went on the connection opened before it")
+	}
 	if !b.token(t, relayed) {
 		t.Fatal("the second token request opened a new connection; the test needs one kept")
 	}
 	if got := b.p.requests(); len(got) != 2 || got[0] != "GET /registry/token "+buildAuth || got[1] != got[0] {
-		t.Errorf("before the switch the origin got %q; want registry_build's value", got)
+		t.Errorf("during the build join the origin got %q; want registry_build's value", got)
 	}
 	steps := buildSteps(b.id, 1)
 	if got := b.e.post(t, steps[0]); got.status != http.StatusAccepted {
@@ -208,6 +232,17 @@ func TestABuildJoinThenASwitch(t *testing.T) {
 	}
 	if got := b.e.post(t, steps[1]); got.status != http.StatusAccepted {
 		t.Fatalf("the build join's step_exited: %d %s", got.status, got.body)
+	}
+	// The build join's end takes registry_build out, before the switch, and closes the
+	// connection that carried it.
+	if got := gateway.Tokens(b.p.r.g, b.id); !reflect.DeepEqual(got, map[string]string{"registry": pullSecret}) {
+		t.Errorf("after the build join the proxy sets %v", got)
+	}
+	if b.token(t, relayed) {
+		t.Error("the token request after the build join went on the connection that carried registry_build")
+	}
+	if got := b.p.requests(); len(got) != 1 || got[0] != "GET /registry/token "+pullAuth {
+		t.Errorf("after the build join the origin got %q; want registry's value", got)
 	}
 	for ref, code := range map[string]string{"registry.example/build/app:latest": "image_not_pinned", strings.Replace(builtRef, "registry.example/build/", "elsewhere.example/", 1): "image_not_allowed"} {
 		if got := b.switchTo(t, ref); got.status != http.StatusForbidden || got.refusal()["error"] != code {
@@ -237,9 +272,7 @@ func TestABuildJoinThenASwitch(t *testing.T) {
 	if got := gateway.Tokens(b.p.r.g, b.id); !reflect.DeepEqual(got, map[string]string{"registry": pullSecret}) {
 		t.Errorf("after the switch the proxy sets %v", got)
 	}
-	if b.token(t, relayed) {
-		t.Error("the token request after the switch went on the connection that carried registry_build")
-	}
+	b.token(t, relayed)
 	if got := b.p.requests(); len(got) != 1 || got[0] != "GET /registry/token "+pullAuth {
 		t.Errorf("after the switch the origin got %q; want registry's value", got)
 	}
@@ -525,5 +558,153 @@ func TestTheBuildJoinGetsNoModelKey(t *testing.T) {
 	o.posted(t, steps[1])
 	if _, calls := o.send(t); strings.Join(calls, ",") != "model" {
 		t.Errorf("after the build join the provider got %q; want model", calls)
+	}
+}
+
+// widerBuildDoc is buildRunDoc(true) with api.example also allowed: a change of the run
+// configuration that changes no credential, which a run takes. The node's policy
+// allows localhost alone, so the policy in force stays the same.
+func widerBuildDoc() string {
+	return strings.Replace(buildRunDoc(true), `"allow":["localhost"]`, `"allow":["localhost","api.example"]`, 1)
+}
+
+// TestAReloadAfterARestartKeepsTheBuildOnlyCredentialOut pins a run that switched, then
+// restarted, then took a live reload of another run configuration: the session's
+// reload has the new run configuration, no registry_build and the switched image; the proxy sets registry alone, a token
+// request gets registry's value, and the same switch again lists registry alone in its
+// credential hosts.
+func TestAReloadAfterARestartKeepsTheBuildOnlyCredentialOut(t *testing.T) {
+	b := newBuildRun(t, true)
+	b.built(t)
+	b.switched(t)
+	after := b.p.r.restart(t, b.p.cfg)
+	b.p.r, b.e.r = after, after
+	first := b.e.post(t, heartbeat(b.id)).header.Get(server.HeaderRunConfiguration)
+	b.p.r.c.serveDocument(widerBuildDoc(), 'b')
+	b.p.r.c.liveDigest.Store(true)
+	eventually(t, "the reload", func() bool {
+		a := b.e.post(t, heartbeat(b.id))
+		return a.status == http.StatusAccepted && a.header.Get(server.HeaderRunConfiguration) != first
+	})
+	var doc server.LinkReloadAnswer
+	if err := json.Unmarshal(b.e.reload(t).body, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(doc.Applied), "sha256="+strings.Repeat("b", 64)) || strings.Contains(string(doc.Applied), "registry_build") || doc.Image == nil || doc.Image.Ref != builtRef {
+		t.Errorf("the reload answer after the restart: image %+v, applied %s", doc.Image, doc.Applied)
+	}
+	if got := b.e.post(t, applied(b.id, doc.Applied)); got.status != http.StatusAccepted {
+		t.Fatalf("the policy_applied of the reload: %d %s", got.status, got.body)
+	}
+	if got := gateway.Tokens(b.p.r.g, b.id); !reflect.DeepEqual(got, map[string]string{"registry": pullSecret}) {
+		t.Errorf("after the reload the proxy sets %v", got)
+	}
+	b.token(t, b.p.client(t, b.e, link.RelayLine(b.key)))
+	if got := b.p.requests(); len(got) != 1 || got[0] != "GET /registry/token "+pullAuth {
+		t.Errorf("after the reload the origin got %q; want registry's value", got)
+	}
+	if got := b.switchTo(t, builtRef); got.status != http.StatusOK || !slices.Equal(switchedNames(got.body), []string{"registry"}) {
+		t.Errorf("the same switch after the reload: %d %s", got.status, got.body)
+	}
+}
+
+// TestAReopenWithANumberedJoinLeavesTheBuildOnlyCredentialOut pins a reopen of a run
+// that had a numbered join and no switch, under a run configuration that now lists a
+// build-only credential: the proxy never sets registry_build, and the run is in no
+// build phase, so the agent's next join is session 2.
+func TestAReopenWithANumberedJoinLeavesTheBuildOnlyCredentialOut(t *testing.T) {
+	b := newBuildRun(t, false)
+	if got := b.join(t, agentJoin); got.status != http.StatusOK || !strings.Contains(string(got.body), `"session":1`) {
+		t.Fatalf("the agent's join: %d %s", got.status, got.body)
+	}
+	if got := b.e.post(t, sessionStarted(b.id, 1), sessionExited(b.id, 1)); got.status != http.StatusAccepted {
+		t.Fatalf("the agent's session: %d %s", got.status, got.body)
+	}
+	b.p.r.c.serveDocument(buildRunDoc(true), 'b')
+	after := b.p.r.restart(t, b.p.cfg)
+	b.p.r, b.e.r = after, after
+	if got := b.e.post(t, heartbeat(b.id)); got.status != http.StatusAccepted {
+		t.Fatalf("the first batch after the restart: %d %s", got.status, got.body)
+	}
+	if got := gateway.Tokens(b.p.r.g, b.id); !reflect.DeepEqual(got, map[string]string{"registry": pullSecret}) {
+		t.Errorf("after the reopen the proxy sets %v", got)
+	}
+	if got := b.join(t, agentJoin); got.status != http.StatusOK || !strings.Contains(string(got.body), `"session":2`) {
+		t.Errorf("the agent's next join: %d %s", got.status, got.body)
+	}
+}
+
+// TestRenewalsAndReloadsAfterTheSwitchLeaveTheBuildOnlyCredentialOut pins a control
+// plane that seals every value with an expires_at an hour on, and seals a fresh value of
+// registry_build whenever it is asked for one. After the switch, the renewal asks for
+// registry alone; after it, and again after a live reload of another run
+// configuration, the proxy sets registry alone and a token request gets registry's
+// value.
+func TestRenewalsAndReloadsAfterTheSwitchLeaveTheBuildOnlyCredentialOut(t *testing.T) {
+	clock := &stepClock{now: time.Now().UTC().Truncate(time.Second)}
+	begun := clock.Now()
+	b := newBuildRunWith(t, true, func(c *control, cfg *gateway.Config) {
+		gateway.SetRenewClock(cfg, clock)
+		var calls atomic.Int32
+		c.secretsAnswer = func(req server.SecretsRequest, _ string) (int, []byte) {
+			n := calls.Add(1)
+			s := sealed.Sealing{AccessKeyID: testKey, PublicKey: c.accessKey.PublicKey(), RunID: req.RunID, RunConfiguration: req.RunConfiguration,
+				Credentials: req.Credentials, Exp: sealed.Expiry(time.Now())}
+			for _, name := range req.Credentials {
+				v := sealed.NewValue(name, []byte(map[string]string{"registry_build": buildSecret, "registry": pullSecret}[name]))
+				v.ExpiresAt = begun.Add(time.Duration(n) * time.Hour)
+				s.Values = append(s.Values, v)
+			}
+			out, err := sealed.Seal(s, c.signer)
+			if err != nil {
+				panic(err)
+			}
+			return http.StatusOK, out
+		}
+	})
+	b.built(t)
+	b.switched(t)
+	c := b.p.r.c
+	asked := len(c.requests(t))
+	clock.advance(time.Hour - credential.RenewBefore)
+	eventually(t, "the renewal after the switch", func() bool { return len(c.requests(t)) > asked })
+	if got := c.requests(t)[asked:]; len(got) != 1 || !slices.Equal(got[0].Credentials, []string{"registry"}) {
+		t.Errorf("the secrets requests after the switch %+v; want one for registry alone", got)
+	}
+	relayed := b.p.client(t, b.e, link.RelayLine(b.key))
+	check := func(when string) {
+		t.Helper()
+		if got := gateway.Tokens(b.p.r.g, b.id); !reflect.DeepEqual(got, map[string]string{"registry": pullSecret}) {
+			t.Errorf("%s the proxy sets %v", when, got)
+		}
+		b.p.requests()
+		b.token(t, relayed)
+		if got := b.p.requests(); len(got) != 1 || got[0] != "GET /registry/token "+pullAuth {
+			t.Errorf("%s the origin got %q; want registry's value", when, got)
+		}
+	}
+	check("after the renewal")
+	first := b.e.post(t, heartbeat(b.id)).header.Get(server.HeaderRunConfiguration)
+	c.serveDocument(widerBuildDoc(), 'b')
+	c.liveDigest.Store(true)
+	eventually(t, "the reload", func() bool {
+		a := b.e.post(t, heartbeat(b.id))
+		return a.status == http.StatusAccepted && a.header.Get(server.HeaderRunConfiguration) != first
+	})
+	var doc server.LinkReloadAnswer
+	if err := json.Unmarshal(b.e.reload(t).body, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(doc.Applied), "registry_build") {
+		t.Errorf("the reload answer lists registry_build: %s", doc.Applied)
+	}
+	if got := b.e.post(t, applied(b.id, doc.Applied)); got.status != http.StatusAccepted {
+		t.Fatalf("the policy_applied of the reload: %d %s", got.status, got.body)
+	}
+	check("after the reload")
+	for _, r := range c.requests(t)[asked:] {
+		if slices.Contains(r.Credentials, "registry_build") {
+			t.Errorf("a secrets request after the switch asks for %q", r.Credentials)
+		}
 	}
 }

@@ -95,6 +95,10 @@ type linkRun struct {
 	// join's passes are checked against the placeholders of the policy in force and a
 	// reload against the passes of every open join.
 	joining sync.Mutex
+	// usesMu orders what sets the proxy's credentials: a decision put in force with its
+	// commit, and the build join's start and end ([linkRun.setBuildJoin]). It is taken
+	// with mu free, and nothing takes mu while it holds it.
+	usesMu sync.Mutex
 
 	mu sync.Mutex
 	// opened says the run answer is made.
@@ -625,6 +629,10 @@ type decision struct {
 	// switched is the reference a reopened run's record has it switched its image to
 	// ([run.Config.Switched]); empty for an open.
 	switched string
+	// buildOver says a reopened run's record has a numbered join and no switch
+	// ([run.Config.BuildOver]): a build-only credential that today's run configuration
+	// lists stays out.
+	buildOver bool
 }
 
 // holdError is a failure of [run.Run.Hold] that may pass: a fetch of the run's values
@@ -658,7 +666,7 @@ func (lr *linkRun) decide(ctx, steps context.Context, d decision, authority func
 		RunID: lr.id, Node: g.cfg.Policy, Server: g.client != nil, Fetched: d.fetched, Labels: d.labels, Wall: d.wall,
 		Credentials: g.cfg.Credentials, Tools: g.cfg.Tools, Selects: selects, Images: images(d.images), Passes: lr.passing, Report: g.report,
 		Narrowing: narrowingOf(d.narrowing), Secrets: secrets, Log: lr.logLine, Clock: g.cfg.renewClock, StackHosts: g.cfg.StackHosts,
-		Revoked: d.revoked, Pending: d.pending, MaskShapes: g.shapes, Switched: d.switched,
+		Revoked: d.revoked, Pending: d.pending, MaskShapes: g.shapes, Switched: d.switched, BuildOver: d.buildOver,
 	})
 	if err != nil {
 		return nil, err
@@ -721,6 +729,11 @@ func (lr *linkRun) decide(ctx, steps context.Context, d decision, authority func
 		if ca, err = authority(r); err != nil {
 			return nil, err
 		}
+		// A reopened run whose build join is open sets the build-only credential.
+		lr.mu.Lock()
+		building := lr.buildOpen()
+		lr.mu.Unlock()
+		r.SetBuildJoin(building)
 		lr.px.Terminate(ca, r.Uses(), pol.Policy.Egress.Paths, run.ProxyTools(lr.tools))
 	}
 	if held := r.Held(); held != nil && held.DefaultCredential != "" {
@@ -1780,12 +1793,16 @@ func (lr *linkRun) putInForce(d *run.Decision) {
 	// numbered first, as today's session switched the policy and wrote its event in one
 	// step under its record's lock.
 	hold := lr.st.Hold()
-	refused := lr.px.SetPolicyOpening(in.Mode, in.AllowFirst, in.Allow, in.Deny, d.Guard, in.Paths, d.Uses)
+	// The uses as the build join's state has them now, set with the commit in one step,
+	// so the build join's start or end sets them from the decision's credentials.
+	lr.usesMu.Lock()
+	refused := lr.px.SetPolicyOpening(in.Mode, in.AllowFirst, in.Allow, in.Deny, d.Guard, in.Paths, lr.r.InForce(d.Uses))
+	lr.r.Commit(d)
+	lr.usesMu.Unlock()
 	// A guarded push proxy opens the names the run's proxy opens under the new policy.
 	if push := lr.pushProxy(); push != nil && push.Guarded() {
 		push.Guard(d.Guard)
 	}
-	lr.r.Commit(d)
 	// A run with no control plane has no posts to the server.
 	if lr.posts != nil {
 		lr.posts.SetRunDigest(d.Policy.RunConfiguration)
