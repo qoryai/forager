@@ -3717,6 +3717,19 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Added
 
+- `TestDockerNestedConforms` has the case "a build join's docker pushes to a host the
+  run's proxy answers with the run's authority, and its build finds the proxy with no
+  password". The build join's docker pulls a base and pushes the image it builds to a
+  registry's front over HTTPS. The run's proxy answers that host with the run's
+  authority, so the push succeeds only when the nested daemon trusts it. The run then
+  switches to the pushed image by its digest, and a session in it reads the proxy
+  that a RUN step of the build wrote: `HTTP_PROXY` and `HTTPS_PROXY` have no user
+  name or password. An adapter's test with `Docker` passes the registry in the new
+  `e2e.Options` field `Registry`, an `e2e.Registry`: `Push`, the front's host:port, the
+  helper started with `e2e.RegistryFrontArgs` and `e2e.RecorderEnv()`, which listens
+  on `e2e.RegistryFrontPort`; `Pull`, the registry's loopback host:port over HTTP; and
+  `Base`, an image with a shell in it. Without `Registry` or `Recorders` the case
+  skips, and fails under `QORY_WALL_REQUIRE`.
 - `TestDockerNodeUsesTheRunsProxy` runs Node 24 behind the wall in the image of
   `QORY_WALL_NODE_IMAGE`, and fails under `QORY_WALL_REQUIRE` without it. In a setup
   container, a step container and a session, Node's built-in `fetch` gets `200` from
