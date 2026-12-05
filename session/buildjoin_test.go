@@ -808,15 +808,24 @@ func TestTheEnvironmentCallsTakeTheBuildRules(t *testing.T) {
 	}
 }
 
-// unwrapWall is an openWall with an Unwrap, which calls seen.
+// unwrapWall is an openWall with an Unwrap, which calls seen, and whose Wrap fails with
+// wrapErr when it is set.
 type unwrapWall struct {
 	openWall
-	seen func()
+	seen    func()
+	wrapErr error
 }
 
 func (w *unwrapWall) Prepare(ctx context.Context, req wall.Request) (wall.Enclosure, error) {
 	w.openWall.Prepare(ctx, req)
 	return w, nil
+}
+
+func (w *unwrapWall) Wrap(ctx context.Context, l wall.Launch) (wall.Launch, error) {
+	if w.wrapErr != nil {
+		return wall.Launch{}, w.wrapErr
+	}
+	return w.openWall.Wrap(ctx, l)
 }
 
 func (w *unwrapWall) Unwrap(context.Context) error {
@@ -826,29 +835,56 @@ func (w *unwrapWall) Unwrap(context.Context) error {
 	return nil
 }
 
-// TestTheBuildContainerGoesBeforeItsStepEnds pins the order at the build join's end:
-// the build session's container is removed before the build_join step's
-// dev.qory.run.step_exited, at which the gateway sets the default model key again.
+// TestTheBuildContainerGoesBeforeItsStepEnds pins the order at the build join's end, on
+// every path: the build session's container is removed before the build_join step's
+// dev.qory.run.step_exited, at which the gateway sets the default model key again. The
+// paths are a build that exits, one its Timeout stops, one whose context is cancelled,
+// one its Inactivity stops, and one whose wall fails to wrap its launch.
 func TestTheBuildContainerGoesBeforeItsStepEnds(t *testing.T) {
-	sp, _ := specGateway(t, "FAKE_EXIT=0")
-	w := &unwrapWall{}
-	sp.Wall, sp.Image = w, "example.com/agent:1"
-	ctx := context.Background()
-	r, err := session.Open(ctx, opened(sp))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer r.Close(ctx, session.Outcome{State: event.StateSucceeded})
-	exitedAt := -1
-	w.seen = func() {
-		if exitedAt < 0 {
-			exitedAt = len(ofType(events(t, &session.Result{Dir: r.Dir()}), event.StepExited))
-		}
-	}
-	if _, err := r.Join(ctx, buildSpec(sp, "true")); err != nil {
-		t.Fatal(err)
-	}
-	if exitedAt != 0 {
-		t.Errorf("the build's container was removed after %d step_exited, want before its step's", exitedAt)
+	for _, c := range []struct {
+		name   string
+		script string
+		change func(*session.SessionSpec, *unwrapWall)
+		cancel bool
+	}{
+		{"it exits", "true", nil, false},
+		{"its Timeout", "sleep 30", func(b *session.SessionSpec, _ *unwrapWall) { b.Timeout = 300 * time.Millisecond }, false},
+		{"its context ends", "sleep 30", nil, true},
+		{"its Inactivity", "sleep 30", func(b *session.SessionSpec, _ *unwrapWall) { b.Inactivity = 300 * time.Millisecond }, false},
+		{"its wall fails", "true", func(_ *session.SessionSpec, w *unwrapWall) { w.wrapErr = errors.New("the wall broke") }, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			sp, _ := specGateway(t, "FAKE_EXIT=0")
+			w := &unwrapWall{}
+			sp.Wall, sp.Image = w, "example.com/agent:1"
+			ctx := context.Background()
+			r, err := session.Open(ctx, opened(sp))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer r.Close(ctx, session.Outcome{State: event.StateSucceeded})
+			exitedAt := -1
+			w.seen = func() {
+				if exitedAt < 0 {
+					exitedAt = len(ofType(events(t, &session.Result{Dir: r.Dir()}), event.StepExited))
+				}
+			}
+			b := buildSpec(sp, c.script)
+			if c.change != nil {
+				c.change(&b, w)
+			}
+			joinCtx, cancel := context.WithCancel(ctx)
+			defer cancel()
+			if c.cancel {
+				time.AfterFunc(300*time.Millisecond, cancel)
+			}
+			r.Join(joinCtx, b)
+			if got := len(ofType(events(t, &session.Result{Dir: r.Dir()}), event.StepExited)); got != 1 {
+				t.Fatalf("%d step_exited after the build join, want its one", got)
+			}
+			if exitedAt != 0 {
+				t.Errorf("the build's container was removed after %d step_exited, want before its step's", exitedAt)
+			}
+		})
 	}
 }

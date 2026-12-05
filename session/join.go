@@ -550,6 +550,9 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 	// hidden masks the text of a hidden harness in what the session reports, once the
 	// session has read the harness's files; nil until then, and for a harness not hidden.
 	var hidden *mask.Harness
+	// unwrapAgent removes the agent's container of an enclosure with an Unwrap; nil
+	// without one, and until the wall step sets it.
+	var unwrapAgent func(context.Context) error
 	// failWith ends a session that does not start, with its dev.qory.session.exited:
 	// the one of a refused join before dev.qory.session.started, and after it failed
 	// with -1, with reason as its reason unless reason is empty.
@@ -561,8 +564,13 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 			discard()
 		}
 		// The build join's failure is its step's: the failure's line in the step, then
-		// the step's end, failed, or cancelled when the run was closed.
+		// the step's end, failed, or cancelled when the run was closed. The build's
+		// container goes first, as at the build's end: the gateway sets the default
+		// model key again at the step's dev.qory.run.step_exited.
 		if build {
+			if unwrapAgent != nil {
+				unwrapAgent(context.WithoutCancel(ctx))
+			}
 			if errors.Is(context.Cause(runCtx), errRunClosed) {
 				e := r.closedBy.get()
 				endStep(event.StateCancelled)
@@ -943,8 +951,6 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 	// come first, then the image and wall steps, so a failure of the wall follows the
 	// session's dev.qory.session.started.
 	var enclosure wall.Enclosure
-	// unwrapAgent removes the agent's container of an enclosure with an Unwrap; nil without one.
-	var unwrapAgent func(context.Context) error
 	var cols, rows int
 	if interactive {
 		cols, rows = terminalSize(spec.Stdin)
