@@ -5172,7 +5172,8 @@ session gives them today; a refusal of the server's passes through with its stat
 twice, a daemon without a runtime or an `allow` that cannot be one, have no code: the session makes them before it
 sends the request, as today. A `start` that names none of `definitions` is
 `image_unknown` on both sides: the session refuses it before the request, and the
-gateway refuses a request with one. A refused run opens nothing: the gateway holds no
+gateway refuses a request whose `start` is a name no definition has. A `start` written
+as a reference, or without `definitions`, is `400` `invalid_request`. A refused run opens nothing: the gateway holds no
 credential, starts no tool and makes no proxy secret for it. A run that fails to open
 for a reason without a code is a `500` with `error: internal` and `from: gateway`. Every
 refusal carries `message`, the text the session gives the user as the run's error, word
@@ -7264,14 +7265,14 @@ defines images by name, and a run's policy selects one by that name, as it selec
 credentials and tools, or names one by its reference pinned by digest, which the machine
 runs only when the reference starts with one of its allowed prefixes, `images.allow`. A
 policy defines no image, so a repository chooses what it runs under only among what the
-machine allows. A run whose policy selects none starts in the machine's default. Images
+machine allows. A run whose policy selects none starts in the machine's start image when it has one, else in its default. Images
 need a wall: without one the runtime is a process on the machine. An image needs no
 runtime's program: the wall binds the folder the caller installed it in, read-only
 (§The runtime, The installed program).
 
 | Definition | Meaning |
 |---|---|
-| name | what a policy, or the machine's default, selects it by, in a credential's grammar |
+| name | what a policy, the machine's start image or its default selects it by, in a credential's grammar |
 | reference | the image, pinned by digest where the machine requires the same image every time |
 | runtime | the container runtime the wall starts it under, one the machine's engine has: `sysbox-runc`. Absent is the engine's default |
 | docker | the agent gets nested Docker (§The wall). It needs a runtime that runs a Docker daemon without privileges. Experimental |
@@ -7306,10 +7307,13 @@ image, so the build join has nested Docker while the image it switches to starts
 the runtime of the machine's normal default. Forager reads nothing more into it.
 
 - A start image that names none of the machine's images, a reference included, is
-  `image_unknown`, with the start image as its name: "Name one of the machine's images
-  as its start image: the start image <name> names no definition". The session refuses
-  it before the run request ("Set StartImage to the name of one of Images: …"), and
-  the gateway refuses a run request with one, `403`.
+  `image_unknown`, with the start image as its name. The session refuses it before the
+  run request: "Set StartImage to the name of one of Images: the start image <name>
+  names no definition". The gateway refuses a run request whose `images.start` is a
+  name that no definition has with `403` `image_unknown`: "Name one of the machine's
+  images as its start image: the start image <name> names no definition". A `start`
+  written as a reference, or without `definitions`, fails the schema: `400`
+  `invalid_request`.
 - The session refuses a start image without a wall before the run request, with no
   code. Without a wall the gateway reads no images.
 

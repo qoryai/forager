@@ -133,7 +133,7 @@ const (
 // by its reference pinned by digest under one of [OpenSpec.ImagesAllow], so a repository
 // chooses what it runs under only among what the machine allows.
 type Image struct {
-	// Name is what a policy, or [OpenSpec.Image], selects it by.
+	// Name is what a policy, [OpenSpec.StartImage] or [OpenSpec.Image] selects it by.
 	Name string
 	// Ref is the image's reference, pinned by digest where the machine wants the same
 	// image every time.

@@ -334,7 +334,7 @@ type Discovery struct {
 // pinned by digest under one of the machine's allowed prefixes, [Images.Allow], so a
 // repository chooses what it runs under only among what the machine allows.
 type Image struct {
-	// Name is what a policy, or [Images.Default], selects it by.
+	// Name is what a policy, [Images.Start] or [Images.Default] selects it by.
 	Name string
 	// Ref is the image's reference, pinned by digest where the machine wants the same
 	// image every time.

@@ -200,8 +200,9 @@ type LinkNarrowingEgress struct {
 type LinkImages struct {
 	Default string `json:"default,omitempty"`
 	// Start, when set, is the image a run starts in when its policy selects none, in
-	// place of Default: the name of one of Definitions, never a reference, or the
-	// gateway refuses the run, image_unknown. A reference, the image of a switch
+	// place of Default: the name of one of Definitions. A name no definition has is
+	// image_unknown; a reference, or a Start without Definitions, fails the run
+	// request's schema, invalid_request. A reference, the image of a switch
 	// included, still starts under Default's runtime. qory sets it for a building run
 	// to its machine's build image.
 	Start       string      `json:"start,omitempty"`

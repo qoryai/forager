@@ -40,7 +40,7 @@
           "minLength": 1
         },
         "start": {
-          "description": "The image a run starts in when its policy selects none, in place of default: the name of one of definitions, never a reference. A name the definitions do not hold is refused, image_unknown. A policy that selects an image wins over it. qory sets it for a building run to its machine's build image, so the run opens with nested Docker while the image it switches to starts under the default's runtime.",
+          "description": "The image a run starts in when its policy selects none, in place of default: the name of one of definitions, never a reference, which the schema refuses, and only with definitions. A name the definitions do not hold is refused, image_unknown. A policy that selects an image wins over it. qory sets it for a building run to its machine's build image, so the run opens with nested Docker while the image it switches to starts under the default's runtime.",
           "$ref": "policy.schema.json#/$defs/image_name"
         },
         "definitions": {
@@ -81,7 +81,7 @@
       "required": ["ref"],
       "properties": {
         "name": {
-          "description": "What a policy, or the machine's default, selects it by. Absent for the machine's default given as a reference, and for an image the policy names by its reference.",
+          "description": "What a policy, the machine's start image or its default selects it by. Absent for the machine's default given as a reference, and for an image the policy names by its reference.",
           "$ref": "policy.schema.json#/$defs/image_name"
         },
         "ref": {

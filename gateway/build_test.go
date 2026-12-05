@@ -378,7 +378,8 @@ var startBuildImages = &server.LinkImages{Default: "base", Start: "build", Allow
 // run answer has the start image, build, and the relay the default's reference;
 // request.json keeps start, so after a restart the reload answer still has build; the
 // switch then gives the built reference under the default's runtime, runc, with no
-// Docker. A start that names no definition is 403 image_unknown from the gateway.
+// Docker. A start that names no definition is 403 image_unknown from the gateway; one
+// written as a reference, or without definitions, is 400 invalid_request.
 func TestABuildingRunOpensInTheStartImage(t *testing.T) {
 	b := newBuildRunIn(t, true, nil, startBuildImages)
 	start, base := startBuildImages.Definitions[1], startBuildImages.Definitions[0]
@@ -408,6 +409,15 @@ func TestABuildingRunOpensInTheStartImage(t *testing.T) {
 	if a.status != http.StatusForbidden || a.refusal()["error"] != "image_unknown" || a.refusal()["from"] != "gateway" ||
 		!slices.Equal(anyStrings(a.refusal()["names"]), []string{"nobody-defined"}) {
 		t.Errorf("a start that names no definition: %d %s", a.status, a.body)
+	}
+	// The schema refuses a start written as a reference, and one without definitions.
+	images.Start = builtRef
+	if a := b.p.r.tryOpen(t, runKeyFor(t, event.NewRunID(), nil), server.LinkRunRequest{Wall: true, Images: &images}); a.status != http.StatusBadRequest || a.refusal()["error"] != "invalid_request" {
+		t.Errorf("a start written as a reference: %d %s", a.status, a.body)
+	}
+	images.Start, images.Definitions = "build", nil
+	if a := b.p.r.tryOpen(t, runKeyFor(t, event.NewRunID(), nil), server.LinkRunRequest{Wall: true, Images: &images}); a.status != http.StatusBadRequest || a.refusal()["error"] != "invalid_request" {
+		t.Errorf("a start without definitions: %d %s", a.status, a.body)
 	}
 }
 
