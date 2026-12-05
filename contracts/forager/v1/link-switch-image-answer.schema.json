@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://qory.dev/contracts/forager/v1/link-switch-image-answer.schema.json",
+  "title": "Link switch_image answer",
+  "description": "What a gateway returns on its link to a switch_image request it accepts, a 200, application/json: on the local link unsigned, the socket's peer authenticated by its uid; behind a separate gateway signed under a key the run key names, over the connection and the request (README §The gateway's link). The image the run gets from now on, in the shape of the run answer's image. A member Forager does not recognise is ignored.",
+  "type": "object",
+  "additionalProperties": true,
+  "required": [
+    "version",
+    "image"
+  ],
+  "properties": {
+    "version": {
+      "description": "The document format. Forager reads version 1 alone.",
+      "const": 1
+    },
+    "image": {
+      "description": "The run's image from now on: the request's ref, with reference true, under the runtime of the run's default image, with no nested Docker. Every later reload answer has it as its image.",
+      "$ref": "link-run-request.schema.json#/$defs/image"
+    }
+  }
+}

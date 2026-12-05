@@ -1662,6 +1662,30 @@ then lists each harness credential by `name` and `purpose` alone, and the stack 
 `dev.qory.run.egress` records have no `path` and no `path_rule`. It is fixed when the
 run starts: a reload's `harness_hidden` is ignored.
 
+**Build-only credentials.** A host credential with `build_only: true` is for a run that
+builds its image before the agent's session, such as one that pushes the image it
+builds to a registry. The run uses it for its build join alone (§The gateway's link,
+The build join), and the switch of the run's image leaves it out for the rest of the
+run.
+
+```json
+{"name": "registry_build", "build_only": true,
+ "apply": [{"hosts": ["registry.example"], "scheme": "basic", "username": "build",
+            "paths": ["/token"]}]}
+```
+
+- A run has at most one build-only credential. It is a work credential: no `purpose`,
+  no `placeholders` and no `steps`. Each of these is `run_configuration_invalid`.
+- It may claim a host and path that one other credential claims too, such as the read
+  credential of the same registry. Until the switch the proxy sets the build-only
+  credential there; after it, the other one. A second credential on that host and path
+  is refused as any overlap is.
+- A run that holds a build-only credential is in its build phase until it switches its
+  image. At the switch the gateway drops the credential's value, stops its renewal, and
+  closes every connection of the run's proxy that carried it. Every
+  `dev.qory.run.policy_applied` after the switch leaves it out, and so does a reopened
+  run after the switch.
+
 **Push credentials.** A host credential with `purpose: push` is for qory's push of the
 work item's branch. Qory Apiary lists only the repository's git paths, such as
 `/example-org/app.git/*`, in a push credential's items: the forge's adapter opens the
@@ -2547,6 +2571,7 @@ kernel killed a process of the step's container for lack of memory while the ste
 | `image` | a fetch of the run's image |
 | `setup` | a setup command, on the machine or inside the wall |
 | `join` | the join of a session |
+| `build_join` | the build join: the session that builds the run's image, before the switch (§The gateway's link, The build join) |
 | `wall` | the start of a wall, or the start or the removal of a setup container |
 | `build` | a build of an image |
 | `push` | host work that sends the run's commits |
@@ -2586,7 +2611,10 @@ outside every session, before the first join. The `wall` step of the removal lie
 every session, before the first join, between joins, or after the last join and before
 the close. The caller writes the lines of a `machine` step from a file the machine
 wrote. Its `duration_ms` is the time to write the lines; the start's times are in the
-lines. Each join writes its steps:
+lines. A run that builds its image writes one `build_join` step around its build join,
+before any other join: from before the build join's request until the build session
+has exited. Its `dev.qory.run.step_exited` ends the build join at the gateway (§The
+gateway's link, The build join). Each join writes its steps:
 
 1. **The join step**, `join`, with the name `join session <n>`, the number the gateway
    gives the next join. It spans the join request and the session's checks, and ends right
@@ -3255,7 +3283,13 @@ A restart). The local link writes none of them.
   a credential's value.
 - `joins.jsonl`: each join the gateway numbered, one JSON object per line, written
   before the join's answer: `session`, `accepted`, `passes`, `model`, `no_key` and,
-  when the join asked for one, `model_provider_credential_name`.
+  when the join asked for one, `model_provider_credential_name`. The build join's line
+  has `build: true` and no `session`.
+- `image-switch.json`: present once the run switched its image, written before the
+  switch's answer: `{"version": 1, "ref": "registry.example/build/app@sha256:…",
+  "build_over": true}`, with the reference without its user information. A reopen
+  starts the run in that image, without its build-only credential. A reopen that cannot
+  read it fails for good.
 - `model-key-limit`: present while the run's proxy has passed a model provider's limit
   refusal or a `401` to the session (§The gateway's link, A stop in a batch's answer):
   one JSON object, `{"version": 1, "groups": [{"group": "con_49cey7zrc2eb9qgn",
@@ -5449,7 +5483,8 @@ The answer is a `200`, `application/json`, whose body is a
   session sends one join request at a time. A `403` contains no number, and the
   refused join's number is one more than the number of the run's join before it. The
   session's `dev.qory.session.started` and
-  `dev.qory.session.exited` contain it.
+  `dev.qory.session.exited` contain it. The build join gets no number (The build join,
+  below), so the agent's join after it is session 1.
 - `model_provider_credential_name`: the name of the model key the session starts with,
   an entry of the run answer's `credential_hosts` with `format`: the request's
   `model_provider_credential_name`, or the run's active key. The session gives the
@@ -5465,7 +5500,10 @@ The gateway answers a join it does not accept with a code that already exists:
 
 | Status | Code | When |
 |---|---|---|
-| `400` | `invalid_request` | a body the schema refuses, a member it does not define among them, and a `model_provider_credential_name` beside a `model_key` of `false`; a `model_provider_credential_name` that names no model key of the run; a join while another join of the run is open; and on the local link a `run_id` of no run of this gateway's |
+| `400` | `invalid_request` | a body the schema refuses, a member it does not define among them, and a `model_provider_credential_name` beside a `model_key` of `false`; a `model_provider_credential_name` that names no model key of the run; a join while another join of the run is open; a build join after a numbered join; and on the local link a `run_id` of no run of this gateway's |
+| `409` | `join_in_build_phase` | a join without `build` while the run is in its build phase (The build join, below) |
+| `409` | `build_join_used` | a build join of a run that had its build join |
+| `409` | `build_join_after_switch` | a build join of a run that switched its image |
 | `400` | `run_key_invalid` | behind a separate gateway, a `run_id` that is not the run key's |
 | `403` | `placeholder_conflict` | a placeholder of a credential or a tool the gateway holds for the run among `passes`; the run stays open |
 | `410` | the code of the run's end | a run that has ended, with the code and the `from` of its end at the gateway, as for a reload (The end of a run at the gateway, below) |
@@ -5502,6 +5540,72 @@ exited and the request has the same `passes`, `model_key` and
 `model_provider_credential_name`. The gateway writes each join it numbers to
 `joins.jsonl` before it sends the join's answer (The record files), so a repeated join
 request gets the same answer from the gateway that starts again.
+
+**The build join.** A run that builds its image joins one session for the build before
+any other join. Its join request has `build: true` and `model_key: false`:
+
+```json
+{"version": 1, "passes": ["HOME", "PATH"], "model_key": false, "build": true}
+```
+
+The answer is a `200` with `build` and no session number:
+
+```json
+{"version": 1, "build": true}
+```
+
+- The build join closes the stack proxy, as every join does. Its session gets no model
+  key.
+- The session writes a step of kind `build_join` around it (§The events). The build
+  join is open from its `200` until the gateway receives that step's
+  `dev.qory.run.step_exited`. A `dev.qory.run.exited` while it is open is refused.
+- It has no number in `joins.jsonl`, in the session events or in the close rules: a
+  run with a build join and no other join closes as a run with no join, for example
+  with `no_session` or `image_missing`.
+- A run whose run configuration has a build-only credential is in its build phase until
+  it switches its image (§Credentials, Build-only credentials). In it, the gateway takes
+  the build join alone: any other join is `409` `join_in_build_phase`.
+- A run takes one build join. The same request again, after a try with no answer, gets
+  the same answer, as a repeated join does. Another build join is `409`
+  `build_join_used`, and one after the switch `409` `build_join_after_switch`.
+
+**Switching the image.** Once the build join's step exited, the session switches the
+run to the image the build made: a `POST` to `<run.url>/<run_id>/image`, with
+`Content-Type: application/json`, whose body is a
+`link-switch-image-request.schema.json` document:
+
+```json
+{"version": 1, "ref": "registry.example/build/app@sha256:…"}
+```
+
+The answer is a `200` whose body is a `link-switch-image-answer.schema.json` document,
+with the run's image from now on: the reference, the default image's runtime, no nested
+Docker, and `reference: true`.
+
+```json
+{"version": 1, "image": {"ref": "registry.example/build/app@sha256:…", "runtime": "sysbox-runc", "reference": true}}
+```
+
+- The gateway takes one switch per run, after the build join's step exited and before
+  any other join. The same switch again, after a try with no answer or a `503`, gets
+  the same answer and changes nothing, also after a restart.
+- Behind a separate gateway, the gateway writes `image-switch.json` before it answers
+  (The record files).
+- The switch puts a new policy in force, as a reload does. The proxy leaves the
+  build-only credential out and closes every connection that carried it. The digest on
+  the answer changes, so the session reloads and writes the
+  `dev.qory.run.policy_applied` of the reload's `applied`.
+- From the switch on, a reload answer has the switched image.
+
+| Status | Code | When |
+|---|---|---|
+| `400` | `invalid_request` | a body the schema refuses, or a run without a wall |
+| `403` | `image_not_pinned` | a reference that is not pinned by digest |
+| `403` | `image_not_allowed` | a reference under none of the machine's allowed prefixes (§Images) |
+| `409` | `switch_not_ready` | no build join whose step exited |
+| `409` | `switch_after_join` | a switch after a numbered join |
+| `409` | `image_switched` | a switch to another reference after the switch |
+| `410` | the code of the run's end | a run that has ended |
 
 **Events.** The session posts its events to `events.url`, in batches cut as toward the
 server (§The server, Delivery), with `Content-Type: application/cloudevents-batch+json`.
@@ -7165,7 +7269,11 @@ case, is `run_configuration_invalid`, in a node's policy file and in a run confi
 alike. A reference under none of the machine's prefixes is `image_not_allowed`, with the
 reference as its name: "the image <ref> is under none of the machine's allowed prefixes
 (images.allow)". The image a run starts in is fixed when it starts: a run configuration
-that selects another is refused, and the policy in force stays.
+that selects another is refused, and the policy in force stays. A run that builds its
+image switches to the built image once, after its build join (§The gateway's link,
+Switching the image). The built image runs under the default image's runtime, with no
+nested Docker, and a reload checks the run configuration against the image the run
+started in.
 
 **The user of an image by reference.** In the run's image step, before the first
 container of the image starts, the session checks the image's manifest at its registry

@@ -442,6 +442,25 @@ func (im Images) resolve(selected string) (Image, error) {
 	return Image{}, refusal.New(refusal.ImageUnknown, []string{accesskey.ShownName(selected, false)}, "the policy selects the image %s, which this machine does not define", accesskey.ShownName(selected, true))
 }
 
+// CodeImageNotPinned is a switch of a run's image to a value that is no reference
+// pinned by digest ([Run.SwitchImage]), and CodeImageSwitched a switch to another
+// reference than the one the run switched to already.
+const (
+	CodeImageNotPinned = "image_not_pinned"
+	CodeImageSwitched  = "image_switched"
+)
+
+// switchTo is the image a run switches to after its build join: ref, a reference
+// pinned by digest, image_not_pinned, under one of Allow, image_not_allowed, under the
+// default's runtime with no Docker.
+func (im Images) switchTo(ref string) (Image, error) {
+	if !policy.ImageReference(ref) {
+		return Image{}, refusal.New(CodeImageNotPinned, nil,
+			"Switch to the image by its reference pinned by digest, NAME@sha256: and 64 lower-case hexadecimal digits: the value the build reported is not one")
+	}
+	return im.resolve(ref)
+}
+
 // defaultImage is the image a run starts in when its policy selects none: the
 // definition Default names, or Default as a reference.
 func (im Images) defaultImage() Image {

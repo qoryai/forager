@@ -260,6 +260,8 @@ const (
 	linkJoinReq    = "link-join-request.schema.json"
 	linkJoinAnswer = "link-join-answer.schema.json"
 	linkBatchAns   = "link-batch-answer.schema.json"
+	linkSwitchReq  = "link-switch-image-request.schema.json"
+	linkSwitchAns  = "link-switch-image-answer.schema.json"
 )
 
 // namedSchema returns the longest schema name, without .schema.json, that the file's
@@ -294,8 +296,9 @@ func namedSchema(s map[string]*jsonschema.Schema, f string) string {
 // the run's run.built, a batch of a push step after a session.exited and before the
 // run.exited, a batch of a machine step right after the run.started, a batch of a
 // session with no runtime, with bare, a join request with and without
-// model_provider_credential_name, a join answer with and without
-// model_provider_credential_name, a batch answer with stop and an empty one, a batch of
+// model_provider_credential_name and a build join's, a join answer with and without
+// model_provider_credential_name and a build join's, a switch_image request and its
+// answer, a batch answer with stop and an empty one, a batch of
 // a session.exited and a run.exited paused with model_key_limit and one of a
 // session.exited alone, the same two with model_key_switch, and with
 // model_key_unauthorized and failed, a batch answer with each of those two stops, a
@@ -306,7 +309,7 @@ func namedSchema(s map[string]*jsonschema.Schema, f string) string {
 // reason of the run's end, and from apiary.
 func TestLinkFixturesValidate(t *testing.T) {
 	s := compile(t, linkDiscovery, linkRunRequest, linkRunAnswer, linkReload, linkBatch, linkRefusal,
-		linkJoinReq, linkJoinAnswer, linkBatchAns)
+		linkJoinReq, linkJoinAnswer, linkBatchAns, linkSwitchReq, linkSwitchAns)
 	seen := map[string]bool{}
 	for _, f := range files(t, "fixtures/link") {
 		kind := namedSchema(s, f)
@@ -516,7 +519,7 @@ func TestInvalidFixturesAreRefused(t *testing.T) {
 		"run-registration.schema.json", "run-configuration.schema.json", "event.schema.json", "batch.schema.json",
 		"api-format.schema.json", "descriptor.schema.json", "record.schema.json", "enrolment.schema.json",
 		linkDiscovery, linkRunRequest, linkRunAnswer, linkReload, linkBatch, linkRefusal, linkJoinReq, linkJoinAnswer,
-		linkBatchAns, "model-keys-report.schema.json", "model-keys-answer.schema.json",
+		linkBatchAns, linkSwitchReq, linkSwitchAns, "model-keys-report.schema.json", "model-keys-answer.schema.json",
 		"run-key.schema.json", "run-registration-answer.schema.json",
 		"run-attach.schema.json", "run-attach-answer.schema.json", "run-outcome.schema.json",
 		"run-outcome-answer.schema.json", "batch-answer.schema.json",

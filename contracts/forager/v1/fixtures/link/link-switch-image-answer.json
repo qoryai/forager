@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "image": {
+    "ref": "registry.example/build/app@sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+    "runtime": "sysbox-runc",
+    "reference": true
+  }
+}

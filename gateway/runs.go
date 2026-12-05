@@ -110,8 +110,14 @@ type linkRun struct {
 	startedAt time.Time
 	final     bool
 	// joins are the run's joins the gateway answered 200 or 403, by their session
-	// numbers, from 1, in the order they arrived.
+	// numbers, from 1, in the order they arrived; a build join is not among them.
 	joins []*join
+	// build is the run's last build join the gateway answered 200 or 403, nil before
+	// one: it has no session number, and is open from its 200 until the gateway accepts
+	// the dev.qory.run.step_exited of buildStep, the step of the last
+	// dev.qory.run.step_started of kind build_join, 0 before one.
+	build     *join
+	buildStep int
 	// given are the members of dev.qory.run.policy_applied the gateway decides, for each
 	// policy it put in force for the run, as the answers carry them.
 	given []map[string]any
@@ -616,6 +622,9 @@ type decision struct {
 	// revoked and pending are the model keys a reopened run's record has out, and with
 	// their renewal pending, after a 401 ([run.Config.Revoked]); nil for an open.
 	revoked, pending []string
+	// switched is the reference a reopened run's record has it switched its image to
+	// ([run.Config.Switched]); empty for an open.
+	switched string
 }
 
 // holdError is a failure of [run.Run.Hold] that may pass: a fetch of the run's values
@@ -649,7 +658,7 @@ func (lr *linkRun) decide(ctx, steps context.Context, d decision, authority func
 		RunID: lr.id, Node: g.cfg.Policy, Server: g.client != nil, Fetched: d.fetched, Labels: d.labels, Wall: d.wall,
 		Credentials: g.cfg.Credentials, Tools: g.cfg.Tools, Selects: selects, Images: images(d.images), Passes: lr.passing, Report: g.report,
 		Narrowing: narrowingOf(d.narrowing), Secrets: secrets, Log: lr.logLine, Clock: g.cfg.renewClock, StackHosts: g.cfg.StackHosts,
-		Revoked: d.revoked, Pending: d.pending, MaskShapes: g.shapes,
+		Revoked: d.revoked, Pending: d.pending, MaskShapes: g.shapes, Switched: d.switched,
 	})
 	if err != nil {
 		return nil, err
@@ -1756,6 +1765,15 @@ func (lr *linkRun) apply(next *policy.Loaded) error {
 	if d.Unchanged {
 		return nil
 	}
+	lr.putInForce(d)
+	return nil
+}
+
+// putInForce sets a decision, a reload's or a switch's, on the run's proxy in one step
+// and commits it: the tunnels it closes are recorded after the session's
+// dev.qory.run.policy_applied of the members it gives, which go to the record first.
+// Called with lr.joining held.
+func (lr *linkRun) putInForce(d *run.Decision) {
 	in := d.Policy.Policy.Egress
 	// Every run.egress from here on waits for the session's policy_applied of the new
 	// policy: held before the proxy decides by it, so no connection decided under it is
@@ -1790,7 +1808,6 @@ func (lr *linkRun) apply(next *policy.Loaded) error {
 	}
 	lr.st.Await(hold, appliedIs(lr.given[len(lr.given)-1]), event.RunEgress, data...)
 	lr.mu.Unlock()
-	return nil
 }
 
 // appliedIs matches the session's dev.qory.run.policy_applied whose members the gateway

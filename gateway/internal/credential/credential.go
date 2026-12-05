@@ -109,6 +109,10 @@ type Use struct {
 	// Renewed is true when the server's value is fetched again before it expires and
 	// after a host refuses it: a value the run renews, whose rejected requests it again.
 	Renewed bool
+	// BuildOnly says the credential is the server's build-only credential, which the
+	// proxy sets only until the run switches its image: it may claim a host and paths
+	// together with one other credential ([Held.check]).
+	BuildOnly bool
 	// Format, Endpoint and OAuth are a model key's, whether stored in the control plane or
 	// a local model provider credential; empty for every other credential. AccountHeader
 	// and AccountClaim, of a model key stored in the control plane alone, are the header
@@ -132,6 +136,9 @@ type Stored struct {
 	Placeholders []string
 	// Steps is the entry's steps: read, or empty when no step gets the value.
 	Steps string
+	// BuildOnly is the entry's build_only: the proxy sets the value only until the run
+	// switches its image.
+	BuildOnly bool
 	// Format, Endpoint and OAuth are an API credential's; empty for a host credential.
 	// AccountHeader and AccountClaim are an API credential's auth's account_header and
 	// account_claim; empty for none.
@@ -386,7 +393,7 @@ func ResolveWith(ctx context.Context, defs []Definition, selected []policy.Selec
 		}
 		for _, a := range s.Apply {
 			out.Uses = append(out.Uses, &Use{Name: s.Name, Hosts: a.Hosts, Scheme: a.Scheme, Username: a.Username, Header: a.Header, Paths: a.Paths, Methods: a.Methods, PushRef: a.PushRef, Steps: s.Steps, Stored: true,
-				Renewed: renewed, Format: s.Format, Endpoint: s.Endpoint, OAuth: s.OAuth, AccountHeader: s.AccountHeader, AccountClaim: s.AccountClaim, held: h})
+				Renewed: renewed, BuildOnly: s.BuildOnly, Format: s.Format, Endpoint: s.Endpoint, OAuth: s.OAuth, AccountHeader: s.AccountHeader, AccountClaim: s.AccountClaim, held: h})
 		}
 		for _, p := range s.Placeholders {
 			if !slices.Contains(h.placeholders, p) {
@@ -503,10 +510,16 @@ func keyGroups(stored []Stored) []KeyGroup {
 // whose methods and paths match a request. For a credential with one value, such as
 // the server's, that is the same value set the same way; of an adapter's items with a
 // token each, the first item's token.
+// A build-only credential ([Use.BuildOnly]) may claim a host and paths together with
+// one other credential that is not build-only, which the proxy sets once the run
+// switches its image; a build-only credential that claims them with two others, or with
+// another build-only credential, is refused.
 // Under enforce it refuses a host the run's allow list does not cover, a model key's
 // host being its endpoint's: a credential for a host the run never reaches is a
 // mistake to hear of before the run, not during it.
 func (h *Held) check(mode policy.Mode, allow []string) error {
+	// beside is the one credential each build-only credential claims a host with.
+	beside := map[string]string{}
 	for i, u := range h.Uses {
 		for _, host := range u.Hosts {
 			for _, other := range h.Uses[:i] {
@@ -517,18 +530,22 @@ func (h *Held) check(mode policy.Mode, allow []string) error {
 					if !policy.Covers(theirs, host) && !policy.Covers(host, theirs) {
 						continue
 					}
-					first, second, shown := accesskey.ShownName(other.Name, false), accesskey.ShownName(u.Name, false), accesskey.ShownValue(host, false)
-					if len(u.Paths) == 0 || len(other.Paths) == 0 {
-						return fmt.Errorf("claim %s in only one of the credentials %s and %s; both claim it, and a credential without paths is alone on its hosts", shown, first, second)
-					}
-					if a, b, ok := overlap(other.Paths, u.Paths); ok {
-						if other.Name == u.Name {
-							return fmt.Errorf("give the apply items of the credential %s paths that do not overlap on %s: their paths %s and %s overlap",
-								first, shown, accesskey.ShownValue(a, false), accesskey.ShownValue(b, false))
+					err := claimedTogether(u, other, host)
+					if err == nil || u.BuildOnly == other.BuildOnly {
+						if err != nil {
+							return err
 						}
-						return fmt.Errorf("give the credentials %s and %s paths that do not overlap on %s, or claim it in only one of them: their paths %s and %s overlap",
-							first, second, shown, accesskey.ShownValue(a, false), accesskey.ShownValue(b, false))
+						continue
 					}
+					build, plain := u, other
+					if other.BuildOnly {
+						build, plain = other, u
+					}
+					if was, ok := beside[build.Name]; ok && was != plain.Name {
+						return fmt.Errorf("claim %s in the build-only credential %s and one other credential; it claims it with %s and %s",
+							accesskey.ShownValue(host, false), accesskey.ShownName(build.Name, false), accesskey.ShownName(was, false), accesskey.ShownName(plain.Name, false))
+					}
+					beside[build.Name] = plain.Name
 				}
 			}
 			if mode != policy.Enforce {
@@ -539,6 +556,24 @@ func (h *Held) check(mode policy.Mode, allow []string) error {
 				return fmt.Errorf("add %s to the run's egress allow list, or remove the credential %s: the credential %s is for %s, which no allow entry covers", shown, name, name, shown)
 			}
 		}
+	}
+	return nil
+}
+
+// claimedTogether is why two uses that claim host together cannot both be held, u after
+// other: one has no paths, or their paths overlap; nil when their paths do not overlap.
+func claimedTogether(u, other *Use, host string) error {
+	first, second, shown := accesskey.ShownName(other.Name, false), accesskey.ShownName(u.Name, false), accesskey.ShownValue(host, false)
+	if len(u.Paths) == 0 || len(other.Paths) == 0 {
+		return fmt.Errorf("claim %s in only one of the credentials %s and %s; both claim it, and a credential without paths is alone on its hosts", shown, first, second)
+	}
+	if a, b, ok := overlap(other.Paths, u.Paths); ok {
+		if other.Name == u.Name {
+			return fmt.Errorf("give the apply items of the credential %s paths that do not overlap on %s: their paths %s and %s overlap",
+				first, shown, accesskey.ShownValue(a, false), accesskey.ShownValue(b, false))
+		}
+		return fmt.Errorf("give the credentials %s and %s paths that do not overlap on %s, or claim it in only one of them: their paths %s and %s overlap",
+			first, second, shown, accesskey.ShownValue(a, false), accesskey.ShownValue(b, false))
 	}
 	return nil
 }

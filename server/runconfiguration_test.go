@@ -529,6 +529,45 @@ func TestARunConfigurationsResumeRunsAreChecked(t *testing.T) {
 	}
 }
 
+// TestBuildOnlyIsChecked pins a build-only credential: credentials-build-only.json reads
+// with build_only on registry_build alone; build_only false and on an API credential fail
+// the schema; and CheckCredentials refuses a second build-only credential, one with
+// purpose push and one with placeholders, as the beyond-schema fixtures have.
+func TestBuildOnlyIsChecked(t *testing.T) {
+	read := func(path string) string {
+		b, err := fs.ReadFile(contracts.FS, path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	register := func(doc string) (*server.RunConfiguration, error) {
+		v := newVerified(t)
+		v.runDoc = doc
+		rc, _, err := v.client().Register(context.Background(), v.srv.URL+"/v1/runs", registration(t))
+		return rc, err
+	}
+	rc, err := register(read("fixtures/run-configuration/credentials-build-only.json"))
+	if err != nil {
+		t.Fatalf("credentials-build-only.json: %v", err)
+	}
+	if len(rc.Credentials) != 2 || !rc.Credentials[0].BuildOnly || rc.Credentials[1].BuildOnly {
+		t.Errorf("credentials-build-only.json: %+v", rc.Credentials)
+	}
+	for f, want := range map[string]string{
+		"run-configuration-credentials-build-only-false.json":                      "/credentials",
+		"run-configuration-credentials-api-build-only.json":                        "/credentials",
+		"run-configuration-beyond-schema-credentials-build-only-twice.json":        "Mark one credential build_only.\nThe credentials \"registry_build\" and \"other_build\" are both build_only",
+		"run-configuration-beyond-schema-credentials-build-only-push.json":         "Remove build_only from the credential \"registry_build\", or its purpose.",
+		"run-configuration-beyond-schema-credentials-build-only-placeholders.json": "Remove placeholders and steps from the credential \"registry_build\".",
+	} {
+		var r *accesskey.Refusal
+		if _, err := register(read("fixtures/invalid/" + f)); !errors.As(err, &r) || r.Code != refusal.RunConfigurationInvalid || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v; want run_configuration_invalid with %q", f, err, want)
+		}
+	}
+}
+
 // TestStepsAreChecked pins a host credential's steps: the fixture steps-read.json is
 // read with steps read on each credential; steps write, steps on an API credential and
 // an apply item without paths fail the schema; and CheckCredentials refuses steps on a

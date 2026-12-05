@@ -2,12 +2,16 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://qory.dev/contracts/forager/v1/link-join-request.schema.json",
   "title": "Link join request",
-  "description": "The body of the session's POST to <run.url>/<run_id>/sessions on its gateway's link, application/json, which joins a session to the open run: the names of the variables the session passes a value for, whether the gateway sets a model key for the session's requests and, optionally, the model key the session starts with. Behind a separate gateway the request contains the run's run key, whose run the run_id of the path must be, any other run_key_invalid. A body this schema refuses, a member it does not define among them, is invalid_request; a placeholder of a credential or a tool the gateway holds among passes is placeholder_conflict, a 403, and the run stays open; a join of a run that has ended is a 410.",
+  "description": "The body of the session's POST to <run.url>/<run_id>/sessions on its gateway's link, application/json, which joins a session to the open run: the names of the variables the session passes a value for, whether the gateway sets a model key for the session's requests, optionally the model key the session starts with, and build for the build join. Behind a separate gateway the request contains the run's run key, whose run the run_id of the path must be, any other run_key_invalid. A body this schema refuses, a member it does not define among them, is invalid_request; a placeholder of a credential or a tool the gateway holds among passes is placeholder_conflict, a 403, and the run stays open; a join of a run that has ended is a 410.",
   "type": "object",
   "additionalProperties": false,
   "required": ["version", "passes", "model_key"],
-  "if": {"properties": {"model_key": {"const": false}}},
-  "then": {"not": {"required": ["model_provider_credential_name"]}},
+  "allOf": [
+    {"if": {"properties": {"model_key": {"const": false}}},
+     "then": {"not": {"required": ["model_provider_credential_name"]}}},
+    {"if": {"required": ["build"]},
+     "then": {"properties": {"model_key": {"const": false}}}}
+  ],
   "properties": {
     "version": {
       "description": "The document format. The gateway reads version 1 alone.",
@@ -25,6 +29,10 @@
     "model_provider_credential_name": {
       "description": "The name of the model key the session starts with, one of the model keys the gateway holds for the run: a credential stored in the control plane, or a local model provider credential. Absent, it means the default model provider credential, the run answer's default_model_provider_credential_name, or, when the default model provider credential is in a key group, that group's active key. The name of a key of a key group means that group's active key: the key the proxy switched to after a limit refusal. The name of a key of the default model provider credential's group that is not active means the active key too. For a group other than the default model provider credential's that no session used yet, it means the named key, or, when the named key is in cooldown or out, the key a limit refusal switches to. When no key of that group is usable, it means the named key: the session's first request with the group's placeholder gets the gateway's 429 with no Retry-After, and the answer to its next batch has stop (README §Credentials, Several model keys). The name of a local model provider credential means that key alone. A name of no model key of the run is invalid_request, and so is model_provider_credential_name beside a model_key of false.",
       "$ref": "policy.schema.json#/properties/credentials/items/properties/name"
+    },
+    "build": {
+      "description": "Marks the build join: the session that builds the run's image before the run switches to it (switch_image, README §The gateway's link, Switching the image). A build join gets no session number, and its model_key is false. A run takes at most one, before the switch. While the run's credentials include one with build_only and the run has not switched its image, the gateway refuses every join without build, join_in_build_phase. A second build join is build_join_used, and one after the switch is build_join_after_switch. Absent, the join is an ordinary session's.",
+      "const": true
     }
   }
 }
