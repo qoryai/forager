@@ -99,6 +99,11 @@ const (
 	// whether an earlier walled run, whose session is gone, still has containers: its
 	// names are the earlier run's id and the path of its entry in the registry.
 	EngineUnreachable = "engine_unreachable"
+	// WorkspaceSharedWithBuild is a walled run's join with a read-only workspace whose
+	// working directory is, contains or lies inside a place the run's build join could
+	// write: its workspace or one of its writable mounts. Its names are the working
+	// directory and that place, in that order.
+	WorkspaceSharedWithBuild = "workspace_shared_with_build"
 )
 
 // Decides reports whether Forager decides the code, one of this package's: a
@@ -107,7 +112,7 @@ func Decides(code string) bool {
 	switch code {
 	case RunConfigurationInvalid, ToolUnknown, ImageUnknown, ImageNotAllowed, ImageUserRoot, ImageMissing,
 		ImageAccessDenied, ImageRateLimited, ImageRegistryUnreachable, VariableReserved, PlaceholderConflict, ModelKeyMissing, MountContainsForagerFiles, MountModeConflict, MountTargetConflict, MountSharedWithRun,
-		MountThroughLink, EngineUnreachable:
+		MountThroughLink, EngineUnreachable, WorkspaceSharedWithBuild:
 		return true
 	}
 	return false
