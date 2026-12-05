@@ -1753,7 +1753,9 @@ release may change what an existing document does, and says so under Upgrading.
   join's step (kind `build_join`) exited and before any other join. The built image
   runs under the default image's runtime with no nested Docker. A credential with
   `build_only: true` is set only while the build join runs, from the gateway's `200`
-  to it until its step's `dev.qory.run.step_exited`; at the switch the gateway drops
+  to it until its step's `dev.qory.run.step_exited`, and a host it alone claims makes
+  the gateway give new members at each edge, whose `terminated` lists the hosts the
+  proxy terminates then; at the switch the gateway drops
   it, closes every terminated tunnel to its hosts, and leaves it out after every
   reload and after a reopen, also of a run whose record has a numbered join. On each
   of its hosts it may share a path with one other credential. The switch's answer has

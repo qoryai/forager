@@ -437,6 +437,32 @@ func proxied(ev *event.Event) bool {
 	return ev.Type == event.RunEgress || ev.Type == event.RunTargetWrite
 }
 
+// Release ends h with no event to wait for: what it holds joins the group made before
+// it when that one still waits, and is numbered now otherwise, in order, as
+// [Run.releaseWaiting] numbers it. A nil h, or one released already, does nothing.
+func (r *Run) Release(h *Hold) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	i := slices.Index(r.waiting, h)
+	if h == nil || i < 0 {
+		return
+	}
+	if i > 0 {
+		prev := r.waiting[i-1]
+		prev.evs = append(prev.evs, h.evs...)
+		r.waiting = slices.Delete(r.waiting, i, i+1)
+		return
+	}
+	r.waiting = slices.Delete(r.waiting, 0, 1)
+	for _, ev := range h.evs {
+		if proxied(ev) && !r.started {
+			r.held = append(r.held, ev)
+			continue
+		}
+		r.number(ev)
+	}
+}
+
 // releaseWaiting numbers the first n groups of waiting events, in order: a run.egress
 // or a run.target_write before run.started is held for it. Called with the lock held.
 func (r *Run) releaseWaiting(n int) {

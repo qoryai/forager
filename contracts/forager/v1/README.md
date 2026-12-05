@@ -1685,7 +1685,11 @@ run.
   build join until the gateway receives its step's `dev.qory.run.step_exited`. Before
   and after that, the other one; so a setup container started before the build join
   never gets the build-only credential. At the build join's start and end the proxy
-  closes every terminated tunnel to its hosts. A second credential on that host and
+  closes every terminated tunnel to its hosts. When a host the build-only credential
+  alone claims makes the hosts the proxy terminates change there, the gateway gives
+  new members, as a reload does: the reload answer's `applied` lists the hosts it
+  terminates now in `terminated`, and the `dev.qory.run.egress` from then on follows
+  the session's `dev.qory.run.policy_applied` of them. A second credential on that host and
   path is refused as any overlap is, and the error names the host.
 - A run that holds a build-only credential is in its build phase until it switches its
   image. At the switch the gateway drops the credential's value, stops its renewal, and

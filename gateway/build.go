@@ -121,7 +121,7 @@ func (lr *linkRun) joinBuild(s *side, w http.ResponseWriter, r *http.Request, re
 		refuseOpen(w, conflict)
 		return
 	}
-	lr.setBuildJoin(true)
+	lr.setBuildJoin(true, false)
 	if held := lr.r.Held(); held != nil && held.DefaultCredential != "" {
 		lr.px.SetNoModelKey()
 	}
@@ -181,7 +181,7 @@ func (lr *linkRun) stepped(typ string, data map[string]any) bool {
 // model provider credential again, of a key group the group's active key, and no
 // longer sets the build-only credential. Called with lr.mu held.
 func (lr *linkRun) buildEnded() {
-	lr.setBuildJoin(false)
+	lr.setBuildJoin(false, true)
 	lr.keys.Resume()
 	if held := lr.r.Held(); held != nil && held.DefaultCredential != "" {
 		lr.px.SetModelKey(held.DefaultCredential)
@@ -193,16 +193,46 @@ func (lr *linkRun) buildEnded() {
 // force as it is ([run.Run.InForce]). Taking it out closes every terminated tunnel to
 // its hosts, as a reload's change of a host's credentials does; putting it in closes
 // them too, so a connection opened before the build join never carries it. The
-// members of policy_applied stay: they list the credentials the run holds. A run with
-// no build-only credential, or one that switched, changes nothing.
-func (lr *linkRun) setBuildJoin(open bool) {
+// members of policy_applied list the credentials the run holds, which stay. When the
+// hosts the proxy terminates change, as for a host the build-only credential alone
+// claims, the gateway gives new members with the hosts it terminates now, as a
+// reload's change does: the session's policy_applied of them comes before the
+// run.egress the proxy decides from here on, and the tunnels it closed go first. A run
+// with no build-only credential, or one that switched, changes nothing. locked is true
+// when the caller holds lr.mu.
+func (lr *linkRun) setBuildJoin(open, locked bool) {
 	lr.usesMu.Lock()
-	defer lr.usesMu.Unlock()
 	if !lr.r.SetBuildJoin(open) {
+		lr.usesMu.Unlock()
 		return
 	}
+	before := lr.px.Terminated()
+	hold := lr.st.Hold()
 	in := lr.r.Policy().Policy.Egress
-	lr.px.SetPolicyOpening(in.Mode, in.AllowFirst, in.Allow, in.Deny, lr.r.GuardNames(), in.Paths, lr.r.Uses())
+	refused := lr.px.SetPolicyOpening(in.Mode, in.AllowFirst, in.Allow, in.Deny, lr.r.GuardNames(), in.Paths, lr.r.Uses())
+	changed := !slices.Equal(before, lr.px.Terminated())
+	lr.usesMu.Unlock()
+	data := make([]any, len(refused))
+	for i, dec := range refused {
+		data[i] = run.Egress(dec)
+	}
+	if !changed {
+		// The record's members stand: the tunnels closed are numbered first, then
+		// what the hold has, and nothing waits for a policy_applied.
+		lr.st.Await(hold, nil, event.RunEgress, data...)
+		lr.st.Release(hold)
+		return
+	}
+	if !locked {
+		lr.mu.Lock()
+		defer lr.mu.Unlock()
+	}
+	f := lr.compute()
+	if err := lr.keep(f.given); err != nil {
+		lr.g.report(fmt.Sprintf("run %s: writing its policy members to its record: %v", lr.id, err))
+	}
+	lr.publish(f)
+	lr.st.Await(hold, appliedIs(lr.given[len(lr.given)-1]), event.RunEgress, data...)
 }
 
 // switchImage answers a switch_image request of the run runID: 200 with the run's image

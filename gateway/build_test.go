@@ -708,3 +708,65 @@ func TestRenewalsAndReloadsAfterTheSwitchLeaveTheBuildOnlyCredentialOut(t *testi
 		}
 	}
 }
+
+// TestTheRecordFollowsTheHostsTheBuildJoinTerminates pins a build-only credential with a
+// host no other credential claims, build.example: the open's members list the hosts the
+// proxy terminates then, localhost alone. The build join's start makes the proxy
+// terminate build.example too, and the reload answer's members say so, which the
+// session's policy_applied of them must match; its end takes build.example out again,
+// and the members after it list localhost alone. A token request after it is numbered
+// after the session's policy_applied of those members.
+func TestTheRecordFollowsTheHostsTheBuildJoinTerminates(t *testing.T) {
+	doc := strings.Replace(buildRunDoc(true), `"hosts":["localhost"],"scheme":"basic","username":"build"`, `"hosts":["localhost","build.example"],"scheme":"basic","username":"build"`, 1)
+	doc = strings.Replace(doc, `"allow":["localhost"]`, `"allow":["localhost","build.example"]`, 1)
+	b := newBuildRunWith(t, true, func(c *control, cfg *gateway.Config) {
+		c.serveDocument(doc, 'a')
+		cfg.Policy.Egress.Allow = []string{"localhost", "build.example"}
+	})
+	terminated := func(applied json.RawMessage) []any {
+		var a struct {
+			Terminated []any `json:"terminated"`
+		}
+		json.Unmarshal(applied, &a)
+		return a.Terminated
+	}
+	if got := terminated(b.e.a.Applied); !reflect.DeepEqual(got, []any{"localhost"}) {
+		t.Fatalf("the open's members terminate %v, want localhost alone", got)
+	}
+	if a := b.join(t, buildJoin); a.status != http.StatusOK {
+		t.Fatalf("the build join: %d %s", a.status, a.body)
+	}
+	during := appliedOf(t, b.e.reload(t).body)
+	if got := terminated(during); !reflect.DeepEqual(got, []any{"localhost", "build.example"}) {
+		t.Errorf("during the build join the members terminate %v", got)
+	}
+	steps := buildSteps(b.id, 1)
+	if got := b.e.post(t, applied(b.id, during), steps[0]); got.status != http.StatusAccepted {
+		t.Fatalf("the policy_applied during the build join: %d %s", got.status, got.body)
+	}
+	if got := b.e.post(t, steps[1]); got.status != http.StatusAccepted {
+		t.Fatalf("the build join's step_exited: %d %s", got.status, got.body)
+	}
+	after := appliedOf(t, b.e.reload(t).body)
+	if got := terminated(after); !reflect.DeepEqual(got, []any{"localhost"}) {
+		t.Errorf("after the build join the members terminate %v, want localhost alone", got)
+	}
+	if got := b.e.post(t, applied(b.id, after)); got.status != http.StatusAccepted {
+		t.Errorf("the policy_applied after the build join: %d %s", got.status, got.body)
+	}
+	b.token(t, b.p.client(t, b.e, link.RelayLine(b.key)))
+	eventually(t, "the token request's run.egress", func() bool {
+		rec := b.p.r.record(b.id)
+		return len(rec) > 0 && rec[len(rec)-1].Type == event.RunEgress
+	})
+	rec := b.p.r.record(b.id)
+	var kinds []string
+	for _, l := range rec {
+		if l.Type == event.PolicyApplied || l.Type == event.StepExited {
+			kinds = append(kinds, l.Type)
+		}
+	}
+	if want := []string{event.PolicyApplied, event.PolicyApplied, event.StepExited, event.PolicyApplied}; !slices.Equal(kinds, want) {
+		t.Errorf("the record has %v, want %v", kinds, want)
+	}
+}
