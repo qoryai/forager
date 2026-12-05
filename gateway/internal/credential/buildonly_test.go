@@ -73,4 +73,3 @@ func TestABuildOnlyCredentialMayShareAPathWithOneOther(t *testing.T) {
 		}
 	}
 }
-
