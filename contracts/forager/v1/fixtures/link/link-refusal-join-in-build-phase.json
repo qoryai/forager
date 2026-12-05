@@ -1,0 +1,5 @@
+{
+  "error": "join_in_build_phase",
+  "message": "Send the build join first, then switch the image: the run builds its image, and the gateway takes no other join until the switch.",
+  "from": "gateway"
+}

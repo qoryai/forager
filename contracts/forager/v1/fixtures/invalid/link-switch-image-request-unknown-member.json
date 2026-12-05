@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "ref": "registry.example/build/app@sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+  "runtime": "runc"
+}

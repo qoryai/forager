@@ -142,16 +142,40 @@ type LinkJoinRequest struct {
 	// one the gateway holds for the run; empty for the run's default model provider
 	// credential.
 	ModelProviderCredentialName string `json:"model_provider_credential_name,omitempty"`
+	// Build marks the build join: the session that builds the run's image, before the
+	// run switches to it ([Link.SwitchImage]). It gets no session number, and its
+	// ModelKey must be false. A run has at most one.
+	Build bool `json:"build,omitempty"`
 }
 
 // LinkJoinAnswer is what the gateway answers a join request it accepts,
 // contracts/forager/v1/link-join-answer.schema.json: the session's number in the run,
-// from 1, and the model key the session starts with, empty when the gateway holds no
-// model key for the run. A member Forager does not know is ignored.
+// from 1, or Build for the build join, which has no number; and the model key the
+// session starts with, empty when the gateway holds no model key for the run. A member
+// Forager does not know is ignored.
 type LinkJoinAnswer struct {
 	Version                     int    `json:"version"`
-	Session                     int    `json:"session"`
+	Session                     int    `json:"session,omitempty"`
 	ModelProviderCredentialName string `json:"model_provider_credential_name,omitempty"`
+	Build                       bool   `json:"build,omitempty"`
+}
+
+// LinkSwitchImageRequest is the body of the session's POST to <run URL>/<run_id>/image
+// on the link, contracts/forager/v1/link-switch-image-request.schema.json, which
+// switches the run's image once, after its build join: Ref is the image the build
+// made, a reference pinned by digest.
+type LinkSwitchImageRequest struct {
+	Version int    `json:"version"`
+	Ref     string `json:"ref"`
+}
+
+// LinkSwitchImageAnswer is what the gateway answers a switch_image request it accepts,
+// contracts/forager/v1/link-switch-image-answer.schema.json: the image the run gets from
+// now on, in the shape of the run answer's image. A member Forager does not know is
+// ignored.
+type LinkSwitchImageAnswer struct {
+	Version int       `json:"version"`
+	Image   LinkImage `json:"image"`
 }
 
 // LinkNarrowing is a session's narrowing of the policy the gateway holds for its run.
@@ -1106,7 +1130,38 @@ func (k *Link) Join(ctx context.Context, runURL, runID string, req LinkJoinReque
 	if err := k.fetch(ctx, k.http, "the join request", http.MethodPost, u, body, func(h http.Header) { h.Set("Content-Type", LinkContentType) }, "link-join-answer.schema.json", &a); err != nil {
 		return nil, err
 	}
+	if a.Build != req.Build {
+		return nil, &DocumentError{"the join answer", k.at(u), errors.New("its build is not the request's")}
+	}
 	return &a, nil
+}
+
+// SwitchImage switches the run's image to ref, a reference pinned by digest, a POST of
+// a [LinkSwitchImageRequest] to <runURL>/<runID>/image, and returns the image the
+// gateway decided: ref, under the runtime of the run's default image, with no Docker.
+// The gateway takes one switch per run, after the build join exited and before any
+// other join. A 410 is the end of the run, [Ended]; a coded refusal, such as
+// image_not_pinned or image_not_allowed, is an [*accesskey.Refusal].
+func (k *Link) SwitchImage(ctx context.Context, runURL, runID, ref string) (*LinkImage, error) {
+	if err := k.onLink("the run URL", runURL); err != nil {
+		return nil, fmt.Errorf("%s: %w", k.name, accesskey.ShownError(err))
+	}
+	if !runIDShape.MatchString(runID) {
+		return nil, errors.New("the switch_image request: the run id is not a UUID in the canonical lower-case form")
+	}
+	body, err := json.Marshal(LinkSwitchImageRequest{Version: 1, Ref: ref})
+	if err != nil {
+		return nil, fmt.Errorf("the switch_image request: %w", err)
+	}
+	u := strings.TrimSuffix(runURL, "/") + "/" + runID + "/image"
+	var a LinkSwitchImageAnswer
+	if err := k.fetch(ctx, k.http, "the switch_image request", http.MethodPost, u, body, func(h http.Header) { h.Set("Content-Type", LinkContentType) }, "link-switch-image-answer.schema.json", &a); err != nil {
+		return nil, err
+	}
+	if err := checkRunMembers(nil, nil, nil, &a.Image); err != nil {
+		return nil, &DocumentError{"the switch_image answer", k.at(u), err}
+	}
+	return &a.Image, nil
 }
 
 // MaxTranscript is the largest transcript of a paused run [Link.Transcript] reads, 64 MiB.

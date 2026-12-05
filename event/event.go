@@ -63,8 +63,9 @@ const (
 // session, the start of a wall or the start or the removal of a setup container, a build
 // of an image, host work that sends the run's commits, the start of the machine the run
 // runs on, host work that copies the session's work out of the wall, the command
-// SessionSpec.After runs inside the wall once the runtime exits, and a command in a step
-// container of the wall.
+// SessionSpec.After runs inside the wall once the runtime exits, a command in a step
+// container of the wall, and the build join: the session that builds the run's image,
+// from its join until it exits, with no session number.
 const (
 	StepFetch     = "fetch"
 	StepCompose   = "compose"
@@ -78,6 +79,7 @@ const (
 	StepCopy      = "copy"
 	StepAfter     = "after"
 	StepContainer = "container"
+	StepBuildJoin = "build_join"
 )
 
 // The states of a write, the state of dev.qory.run.target_write: it began, the system

@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://qory.dev/contracts/forager/v1/link-switch-image-request.schema.json",
+  "title": "Link switch_image request",
+  "description": "The body of the session's POST to <run.url>/<run_id>/image on its gateway's link, application/json, which switches the run's image once: to the image the run's build join made. The gateway takes it after the build join exited and before any other join; from then on the run's image is this one, and a credential with build_only is no longer set. Behind a separate gateway the request contains the run's run key, whose run the run_id of the path must be, any other run_key_invalid. A body this schema refuses, a member it does not define among them, is invalid_request; a switch of a run that has ended is a 410.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "ref"
+  ],
+  "properties": {
+    "version": {
+      "description": "The document format. The gateway reads version 1 alone.",
+      "const": 1
+    },
+    "ref": {
+      "description": "The image to switch to: a reference pinned by digest, NAME@sha256: and 64 lower-case hexadecimal digits, under one of the machine's images.allow prefixes. Any other value is image_not_pinned, and a reference under no prefix is image_not_allowed.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4096
+    }
+  }
+}

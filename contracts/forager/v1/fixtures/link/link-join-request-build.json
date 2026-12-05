@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "passes": [
+    "HOME",
+    "PATH"
+  ],
+  "model_key": false,
+  "build": true
+}
