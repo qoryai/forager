@@ -1786,7 +1786,10 @@ func (lr *linkRun) putInForce(d *run.Decision) {
 		push.Guard(d.Guard)
 	}
 	lr.r.Commit(d)
-	lr.posts.SetRunDigest(d.Policy.RunConfiguration)
+	// A run with no control plane has no posts to the server.
+	if lr.posts != nil {
+		lr.posts.SetRunDigest(d.Policy.RunConfiguration)
+	}
 	lr.mu.Lock()
 	f := lr.compute()
 	lr.mu.Unlock()

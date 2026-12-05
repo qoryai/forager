@@ -347,6 +347,46 @@ func TestTheSwitchReloadsThePolicy(t *testing.T) {
 	waitFor(t, func() bool { return len(g.Reloads()) > 0 && applied() == before+1 })
 }
 
+// TestTheSwitchReplacesTheCredentialHosts pins the run's credential hosts after the
+// switch: the switch's answer replaces the run answer's, so the build-only credential's
+// hosts, which differ from registry's here, no longer reach the pull of the switched
+// image; an answer with no credential hosts leaves the run none.
+func TestTheSwitchReplacesTheCredentialHosts(t *testing.T) {
+	for _, after := range [][]string{{"auth.registry.example"}, nil} {
+		sp, g := specGateway(t, "FAKE_EXIT=0")
+		g.OnRun(func(req server.LinkRunRequest) linktest.Reply {
+			a := linktest.RunAnswer(req)
+			a["certificate_authority"] = authority
+			a["credential_hosts"] = []any{
+				map[string]any{"name": "registry_build", "hosts": []string{"build.registry.example"}, "placeholders": []string{}},
+				map[string]any{"name": "registry", "hosts": []string{"auth.registry.example"}, "placeholders": []string{}},
+			}
+			return linktest.Reply{Status: http.StatusOK, Body: a}
+		})
+		g.OnSwitch(func(s linktest.Switch) linktest.Reply {
+			a := map[string]any{"version": 1, "image": map[string]any{"ref": s.Ref, "reference": true}}
+			if after != nil {
+				a["credential_hosts"] = []any{map[string]any{"name": "registry", "hosts": after, "placeholders": []string{}}}
+			}
+			return linktest.Reply{Status: http.StatusOK, Body: a}
+		})
+		// A runtime with no model keys: the run's credentials are the registry's.
+		sp.Runtime, sp.RuntimeInstall = nil, nil
+		sp.EngineProxy = &session.EngineProxy{Addr: freeLoopback(t), Password: enginePassword}
+		r, w, _ := openBuild(t, sp)
+		ctx := context.Background()
+		if _, err := r.SwitchImage(ctx, built); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.FetchImage(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if len(w.hosts) != 1 || !slices.Equal(w.hosts[0], after) {
+			t.Errorf("the switch's answer has the hosts %q: the pull got the hosts %q", after, w.hosts)
+		}
+	}
+}
+
 // TestASwitchThatTheGatewayRefusesChangesNothing pins a switch the gateway refuses,
 // image_not_pinned: the refusal with its code, the run's image and wall as they were,
 // and an agent's join still refused until a switch succeeds.

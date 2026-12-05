@@ -5592,10 +5592,12 @@ run to the image the build made: a `POST` to `<run.url>/<run_id>/image`, with
 
 The answer is a `200` whose body is a `link-switch-image-answer.schema.json` document,
 with the run's image from now on: the reference, the default image's runtime, no nested
-Docker, and `reference: true`.
+Docker, and `reference: true`. Its `credential_hosts` are the run answer's from now on,
+without the build-only credential; absent means the run holds none.
 
 ```json
-{"version": 1, "image": {"ref": "registry.example/build/app@sha256:…", "runtime": "sysbox-runc", "reference": true}}
+{"version": 1, "image": {"ref": "registry.example/build/app@sha256:…", "runtime": "sysbox-runc", "reference": true},
+ "credential_hosts": [{"name": "registry", "hosts": ["registry.example"], "placeholders": []}]}
 ```
 
 - The gateway takes one switch per run, after the build join's step exited and before
@@ -5608,6 +5610,9 @@ Docker, and `reference: true`.
   the answer changes, so the session reloads and writes the
   `dev.qory.run.policy_applied` of the reload's `applied`.
 - From the switch on, a reload answer has the switched image.
+- The session uses the answer's `credential_hosts` in place of the run answer's: from
+  the switch on, the build-only credential's hosts count neither for the image's fetch
+  nor for a join.
 - After the switch's `200` the session removes the run's wall, made for the opening
   image, and starts it again for the switched image: its networks, the relay and the
   run's forwarder. It then reloads the run's configuration, as for a batch's answer with

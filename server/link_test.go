@@ -578,13 +578,14 @@ func TestTheLinkReadsATranscript(t *testing.T) {
 // TestTheLinkSendsABuildJoinAndASwitch pins the build join and the switch_image request
 // on the link: a build join carries build and reads an answer with build and no session
 // number, an answer whose build is not the request's is refused, and a switch posts the
-// reference to <run.url>/<run_id>/image and returns the image of the answer, or the
-// gateway's coded refusal.
+// reference to <run.url>/<run_id>/image and returns the image and the credential hosts
+// of the answer, or the gateway's coded refusal.
 func TestTheLinkSendsABuildJoinAndASwitch(t *testing.T) {
 	const ref = "registry.example/build/app@sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
 	var got []string
 	joinAnswer := `{"version":1,"build":true}`
-	switchAnswer := `{"version":1,"image":{"ref":"` + ref + `","runtime":"sysbox-runc","reference":true}}`
+	switchAnswer := `{"version":1,"image":{"ref":"` + ref + `","runtime":"sysbox-runc","reference":true},` +
+		`"credential_hosts":[{"name":"registry","hosts":["registry.example"],"placeholders":[]}]}`
 	switchStatus := 200
 	g := linktest.Start(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
@@ -612,9 +613,15 @@ func TestTheLinkSendsABuildJoinAndASwitch(t *testing.T) {
 	if _, err := k.Join(ctx, runURL, runID, server.LinkJoinRequest{Passes: []string{"HOME"}, Build: true}); err == nil {
 		t.Error("an answer with a session number to a build join passed")
 	}
-	img, err := k.SwitchImage(ctx, runURL, runID, ref)
-	if err != nil || img.Ref != ref || img.Runtime != "sysbox-runc" || !img.Reference || img.Docker {
-		t.Fatalf("the switch: %+v, %v", img, err)
+	sw, err := k.SwitchImage(ctx, runURL, runID, ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if img := sw.Image; img.Ref != ref || img.Runtime != "sysbox-runc" || !img.Reference || img.Docker {
+		t.Errorf("the switch's image %+v", img)
+	}
+	if want := []server.LinkCredentialHosts{{Name: "registry", Hosts: []string{"registry.example"}, Placeholders: []string{}}}; !reflect.DeepEqual(sw.CredentialHosts, want) {
+		t.Errorf("the switch's credential hosts %+v, want %+v", sw.CredentialHosts, want)
 	}
 	if want := `POST /v1/run-configuration/` + runID + `/image {"version":1,"ref":"` + ref + `"}`; got[len(got)-1] != want {
 		t.Errorf("the switch request %q, want %q", got[len(got)-1], want)

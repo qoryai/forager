@@ -4,5 +4,8 @@
     "ref": "registry.example/build/app@sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
     "runtime": "sysbox-runc",
     "reference": true
-  }
+  },
+  "credential_hosts": [
+    {"name": "registry", "hosts": ["registry.example"], "placeholders": [], "auth": {"scheme": "basic", "username": "pull"}}
+  ]
 }

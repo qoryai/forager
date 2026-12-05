@@ -1,6 +1,7 @@
 package gateway_test
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -27,6 +29,22 @@ func buildRunDoc(build bool) string {
 		d += `{"name":"registry_build","build_only":true,"apply":[{"hosts":["localhost"],"scheme":"basic","username":"build","paths":["/registry/token"]}]},`
 	}
 	return d + `{"name":"registry","apply":[{"hosts":["localhost"],"scheme":"basic","username":"pull","paths":["/registry/token","/v2/*"]}]}]}`
+}
+
+// credentialNames are the names of credential hosts, in order.
+func credentialNames(hosts []server.LinkCredentialHosts) []string {
+	var out []string
+	for _, c := range hosts {
+		out = append(out, c.Name)
+	}
+	return out
+}
+
+// switchedNames are the names of the credential hosts of a switch's answer, body.
+func switchedNames(body []byte) []string {
+	var a server.LinkSwitchImageAnswer
+	json.Unmarshal(body, &a)
+	return credentialNames(a.CredentialHosts)
 }
 
 // The values of the build run's credentials, and the Authorization each sets.
@@ -142,7 +160,8 @@ func (b *buildRun) token(t *testing.T, c *http.Client) bool {
 // switch_not_ready. The proxy sets registry_build on /registry/token. After the step
 // exited, a tag is 403 image_not_pinned and a reference under no allowed prefix 403
 // image_not_allowed; the switch to the built reference is 200 with that reference
-// under the default's runtime and no Docker, and closes the connection that carried
+// under the default's runtime and no Docker and credential hosts without
+// registry_build, and closes the connection that carried
 // registry_build: the next request opens a new one and gets registry. The record keeps
 // image-switch.json. The same switch again is the same 200; another reference is 409
 // image_switched; a build join is 409 build_join_after_switch; the agent's join is
@@ -205,7 +224,13 @@ func TestABuildJoinThenASwitch(t *testing.T) {
 		t.Errorf("the run configuration digest: %q before the switch, %q after it", before, after)
 	}
 	validDocument(t, "link-switch-image-answer.schema.json", sw.body)
-	want := `{"version":1,"image":{"ref":"` + builtRef + `","runtime":"sysbox-runc","reference":true}}`
+	// The run answer's credential_hosts list registry_build; the switch's lists
+	// registry alone, the session's from then on.
+	if names := credentialNames(b.e.a.CredentialHosts); !slices.Equal(names, []string{"registry_build", "registry"}) {
+		t.Errorf("the run answer's credential hosts %q", names)
+	}
+	want := `{"version":1,"image":{"ref":"` + builtRef + `","runtime":"sysbox-runc","reference":true},` +
+		`"credential_hosts":[{"name":"registry","hosts":["localhost"],"placeholders":[],"auth":{"scheme":"basic","username":"pull"}}]}`
 	if string(sw.body) != want {
 		t.Errorf("the switch's answer %s, want %s", sw.body, want)
 	}
@@ -252,8 +277,8 @@ func TestABuildJoinThenASwitch(t *testing.T) {
 
 // TestAReopenAfterTheSwitch pins a restart of the separate gateway after the switch: the
 // reopened run's secrets request is for registry alone, the proxy sets registry alone,
-// the reload answer has the switched image, the same switch again is the same 200 and
-// another reference is 409 image_switched, a build join is 409
+// the reload answer has the switched image, the same switch again is the same 200, with
+// registry alone in its credential hosts, and another reference is 409 image_switched, a build join is 409
 // build_join_after_switch, and the agent's join is session 1.
 func TestAReopenAfterTheSwitch(t *testing.T) {
 	b := newBuildRun(t, true)
@@ -284,7 +309,7 @@ func TestAReopenAfterTheSwitch(t *testing.T) {
 	if err := json.Unmarshal(b.e.reload(t).body, &doc); err != nil || doc.Image == nil || doc.Image.Ref != builtRef || doc.Image.Docker || !doc.Image.Reference {
 		t.Errorf("the reload answer after the reopen: %+v, %v", doc.Image, err)
 	}
-	if got := b.switchTo(t, builtRef); got.status != http.StatusOK || !strings.Contains(string(got.body), builtRef) {
+	if got := b.switchTo(t, builtRef); got.status != http.StatusOK || !strings.Contains(string(got.body), builtRef) || !slices.Equal(switchedNames(got.body), []string{"registry"}) {
 		t.Errorf("the same switch after the reopen: %d %s", got.status, got.body)
 	}
 	if got := b.switchTo(t, strings.Replace(builtRef, "a1a1", "c3c3", 1)); got.status != http.StatusConflict || got.refusal()["error"] != "image_switched" {
@@ -388,6 +413,42 @@ func TestABuildJoinWithNoBuildOnlyCredential(t *testing.T) {
 	}
 }
 
+// TestASwitchWithNoControlPlane pins the switch of a run on the local link with no
+// control plane, which posts nothing to a server: after its build join's step exited,
+// the switch is 200 with the decided image, the built reference under the default's
+// runtime, and the agent's join is session 1.
+func TestASwitchWithNoControlPlane(t *testing.T) {
+	h := start(t, gateway.Config{})
+	a := h.open(server.LinkRunRequest{Wall: true, Images: buildImages})
+	runURL := server.LocalOrigin + "/v1/run-configuration"
+	l := h.linkOf(a.RunID)
+	ctx := context.Background()
+	if j, err := l.Join(ctx, runURL, a.RunID, server.LinkJoinRequest{Passes: []string{}, Build: true}); err != nil || !j.Build {
+		t.Fatalf("the build join: %+v %v", j, err)
+	}
+	if d := h.post(slices.Concat([]map[string]any{started(a.RunID, nil), applied(a.RunID, a.Applied)}, buildSteps(a.RunID, 1))...); !d.Accepted() {
+		t.Fatalf("the build join's step: %+v", d)
+	}
+	sw, err := l.SwitchImage(ctx, runURL, a.RunID, builtRef)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := (server.LinkImage{Ref: builtRef, Runtime: "sysbox-runc", Reference: true}); sw.Image != want || sw.CredentialHosts != nil {
+		t.Errorf("the switch's answer %+v, want the image %+v and no credential hosts", sw, want)
+	}
+	reload, err := l.Reload(ctx, runURL, a.RunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := h.post(applied(a.RunID, reload.Applied)); !d.Accepted() {
+		t.Fatalf("the policy_applied after the switch: %+v", d)
+	}
+	if n := h.joined(a.RunID); n != 1 {
+		t.Errorf("the agent's join is session %d, want 1", n)
+	}
+	h.post(sessionStarted(a.RunID, 1), sessionExited(a.RunID, 1), exited(a.RunID))
+}
+
 // TestAJoinBeforeTheBuildJoin pins a run whose agent joined first: a build join is 400
 // invalid_request, and a switch 409 switch_after_join.
 func TestAJoinBeforeTheBuildJoin(t *testing.T) {
@@ -404,8 +465,9 @@ func TestAJoinBeforeTheBuildJoin(t *testing.T) {
 
 // TestASwitchWrittenBeforeAStop pins a gateway that stopped after it wrote
 // image-switch.json and before it put the switch in force: the reopened run is in the
-// switched image without registry_build, the same switch gets 200, and the session's
-// policy_applied of the reload's members is accepted.
+// switched image without registry_build, the same switch gets 200 with registry alone
+// in its credential hosts, and the session's policy_applied of the reload's members is
+// accepted.
 func TestASwitchWrittenBeforeAStop(t *testing.T) {
 	b := newBuildRun(t, true)
 	b.built(t)
@@ -421,7 +483,7 @@ func TestASwitchWrittenBeforeAStop(t *testing.T) {
 	if got := gateway.Tokens(b.p.r.g, b.id); !reflect.DeepEqual(got, map[string]string{"registry": pullSecret}) {
 		t.Errorf("after the reopen the proxy sets %v", got)
 	}
-	if got := b.switchTo(t, builtRef); got.status != http.StatusOK || !strings.Contains(string(got.body), builtRef) {
+	if got := b.switchTo(t, builtRef); got.status != http.StatusOK || !strings.Contains(string(got.body), builtRef) || !slices.Equal(switchedNames(got.body), []string{"registry"}) {
 		t.Errorf("the same switch after the reopen: %d %s", got.status, got.body)
 	}
 	reload := b.e.reload(t)

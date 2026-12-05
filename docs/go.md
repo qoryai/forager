@@ -246,7 +246,9 @@ res, err := run.Join(ctx, agentSpec)     // session 1, in the switched image
    the runtime of the machine's default image, with no nested Docker. The session then
    removes the run's wall and starts it again for that image, and reloads the run's
    configuration, which no longer has the build-only credential, and records its
-   `dev.qory.run.policy_applied`. The same ref again returns the same image. Another ref
+   `dev.qory.run.policy_applied`. The run's credential hosts are the switch answer's
+   from then on, so the build-only credential's hosts count neither for `FetchImage`
+   nor for a join. The same ref again returns the same image. Another ref
    after a switch returns "Open a new run to switch to another image", with no request.
    A reference the gateway refuses is a `*session.Refusal` with its code:
    `image_not_pinned` for one not pinned by digest, `image_not_allowed` for one under

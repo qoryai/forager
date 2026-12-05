@@ -171,11 +171,13 @@ type LinkSwitchImageRequest struct {
 
 // LinkSwitchImageAnswer is what the gateway answers a switch_image request it accepts,
 // contracts/forager/v1/link-switch-image-answer.schema.json: the image the run gets from
-// now on, in the shape of the run answer's image. A member Forager does not know is
-// ignored.
+// now on, in the shape of the run answer's image, and CredentialHosts, the run answer's
+// credential_hosts from now on, without the build-only credential. Empty when the run
+// holds no credential after the switch. A member Forager does not know is ignored.
 type LinkSwitchImageAnswer struct {
-	Version int       `json:"version"`
-	Image   LinkImage `json:"image"`
+	Version         int                   `json:"version"`
+	Image           LinkImage             `json:"image"`
+	CredentialHosts []LinkCredentialHosts `json:"credential_hosts,omitempty"`
 }
 
 // LinkNarrowing is a session's narrowing of the policy the gateway holds for its run.
@@ -1137,12 +1139,13 @@ func (k *Link) Join(ctx context.Context, runURL, runID string, req LinkJoinReque
 }
 
 // SwitchImage switches the run's image to ref, a reference pinned by digest, a POST of
-// a [LinkSwitchImageRequest] to <runURL>/<runID>/image, and returns the image the
-// gateway decided: ref, under the runtime of the run's default image, with no Docker.
+// a [LinkSwitchImageRequest] to <runURL>/<runID>/image, and returns the gateway's
+// answer: the image it decided, ref under the runtime of the run's default image with
+// no Docker, and the run's credential hosts from now on.
 // The gateway takes one switch per run, after the build join exited and before any
 // other join. A 410 is the end of the run, [Ended]; a coded refusal, such as
 // image_not_pinned or image_not_allowed, is an [*accesskey.Refusal].
-func (k *Link) SwitchImage(ctx context.Context, runURL, runID, ref string) (*LinkImage, error) {
+func (k *Link) SwitchImage(ctx context.Context, runURL, runID, ref string) (*LinkSwitchImageAnswer, error) {
 	if err := k.onLink("the run URL", runURL); err != nil {
 		return nil, fmt.Errorf("%s: %w", k.name, accesskey.ShownError(err))
 	}
@@ -1161,7 +1164,7 @@ func (k *Link) SwitchImage(ctx context.Context, runURL, runID, ref string) (*Lin
 	if err := checkRunMembers(nil, nil, nil, &a.Image); err != nil {
 		return nil, &DocumentError{"the switch_image answer", k.at(u), err}
 	}
-	return &a.Image, nil
+	return &a, nil
 }
 
 // MaxTranscript is the largest transcript of a paused run [Link.Transcript] reads, 64 MiB.

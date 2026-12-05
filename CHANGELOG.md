@@ -1750,7 +1750,9 @@ release may change what an existing document does, and says so under Upgrading.
   join's step (kind `build_join`) exited and before any other join. The built image
   runs under the default image's runtime with no nested Docker. A credential with
   `build_only: true` is set only until the switch: then the gateway drops it, closes
-  every connection that carried it, and leaves it out after every reload. While the run
+  every connection that carried it, and leaves it out after every reload. The switch's
+  answer has the run's `credential_hosts` without it, which the session uses from then
+  on. While the run
   holds one and has not switched, the gateway takes only the build join. New codes:
   `join_in_build_phase`, `build_join_used`, `build_join_after_switch`,
   `switch_not_ready`, `switch_after_join`, `image_switched` and `image_not_pinned`.
