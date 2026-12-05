@@ -26,14 +26,20 @@ const buildJoinName = "build join"
 const BuildDir = "build"
 
 // checkBuild refuses a build join the run does not take, before anything is written: a
-// build join with a runtime, with SessionSpec.Setup or SessionSpec.After, during a host
-// step, after the run's build join, or after a session joined. A join that is no build
-// join is refused while the run waits for its switch ([Run.imageReady]).
-func (r *Run) checkBuild(spec SessionSpec) error {
+// build join in a run with no wall, which cannot switch its image, with a runtime, with
+// SessionSpec.Setup or SessionSpec.After, during a host step, after the run's build
+// join, or after a session joined. A join that is no build join is refused while the
+// run waits for its switch ([Run.imageReady]); what is the call, as that error's fix
+// names it, such as "the join".
+func (r *Run) checkBuild(spec SessionSpec, what string) error {
 	if !spec.Build {
-		return r.imageReady("the join")
+		return r.imageReady(what)
 	}
 	switch {
+	case r.buildMaybe:
+		return errMaybeBuilt
+	case r.open.Wall == nil:
+		return errors.New("Open the run with a wall for the build join: a run without a wall cannot switch to the image the build makes.")
 	case spec.Runtime != nil:
 		return errors.New("Leave SessionSpec.Runtime nil for the build join: the build session starts a command, with no runtime and no model key.")
 	case len(spec.Setup) > 0 || len(spec.After) > 0:
@@ -48,12 +54,19 @@ func (r *Run) checkBuild(spec SessionSpec) error {
 	return nil
 }
 
+// errMaybeBuilt is the error of every call but Close after a build join that may
+// have reached the gateway with no answer: the gateway may hold it open, or taken.
+var errMaybeBuilt = errors.New("Open a new run: the gateway may have taken the build join, which got no answer.")
+
 // imageReady is the error of a call that must wait for the run's image: in a run that
 // had its build join, any join and any step before [Run.SwitchImage], and after a switch
-// whose wall did not start, until a switch again starts it. what is the call, as the
-// error's fix names it, such as "the join".
+// whose wall did not start, until a switch again starts it; and every one after a build
+// join the gateway may have taken with no answer. what is the call, as the error's fix
+// names it, such as "the join".
 func (r *Run) imageReady(what string) error {
 	switch {
+	case r.buildMaybe:
+		return errMaybeBuilt
 	case r.buildJoin > 0 && r.switched == "":
 		return fmt.Errorf("Call SwitchImage before %s: the run had its build join, and runs nothing else until it switches to the image the build made.", what)
 	case r.switched != "" && r.enclosure == nil:
@@ -90,36 +103,43 @@ func (r *Run) keepBuildPlaces(spec SessionSpec) error {
 	return nil
 }
 
-// sharedWithBuild refuses a join with SessionSpec.WorkspaceReadOnly whose workspace is,
-// contains or lies inside a place the run's build join could write,
-// workspace_shared_with_build: the build session's processes may have left something
-// there that changes what the read-only session sees. nil for any other join.
+// sharedWithBuild refuses a join with SessionSpec.WorkspaceReadOnly whose workspace or
+// one of whose mounts, of any mode, is, contains or lies inside a place the run's build
+// join could write, workspace_shared_with_build: the build session's processes may have
+// left something there that changes what the read-only session sees. nil for any other
+// join.
 func (r *Run) sharedWithBuild(spec SessionSpec) error {
 	if !spec.WorkspaceReadOnly || len(r.buildPlaces) == 0 {
 		return nil
 	}
-	at, err := split(spec.Dir, 0)
-	if err != nil {
-		return fmt.Errorf("cannot resolve the workspace %s: %w", pathShown(spec.Dir), err)
+	places := []shown{{path: spec.Dir, what: "the workspace"}}
+	for _, m := range spec.Mounts {
+		places = append(places, shown{path: m.Path, what: "the mount"})
 	}
-	for _, p := range r.buildPlaces {
-		inside, same := holds(p.at, at)
-		contains, _ := holds(at, p.at)
-		if !inside && !contains {
-			continue
+	for _, mine := range places {
+		at, err := split(mine.path, 0)
+		if err != nil {
+			return fmt.Errorf("cannot resolve %s %s: %w", mine.what, pathShown(mine.path), err)
 		}
-		how := "lies inside"
-		switch {
-		case same:
-			how = "is"
-		case contains:
-			how = "contains"
-		}
-		return &Refusal{
-			Code:  refusal.WorkspaceSharedWithBuild,
-			Names: pathsShown(spec.Dir, p.path),
-			Detail: fmt.Sprintf("Give the read-only session a workspace apart from the build join's places: the workspace %s %s %s %s, which the build session could write",
-				pathShown(spec.Dir), how, p.what, pathShown(p.path)),
+		for _, p := range r.buildPlaces {
+			inside, same := holds(p.at, at)
+			contains, _ := holds(at, p.at)
+			if !inside && !contains {
+				continue
+			}
+			how := "lies inside"
+			switch {
+			case same:
+				how = "is"
+			case contains:
+				how = "contains"
+			}
+			return &Refusal{
+				Code:  refusal.WorkspaceSharedWithBuild,
+				Names: pathsShown(mine.path, p.path),
+				Detail: fmt.Sprintf("Give the read-only session a workspace and mounts apart from the build join's places: %s %s %s %s %s, which the build session could write",
+					mine.what, pathShown(mine.path), how, p.what, pathShown(p.path)),
+			}
 		}
 	}
 	return nil
@@ -160,6 +180,8 @@ func (r *Run) SwitchImage(ctx context.Context, ref string) (img Image, err error
 		return Image{}, errors.New("Open a new run to switch its image: the run is closed.")
 	case r.hostStep != nil:
 		return Image{}, fmt.Errorf("Exit step %d before the switch: the switch starts the wall again.", r.hostStep.n)
+	case r.buildMaybe:
+		return Image{}, errMaybeBuilt
 	case r.buildJoin == 0:
 		return Image{}, errors.New("Join the build session first, with SessionSpec.Build, then switch the image: the run had no build join.")
 	case r.switched != "" && ref != r.switched:

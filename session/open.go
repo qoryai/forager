@@ -131,10 +131,13 @@ type Run struct {
 	// buildJoin is the step of the run's build join that the gateway answered 200, 0
 	// before one; buildPlaces are the places that build join could write, its workspace
 	// and its writable mounts, as they resolved. switched is the reference
-	// [Run.SwitchImage] switched the run's image to, empty before the switch.
+	// [Run.SwitchImage] switched the run's image to, empty before the switch. buildMaybe
+	// is true once a build join failed in a way that leaves unknown whether the gateway
+	// took it: the run then takes no other call but Close.
 	buildJoin   int
 	buildPlaces []shown
 	switched    string
+	buildMaybe  bool
 	// wallFailed is true once removing a container of the run's wall failed, and stays
 	// true: the close copies it to [Closed.WallKept]. Join, RemoveSetup and Close set it
 	// under the joining lock; [Run.ContainerKept] reads it without that lock, which a
@@ -711,7 +714,9 @@ func (r *Run) Image() Image { return r.img }
 // request, as it checks the places of a run whose image is a reference, or as it
 // resolves the variables, the same [refusal.VariableReserved] or
 // [refusal.PlaceholderConflict] among them, or that the run is closed or another call
-// of the run is running.
+// of the run is running. A build join's spec (SessionSpec.Build) gets the checks of a
+// build join, and the places of sessions/build/. In a run that had its build join,
+// every spec is an error until [Run.SwitchImage], as Join's is.
 func (r *Run) AgentEnv(spec SessionSpec) ([]string, error) {
 	return r.containerEnv(spec, variables.Agent, "AgentEnv", "the agent's environment")
 }
@@ -744,6 +749,9 @@ func (r *Run) containerEnv(spec SessionSpec, kind variables.Kind, call, what str
 	if r.closed {
 		return nil, fmt.Errorf("open a new run for %s: the run is closed", what)
 	}
+	if err := r.checkBuild(spec, call); err != nil {
+		return nil, err
+	}
 	s, rt, err := r.checkSession(spec)
 	if err != nil {
 		return nil, err
@@ -760,9 +768,13 @@ func (r *Run) containerEnv(spec SessionSpec, kind variables.Kind, call, what str
 	// As in Join: a run whose policy names its image by its reference sees its
 	// workspace at /workspace, and the harness's values are written as the enclosure
 	// sees them. The places get the join's checks, for the session the next join
-	// numbers.
+	// numbers, or for the build join's directory.
 	if r.byReference {
-		plan, err := checkMounts(s, r.dir, filepath.Join(r.dir, SessionsDir, strconv.Itoa(r.numbered+1)))
+		sessionDir := filepath.Join(r.dir, SessionsDir, strconv.Itoa(r.numbered+1))
+		if spec.Build {
+			sessionDir = filepath.Join(r.dir, SessionsDir, BuildDir)
+		}
+		plan, err := checkMounts(s, r.dir, sessionDir)
 		if err != nil {
 			return nil, err
 		}

@@ -455,13 +455,16 @@ type SessionSpec struct {
 	// that contains Dir is a refused join, mount_mode_conflict; a read-only one is the
 	// one bind. Join, AgentEnv and SetupEnv return an error before the join request, and
 	// write nothing, for WorkspaceReadOnly in a run with no Wall and beside Setup, which
-	// runs in the agent's container. In a run that had a build join (Build), a Dir that
-	// is, contains or lies inside the build join's Dir or one of its writable Mounts is a
-	// refused join, workspace_shared_with_build: the build session could write there.
+	// runs in the agent's container. In a run that had a build join (Build), a Dir or
+	// one of Mounts, of either mode, that is, contains or lies inside the build join's
+	// Dir or one of its writable Mounts is a refused join, workspace_shared_with_build:
+	// the build session could write there.
 	WorkspaceReadOnly bool
 	// Build makes the join the run's build join: the session that builds the run's
 	// image, such as qory's prebuild, before [Run.SwitchImage] switches the run to that
-	// image. A run takes one, before any other join, in the image it opened with. Its
+	// image. A run with a Wall takes one, before any other join, in the image it opened
+	// with, and then no other join, step, setup or fetch until the switch; a run with no
+	// Wall takes none, since it cannot switch. Its
 	// join request has build and no model key, and the gateway gives it no session
 	// number: the next join is session 1. It writes one step, of kind build_join, from
 	// before its join request until its launch exits, with the launch's output as the
@@ -471,13 +474,11 @@ type SessionSpec struct {
 	// and its one step holds no other step. It gets QORY_RUN_ID, and no QORY_SESSION,
 	// QORY_RUN_API or QORY_HOST_URL.
 	//
-	// Behind a Wall it gets no proxy password: its proxy variables inside are
-	// http://qory-proxy:3128 with no user name or password, so no process of its
-	// container can read a password and write it into the image. It reaches the hosts
-	// the policy allows as any session does. Its requests to host.qory.invalid go to
-	// the gateway's proxy, which denies them, and its requests to the run API are
-	// stamped session 0. Without a Wall the session's forwarder serves that session
-	// alone and needs its password on every connection.
+	// It gets no proxy password: its proxy variables inside are http://qory-proxy:3128
+	// with no user name or password, so no process of its container can read a password
+	// and write it into the image. It reaches the hosts the policy allows as any session
+	// does. Its requests to host.qory.invalid go to the gateway's proxy, which denies
+	// them, and its requests to the run API are stamped session 0.
 	Build bool
 	// ForagerFiles are the absolute paths of the caller's files that are Forager's,
 	// such as the directory of qory's forager.yaml with the access key secret. A walled

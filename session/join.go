@@ -150,7 +150,7 @@ func (r *Run) join(ctx context.Context, spec SessionSpec) (*Result, error) {
 	if r.setupFailed > 0 {
 		return nil, fmt.Errorf("Open another run: setup step %d of this run failed, so no session can join it.", r.setupFailed)
 	}
-	if err := r.checkBuild(spec); err != nil {
+	if err := r.checkBuild(spec, "the join"); err != nil {
 		return nil, err
 	}
 	s, rt, err := r.checkSession(spec)
@@ -290,7 +290,9 @@ func (r *Run) checkSession(spec SessionSpec) (runSpec, runtimes.Runtime, error) 
 // join keeps the close from writing no_session. The request asks the gateway to set no
 // model key for a session with no runtime, which has no default model provider
 // credential. The gateway numbers no build join: its 200 makes step the run's build
-// join, and a 403 ends step alone, with no dev.qory.session.exited.
+// join, and any failure ends step alone, after the failure's line in step's log, with
+// no dev.qory.session.exited. A failure that leaves unknown whether the gateway took
+// the build join keeps the run from any other call but Close ([Run.imageReady]).
 func (r *Run) joinRequest(ctx context.Context, s runSpec, step *Step) (*server.LinkJoinAnswer, int, error) {
 	answer, unanswered, err := r.tryJoin(ctx, server.LinkJoinRequest{Passes: passes(s), ModelKey: s.Runtime != nil, ModelProviderCredentialName: s.ModelProviderCredentialName, Build: s.Build})
 	if err == nil && s.Build {
@@ -308,12 +310,18 @@ func (r *Run) joinRequest(ctx context.Context, s runSpec, step *Step) (*server.L
 		return nil, 0, &Refusal{Code: e.Code, Status: http.StatusGone, From: e.From, Text: endedBeforeJoin}
 	}
 	var ref *Refusal
-	if errors.As(err, &ref) && ref.Status == http.StatusForbidden && s.Build {
+	var status *server.StatusError
+	maybe := unanswered || !errors.Is(err, errJoinUnsent) && !errors.As(err, &status) && !errors.As(err, &ref)
+	if s.Build {
 		// The gateway numbers no build join, and the build join has no
-		// dev.qory.session.exited: its step's end is its outcome.
-		ref.Detail = "the gateway"
+		// dev.qory.session.exited: its step's log and end are its outcome.
+		if errors.As(err, &ref) && ref.Status == http.StatusForbidden {
+			ref.Detail = "the gateway"
+		}
+		r.buildMaybe = maybe
+		r.writeLog("stderr", 0, step.n, failureLine(err))
 		step.end(event.StateFailed, -1)
-		return nil, 0, ref
+		return nil, 0, err
 	}
 	if errors.As(err, &ref) && ref.Status == http.StatusForbidden {
 		// The gateway numbers the joins it answers 200 or 403 in the order they arrive,
@@ -327,8 +335,7 @@ func (r *Run) joinRequest(ctx context.Context, s runSpec, step *Step) (*server.L
 	// A try with no answer, an answer document that fails the session's checks, or an
 	// answer under a key the run key does not name may follow a join the gateway
 	// numbered.
-	var status *server.StatusError
-	if !s.Build && (unanswered || !errors.Is(err, errJoinUnsent) && !errors.As(err, &status) && !errors.As(err, &ref)) {
+	if maybe {
 		r.maybeJoined = true
 	}
 	step.end(event.StateFailed, -1)
@@ -615,7 +622,7 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 	if err := r.sharedWithBuild(spec.SessionSpec); err != nil {
 		return fail(err)
 	}
-	if build && spec.Wall != nil {
+	if build {
 		if err := r.keepBuildPlaces(spec.SessionSpec); err != nil {
 			return fail(err)
 		}
@@ -1433,6 +1440,11 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 	// A setup step still open when the launch ended has no exit status.
 	setupSteps.finish(closed || timedOut || inactive || cancelled)
 	if build {
+		// The build's container goes before its step ends: the gateway sets the default
+		// model key again at the step's dev.qory.run.step_exited.
+		if unwrapAgent != nil {
+			unwrapAgent(context.WithoutCancel(ctx))
+		}
 		return r.endBuild(joined, err, closed, timedOut, inactive, cancelled, exit, start, sessionDir)
 	}
 	if err != nil && !closed {

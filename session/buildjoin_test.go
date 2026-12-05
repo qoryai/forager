@@ -270,14 +270,15 @@ func TestABuildJoinRefusesWhatWritesAnotherStep(t *testing.T) {
 // TestAReadRunSharesNoPlaceWithTheBuild pins workspace_shared_with_build: after a build
 // join with a workspace, a writable mount and a read-only mount, a join with a
 // read-only workspace that is the build's workspace, lies inside its writable mount or
-// contains it is refused, with its dev.qory.session.exited; one in the build's
-// read-only mount joins.
+// contains it is refused, with its dev.qory.session.exited, and so is one with a mount,
+// read-only or writable, that is or lies inside a place of the build's; one in the
+// build's read-only mount joins.
 func TestAReadRunSharesNoPlaceWithTheBuild(t *testing.T) {
 	defer session.SetManifestCheck(func(context.Context, string) error { return nil })()
 	sp, _ := specGateway(t, "FAKE_EXIT=0")
 	top := t.TempDir()
-	work, out, ro := filepath.Join(top, "work"), filepath.Join(top, "out", "image"), filepath.Join(top, "cache")
-	for _, d := range []string{work, filepath.Join(out, "sub"), ro} {
+	work, out, ro, elsewhere := filepath.Join(top, "work"), filepath.Join(top, "out", "image"), filepath.Join(top, "cache"), filepath.Join(top, "elsewhere")
+	for _, d := range []string{work, filepath.Join(out, "sub"), ro, elsewhere} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -307,20 +308,30 @@ func TestAReadRunSharesNoPlaceWithTheBuild(t *testing.T) {
 		read.Dir = dir
 		_, err := r.Join(ctx, read)
 		ref := refusalOf(t, refusals.WorkspaceSharedWithBuild, err)
-		if ref != nil && !strings.HasPrefix(ref.Detail, "Give the read-only session a workspace apart from the build join's places") {
+		if ref != nil && !strings.HasPrefix(ref.Detail, "Give the read-only session a workspace and mounts apart from the build join's places") {
 			t.Errorf("%s: the refusal's text %q", dir, ref.Detail)
 		}
 	}
-	read.Dir = ro
-	if res, err := r.Join(ctx, read); err != nil || res.Session != 4 {
-		t.Errorf("a read-only workspace in the build's read-only mount: %+v %v, want session 4", res, err)
+	// A mount of the read-only session's, of either mode, gets the same check.
+	read.Dir = elsewhere
+	for _, m := range []wall.Mount{{Path: work, ReadOnly: true}, {Path: filepath.Join(out, "sub")}} {
+		read.Mounts = []wall.Mount{m}
+		_, err := r.Join(ctx, read)
+		if ref := refusalOf(t, refusals.WorkspaceSharedWithBuild, err); ref != nil && !strings.Contains(ref.Detail, "the mount") {
+			t.Errorf("%s: the refusal's text %q", m.Path, ref.Detail)
+		}
+	}
+	read.Dir, read.Mounts = ro, nil
+	if res, err := r.Join(ctx, read); err != nil || res.Session != 6 {
+		t.Errorf("a read-only workspace in the build's read-only mount: %+v %v, want session 6", res, err)
 	}
 	var reasons []string
 	for _, e := range ofType(events(t, &session.Result{Dir: r.Dir()}), event.SessionExited) {
 		reason, _ := data(e)["reason"].(string)
 		reasons = append(reasons, reason)
 	}
-	if want := []string{refusals.WorkspaceSharedWithBuild, refusals.WorkspaceSharedWithBuild, refusals.WorkspaceSharedWithBuild, ""}; !slices.Equal(reasons, want) {
+	shared := refusals.WorkspaceSharedWithBuild
+	if want := []string{shared, shared, shared, shared, shared, ""}; !slices.Equal(reasons, want) {
 		t.Errorf("the sessions exited with %q, want %q", reasons, want)
 	}
 }
@@ -503,7 +514,8 @@ func TestTheBuildSessionWritesNoRuntimeEvent(t *testing.T) {
 }
 
 // TestABuildJoinThatFailsHasNoSessionEvent pins the build join's ends other than
-// success: a 403 of the gateway's to its join request, a check of its places that fails
+// success: a 403 and a 409 of the gateway's to its join request, each with its line in
+// the step's log, a check of its places that fails
 // after the 200, a build that exits 3, and a run the gateway closes during the build.
 // Each ends the build_join step alone, writes no session event, and leaves the run with
 // no numbered join: a close as failed with no reason is no_session.
@@ -516,9 +528,17 @@ func TestABuildJoinThatFailsHasNoSessionEvent(t *testing.T) {
 		exit        float64
 	}{
 		{name: "the gateway's 403", code: "placeholder_conflict", state: "failed", exit: -1,
+			last: "the gateway: placeholder_conflict (status 403)",
 			prepare: func(_ *testing.T, _ *runSpec, g *linktest.Fake, _ *session.SessionSpec) {
 				g.OnJoin(func(linktest.Join) linktest.Reply {
 					return linktest.Reply{Status: http.StatusForbidden, Body: linktest.Refusal("placeholder_conflict", "gateway")}
+				})
+			}},
+		{name: "the gateway's 409", code: "build_join_used", state: "failed", exit: -1,
+			last: "build_join_used",
+			prepare: func(_ *testing.T, _ *runSpec, g *linktest.Fake, _ *session.SessionSpec) {
+				g.OnJoin(func(linktest.Join) linktest.Reply {
+					return linktest.Reply{Status: http.StatusConflict, Body: linktest.Refusal("build_join_used", "gateway")}
 				})
 			}},
 		{name: "a check of its places", code: refusals.MountModeConflict, state: "failed", exit: -1,
@@ -641,4 +661,135 @@ func nilIfEmpty(s string) any {
 		return nil
 	}
 	return s
+}
+
+// TestABuildJoinWithNoAnswerEndsTheRun pins a build join the gateway may have taken:
+// its request got no answer, so the run takes no other join, build join or switch, and
+// sends nothing more to the gateway.
+func TestABuildJoinWithNoAnswerEndsTheRun(t *testing.T) {
+	sp, g := specGateway(t, "FAKE_EXIT=0")
+	sp.Wall, sp.Image = &openWall{}, "example.com/agent:1"
+	g.OnJoin(func(linktest.Join) linktest.Reply { return linktest.Reply{Drop: true} })
+	ctx := context.Background()
+	r, err := session.Open(ctx, opened(sp))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close(ctx, session.Outcome{State: event.StateFailed})
+	if _, err := r.Join(ctx, buildSpec(sp, "true")); err == nil {
+		t.Fatal("the build join with no answer joined")
+	}
+	const want = "Open a new run: the gateway may have taken the build join"
+	if _, err := r.Join(ctx, buildSpec(sp, "true")); err == nil || !strings.HasPrefix(err.Error(), want) {
+		t.Errorf("a second build join: %v", err)
+	}
+	if _, err := r.Join(ctx, sp.SessionSpec); err == nil || !strings.HasPrefix(err.Error(), want) {
+		t.Errorf("an agent's join: %v", err)
+	}
+	if _, err := r.SwitchImage(ctx, built); err == nil || !strings.HasPrefix(err.Error(), want) {
+		t.Errorf("a switch: %v", err)
+	}
+	if len(g.Joins()) != 1 || len(g.Switches()) != 0 {
+		t.Errorf("the gateway got %d joins and %d switches, want the build join alone", len(g.Joins()), len(g.Switches()))
+	}
+}
+
+// TestARunWithNoWallTakesNoBuildJoin pins the build join of a run with no wall, which
+// cannot switch its image: refused before its join request.
+func TestARunWithNoWallTakesNoBuildJoin(t *testing.T) {
+	sp, g := specGateway(t, "FAKE_EXIT=0")
+	ctx := context.Background()
+	r, err := session.Open(ctx, opened(sp))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close(ctx, session.Outcome{State: event.StateSucceeded})
+	if _, err := r.Join(ctx, buildSpec(sp, "true")); err == nil || !strings.HasPrefix(err.Error(), "Open the run with a wall for the build join") {
+		t.Errorf("a build join with no wall: %v", err)
+	}
+	if len(g.Joins()) != 0 {
+		t.Errorf("the gateway got %d join requests, want none", len(g.Joins()))
+	}
+}
+
+// TestTheEnvironmentCallsTakeTheBuildRules pins AgentEnv and SetupEnv in a run that
+// builds: before its build join both take a build join's spec; after it, before the
+// switch, they refuse any spec as Join does; after the switch, an agent's spec.
+func TestTheEnvironmentCallsTakeTheBuildRules(t *testing.T) {
+	defer session.SetManifestCheck(func(context.Context, string) error { return nil })()
+	sp, _ := specGateway(t, "FAKE_EXIT=0")
+	w := &pullingWall{}
+	sp.Wall, sp.Image, sp.Images, sp.ImagesAllow = w, "base", images, []string{"registry.example/agents/"}
+	ctx := context.Background()
+	r, err := session.Open(ctx, opened(sp))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close(ctx, session.Outcome{State: event.StateSucceeded})
+	b := buildSpec(sp, "true")
+	if _, err := r.AgentEnv(b); err != nil {
+		t.Errorf("AgentEnv of the build join before it: %v", err)
+	}
+	if _, err := r.Join(ctx, b); err != nil {
+		t.Fatal(err)
+	}
+	for name, call := range map[string]func(session.SessionSpec) ([]string, error){"AgentEnv": r.AgentEnv, "SetupEnv": r.SetupEnv} {
+		if _, err := call(sp.SessionSpec); err == nil || !strings.HasPrefix(err.Error(), "Call SwitchImage before "+name) {
+			t.Errorf("%s of an agent's spec before the switch: %v", name, err)
+		}
+		if _, err := call(b); err == nil || !strings.HasPrefix(err.Error(), "Open a new run to build again") {
+			t.Errorf("%s of a second build join: %v", name, err)
+		}
+	}
+	if _, err := r.SwitchImage(ctx, built); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.AgentEnv(sp.SessionSpec); err != nil {
+		t.Errorf("AgentEnv after the switch: %v", err)
+	}
+}
+
+// unwrapWall is an openWall with an Unwrap, which calls seen.
+type unwrapWall struct {
+	openWall
+	seen func()
+}
+
+func (w *unwrapWall) Prepare(ctx context.Context, req wall.Request) (wall.Enclosure, error) {
+	w.openWall.Prepare(ctx, req)
+	return w, nil
+}
+
+func (w *unwrapWall) Unwrap(context.Context) error {
+	if w.seen != nil {
+		w.seen()
+	}
+	return nil
+}
+
+// TestTheBuildContainerGoesBeforeItsStepEnds pins the order at the build join's end:
+// the build session's container is removed before the build_join step's
+// dev.qory.run.step_exited, at which the gateway sets the default model key again.
+func TestTheBuildContainerGoesBeforeItsStepEnds(t *testing.T) {
+	sp, _ := specGateway(t, "FAKE_EXIT=0")
+	w := &unwrapWall{}
+	sp.Wall, sp.Image = w, "example.com/agent:1"
+	ctx := context.Background()
+	r, err := session.Open(ctx, opened(sp))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close(ctx, session.Outcome{State: event.StateSucceeded})
+	exitedAt := -1
+	w.seen = func() {
+		if exitedAt < 0 {
+			exitedAt = len(ofType(events(t, &session.Result{Dir: r.Dir()}), event.StepExited))
+		}
+	}
+	if _, err := r.Join(ctx, buildSpec(sp, "true")); err != nil {
+		t.Fatal(err)
+	}
+	if exitedAt != 0 {
+		t.Errorf("the build's container was removed after %d step_exited, want before its step's", exitedAt)
+	}
 }

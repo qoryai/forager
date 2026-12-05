@@ -2852,9 +2852,12 @@ release may change what an existing document does, and says so under Upgrading.
   gateway decided. The session then starts the run's wall again for that image and
   reloads the run's configuration. `FetchImage` then fetches it, and steps and joins run
   in it. Before the switch, a run that had its build join refuses any other join,
-  `RunStep`, `Setup` and `FetchImage`, and writes nothing.
-- A join with `SessionSpec.WorkspaceReadOnly` whose workspace is, contains or lies
-  inside the build join's workspace or one of its writable mounts is a refused join,
+  `RunStep`, `Setup`, `FetchImage`, `AgentEnv` and `SetupEnv`, and writes nothing. A
+  run with no wall takes no build join. A build join whose request got no answer
+  leaves the run to `Close` alone, since the gateway may have taken it.
+- A join with `SessionSpec.WorkspaceReadOnly` whose workspace, or one of whose mounts
+  of either mode, is, contains or lies inside the build join's workspace or one of its
+  writable mounts is a refused join,
   `workspace_shared_with_build`: the build session could write there. The code is in
   `refusal.Decides` and in the `reason` and `code` enums of `link-batch.schema.json`
   and `events/run.refused.schema.json`.

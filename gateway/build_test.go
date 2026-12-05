@@ -397,8 +397,9 @@ func TestARunThatBuildsClosesWithNoSession(t *testing.T) {
 
 // TestABuildJoinWithNoBuildOnlyCredential pins a run that is not in a build phase: an
 // agent's join needs no build join, and a build join, as today's prebuild run sends,
-// is 200 with no number; after its step, the agent's join is session 1, and no switch
-// is needed.
+// is 200 with no number; after its step, the gateway takes the agent's join as session
+// 1 with no switch. The session is stricter: after a build join it sends no other join
+// before the switch.
 func TestABuildJoinWithNoBuildOnlyCredential(t *testing.T) {
 	b := newBuildRun(t, false)
 	b.built(t)

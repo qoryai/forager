@@ -5570,7 +5570,10 @@ The answer is a `200` with `build` and no session number:
 - The build session runs in the run's opening image, with no runtime
   (`SessionSpec.Build`, `SessionSpec.Runtime` nil), in `sessions/build/` of the run
   directory. It gets `QORY_RUN_ID` and no `QORY_SESSION`, `QORY_RUN_API` or
-  `QORY_HOST_URL`, and behind a wall no proxy password.
+  `QORY_HOST_URL`, and no proxy password. A run without a wall cannot switch, and the
+  session refuses its build join before the request.
+- A build join whose request got no answer may have reached the gateway. The session
+  then takes no other call of the run but its close.
 - It has no number in `joins.jsonl`, in the session events or in the close rules: a
   run with a build join and no other join closes as a run with no join, for example
   with `no_session` or `image_missing`.
@@ -7635,9 +7638,10 @@ up in its parent, so two binds of one root are allowed:
   `mount_mode_conflict`; a read-only mount that holds it is its one bind. Such a session needs a wall and no `SessionSpec.Setup`, which runs in
   the agent's container: `Run.Join` returns an error before the join request, and
   writes nothing, for either. In a run that had a build join (§The gateway's link, The
-  build join), such a session whose workspace is, contains or lies inside the build
-  join's workspace or one of its writable mounts, each as it resolves, is a refused
-  join, `workspace_shared_with_build`, with the workspace and that place as its names:
+  build join), such a session whose workspace, or one of whose mounts of either mode,
+  is, contains or lies inside the build join's workspace or one of its writable mounts,
+  each as it resolves, is a refused join, `workspace_shared_with_build`, with its place
+  and the build join's as its names:
   the build session could write there. A read-only mount of the build join is no such
   place;
 - a place, of either mode, whose path goes through a link inside a writable place of

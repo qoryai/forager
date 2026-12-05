@@ -239,8 +239,13 @@ res, err := run.Join(ctx, agentSpec)     // session 1, in the switched image
    `dev.qory.session.started`, `dev.qory.session.exited`, `dev.qory.session.resume` or
    session `dev.qory.run.policy_applied`. The result has `Session` 0 and `SessionDir`
    `sessions/build/` (`session.BuildDir`). The build session gets `QORY_RUN_ID`, and
-   neither `QORY_SESSION`, `QORY_RUN_API` nor `QORY_HOST_URL`; behind a wall it gets no
-   proxy password.
+   neither `QORY_SESSION`, `QORY_RUN_API` nor `QORY_HOST_URL`, and no proxy password.
+   A run with no wall takes no build join, since it cannot switch: "Open the run with a
+   wall for the build join". When the build join fails, such as on the gateway's refusal
+   of its join request, the failure's line is the step's last log line, and the step
+   ends failed. When its join request got no answer, the gateway may have taken it:
+   every call after it but `Close` returns "Open a new run: the gateway may have taken
+   the build join".
 2. **The switch.** `Run.SwitchImage(ctx, ref)` sends the link's `switch_image` with ref,
    a reference pinned by digest, and returns the image the gateway decided: ref, under
    the runtime of the machine's default image, with no nested Docker. The session then
@@ -255,15 +260,16 @@ res, err := run.Join(ctx, agentSpec)     // session 1, in the switched image
    none of the machine's allowed prefixes.
 3. **Before the switch.** In a run that had its build join, `Join`, `RunStep`, `Setup`
    and `FetchImage` return "Call SwitchImage before …" and write nothing, and so does a
-   second build join ("Open a new run to build again"). `SwitchImage` refuses a run with
-   no build join, a run a session joined, a setup container that still runs, and a call
-   while the build session runs. When the wall did not start again in the switched
+   second build join ("Open a new run to build again"). `AgentEnv` and `SetupEnv` return
+   the same errors as `Join` for their spec. `SwitchImage` refuses a run with no build
+   join, a setup container that still runs, and a call while the build session runs. When the wall did not start again in the switched
    image, call `SwitchImage` again with the same ref: until then, joins and steps return
    "Call SwitchImage again".
-4. **A read-only session after a build.** A join with `WorkspaceReadOnly` whose `Dir` is,
-   contains or lies inside the build join's `Dir` or one of its writable `Mounts` is a
-   refused join, `workspace_shared_with_build`, with its `dev.qory.session.exited`. A
-   read-only mount of the build join is no such place.
+4. **A read-only session after a build.** A join with `WorkspaceReadOnly` whose `Dir`,
+   or one of whose `Mounts` of either mode, is, contains or lies inside the build join's
+   `Dir` or one of its writable `Mounts` is a refused join,
+   `workspace_shared_with_build`, with its `dev.qory.session.exited`. A read-only mount
+   of the build join is no such place.
 
 ### The host proxy
 
