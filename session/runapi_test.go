@@ -921,7 +921,7 @@ func TestSetRunAPICheckIsRefusedWhenItCannotCheckEveryRequest(t *testing.T) {
 		if _, err := r.Join(ctx, sp.SessionSpec); err != nil {
 			t.Fatal(err)
 		}
-		refused(t, r.SetRunAPICheck(pass), "Call SetRunAPICheck before the first Join")
+		refused(t, r.SetRunAPICheck(pass), "Call SetRunAPICheck before the first numbered Join")
 	})
 	t.Run("after the close", func(t *testing.T) {
 		r, _, _ := open(t, &setupWall{}, false)
@@ -1007,7 +1007,7 @@ func TestSetRunAPICheckBesideSetupJoinAndClose(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			checked(t, r, g, callErr, "Call SetRunAPICheck before the first Join")
+			checked(t, r, g, callErr, "Call SetRunAPICheck before the first numbered Join")
 		}
 	})
 	t.Run("Close", func(t *testing.T) {

@@ -118,11 +118,17 @@ type Run struct {
 	// ending is true once Close began: [Run.RunAPI] reads it without the joining lock,
 	// which a Join holds.
 	ending atomic.Bool
-	// checkMu orders [Run.SetRunAPICheck] against Setup, Join and Close without the
-	// joining lock, which a Join holds while its session runs: each sets checkShut
-	// under it as it begins, and SetRunAPICheck returns checkShut once it is set.
+	// checkMu orders [Run.SetRunAPICheck] against Setup, Join, SwitchImage and Close
+	// without the joining lock, which a Join holds while its session runs: each sets
+	// checkShut under it as it begins, but the build join, and SetRunAPICheck returns
+	// checkShut once it is set. check is the check SetRunAPICheck set, nil before.
+	// forSwitch is true from the build join's 200 until [Run.SwitchImage] started the
+	// wall in the switched image: a check set meanwhile goes to the switched wall's
+	// forwarder alone, and SetRunAPICheck reads no wallFwd, which the switch replaces.
 	checkMu   sync.Mutex
 	checkShut error
+	check     *runAPICheck
+	forSwitch bool
 	// keptBy is the number of the session whose wall's removal failed, 0 for none:
 	// its entry among the walled runs still going stays, and no session joins after it.
 	// buildKept is the same for the build join, which has no number.

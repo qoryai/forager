@@ -1085,7 +1085,11 @@ bodies, or the first 1 MiB of each body and answer. A file streams, so it takes 
 Call `Run.SetRunAPICheck` to check each POST that a program behind the wall sends to the
 run API, the agent's or a setup command's, before anything of it reaches the gateway.
 The program gets a refusal at once, and can correct its push. Call it after `Open`, once
-you know whether the run has checks, and before `Setup` and the first `Join`:
+you know whether the run has checks, and before `Setup`, the first `RunStep` and the
+first numbered `Join`. In a run that builds its image you may call it after the build
+join and after `SwitchImage` too: the build session's POSTs get the forwarder's `403`
+`run_api_no_session` before any check, and the switch starts the wall again with a new
+forwarder, which gets the check, also one set before the build join:
 
 ```go
 err := run.SetRunAPICheck(func(ctx context.Context, req session.RunAPIRequest) (*session.RunAPIRefusal, error) {
@@ -1108,9 +1112,13 @@ If you do not call it, the run's forwarder passes every POST on unchecked. It re
 request per connection either way, to set the session on each request to the run API:
 plain-HTTP keep-alive ends, and a head over the limits gets `431`. The call returns an
 error, and changes nothing, when the check is nil; the run has no wall or no control
-plane; the run is closed or closing; the check is set already; `Setup` or a `Join`
-passed its checks; or a connection with the relay's preamble reached the forwarder
-before the call, since the forwarder passed that connection's requests on unchecked. A
+plane; the run is closed or closing; the check is set already; `Setup` passed its
+checks, "Call SetRunAPICheck before Setup", also when `RemoveSetup` followed; a
+`RunStep` passed its checks; a `Join` other than the build join passed its checks,
+"Call SetRunAPICheck before the first numbered Join"; or a connection with the relay's
+preamble reached the forwarder before the call, since the forwarder passed that
+connection's requests on unchecked. Between the build join and the switch no such
+connection counts, since the switch's forwarder is new. A
 connection without the preamble is closed and changes nothing. A connection that shows
 the preamble during the call shows it either before the check is set, and the call
 returns that error, or after it, and every request on it is checked. You may call it

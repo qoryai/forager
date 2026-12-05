@@ -18,6 +18,7 @@ import (
 	"github.com/qoryai/forager/event"
 	"github.com/qoryai/forager/gateway"
 	"github.com/qoryai/forager/internal/linktest"
+	"github.com/qoryai/forager/link"
 	refusals "github.com/qoryai/forager/refusal"
 	"github.com/qoryai/forager/server"
 	"github.com/qoryai/forager/session"
@@ -1027,5 +1028,148 @@ func TestTheBuildSessionGetsNoRunVariables(t *testing.T) {
 		"QORY_RUN_SYSTEM": "tickets", "QORY_RUN_REPOSITORIES": "github.com/example-org/app", "FIXED_X": "fixed", "SHELL_X": "shell"}
 	if got := pick(envOf(t, agentOut), buildNames...); !maps.Equal(got, agent) {
 		t.Errorf("session 1 has %v, want %v", got, agent)
+	}
+}
+
+// TestTheRunAPICheckFollowsTheSwitch pins Run.SetRunAPICheck in a run that builds its
+// image. The build session reaches the opening wall's forwarder, and its POST to the run
+// API gets the 403 run_api_no_session and reaches no check. A check set before the build
+// join, between the build join and the switch, after the switch, or beside the switch,
+// is in force in the switched wall: session 1's POST gets the check's refusal and
+// reaches no proxy. After session 1 joined, the call returns "Call SetRunAPICheck
+// before the first numbered Join", also in a run that set no check. Run it with -race.
+func TestTheRunAPICheckFollowsTheSwitch(t *testing.T) {
+	defer session.SetManifestCheck(func(context.Context, string) error { return nil })()
+	for _, when := range []string{"before the build join", "between the build join and the switch", "after the switch", "beside the switch", "after session 1 joined"} {
+		t.Run(when, func(t *testing.T) { checkFollowsTheSwitch(t, when) })
+	}
+}
+
+func checkFollowsTheSwitch(t *testing.T, when string) {
+	sp, g := specGateway(t)
+	hasRunAPI(g)
+	sleeps(&sp, 30*time.Second)
+	sp.Timeout = 20 * time.Second
+	w := &launchWall{launched: make(chan wall.Launch, 1)}
+	sp.Wall, sp.Image, sp.Images, sp.ImagesAllow = w, "base", images, []string{"registry.example/agents/"}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	r, err := session.Open(ctx, opened(sp))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { r.Close(context.Background(), session.Outcome{State: event.StateCancelled}) })
+	var mu sync.Mutex
+	var paths []string
+	check := func(_ context.Context, req session.RunAPIRequest) (*session.RunAPIRefusal, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		paths = append(paths, req.Path)
+		return &session.RunAPIRefusal{Status: http.StatusUnprocessableEntity, Code: "push_checks_failed", Message: "Fix the checks."}, nil
+	}
+	set := func() {
+		t.Helper()
+		if err := r.SetRunAPICheck(check); err != nil {
+			t.Fatal(err)
+		}
+	}
+	launched := func() wall.Launch {
+		t.Helper()
+		select {
+		case l := <-w.launched:
+			return l
+		case <-time.After(10 * time.Second):
+			t.Fatal("the launch was not wrapped")
+			return wall.Launch{}
+		}
+	}
+	target := link.RunAPIURL(r.ID()) + "/artifacts"
+	post := fmt.Sprintf("POST %s HTTP/1.1\r\nHost: %s\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}", target, link.RunAPIHost)
+	if when == "before the build join" {
+		set()
+	}
+	// The build session runs until done exists: meanwhile its container's request
+	// passes the opening wall's forwarder, and its POST to the run API gets the 403.
+	done := filepath.Join(t.TempDir(), "done")
+	buildDone := make(chan error, 1)
+	go func() {
+		_, err := r.Join(ctx, buildSpec(sp, `while [ ! -e "$0" ]; do sleep 0.05; done`, done))
+		buildDone <- err
+	}()
+	if l := launched(); l.ProxyPassword != "" {
+		t.Error("the build session's launch has a proxy password")
+	}
+	addr, token := r.WallProxy()
+	if out := relayed(t, addr, token, r.RelayPeer(), "GET http://api.example/build HTTP/1.1\r\nHost: api.example\r\n\r\n"); !strings.HasPrefix(out, "HTTP/1.1 200 OK\r\n") {
+		t.Errorf("the build session's request got %q", out)
+	}
+	if out := fromAgent(t, addr, token, "", post); !strings.HasPrefix(out, "HTTP/1.1 403 Forbidden\r\n") || !strings.Contains(out, link.RunAPINoSession) {
+		t.Errorf("the build session's POST got %q", out)
+	}
+	os.WriteFile(done, nil, 0o600)
+	if err := <-buildDone; err != nil {
+		t.Fatal(err)
+	}
+	switch when {
+	case "between the build join and the switch":
+		set()
+	case "beside the switch":
+		setErr := make(chan error, 1)
+		go func() { setErr <- r.SetRunAPICheck(check) }()
+		if _, err := r.SwitchImage(ctx, built); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-setErr; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if when != "beside the switch" {
+		if _, err := r.SwitchImage(ctx, built); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if when == "after the switch" {
+		set()
+	}
+	if want := when != "after session 1 joined"; session.RunAPICheckSet(r) != want {
+		t.Errorf("the switched wall's forwarder has a check: %v, want %v", !want, want)
+	}
+	if err := r.FetchImage(ctx); err != nil {
+		t.Fatal(err)
+	}
+	joined := make(chan struct{})
+	go func() {
+		defer close(joined)
+		r.Join(ctx, sp.SessionSpec)
+	}()
+	t.Cleanup(func() { cancel(); <-joined })
+	password := launched().ProxyPassword
+	if err := r.SetRunAPICheck(check); err == nil || !strings.HasPrefix(err.Error(), "Call SetRunAPICheck before the first numbered Join") {
+		t.Errorf("SetRunAPICheck after session 1 joined returned %v", err)
+	}
+	// The launch is wrapped before the session counts as running: until then a POST
+	// gets the 403 run_api_no_session, which reaches no check.
+	addr, token = r.WallProxy()
+	var out string
+	waitFor(t, func() bool {
+		out = fromAgent(t, addr, token, password, post)
+		return !strings.Contains(out, link.RunAPINoSession)
+	})
+	if when == "after session 1 joined" {
+		if !strings.HasPrefix(out, "HTTP/1.1 200 OK\r\n") {
+			t.Errorf("session 1's POST with no check got %q", out)
+		}
+		return
+	}
+	if !strings.HasPrefix(out, "HTTP/1.1 422 Unprocessable Entity\r\n") || !strings.Contains(out, "push_checks_failed") {
+		t.Errorf("session 1's POST got %q", out)
+	}
+	if slices.Contains(g.Proxied(), "POST "+target) {
+		t.Errorf("a POST reached the proxy: %q", g.Proxied())
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if !slices.Equal(paths, []string{"/artifacts"}) {
+		t.Errorf("the check got %q, want session 1's POST alone", paths)
 	}
 }

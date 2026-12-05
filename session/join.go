@@ -162,8 +162,13 @@ func (r *Run) join(ctx context.Context, spec SessionSpec) (*Result, error) {
 	if s.install, err = checkInstall(s.SessionSpec, spec.Runtime, r.open.Wall != nil); err != nil {
 		return nil, err
 	}
-	// The session may reach the run's forwarder from here on.
-	r.shutCheck(errCheckAfterJoin, false)
+	// The session may reach the run's forwarder from here on. The build session is the
+	// exception: the forwarder answers its requests to the run API with a 403 before
+	// any check, and the switch starts the wall with a new forwarder, which takes a
+	// check set until the first numbered join.
+	if !spec.Build {
+		r.shutCheck(errCheckAfterJoin, false)
+	}
 	// The run's host proxies and its engine proxy end before the join request and the
 	// wall's start, so their passwords open nothing while the session runs. The join
 	// request closes the run's stack proxy at the gateway.
@@ -297,6 +302,7 @@ func (r *Run) joinRequest(ctx context.Context, s runSpec, step *Step) (*server.L
 	answer, unanswered, err := r.tryJoin(ctx, server.LinkJoinRequest{Passes: passes(s), ModelKey: s.Runtime != nil, ModelProviderCredentialName: s.ModelProviderCredentialName, Build: s.Build})
 	if err == nil && s.Build {
 		r.buildJoin = step.n
+		r.checkSwitchedWall()
 		return answer, 0, nil
 	}
 	if err == nil {

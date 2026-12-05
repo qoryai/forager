@@ -5647,8 +5647,10 @@ holds none.
   nor for a join.
 - After the switch's `200` the session removes the run's wall, made for the opening
   image, and starts it again for the switched image: its networks, the relay and the
-  run's forwarder. It then reloads the run's configuration and records the reload's
-  `dev.qory.run.policy_applied` before the switch returns, so nothing after it reads
+  run's forwarder, which checks the run API's POSTs when the caller set the check
+  before or after the build join (`Run.SetRunAPICheck` in Go). It then reloads the
+  run's configuration and records the reload's `dev.qory.run.policy_applied` before
+  the switch returns, so nothing after it reads
   the build-only credential. Until the switch, the session itself refuses any other join, a step
   container, the setup and the image's fetch; it refuses a switch to another reference
   after a switch without a request.

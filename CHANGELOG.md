@@ -2897,6 +2897,12 @@ release may change what an existing document does, and says so under Upgrading.
   `RunStep`, `Setup`, `FetchImage`, `AgentEnv` and `SetupEnv`, and writes nothing. A
   run with no wall takes no build join. A build join whose request got no answer
   leaves the run to `Close` alone, since the gateway may have taken it.
+  `Run.SetRunAPICheck` stays open after the build join and after the switch, until
+  `Setup`, a `RunStep` or the first numbered join: the switched wall's forwarder gets
+  the check, also one set before the build join. Before, the build join closed the
+  call ("Call SetRunAPICheck before the first Join", now "before the first numbered
+  Join"), and the switch dropped a check set before the build join, so session 1's
+  POSTs reached the run API unchecked.
 - A join with `SessionSpec.WorkspaceReadOnly` whose workspace, or one of whose mounts
   of either mode, is, contains or lies inside the build join's workspace or one of its
   writable mounts is a refused join,
