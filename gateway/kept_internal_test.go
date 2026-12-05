@@ -20,7 +20,7 @@ import (
 // the kept files that failed: the files to remove by hand and where come first.
 func TestTheReportOfKeptFilesNotRemovedStartsWithTheFix(t *testing.T) {
 	got := keptNotRemoved("run-1", "/var/lib/forager/runs/run-1", errors.New("permission denied"))
-	want := "run run-1: remove request.json, ca.pem, ca.key, given.jsonl, joins.jsonl, model-key-limit, model-key-limit.tmp, model-keys-unauthorized.json, model-keys-unauthorized.json.tmp and held.jsonl from /var/lib/forager/runs/run-1 by hand: removing them failed: permission denied"
+	want := "run run-1: remove request.json, ca.pem, ca.key, given.jsonl, joins.jsonl, model-key-limit, model-key-limit.tmp, model-keys-unauthorized.json, model-keys-unauthorized.json.tmp, image-switch.json, image-switch.json.tmp and held.jsonl from /var/lib/forager/runs/run-1 by hand: removing them failed: permission denied"
 	if got != want {
 		t.Errorf("the report: %q; want %q", got, want)
 	}

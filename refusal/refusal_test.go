@@ -15,7 +15,7 @@ func TestDeciders(t *testing.T) {
 		RunConfigurationInvalid, ToolUnknown, ImageUnknown, ImageNotAllowed, ImageUserRoot, ImageMissing,
 		ImageAccessDenied, ImageRateLimited, ImageRegistryUnreachable,
 		VariableReserved, PlaceholderConflict, ModelKeyMissing, MountContainsForagerFiles, MountModeConflict, MountTargetConflict, MountSharedWithRun,
-		MountThroughLink, EngineUnreachable,
+		MountThroughLink, EngineUnreachable, WorkspaceSharedWithBuild,
 	}
 	gateway := []string{RunIDUsed}
 	for _, code := range forager {

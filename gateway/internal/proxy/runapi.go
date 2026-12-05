@@ -23,12 +23,12 @@ import (
 )
 
 // ChannelRunAPI is the channel of a decision of the run API's route, [Decision.Channel].
-const ChannelRunAPI = "run_api"
+const ChannelRunAPI = link.RunAPIChannel
 
 // RunAPIRule is the rule of every decision of the run API's route, and of a denial of
 // the host link.RunAPIHost that the policy would otherwise allow: not an allow or deny
 // entry, the proxy's route, in either mode.
-const RunAPIRule = "wall:run-api"
+const RunAPIRule = link.RunAPIRule
 
 // The limits of the run API's route. The two sizes are Qory Apiary's: bodies are read
 // whole, because Ed25519 signs the whole message.

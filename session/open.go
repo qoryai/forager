@@ -118,14 +118,35 @@ type Run struct {
 	// ending is true once Close began: [Run.RunAPI] reads it without the joining lock,
 	// which a Join holds.
 	ending atomic.Bool
-	// checkMu orders [Run.SetRunAPICheck] against Setup, Join and Close without the
-	// joining lock, which a Join holds while its session runs: each sets checkShut
-	// under it as it begins, and SetRunAPICheck returns checkShut once it is set.
+	// checkMu orders [Run.SetRunAPICheck] against Setup, Join, SwitchImage and Close
+	// without the joining lock, which a Join holds while its session runs. Each of
+	// Setup, Join and Close but the build join sets checkShut under it as it begins;
+	// SetRunAPICheck returns checkShut once it is set. check is the check
+	// SetRunAPICheck set, nil before. forSwitch is true from the build join's 200 until
+	// [Run.SwitchImage] started the wall in the switched image: a check set meanwhile
+	// goes to the switched wall's forwarder alone. wallFwd changes under checkMu
+	// ([Run.setWallFwd]).
 	checkMu   sync.Mutex
 	checkShut error
+	check     *runAPICheck
+	forSwitch bool
 	// keptBy is the number of the session whose wall's removal failed, 0 for none:
 	// its entry among the walled runs still going stays, and no session joins after it.
-	keptBy int
+	// buildKept is the same for the build join, which has no number.
+	keptBy    int
+	buildKept bool
+	// buildJoin is the step of the run's build join that the gateway answered 200, 0
+	// before one; buildPlaces are the places that build join could write, its workspace
+	// and its writable mounts, as they resolved. switched is the reference
+	// [Run.SwitchImage] switched the run's image to, empty before the switch. buildMaybe
+	// is true once a build join failed in a way that leaves unknown whether the gateway
+	// took it: the run then takes no other call but Close. switchUnloaded is true
+	// after a switch whose reload of the policy failed, until one loads it.
+	buildJoin      int
+	buildPlaces    []shown
+	switched       string
+	buildMaybe     bool
+	switchUnloaded bool
 	// wallFailed is true once removing a container of the run's wall failed, and stays
 	// true: the close copies it to [Closed.WallKept]. Join, RemoveSetup and Close set it
 	// under the joining lock; [Run.ContainerKept] reads it without that lock, which a
@@ -274,8 +295,12 @@ func open(ctx context.Context, spec OpenSpec, masker *mask.Masker, made bool) (*
 	if err := checkMachine(spec); err != nil {
 		return nil, err
 	}
-	// The checks of the machine's image table have no code: the open makes them before
-	// the run request, as before the gateway resolves a selection.
+	// The checks of the machine's image table have no code, but for a start image that
+	// names no definition: the open makes them before the run request, as before the
+	// gateway resolves a selection.
+	if spec.StartImage != "" && spec.Wall == nil {
+		return nil, errors.New("Set Wall or leave StartImage empty: a start image needs a wall")
+	}
 	if spec.Wall != nil {
 		if err := checkImages(spec); err != nil {
 			return nil, err
@@ -286,6 +311,7 @@ func open(ctx context.Context, spec OpenSpec, masker *mask.Masker, made bool) (*
 	r := &Run{open: spec, local: local, remote: remote, id: runID, dir: filepath.Join(spec.RunsDir, runID), lastExit: -1, masker: masker, madeMasker: made, passwords: &mask.Masker{}}
 	r.closing, r.markClosed = context.WithCancelCause(context.Background())
 	r.sessions = newSessionTable(r.closing, spec.Report)
+	r.sessions.record = r.writeRouteEgress
 	if spec.QoryRoute != nil {
 		r.route = newQoryRoute(spec.QoryRoute, r.sessions, r.writeRouteEgress, spec.Report)
 	}
@@ -381,7 +407,7 @@ func (r *Run) start(ctx context.Context) (err error) {
 		undo = append(undo, r.listed.release)
 	}
 	// answered is the run-configuration digest of the link's last answer to a
-	// discovery, a run request or a reload.
+	// discovery, a run request, a reload or a switch of the run's image.
 	var answeredMu sync.Mutex
 	var answered server.Digests
 	digests := func(d server.Digests) {
@@ -675,8 +701,9 @@ func (r *Run) System() string { return r.answer.Values()[envRunSystem] }
 // variables, the repositories the run may fetch; empty when the server sets none.
 func (r *Run) Repositories() string { return r.answer.Values()[envRunRepositories] }
 
-// Image is the image of the run answer, the one the agent's enclosure starts from; the
-// zero Image in a run with no wall or when the run answer has no image.
+// Image is the image of the run answer, the one the agent's enclosure starts from, and
+// after [Run.SwitchImage] the switched image; the zero Image in a run with no wall or
+// when the run answer has no image.
 func (r *Run) Image() Image { return r.img }
 
 // AgentEnv is the environment a session of spec gets from the server's variables,
@@ -684,9 +711,11 @@ func (r *Run) Image() Image { return r.img }
 // resolves it for spec: NAME=value, sorted by name, in a new slice on every call. In a
 // walled run, of the server's variables, Variables.Run and Variables.Machine, only a
 // variable whose name starts with AGENT_, in exact case, reaches the agent, by the rest
-// of its name, with the server's QORY_RUN_SYSTEM and QORY_RUN_REPOSITORIES. The
-// deny lists, the endpoint rule and the run's placeholders apply as in Join. It leaves
-// out the names Forager, the proxy, the wall and the bundle set, LaunchFixed, the
+// of its name, with the server's QORY_RUN_SYSTEM and QORY_RUN_REPOSITORIES. A build
+// join's spec (SessionSpec.Build) gets none of the server's variables, Variables.Run,
+// Variables.Machine or LaunchDefaults, as in Join, from AgentEnv and from SetupEnv.
+// The deny lists, the endpoint rule and the run's placeholders apply as in Join. It
+// leaves out the names Forager, the proxy, the wall and the bundle set, LaunchFixed, the
 // placeholders and the access key's variables. The result matches what the agent gets
 // from those sources, apart from a name the runtime preparation sets, which overrides
 // the value in the agent: AgentEnv runs no runtime preparation, writes nothing and
@@ -697,11 +726,13 @@ func (r *Run) Image() Image { return r.img }
 // AgentEnv masks no value: apart from that rewrite, it returns each value as the
 // server, the caller or the machine passed it, and no value the gateway holds for a
 // placeholder. The result has QORY_RUN_SYSTEM and QORY_RUN_REPOSITORIES when the
-// server sets them. The error is the one Join returns for spec before its join
-// request, as it checks the places of a run whose image is a reference, or as it
-// resolves the variables, the same [refusal.VariableReserved] or
+// server sets them, but for a build join's spec. The error is the one Join returns for
+// spec before its join request, as it checks the places of a run whose image is a
+// reference, or as it resolves the variables, the same [refusal.VariableReserved] or
 // [refusal.PlaceholderConflict] among them, or that the run is closed or another call
-// of the run is running.
+// of the run is running. A build join's spec (SessionSpec.Build) gets the checks of a
+// build join, and the places of sessions/build/. In a run that had its build join,
+// every spec is an error until [Run.SwitchImage], as Join's is.
 func (r *Run) AgentEnv(spec SessionSpec) ([]string, error) {
 	return r.containerEnv(spec, variables.Agent, "AgentEnv", "the agent's environment")
 }
@@ -734,6 +765,9 @@ func (r *Run) containerEnv(spec SessionSpec, kind variables.Kind, call, what str
 	if r.closed {
 		return nil, fmt.Errorf("open a new run for %s: the run is closed", what)
 	}
+	if err := r.checkBuild(spec, call); err != nil {
+		return nil, err
+	}
 	s, rt, err := r.checkSession(spec)
 	if err != nil {
 		return nil, err
@@ -750,9 +784,13 @@ func (r *Run) containerEnv(spec SessionSpec, kind variables.Kind, call, what str
 	// As in Join: a run whose policy names its image by its reference sees its
 	// workspace at /workspace, and the harness's values are written as the enclosure
 	// sees them. The places get the join's checks, for the session the next join
-	// numbers.
+	// numbers, or for the build join's directory.
 	if r.byReference {
-		plan, err := checkMounts(s, r.dir, filepath.Join(r.dir, SessionsDir, strconv.Itoa(r.numbered+1)))
+		sessionDir := filepath.Join(r.dir, SessionsDir, strconv.Itoa(r.numbered+1))
+		if spec.Build {
+			sessionDir = filepath.Join(r.dir, SessionsDir, BuildDir)
+		}
+		plan, err := checkMounts(s, r.dir, sessionDir)
 		if err != nil {
 			return nil, err
 		}
@@ -810,7 +848,7 @@ func (r *Run) containerEnv(spec SessionSpec, kind variables.Kind, call, what str
 	// The agent's container gets no value of these sources passed by a name without
 	// AGENT_, so Join reports none of them: the setup's resolution reports the
 	// credentials the deny list leaves out of them.
-	if kind == variables.Setup && s.Wall != nil && !r.setupEnvReported {
+	if kind == variables.Setup && s.Wall != nil && !s.Build && !r.setupEnvReported {
 		r.setupEnvReported = true
 		var unprefixed []variables.Entry
 		for _, e := range vars.Applied {
@@ -851,8 +889,8 @@ func (r *Run) write(typ string, data any) {
 	r.record(typ, data)
 }
 
-// writeRouteEgress writes data, a decision of the route to link.QoryHost, as a
-// dev.qory.run.egress, with the mode of the policy in force. The run's masker replaces
+// writeRouteEgress writes data, a decision of the route to link.QoryHost or the
+// forwarder's refusal of a request to link.RunAPIHost, as a dev.qory.run.egress, with the mode of the policy in force. The run's masker replaces
 // a secret of the run in the path, as in the runtime's events.
 func (r *Run) writeRouteEgress(data map[string]any) {
 	if p, ok := data["path"].(string); ok {

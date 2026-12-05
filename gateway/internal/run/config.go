@@ -334,7 +334,7 @@ type Discovery struct {
 // pinned by digest under one of the machine's allowed prefixes, [Images.Allow], so a
 // repository chooses what it runs under only among what the machine allows.
 type Image struct {
-	// Name is what a policy, or [Images.Default], selects it by.
+	// Name is what a policy, [Images.Start] or [Images.Default] selects it by.
 	Name string
 	// Ref is the image's reference, pinned by digest where the machine wants the same
 	// image every time.
@@ -376,9 +376,15 @@ var imageNameShape = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]{0,63}$`)
 // policy selects among by name, the one a run starts in when its policy selects none,
 // and the prefixes of the references a policy may name.
 type Images struct {
-	// Default is the image when the policy selects none: the name of one of Defined, or
-	// a reference.
+	// Default is the image when the policy selects none and Start is empty: the name of
+	// one of Defined, or a reference. A reference, the image of a switch included,
+	// starts under the default's runtime, and the relay starts from the default.
 	Default string
+	// Start, when set, is the image when the policy selects none, in place of Default:
+	// the name of one of Defined, never a reference. A building run opens in the
+	// machine's build image this way, while the image it switches to still starts under
+	// the default's runtime.
+	Start string
 	// Defined are the images the machine defines.
 	Defined []Image
 	// Allow are the prefixes of the references pinned by digest a run's policy may name
@@ -389,7 +395,8 @@ type Images struct {
 
 // check refuses an image table that cannot be one: a definition that cannot be one, a
 // name defined twice, an allow entry that cannot be one ([policy.CheckImagePrefix]),
-// and an allow list without a default.
+// an allow list without a default, and a Start that names no definition,
+// image_unknown.
 func (im Images) check() error {
 	for _, d := range im.Defined {
 		if err := d.Check(); err != nil {
@@ -411,13 +418,18 @@ func (im Images) check() error {
 	if len(im.Allow) > 0 && im.Default == "" {
 		return errors.New("images.allow needs a default image, whose runtime an image by reference starts under")
 	}
+	if im.Start != "" && !slices.ContainsFunc(im.Defined, func(d Image) bool { return d.Name == im.Start }) {
+		return refusal.New(refusal.ImageUnknown, []string{accesskey.ShownName(im.Start, false)},
+			"Name one of the machine's images as its start image: the start image %s names no definition", accesskey.ShownName(im.Start, true))
+	}
 	return nil
 }
 
-// resolve is the image a run starts in: the one its policy selects, or the default,
-// which is the name of one of the definitions or a reference. A selection written as a
-// reference must be pinned by digest, run_configuration_invalid, and under one of
-// Allow, image_not_allowed; it starts under the default's runtime with no Docker.
+// resolve is the image a run starts in: the one its policy selects, or else Start, or
+// else the default, which is the name of one of the definitions or a reference. A
+// selection written as a reference must be pinned by digest, run_configuration_invalid,
+// and under one of Allow, image_not_allowed; it starts under the default's runtime
+// with no Docker.
 func (im Images) resolve(selected string) (Image, error) {
 	if err := im.check(); err != nil {
 		return Image{}, err
@@ -433,6 +445,9 @@ func (im Images) resolve(selected string) (Image, error) {
 		def := im.defaultImage()
 		return Image{Ref: selected, Runtime: def.Runtime, Reference: true}, nil
 	}
+	if selected == "" && im.Start != "" {
+		selected = im.Start
+	}
 	if selected == "" {
 		return im.defaultImage(), nil
 	}
@@ -442,8 +457,28 @@ func (im Images) resolve(selected string) (Image, error) {
 	return Image{}, refusal.New(refusal.ImageUnknown, []string{accesskey.ShownName(selected, false)}, "the policy selects the image %s, which this machine does not define", accesskey.ShownName(selected, true))
 }
 
-// defaultImage is the image a run starts in when its policy selects none: the
-// definition Default names, or Default as a reference.
+// CodeImageNotPinned is a switch of a run's image to a value that is no reference
+// pinned by digest ([Run.SwitchImage]), and CodeImageSwitched a switch to another
+// reference than the one the run switched to already.
+const (
+	CodeImageNotPinned = "image_not_pinned"
+	CodeImageSwitched  = "image_switched"
+)
+
+// switchTo is the image a run switches to after its build join: ref, a reference
+// pinned by digest, image_not_pinned, under one of Allow, image_not_allowed, under the
+// default's runtime with no Docker.
+func (im Images) switchTo(ref string) (Image, error) {
+	if !policy.ImageReference(ref) {
+		return Image{}, refusal.New(CodeImageNotPinned, nil,
+			"Switch to the image by its reference pinned by digest, NAME@sha256: and 64 lower-case hexadecimal digits: the value the build reported is not one")
+	}
+	return im.resolve(ref)
+}
+
+// defaultImage is the machine's default image: the definition Default names, or
+// Default as a reference. A run starts in it when its policy selects none and Start is
+// empty.
 func (im Images) defaultImage() Image {
 	if i := slices.IndexFunc(im.Defined, func(d Image) bool { return d.Name == im.Default }); i >= 0 {
 		return im.Defined[i]

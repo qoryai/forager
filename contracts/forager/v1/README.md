@@ -264,12 +264,17 @@ One run, on a developer machine, with a server configured:
    answers. It sets `NODE_USE_ENV_PROXY=1` as well, without which Node's `fetch` and
    `https` connect directly and ignore the other variables. Without a wall the proxy
    URL contains a password that only the run's forwarder has, which the forwarder
-   checks (§The gateway's link, Agent traffic). It opens the
+   checks (§The gateway's link, Agent traffic). Behind a wall, a session of a run with a
+   route or a run API gets a proxy URL with a password as well (§The route to the
+   caller), apart from a build session, `SessionSpec.Build` in Go, whose image no
+   password may reach: its proxy URL is `http://qory-proxy:3128`. It opens the
    local socket and sets `QORY_RUN_SOCKET` to its path, `QORY_RUN_ID` to the run id,
    `QORY_SESSION` to the join answer's `session`, `QORY_RUN_API` to the run API's base
    URL for a run with a control plane (§The run API), `QORY_HOST_URL` to
    `http://host.qory.invalid` for a run with a route to its caller (§The route to the
    caller), and `QORY_HARNESS_HOME` to the harness's home when the launch spec has one.
+   The build join's session gets neither `QORY_SESSION`, `QORY_RUN_API` nor
+   `QORY_HOST_URL` (§The gateway's link, The build join).
    `QORY_SESSION` is the number the gateway assigns to the session's join, counted from
    1 in the run; the gateway also numbers a join that it refuses. Nothing else of
    Forager's enters the environment but the variables (§Variables) and the placeholders;
@@ -525,7 +530,7 @@ egress:
 | `egress.paths` | by host, in `allow`'s grammar, the paths the session may request on it: a path matched whole, or up to a final `*` as a prefix, in the path grammar (§The policy, The path grammar). A host listed is terminated, which needs a wall; a host not listed is reached on every path. A host several entries cover is held to the most specific one: its name itself, else the `*.` entry with the longest suffix. An empty list is no path at all |
 | `credentials` | the credentials of the machine's the run may use: `name`, and an `argument` for an adapter, such as a repository, of at most 4096 characters. A policy defines none (§Credentials) |
 | `tools` | the tools of the machine's the run may reach: `name`, and an `argument` when the definition takes one, of at most 4096 characters. A policy defines none (§Tools) |
-| `image` | the image the run starts in: the machine's name for one of its images, or a reference pinned by digest, `NAME@sha256:` and 64 lower-case hexadecimal digits, under one of the machine's `images.allow` prefixes; absent is the machine's default. A policy defines no image (§Images) |
+| `image` | the image the run starts in: the machine's name for one of its images, or a reference pinned by digest, `NAME@sha256:` and 64 lower-case hexadecimal digits, under one of the machine's `images.allow` prefixes; absent is the machine's start image when it has one, else its default. A policy defines no image (§Images) |
 
 **A node narrows a server's policy.** The server leads; the node only narrows. A node,
 through an agent that writes its configuration for example, is easier to compromise
@@ -546,7 +551,7 @@ With a server's policy and no node policy, the server's applies as it is.
 | `egress.paths` | a host either side lists is terminated, and a request to it must match an entry of every side that lists its host. The run's mode decides what a miss does: under `enforce` it is denied; under `observe` it passes; either way it is recorded with an empty `path_rule`. A request every such side matches is recorded with the narrowest entry that matched |
 | `tools` | the server's selection, narrowed by the node's `tools` member: absent, it leaves the selection as it is; present, each selected tool must be listed in it by name, and by argument when the node's entry has one, so `tools: []` allows none. A selected tool outside it is no run, `tool_unknown`, as a tool the node does not define |
 | `credentials` | the server's selection, narrowed by the node's `credentials` member as `tools` is; a selected credential outside it is no run; behind a separate gateway, when the server's selects none, a run, with or without a wall, gets the gateway's selection, which lists only credentials that take no argument |
-| `image` | when both sides select one, it must be the same, else no run, `image_unknown`; when one does, that one; else the node's default |
+| `image` | when both sides select one, it must be the same, else no run, `image_unknown`; when one does, that one; else the machine's start image when it has one, else its default |
 | `variables` | the server's, over every source of the node's but the fixed names; the node's apply to the names the server leaves alone (§Variables) |
 
 `image` selects one thing, so its narrowing is agreement: two different selections are
@@ -1659,6 +1664,44 @@ then lists each harness credential by `name` and `purpose` alone, and the stack 
 `dev.qory.run.egress` records have no `path` and no `path_rule`. It is fixed when the
 run starts: a reload's `harness_hidden` is ignored.
 
+**Build-only credentials.** A host credential with `build_only: true` is for a run that
+builds its image before the agent's session, such as one that pushes the image it
+builds to a registry. The run uses it for its build join alone (§The gateway's link,
+The build join), and the switch of the run's image leaves it out for the rest of the
+run.
+
+```json
+{"name": "registry_build", "build_only": true,
+ "apply": [{"hosts": ["registry.example"], "scheme": "basic", "username": "build",
+            "paths": ["/token"]}]}
+```
+
+- A run has at most one build-only credential. It is a work credential: `purpose`
+  `work` or none, no `placeholders` and no `steps`. Anything else is
+  `run_configuration_invalid`.
+- On each of its hosts it may claim a path that one other credential claims too, such
+  as the read credential of the same registry. The proxy sets the build-only
+  credential there only while the build join runs: from the gateway's `200` to the
+  build join until the gateway receives its step's `dev.qory.run.step_exited`, and
+  never for a build join whose step exited before its `200`. Before and after that, the
+  other one. The session refuses a build join while the run's setup
+  container runs, and a setup during the build join, so no setup container gets the
+  build-only credential. At the build join's start and end the proxy
+  closes every terminated tunnel to its hosts. When a host the build-only credential
+  alone claims makes the hosts the proxy terminates change there, the gateway gives
+  new members, as a reload does: the reload answer's `applied` lists the hosts it
+  terminates now in `terminated`, and the `dev.qory.run.egress` from then on follows
+  the session's `dev.qory.run.policy_applied` of them. A second credential on that host and
+  path is refused as any overlap is, and the error names the host.
+- A run that holds a build-only credential is in its build phase until it switches its
+  image. At the switch the gateway drops the credential's value, stops its renewal, and
+  closes every terminated tunnel of the run's proxy to the credential's hosts. Every
+  `dev.qory.run.policy_applied` after the switch leaves it out, and so does a reopened
+  run after the switch, or one whose record has a numbered join.
+- A push token the registry issued before the switch stays valid for the push token
+  lifetime the control plane sets for the registry. Only the build container could
+  have kept one.
+
 **Push credentials.** A host credential with `purpose: push` is for qory's push of the
 work item's branch. Qory Apiary lists only the repository's git paths, such as
 `/example-org/app.git/*`, in a push credential's items: the forge's adapter opens the
@@ -2544,6 +2587,7 @@ kernel killed a process of the step's container for lack of memory while the ste
 | `image` | a fetch of the run's image |
 | `setup` | a setup command, on the machine or inside the wall |
 | `join` | the join of a session |
+| `build_join` | the build join: the session that builds the run's image, before the switch (§The gateway's link, The build join) |
 | `wall` | the start of a wall, or the start or the removal of a setup container |
 | `build` | a build of an image |
 | `push` | host work that sends the run's commits |
@@ -2583,7 +2627,16 @@ outside every session, before the first join. The `wall` step of the removal lie
 every session, before the first join, between joins, or after the last join and before
 the close. The caller writes the lines of a `machine` step from a file the machine
 wrote. Its `duration_ms` is the time to write the lines; the start's times are in the
-lines. Each join writes its steps:
+lines. A run that builds its image writes one `build_join` step around its build join,
+before any other join: from before the build join's request until the build session
+has exited. Its name is `build join`, its lines are the build session's output, as
+`dev.qory.run.log` events with `step` and no `session`, and its `exit_code` is the
+build session's exit status, `-1` for none. It ends `succeeded` on `0`, `cancelled`
+when the run was closed, the time limit or the caller stopped the build session, and
+`failed` otherwise, also for a join the gateway or the session's checks refused, with
+the failure's line first. The build join writes no other step and no session event.
+Its `dev.qory.run.step_exited` ends the build join at the gateway (§The gateway's link,
+The build join). Each other join writes its steps:
 
 1. **The join step**, `join`, with the name `join session <n>`, the number the gateway
    gives the next join. It spans the join request and the session's checks, and ends right
@@ -3241,8 +3294,9 @@ A restart). The local link writes none of them.
 
 - `request.json`: the members of the run request that set the run's wall, narrowing
   and images, written as the run opens: `version`, `wall`, and the session's
-  `narrowing` and `images` when the request has them, each image reference without its
-  user information (§The gateway's link, the run request's `images`).
+  `narrowing` and `images` when the request has them, `images.start` included, each
+  image reference without its user information (§The gateway's link, the run request's
+  `images`). A reopened run so starts in the image its open started in.
 - `ca.pem` and `ca.key`: the certificate and the private key of the run's certificate
   authority, for a run with one, written as the run opens. A reopen reads them only
   when the certificate's common name is `qory run <run id>` and the gateway's user owns
@@ -3252,7 +3306,12 @@ A restart). The local link writes none of them.
   a credential's value.
 - `joins.jsonl`: each join the gateway numbered, one JSON object per line, written
   before the join's answer: `session`, `accepted`, `passes`, `model`, `no_key` and,
-  when the join asked for one, `model_provider_credential_name`.
+  when the join asked for one, `model_provider_credential_name`. The build join's line
+  has `build: true` and no `session`.
+- `image-switch.json`: present once the run switched its image, written before the
+  switch's answer: `{"version": 1, "ref": "registry.example/build/app@sha256:…",
+  "build_over": true}`. A reopen starts the run in that image, without its build-only
+  credential. A reopen that cannot read it fails for good.
 - `model-key-limit`: present while the run's proxy has passed a model provider's limit
   refusal or a `401` to the session (§The gateway's link, A stop in a batch's answer):
   one JSON object, `{"version": 1, "groups": [{"group": "con_49cey7zrc2eb9qgn",
@@ -4992,14 +5051,16 @@ and `about` are the starter's registration's, and the run request carries neithe
   selects no policy.
 - `images`: the session's images, which the gateway resolves the policy's selection
   against (§Images): `default`, the machine's default, the name of one of `definitions`
-  or a reference; and `definitions`, the images the machine defines, each with `name`,
-  `ref`, its reference, `runtime` when the definition sets one, and `docker: true` for
-  nested Docker; and `allow`, the machine's `images.allow`, the prefixes of the
-  references a policy may name. A reference is not secret, but it may contain a
-  registry's credentials in its user information: the gateway never logs or reports
-  one. The user information of a reference, with a scheme in front of it, is everything
-  up to and with the last `@` before the reference's trailing digest, `@sha256:` or `@blake3:`
-  and 64 lower-case hexadecimal digits or `@sha512:` and 128, or before its end when it has no digest:
+  or a reference; `start`, the image the run starts in when its policy selects none, in
+  place of `default`, the name of one of `definitions`; and `definitions`, the images
+  the machine defines, each with `name`, `ref`, its reference, `runtime` when the
+  definition sets one, and `docker: true` for nested Docker; and `allow`, the machine's
+  `images.allow`, the prefixes of the references a policy may name. A reference is not
+  secret, but it may contain a registry's credentials in its user information: the
+  gateway never logs or reports one. The user information of a reference, with a scheme
+  in front of it, is everything up to and with the last `@` before the reference's
+  trailing digest, `@sha256:` or `@blake3:` and 64 lower-case hexadecimal digits or
+  `@sha512:` and 128, or before its end when it has no digest:
   `docker://me@example.com:pa/ss@registry.example/base@sha256:…` has
   `docker://me@example.com:pa/ss@`, `u:p@base:latest` has `u:p@`, while
   `registry.example:5000/base@sha256:…` and `base@sha256:…` have none. These contain
@@ -5009,8 +5070,7 @@ and `about` are the starter's registration's, and the run request carries neithe
   output in them included; a reload's refusal of another image; the refusal of a run
   configuration's image that is not pinned; and a run answer as Go's
   `server.LinkRunAnswer` prints it. The run answer and the wall's pull use the reference
-  whole.
-  Absent means none.
+  whole. Absent means none.
 - `narrowing`, behind a separate gateway alone: the session's narrowing of the policy,
   `egress` with `allow`, `deny` or both, each in the grammar of the policy's
   `egress.allow`, and no other member. It only narrows: it can only remove what the
@@ -5100,7 +5160,8 @@ on one machine today, in the same order, and before it sets anything: the policy
 force, from the node's policy and the run configuration, `run_configuration_invalid` for
 a run configuration it refuses; what needs a wall, refused without one with
 `wall_required`; the run's image among `images`, `image_unknown` for a name the machine
-does not define and `image_not_allowed` for a reference under none of `allow`; the
+does not define, also for a `start` that names none of `definitions`, and
+`image_not_allowed` for a reference under none of `allow`; the
 credentials it resolves; and the tools it chooses beside the credentials (§Tools). The
 open checks no placeholder against a variable: each join sends the names its session
 passes a value for, and the gateway checks them against the run's placeholders then,
@@ -5109,7 +5170,10 @@ passes a value for, and the gateway checks them against the run's placeholders t
 session gives them today; a refusal of the server's passes through with its status and
 `from: apiary`. The checks of the session's image table and runtime, an image defined
 twice, a daemon without a runtime or an `allow` that cannot be one, have no code: the session makes them before it
-sends the request, as today. A refused run opens nothing: the gateway holds no
+sends the request, as today. A `start` that names none of `definitions` is
+`image_unknown` on both sides: the session refuses it before the request, and the
+gateway refuses a request whose `start` is a name no definition has. A `start` written
+as a reference, or without `definitions`, is `400` `invalid_request`. A refused run opens nothing: the gateway holds no
 credential, starts no tool and makes no proxy secret for it. A run that fails to open
 for a reason without a code is a `500` with `error: internal` and `from: gateway`. Every
 refusal carries `message`, the text the session gives the user as the run's error, word
@@ -5446,7 +5510,8 @@ The answer is a `200`, `application/json`, whose body is a
   session sends one join request at a time. A `403` contains no number, and the
   refused join's number is one more than the number of the run's join before it. The
   session's `dev.qory.session.started` and
-  `dev.qory.session.exited` contain it.
+  `dev.qory.session.exited` contain it. The build join gets no number (The build join,
+  below), so the agent's join after it is session 1.
 - `model_provider_credential_name`: the name of the model key the session starts with,
   an entry of the run answer's `credential_hosts` with `format`: the request's
   `model_provider_credential_name`, or the run's active key. The session gives the
@@ -5462,7 +5527,10 @@ The gateway answers a join it does not accept with a code that already exists:
 
 | Status | Code | When |
 |---|---|---|
-| `400` | `invalid_request` | a body the schema refuses, a member it does not define among them, and a `model_provider_credential_name` beside a `model_key` of `false`; a `model_provider_credential_name` that names no model key of the run; a join while another join of the run is open; and on the local link a `run_id` of no run of this gateway's |
+| `400` | `invalid_request` | a body the schema refuses, a member it does not define among them, and a `model_provider_credential_name` beside a `model_key` of `false`; a `model_provider_credential_name` that names no model key of the run; a join while another join of the run is open; a build join after a numbered join; and on the local link a `run_id` of no run of this gateway's |
+| `409` | `join_in_build_phase` | a join without `build` while the run is in its build phase (The build join, below) |
+| `409` | `build_join_used` | a build join of a run that had its build join |
+| `409` | `build_join_after_switch` | a build join of a run that switched its image |
 | `400` | `run_key_invalid` | behind a separate gateway, a `run_id` that is not the run key's |
 | `403` | `placeholder_conflict` | a placeholder of a credential or a tool the gateway holds for the run among `passes`; the run stays open |
 | `410` | the code of the run's end | a run that has ended, with the code and the `from` of its end at the gateway, as for a reload (The end of a run at the gateway, below) |
@@ -5499,6 +5567,103 @@ exited and the request has the same `passes`, `model_key` and
 `model_provider_credential_name`. The gateway writes each join it numbers to
 `joins.jsonl` before it sends the join's answer (The record files), so a repeated join
 request gets the same answer from the gateway that starts again.
+
+**The build join.** A run that builds its image joins one session for the build before
+any other join. Its join request has `build: true` and `model_key: false`:
+
+```json
+{"version": 1, "passes": ["HOME", "PATH"], "model_key": false, "build": true}
+```
+
+The answer is a `200` with `build` and no session number:
+
+```json
+{"version": 1, "build": true}
+```
+
+- The build join closes the stack proxy, as every join does. Its session gets no model
+  key.
+- The session writes a step of kind `build_join` around it (§The events). The build
+  join is open from its `200` until the gateway receives that step's
+  `dev.qory.run.step_exited`. A `dev.qory.run.exited` while it is open is refused.
+- The build session runs in the run's opening image, with no runtime
+  (`SessionSpec.Build`, `SessionSpec.Runtime` nil). A building run opens in the run
+  request's `images.start` when its policy selects no image: qory sets it to its
+  machine's build image, with nested Docker, and the image of the switch still starts
+  under the default's runtime (§Images, The start image). The build session runs in
+  `sessions/build/` of the run directory. It gets `QORY_RUN_ID` and no `QORY_SESSION`,
+  `QORY_RUN_API` or `QORY_HOST_URL`, and no proxy password. It gets none of the run's
+  variables (§Variables): none of the server's, the run's, the machine's or the
+  harness's defaults, also by an `AGENT_` name, `QORY_RUN_SYSTEM` and
+  `QORY_RUN_REPOSITORIES` among them. The names Forager, the wall and nested Docker set
+  still reach it, such as the proxy variables, `NO_PROXY`, the CA variables and
+  `DOCKER_CONFIG`, and so do the harness's computed values and the environment the
+  session inherits: qory passes there only what the build needs. A run without a wall
+  cannot switch, and the session refuses its build join before the request.
+- A build join whose request got no answer may have reached the gateway. The session
+  then takes no other call of the run but its close.
+- It has no number in `joins.jsonl`, in the session events or in the close rules: a
+  run with a build join and no other join closes as a run with no join, for example
+  with `no_session` or `image_missing`.
+- A run whose run configuration has a build-only credential is in its build phase until
+  it switches its image (§Credentials, Build-only credentials). In it, the gateway takes
+  the build join alone: any other join is `409` `join_in_build_phase`.
+- A run takes one build join. The same request again, after a try with no answer, gets
+  the same answer, as a repeated join does. Another build join is `409`
+  `build_join_used`, and one after the switch `409` `build_join_after_switch`.
+
+**Switching the image.** Once the build join's step exited, the session switches the
+run to the image the build made: a `POST` to `<run.url>/<run_id>/image`, with
+`Content-Type: application/json`, whose body is a
+`link-switch-image-request.schema.json` document:
+
+```json
+{"version": 1, "ref": "registry.example/build/app@sha256:…"}
+```
+
+The answer is a `200` whose body is a `link-switch-image-answer.schema.json` document,
+with the run's image from now on: the reference, the default image's runtime, never
+the start image's, no nested Docker, and `reference: true`. Its `credential_hosts` are
+the run answer's from now on, without the build-only credential; absent means the run
+holds none.
+
+```json
+{"version": 1, "image": {"ref": "registry.example/build/app@sha256:…", "runtime": "sysbox-runc", "reference": true},
+ "credential_hosts": [{"name": "registry", "hosts": ["registry.example"], "placeholders": []}]}
+```
+
+- The gateway takes one switch per run, after the build join's step exited and before
+  any other join. The same switch again, after a try with no answer or a `503`, gets
+  the same answer and changes nothing, also after a restart.
+- Behind a separate gateway, the gateway writes `image-switch.json` before it answers
+  (The record files).
+- The switch puts a new policy in force, as a reload does. The proxy leaves the
+  build-only credential out and closes every terminated tunnel to its hosts. The digest on
+  the answer changes, so the session reloads and writes the
+  `dev.qory.run.policy_applied` of the reload's `applied`.
+- From the switch on, a reload answer has the switched image.
+- The session uses the answer's `credential_hosts` in place of the run answer's: from
+  the switch on, the build-only credential's hosts count neither for the image's fetch
+  nor for a join.
+- After the switch's `200` the session removes the run's wall, made for the opening
+  image, and starts it again for the switched image: its networks, the relay and the
+  run's forwarder, which checks the run API's POSTs when the caller set the check
+  before or after the build join (`Run.SetRunAPICheck` in Go). It then reloads the
+  run's configuration and records the reload's `dev.qory.run.policy_applied` before
+  the switch returns, so nothing after it reads
+  the build-only credential. Until the switch, the session itself refuses any other join, a step
+  container, the setup and the image's fetch; it refuses a switch to another reference
+  after a switch without a request.
+
+| Status | Code | When |
+|---|---|---|
+| `400` | `invalid_request` | a body the schema refuses, or a run without a wall |
+| `403` | `image_not_pinned` | a reference that is not pinned by digest |
+| `403` | `image_not_allowed` | a reference under none of the machine's allowed prefixes (§Images) |
+| `409` | `switch_not_ready` | no build join whose step exited |
+| `409` | `switch_after_join` | a switch after a numbered join |
+| `409` | `image_switched` | a switch to another reference after the switch |
+| `410` | the code of the run's end | a run that has ended |
 
 **Events.** The session posts its events to `events.url`, in batches cut as toward the
 server (§The server, Delivery), with `Content-Type: application/cloudevents-batch+json`.
@@ -5563,12 +5728,16 @@ when any of its events:
   local link, or its run key's behind a separate gateway;
 - has a type the gateway writes, `dev.qory.run.registered` or
   `dev.qory.run.target_write`;
-- is a `dev.qory.run.egress` that is not a decision of the route to
-  `host.qory.invalid`: the gateway takes one only with `channel: qory_host`,
+- is a `dev.qory.run.egress` that is neither a decision of the route to
+  `host.qory.invalid` nor the forwarder's refusal of a run API request that no session
+  sent: the gateway takes the first only with `channel: qory_host`,
   `rule: wall:qory-host`, `host: host.qory.invalid`, `port: 80` and `method: HTTP`,
-  and with no `credential`, `tool` or `path_rule`. Its report line contains the first
-  field that differs and its value, such as `a run.egress from the session whose port
-  is 443, not 80`;
+  and the second only with `channel: run_api`, `rule: wall:run-api`,
+  `host: run-api.qory.invalid`, `port: 80`, `method: HTTP`, `decision: denied`,
+  `outcome: refused` and `status: 403` (§The run API, The record); each with no
+  `credential`, `tool` or `path_rule`. Its report line contains the first field that
+  differs and its value, such as `a run.egress from the session whose port is 443, not
+  80`;
 - is a `dev.qory.run.started` whose `opened_by` is not `run`, or whose `labels`
   differ from the run's labels as the gateway holds them, none behind a separate
   gateway;
@@ -5629,7 +5798,8 @@ when any of its events:
   `image_access_denied`, `image_rate_limited`, `image_registry_unreachable`,
   `variable_reserved`, `placeholder_conflict`, `model_key_missing`,
   `mount_contains_forager_files`, `mount_mode_conflict`, `mount_target_conflict`,
-  `mount_shared_with_run`, `mount_through_link` and `engine_unreachable`. So a
+  `mount_shared_with_run`, `mount_through_link`, `engine_unreachable` and
+  `workspace_shared_with_build`. So a
   gateway's code `run_id_used`, the old codes `run_credential_refused`,
   `target_differs_from_credential` and `differs_from_credential`, the gateway's
   `run_closed` and every code of the server's are refused; and so is a `dev.qory.run.refused` with a name of the form
@@ -6078,21 +6248,36 @@ forwarder reads the number when it reads the request's head, before any wait, an
 `Qory-Session` the program sent, in any case, and a `Connection` that lists the header
 takes off nothing of the forwarder's.
 
-- Behind a wall, every session of a run with a run API gets a proxy URL with a password
-  of that session alone, as with a route (§The route to the caller, Which program
-  reaches it). `n` is the session whose password is in the request's one
-  `Proxy-Authorization`, while that session runs, when the request comes from an address
-  of that session's agent container by the relay's peer line. Behind a wall that reports
-  no agent address, the password alone counts. Every other request gets `0`: one of the
-  setup container, which has no password, one with no password or another, and one with
-  the password of a session that ended.
-- Setup commands in the agent's container get that session's number.
+- Behind a wall, every session of a run with a run API, apart from a build session,
+  gets a proxy URL with a password of that session alone, as with a route (§The route to
+  the caller, Which program reaches it). `n` is the session whose password is in the
+  request's one `Proxy-Authorization`, while that session runs, when the request comes
+  from an address of that session's agent container by the relay's peer line. Behind a
+  wall that reports no agent address, the password alone counts.
+- Behind a wall, every other request gets a `403` from the forwarder and goes no
+  further: no number is set, and nothing reaches the gateway or Qory Apiary. Such are
+  one with no password or another, from another address, or with the password of a
+  session that ended, and so one of the setup container, of After's container, of a
+  build session (`SessionSpec.Build` in Go), which has no proxy password, and of a
+  container or a build that the agent starts with nested Docker, through the proxy
+  nested Docker sets, which has no password (§The wall, Nested Docker). The `403` has
+  the JSON body `{"error":"run_api_no_session","message":"..."}` of a refusal of the
+  route (The record, below), with the message `Send run API requests from the agent's
+  container of the session that runs, through that session's proxy URL with its
+  password: the run API takes no request that no session sent, such as one from the
+  build session, the setup container, a container the agent started or a program on the
+  host.` A failed call for the agent container's addresses gets it too.
+- Setup commands in the agent's container get that session's number. So does a
+  container that the agent passes its proxy URL with the password to, while its
+  requests come from the agent container's address.
 - Without a wall, `n` is the session that the forwarder serves.
 - In host work, `Run.RunAPI`'s client sends the run's last session whose join the
   gateway answered `200`, `0` before the first.
-- A request through `Run.HostProxy` gets `0`.
-- After's container gets `0`: it starts after its session ended, and it has no proxy
-  password.
+- A plain request through `Run.HostProxy`, the push proxy, the stack proxy or the
+  engine proxy gets the same `403` `run_api_no_session` from that forwarder, which the
+  run's record has as a refused `dev.qory.run.egress` of the run API, at most one a
+  second: no session sent it, and nothing reaches the gateway or Qory Apiary. Host work
+  sends run API requests through `Run.RunAPI`'s client.
 - A step container and a setup with `Unprivileged` get no number: the gateway answers
   their requests `403` before it reads the header.
 
@@ -6279,7 +6464,13 @@ the `429` at once.
 
 **The record.** Each request writes one `dev.qory.run.egress` with `method: HTTP`,
 `channel: run_api`, `request_method`, `path`, `status` and the rule `wall:run-api`, in
-either mode. `decision` is `allowed` for a request the gateway sent, and `denied` for a
+either mode. The forwarder's `403` `run_api_no_session` behind a wall (The session,
+above) writes one too, in the session's batch, at most one a second: host
+`run-api.qory.invalid`, port `80`, `decision: denied`, `outcome: refused`, `status:
+403`, a `request_id`, and `request_method` and `path` as the route to the caller writes
+them (§The route to the caller), the path without the query, each segment decoded and
+escaped again, a secret as its phrase, cut at 1024 bytes. The gateway takes no other
+`run_api` decision from a session. `decision` is `allowed` for a request the gateway sent, and `denied` for a
 request it kept. For a request inside the five, `path` is `/v1/runs/<run_id>` and the
 path after it, each segment decoded and escaped again, with a phrase in place of a
 segment that decodes to a secret. A file request's `path` has the version id and the
@@ -6379,10 +6570,14 @@ gateway's proxy, which denies the host with `403` and rule `wall:qory-host`: a r
 of the setup container, which shares the wall's relay, never reaches the handler, also
 when it carries the session's password, such as one a program read from the workspace.
 A container of an earlier session that the wall leaves running has that session's
-password, and gets `503` `session_not_running` while a later session runs. The
-forwarder takes every `Proxy-Authorization` off a request before anything of it
-reaches the gateway. A run with a route behind a wall that does not report the agent's
-address does not open.
+password, and gets `503` `session_not_running` while a later session runs. A build
+session, `SessionSpec.Build` in Go, gets a proxy URL with no password,
+`http://qory-proxy:3128`, so no password can reach the image it builds: its requests to
+the route go to the gateway's proxy, as the setup container's do. The proxy that nested
+Docker sets for the containers the agent starts has no password either (§The wall,
+Nested Docker). The forwarder takes every
+`Proxy-Authorization` off a request before anything of it reaches the gateway. A run
+with a route behind a wall that does not report the agent's address does not open.
 
 **What the handler gets.** The method, the path, the query, `Content-Type`, the body,
 read whole first, and `Qory-Session`, the number of the session that sent the request.
@@ -7079,14 +7274,14 @@ defines images by name, and a run's policy selects one by that name, as it selec
 credentials and tools, or names one by its reference pinned by digest, which the machine
 runs only when the reference starts with one of its allowed prefixes, `images.allow`. A
 policy defines no image, so a repository chooses what it runs under only among what the
-machine allows. A run whose policy selects none starts in the machine's default. Images
+machine allows. A run whose policy selects none starts in the machine's start image when it has one, else in its default. Images
 need a wall: without one the runtime is a process on the machine. An image needs no
 runtime's program: the wall binds the folder the caller installed it in, read-only
 (§The runtime, The installed program).
 
 | Definition | Meaning |
 |---|---|
-| name | what a policy, or the machine's default, selects it by, in a credential's grammar |
+| name | what a policy, the machine's start image or its default selects it by, in a credential's grammar |
 | reference | the image, pinned by digest where the machine requires the same image every time |
 | runtime | the container runtime the wall starts it under, one the machine's engine has: `sysbox-runc`. Absent is the engine's default |
 | docker | the agent gets nested Docker (§The wall). It needs a runtime that runs a Docker daemon without privileges. Experimental |
@@ -7110,6 +7305,26 @@ image: registry.example/agents/app@sha256:b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2
 The machine's default is the name of one of its images, or a reference, which starts
 under the engine's default runtime with no daemon. A name the machine defines is read
 as that image first.
+
+**The start image** (`OpenSpec.StartImage`, the run request's `images.start`) is the
+image a run starts in when its policy selects none, in place of the default. It is the
+name of one of the machine's images, never a reference, and it needs a wall. A policy
+that selects an image wins over it. Only the run's start changes: an image by
+reference, the image of a switch included, starts under the default's runtime, and the
+relay starts from the default. qory sets it for a building run to its machine's build
+image, so the build join has nested Docker while the image it switches to starts under
+the runtime of the machine's normal default. Forager reads nothing more into it.
+
+- A start image that names none of the machine's images, a reference included, is
+  `image_unknown`, with the start image as its name. The session refuses it before the
+  run request: "Set StartImage to the name of one of Images: <name> is not one of their
+  names", with a reference's user information left out. The gateway refuses a run
+  request whose `images.start` is a name that no definition has with `403`
+  `image_unknown`: "Name one of the machine's images as its start image: the start
+  image <name> names no definition". A `start` written as a reference, or without
+  `definitions`, fails the schema: `400` `invalid_request`.
+- The session refuses a start image without a wall before the run request, with no
+  code. Without a wall the gateway reads no images.
 
 **An image by reference** starts as the machine's default does: under the default's
 runtime, with no daemon, as the wall's user, which for such an image is a uid and a gid
@@ -7144,8 +7359,9 @@ neither `registry.example/agents-other/app@sha256:…` nor
 `registry.example:5000/agents/app@sha256:…`. Nothing is normalised: an entry covers the
 references written under it alone. No list allows no reference.
 
-**Refused before the run starts:** a name the machine does not define, a selection
-without a wall, an image defined twice, a daemon without a runtime; an empty entry of
+**Refused before the run starts:** a name the machine does not define, a start image
+that names none of its images, a selection or a start image without a wall, an image
+defined twice, a daemon without a runtime; an empty entry of
 `images.allow`, `*`, an entry that is not the start of a reference, and `images.allow`
 on a machine with no default image, whose runtime an image by reference starts under. A
 reference that is not pinned by digest, one with a tag, without a digest or in upper
@@ -7153,7 +7369,11 @@ case, is `run_configuration_invalid`, in a node's policy file and in a run confi
 alike. A reference under none of the machine's prefixes is `image_not_allowed`, with the
 reference as its name: "the image <ref> is under none of the machine's allowed prefixes
 (images.allow)". The image a run starts in is fixed when it starts: a run configuration
-that selects another is refused, and the policy in force stays.
+that selects another is refused, and the policy in force stays. A run that builds its
+image switches to the built image once, after its build join (§The gateway's link,
+Switching the image). The built image runs under the default image's runtime, with no
+nested Docker, and a reload checks the run configuration against the image the run
+started in.
 
 **The user of an image by reference.** In the run's image step, before the first
 container of the image starts, the session checks the image's manifest at its registry
@@ -7167,18 +7387,19 @@ with no `/etc/passwd`, cannot be checked and is refused the same way: such an im
 gives its user as a uid. Root is
 `image_user_root`, with the reference as its name: "the image <ref> runs as root; a
 run's image runs as the wall's user". The image's user decides nothing else: the agent
-runs as the wall's numeric uid:gid. A fetch that fails starts no container of the
-image, and the run's close removes the run's containers and networks; an image the
-engine pulled stays in its store. An image its registry does not have, with no manifest
-of the digest or no repository of the name, is `image_missing`, with the reference as
-its name: "the image <ref> is not in its registry". When the engine pulls from the
-image's registry alone, a denied pull, an unreachable registry and a pull that times
-out are failures with no code. On the containerd image store of Docker Engine 29
-(containerd 2.x), a 404 from a mirror is `image_missing` when the upstream cannot be
-reached or its authorization fails; a 403 or another error status from the upstream is
-a failure with no code. The classic image store, and containerd 1.7 in Docker 26 and
-27, return the upstream's error. Docker Hub returns `401` for a repository that does
-not exist, so that case stays a failure with no code.
+runs as the wall's numeric uid:gid, which gets a line in a copy of the image's
+`/etc/passwd` and `/etc/group` when the image has none (§The wall). A fetch that fails
+starts no container of the image, and the run's close removes the run's containers and
+networks; an image the engine pulled stays in its store. An image its registry does not
+have, with no manifest of the digest or no repository of the name, is `image_missing`,
+with the reference as its name: "the image <ref> is not in its registry". When the
+engine pulls from the image's registry alone, a denied pull, an unreachable registry and
+a pull that times out are failures with no code. On the containerd image store of Docker
+Engine 29 (containerd 2.x), a 404 from a mirror is `image_missing` when the upstream
+cannot be reached or its authorization fails; a 403 or another error status from the
+upstream is a failure with no code. The classic image store, and containerd 1.7 in
+Docker 26 and 27, return the upstream's error. Docker Hub returns `401` for a repository
+that does not exist, so that case stays a failure with no code.
 
 **The workspace at `/workspace`.** A run whose policy names its image by reference sees
 the bind that holds its workspace, the outermost, at `/workspace`, and the working
@@ -7489,7 +7710,13 @@ up in its parent, so two binds of one root are allowed:
   writable mount that holds the workspace, is the same place or lies inside it is
   `mount_mode_conflict`; a read-only mount that holds it is its one bind. Such a session needs a wall and no `SessionSpec.Setup`, which runs in
   the agent's container: `Run.Join` returns an error before the join request, and
-  writes nothing, for either;
+  writes nothing, for either. In a run that had a build join (§The gateway's link, The
+  build join), such a session whose workspace, or one of whose mounts of either mode,
+  is, contains or lies inside the build join's workspace or one of its writable mounts,
+  each as it resolves, is a refused join, `workspace_shared_with_build`, with its place
+  and the build join's as its names:
+  the build session could write there. A read-only mount of the build join is no such
+  place;
 - a place, of either mode, whose path goes through a link inside a writable place of
   the run's and that does not resolve into it is no run, `mount_through_link`: the
   agent that writes the link would choose what is bound. Its names are the place as
@@ -7620,6 +7847,24 @@ the engine in a virtual machine the network's gateway is the virtual machine's, 
 host's. It forwards no packet between its two networks: IP forwarding is off in its
 namespace, so what it passes on is the connections it copies and nothing routed
 through it.
+
+**The wall's user in the image's files.** Behind `docker`, every container of the run's
+image that runs the agent's work, the agent's, the setup, step and After containers,
+finds its user and group by name: tools such as `whoami`, `git`, `ssh` and Node's
+`os.userInfo()` fail for a uid with no line in `/etc/passwd`. When the wall's user is
+`uid:gid` in numbers and the image's `/etc/passwd` has no line with that uid, the wall
+binds a copy of the file, read-only, with one line added:
+`qory:x:<uid>:<gid>::<home>:/bin/sh`. The home is the `HOME` the container's process
+gets, since the engine sets `HOME` from the line when nothing else sets it: `HOME` of
+the launch's environment, else `HOME` of the image's, else `/`; with nested Docker,
+root's home in the image is the agent's (§The events, A session's transcript). The same
+goes for `/etc/group` and the gid: `qory:x:<gid>:`. The name is `qory-<uid>` or
+`qory-<gid>` when a line of the file already has the name `qory`. Every line of the
+image's file stays as it is, and an image without the file gets one with the line alone.
+The wall's uid and gid alone fill the line; the image's files decide only whether a line
+is added and its name. The wall adds no line for a wall's user given by name or as a uid
+alone, for a file that is a symbolic link or lies in an `/etc` that is one, for a file
+over 16 MiB, or where a mount of the launch shows something at the file's place.
 
 **Setup.** `(*session.Run).Setup` runs a walled run's setup commands in the setup
 container, a separate container of the run's image on the enclosure's internal network,
@@ -7863,15 +8108,15 @@ set of capabilities the runtime grants it inside its user namespace, which the d
 needs; the wall's helper, not the image, starts it: `dockerd` on its Unix socket alone,
 never a port of the enclosure's network, the socket in the agent's group, the daemon's
 output in a separate file. The daemon and what it starts run with the system directories
-§Images lists as their `PATH` and, of the run's environment, only the proxy and the
-run's bundle; the rest of the run's environment, such as a `PATH` into the workspace or
-`LD_PRELOAD`, reaches the agent alone. Once the daemon answers, the helper drops every
-capability, the bounding set included, becomes the agent's user, and clears the
-inheritable and ambient sets. The daemon's store is a volume of the run's, removed with
-the enclosure, with no size limit of the run's: the run's limits do not bound it. A
-daemon that exits during the run is not started again, and its output is root's inside
-the enclosure, not the agent's to read. Three guarantees read differently under it, and
-every other stands as written:
+§Images lists as their `PATH` and, of the run's environment, only the proxy, with no
+user name or password, and the run's bundle; the rest of the run's environment, such as
+a `PATH` into the workspace or `LD_PRELOAD`, reaches the agent alone. Once the daemon
+answers, the helper drops every capability, the bounding set included, becomes the
+agent's user, and clears the inheritable and ambient sets. The daemon's store is a
+volume of the run's, removed with the enclosure, with no size limit of the run's: the
+run's limits do not bound it. A daemon that exits during the run is not started again,
+and its output is root's inside the enclosure, not the agent's to read. Three guarantees
+read differently under it, and every other stands as written:
 
 - *no added capabilities*: the agent has none, and none to gain. The enclosure's root has
   every capability inside its user namespace, and nothing of the machine's;
@@ -7889,12 +8134,21 @@ and nothing else, and what they reach is decided and recorded as the agent's tra
 The daemon pulls through the proxy, so a registry is a host the policy allows. Those
 containers do not resolve the relay's name: the agent's docker configuration,
 `DOCKER_CONFIG` at `/run/qory/docker` unless the enclosure's environment has a non-empty
-`DOCKER_CONFIG`, the image's included, sets the proxy for them by its address. The
-directory and its `config.json` belong to the agent's user, mode 0700 and 0600, inside
-`/run/qory`, which belongs to root with mode 0755: the agent's user passes through it
-and cannot write in it. The helper sets these owners and modes whatever the umask, and
-on a `/run/qory` already in the image, and refuses a link in either place. The
-containers the agent starts get the run's bundle only when the agent mounts it into
+`DOCKER_CONFIG`, the image's included, sets the proxy for them by its address, with no
+user name or password. The docker command passes that proxy to every container it
+starts and, as `HTTP_PROXY` and `HTTPS_PROXY` build arguments, to every build, so a
+`RUN` step that writes its environment into a layer writes no proxy password. Through
+that proxy a container the agent starts reaches the hosts the policy allows; its
+requests to the route to the caller go to the gateway's proxy (§The route to the
+caller), and its requests to the run API get the forwarder's `403`
+`run_api_no_session` (§The run API, The session). The agent's environment keeps
+the session's proxy password: an agent that copies it into an image on purpose can, and
+the password works only while that session runs and from its agent container's address.
+The directory and its `config.json` belong to the agent's user, mode 0700 and 0600,
+inside `/run/qory`, which belongs to root with mode 0755: the agent's user passes
+through it and cannot write in it. The helper sets these owners and modes whatever the
+umask, and on a `/run/qory` already in the image, and refuses a link in either place.
+The containers the agent starts get the run's bundle only when the agent mounts it into
 them, and they inherit `no-new-privileges`, so a setuid program in them gains nothing.
 Docker in Docker with `--privileged`, and the machine's socket, stay refused. gVisor
 breaks the list: its daemon inside starts only with every capability added.
@@ -7949,8 +8203,8 @@ the option experimental.
 | `fixtures/signed/` | signed requests, one per file, under the fixture access key secret, with the status a receiver returns and the code of a coded refusal: discovery, batches, registrations and a reload | the receiver, replaying each in the order of their names with its clock at `1700000000` and checking each answer's signature |
 | `fixtures/run/<id>/` | recorded runs, `events.jsonl` and `output.log` each, each run opened and joined by one session, or by two where this row states it: four closed, one on a developer machine, with a line of host work, which has no `session`, `session` `1` on each `dev.qory.run.log`, `dev.qory.run.resized` and runtime event of its session, and a `harness` of a 40-character commit, one behind a wall that reaches a tool started with an argument, with a credential an adapter mints, and one behind a wall in an image its policy names by reference, with its workspace at `/workspace`, its `join`, `image` and `wall` steps, a `harness` of a 64-character commit and a `dev.qory.session.exited` with `peak_memory_bytes` and `cpu_time_ms`, and one with two steps of host work, a `fetch` and a `compose`, each with its `dev.qory.run.log` lines with `step`, then the `join` step of its session; and one whose starter ended it with no outcome while its session ran, with the gateway's `dev.qory.session.exited` and `dev.qory.run.exited`, each `cancelled` with `stopped` and `exit_code` `-1`; and one joined by two sessions behind a wall, the second with no runtime and `bare: true`, whose `join` and `wall` steps lie inside a `copy` step | `event.schema.json` per line, plus the sequence, source and concatenation rules, that every `dev.qory.run.exited` contains `state` and `exit_code`, and that the sessions are numbered from 1, each `dev.qory.session.started` followed by its `dev.qory.session.exited` before the next one and before `dev.qory.run.exited`, and that a `dev.qory.run.log`, `dev.qory.run.resized` or runtime event with `session` lies inside that session, and that the steps are numbered from 1 after `dev.qory.run.started`, each `dev.qory.run.step_exited` once after its `dev.qory.run.step_started`, a `dev.qory.run.log` with `step` between the two, every step ended before a `dev.qory.run.exited` the close wrote, a `join` step outside every session with no session starting during it, an `image` or `wall` step inside a session, a session's `dev.qory.run.log` with `step` in an `image` or `wall` step only, and one step open at a time, apart from a `join`, `image`, `wall` or `setup` step that starts and ends inside an open `copy` step, a session inside a `copy` step with `bare: true`, and no session running when a `copy` step exits |
 | `fixtures/run/about-*.json` | the `about` of `dev.qory.run.started` (§What a run is about): accepted ones, with a title alone, with every member and `details` 4 levels deep, with a `type` of two words and one of a dotted name; and refused ones, `about-refused-<reason>.json`, one per bound. A refused one named `about-refused-beyond-schema-<reason>.json` breaks a rule only Forager checks, and passes the schema: a `kind` of 64 characters and 128 bytes, two subjects with the same `type` and `ref`, a `url` with no host, a `url` with a user name and password, `details` over 8192 bytes as the event contains it, and `details` with a member name twice | the `about` of `events/run.started.schema.json`, expecting a failure for each refused one the name does not mark beyond the schema; the session's check, `session.CheckAbout`, expecting a failure for every refused one |
-| `fixtures/link/` | documents of the gateway's link, each named after its schema: the discovery of the local link and of a separate gateway, each with its `proxy`, a run request without a wall, one with a wall and its `images`, and one with a narrowing as well, one with `images.allow` and a policy that sets its image by reference, a run answer with a wall, its labels, `placeholders`, `reserved`, `credential_hosts`, `image`, `applied` and `certificate_authority`, one with a wall and an `image` whose default is a reference but no `certificate_authority`, one with an image by reference, its `reference` and `relay_image`, one whose `credential_hosts` has an API credential from the server with its `auth`, `format` and `endpoint`, with `default_model_provider_credential_name`, one without a wall, with its `stack_proxy_secret`, and one without a policy, each with its `applied`, one of a run with a push credential, with its `push_proxy_secret` and the push credential's item in `applied` with `purpose: push`, one without a wall whose gateway holds a credential, with its `placeholders`, `credential_hosts` and `certificate_authority` and no `image`, one of a run with a control plane, with its `run_api`, one that continues a paused run, with its `resume`, one behind a separate gateway, without labels, `proxy_secret` and `stack_proxy_secret`, a reload answer with and without a policy, each with its `applied`, and one whose `applied` has `ceiling_paths`, a batch of a session's events without `sequence`, its `dev.qory.run.started` and `dev.qory.session.started` first, a batch of the `dev.qory.run.refused` of a session's code, a batch of a `dev.qory.session.exited` and a `dev.qory.run.exited` with `timeout`, `cancelled`, the run's with exit code `124`, two with `interrupted`, `cancelled`, one with the runtime's exit status and one with its signal, one of a refused join, `mount_mode_conflict`, one of a failure at the join after `dev.qory.session.started`, `failed` with `exit_code` `-1` and no reason, one of the wall's refusal at the join after `dev.qory.session.started`, `failed` with `exit_code` `-1` and `image_user_root`, one with `image_missing`, one each with `image_access_denied`, `image_rate_limited` and `image_registry_unreachable`, and one of a run closed with `no_session` after a line of host work, one of a run closed with `no_session` after a `fetch` step that failed with exit status `128`, `link-batch-step-failed.json`, one of a run closed with `no_session` after a `build` step and its `dev.qory.run.built` with `environment_image` and `base`, `link-batch-built.json`, one of a `push` step after a `dev.qory.session.exited`, before the `dev.qory.run.exited`, `link-batch-push-step.json`, one of a `machine` step, `start machine`, with the machine's start lines, right after `dev.qory.run.started`, `link-batch-machine-step.json`, one of a `copy` step after a `dev.qory.session.exited`, before the `dev.qory.run.exited`, `link-batch-copy-step.json`, one with a session's two decisions of the route to `host.qory.invalid`, a request the handler answered with `202` and one with no session running, `503`, `link-batch-qory-host.json`, one of a session with no runtime, with `bare`, `link-batch-session-bare.json`, a join request with `passes` and `model_key`, with `model_provider_credential_name` too, and with `model_key` false, a join answer with `model_provider_credential_name` and one of a run with no model key, a batch answer with `stop` and one with no member, a batch of a `dev.qory.session.exited` with `model_key_limit`, a `push` step and the run's `dev.qory.run.exited`, each `paused` with `model_key_limit`, `link-batch-exited-model-key-limit.json`, one of a `dev.qory.session.exited` `paused` with `model_key_limit` and the runtime's exit status, and one of two `dev.qory.session.transcript` chunks, `link-batch-session-transcript.json`, one of a `dev.qory.session.resume` of each state, `link-batch-session-resume-restored.json`, `link-batch-session-resume-not-restored.json` with its `fix` and `cause`, and `link-batch-session-resume-not-asked.json`, and refusals: `run_closed`, `session_lost` with its `state` and `reason`, `stopped` with `cancelled` and `stopped` and with the starter's `failed` and `checks_failed`, `batch_refused` with its `state` and `reason`, `placeholder_conflict`, `image_unknown`, `image_not_allowed`, `tool_unknown`, `wall_required` and `internal`, once with a `message` of one line and once with one that spans lines, `run_key_invalid` and `run_attached`, from `gateway`, each with today's text as its `message` but `run_closed`, which shows it optional, and the signed `409` `instance_limit` to the registration and `run_key_expired` to the attach from `apiary` with Qory Apiary's `run.url` in its `message`, each the body alone; a batch answer with `stop` `model_key_switch` and one with `model_key_unauthorized`; a batch of a `dev.qory.session.exited`, a `push` step and the run's `dev.qory.run.exited`, each `paused` with `model_key_switch`, and the same `failed` with `model_key_unauthorized`, and one of a `dev.qory.session.exited` alone with each; a batch of a `dev.qory.run.exited` with a member that its schema does not define | the `link-*.schema.json` its name starts with |
-| `fixtures/invalid/` | documents that fail their schema, whose name is `<schema>-<reason>`, a session's `dev.qory.run.exited` with `timeout` and `succeeded`, one with `timeout` and an exit code other than `124`, and one with `interrupted` and `failed`, a `dev.qory.run.started` opened by a session or with a runtime member, a `dev.qory.run.log` whose `session` is `0` or whose `step` is `0` and a `dev.qory.runtime.started` whose `session` is text, a `dev.qory.run.step_started` with a `kind` outside the list, with no `name` or numbered `0`, a `dev.qory.run.step_exited` with no `state`, with a `state` outside the three, `paused` among them, with an `exit_code` of `-2` or with no `duration_ms`, a `dev.qory.session.started` whose `bare` is `false`, one whose `harness` is empty, has a member it does not define or a commit of 39 characters, a `dev.qory.session.exited` `cancelled` with no reason, `succeeded` with exit status 1, of a refused join with exit status 1, with `stopped` and an exit status, `cancelled` with `gateway_lost`, with `peak_memory_bytes` on a refused join, with a `cpu_time_ms` of `-1`, with a `peak_memory_bytes` of `1.5` and with one of 2^53, and, in a session's batch, with `stopped`, `succeeded` with no exit status and `cancelled` with a refusal's code, a run configuration whose `image` has a tag, one whose `image` is the machine's name for one, and one whose `stack_hosts` entry is a URL, a run configuration with an API credential that has `purpose`, with a `purpose` outside the three, and with a `harness_hidden` of text, a run configuration whose host credential has `steps` of `write`, one whose credential with `steps` has an item without `paths`, and one whose API credential has `steps`, a run configuration whose host credential's `apply` item has `methods` that are empty, list a method twice, list `get` or `FETCH`, or are a string, and an adapter's answer whose `apply` item has such `methods`, a `dev.qory.run.egress` with a `channel` other than `stack`, `push`, `run_api` and `qory_host`, a run answer whose `push_proxy_secret` is too short, a run answer whose `credential_hosts` entry has `group` and no `format`, a reload answer with a `push_proxy_secret`, and a `dev.qory.run.policy_applied` whose credential has `hosts` and no `scheme`, or `name` alone, a descriptor rule whose `data` maps `session`, `line`, `truncated` or `summary`, or a member of `session`, a descriptor rule whose `set` sets `session` or a field to an object, whose `from_started` lists `agent_id`, is on a rule of the hooks source or on one of `dev.qory.runtime.started`, and a rule with none of `data`, `set` and `from_started`, a descriptor rule whose `sum` sets `summary`, has no `over`, an `over` that is no dotted path or no `fields`, a descriptor with the type `dev.qory.runtime.message`, a descriptor whose `tools` has no `summary` or a member it does not define, whose `tools.summary` is a list, is empty, has an empty tool name, or has a path that is a number or not a dotted path, a `dev.qory.runtime.text` with no `kind`, a `kind` outside the list, `truncated: false` or a `text` over 64 KiB, a `dev.qory.runtime.tool_result` with no `content`, a `content` that is an object or text over 64 KiB, `truncated: false` or an `agent_type`, a `dev.qory.runtime.tool_denied` with no `tool_use_id` or with a `summary`, a `dev.qory.runtime.tool_started` whose `summary` is a list or over 1 KiB, a runtime event whose `line` is `0` or text, and a `dev.qory.runtime.message`, a run configuration whose API credential has a `pause_for_s` of `0` or of `604801`, a `resets_at` or a `cooldown_until` that is no time, a `use_up_to_percent` of `0` or of `100`, `use_up_to_percent` without `use_up_to_windows`, `use_up_to_windows` without `use_up_to_percent`, an empty `use_up_to_windows`, or one with 12 windows, a window twice or a window in upper case, with seven API credentials, an API credential with no `group`, a host credential with `group`, with a host credential that has `pause_for_s` or `use_up_to_percent` with `use_up_to_windows`, and whose `resume` has no `session_id`, a `run_id` in upper case, or `runs` that are empty, list a run twice, list 257 runs or list a run in upper case, a model keys report whose entry has a `utilization` of `101`, a `status` or a `source` outside the list, a `window` in upper case, `rejected` with no `cooldown_until`, `cooldown_until` with another status, or no `observed_at`, or whose `time` has a fraction or whose `session` is `0`, a model keys answer with no `version`, a link batch answer whose `stop` has no reason or `timeout`, a `dev.qory.session.exited` `failed` or `cancelled` with `model_key_limit`, in an event and in a session's batch, a `dev.qory.session.exited` `paused` with no reason or with `stopped` and exit code `-1`, a session's `dev.qory.run.exited` `failed` or `cancelled` with `model_key_limit` or `paused` with no reason, a run outcome and a batch answer's `end` `paused`, a link refusal whose `state` is `paused`, a `dev.qory.session.transcript` numbered `0`, with an `offset` of `-1`, with no `session_id` or with `bytes` over 32 KiB, a `dev.qory.session.resume` `not_restored` with no `fix`, `restored` with a `cause`, with a `state` outside the three or with a `cause` over 2048 characters, a descriptor whose `resume` has no `args`, a relative `prefix` or a `path` without `{session_id}`, a descriptor whose agent place of an agent's effort has both `frontmatter` and `toml` or neither, one whose `model.agent` has `values` or both keys, a `dev.qory.run.target_write` with a `state` outside the four, with no `path`, with an empty `system`, with a `ref` or with a `request_id` in upper case, and a link batch with a `dev.qory.run.target_write`, among them; and, named `<schema>-beyond-schema-<reason>`, documents that break a rule only the gateway checks, or for a descriptor the session, or for key shapes `mask.Merge`, and pass the schema: a session's `dev.qory.run.exited` `succeeded` with a reason of the starter's, a link batch with a `dev.qory.run.egress` of the gateway's, a CONNECT with no channel, and one each of the route to `host.qory.invalid` with another channel, rule, host or port, a run configuration whose harness credential has `placeholders`, a run configuration whose push credential has `placeholders`, a run configuration whose harness credential, and one whose push credential, has `steps`, a run configuration whose default model provider credential has a `cooldown_until` in 2099, one whose two keys of one group have two endpoints, one whose `resume.runs` ends in another run than `resume.run_id`, and a descriptor rule that sets a field in both `data` and `sum`, or a field and a member of it, or a field in both `set` and `sum`; for model keys of another format, an API credential whose `account_header` or `account_claim` comes alone, without `oauth`, with `oauth` false or beside a header scheme, or is out of its grammar, an `account_header` that is a reserved header or `Authorization`, an `account_claim` of `/` alone or with a control character, and whose `paths` are empty, 33, twice, with an inner `*`, with a `{` or `}` outside a `{}` segment or relative; a secrets request and a model keys report whose `unauthorized` is empty, of 7 or out of its grammar; a `dev.qory.session.exited` and a `dev.qory.run.exited`, in an event and in a link batch, with `model_key_switch` and another state than `paused`, or with `model_key_unauthorized` and another state than `failed`; and a descriptor whose endpoint is a flag or two places, whose `config` breaks its grammar or its limits, whose model key or declared secret has an `account_header`, or whose `resume` has a `prefix` with `*` or an empty `after`; and a run configuration whose API credential's `auth` has a `must_understand` that lists a member the schema does not define, and a `dev.qory.run.exited` and an adapter's answer with such a list; and key shapes: a list that is empty or missing, with a member it does not define, or whose shape has a `name` in upper case, with two hyphens in a row or a hyphen at the end, an empty `prefix` or one with a space, an empty `alphabet` or one with a space or a letter outside ASCII, a `min` of 7 or a fraction, a `max` of 4097, `any_case` or `word_start` as text, a `pattern` member, or no `blank` or no `word_start`, and, beyond the schema, which `mask.Merge` checks, a `name` twice or of 65 characters, a `prefix` of 65, a `max` below the `min`, a `max` of 257 for a `prefix` whose bytes are all in the `alphabet`, 65 shapes, and an `alphabet` with a `-` inside that joins no range, a `-` first, a range down or a range to `-` | the schema the name starts with, expecting a failure, and a pass for each one the name marks beyond the schema |
+| `fixtures/link/` | documents of the gateway's link, each named after its schema: the discovery of the local link and of a separate gateway, each with its `proxy`, a run request without a wall, one with a wall and its `images`, one with `images.start` as well, and one with a narrowing as well, one with `images.allow` and a policy that sets its image by reference, a run answer with a wall, its labels, `placeholders`, `reserved`, `credential_hosts`, `image`, `applied` and `certificate_authority`, one with a wall and an `image` whose default is a reference but no `certificate_authority`, one with an image by reference, its `reference` and `relay_image`, one whose `credential_hosts` has an API credential from the server with its `auth`, `format` and `endpoint`, with `default_model_provider_credential_name`, one without a wall, with its `stack_proxy_secret`, and one without a policy, each with its `applied`, one of a run with a push credential, with its `push_proxy_secret` and the push credential's item in `applied` with `purpose: push`, one without a wall whose gateway holds a credential, with its `placeholders`, `credential_hosts` and `certificate_authority` and no `image`, one of a run with a control plane, with its `run_api`, one that continues a paused run, with its `resume`, one behind a separate gateway, without labels, `proxy_secret` and `stack_proxy_secret`, a reload answer with and without a policy, each with its `applied`, and one whose `applied` has `ceiling_paths`, a batch of a session's events without `sequence`, its `dev.qory.run.started` and `dev.qory.session.started` first, a batch of the `dev.qory.run.refused` of a session's code, a batch of a `dev.qory.session.exited` and a `dev.qory.run.exited` with `timeout`, `cancelled`, the run's with exit code `124`, two with `interrupted`, `cancelled`, one with the runtime's exit status and one with its signal, one of a refused join, `mount_mode_conflict`, one of a failure at the join after `dev.qory.session.started`, `failed` with `exit_code` `-1` and no reason, one of the wall's refusal at the join after `dev.qory.session.started`, `failed` with `exit_code` `-1` and `image_user_root`, one with `image_missing`, one each with `image_access_denied`, `image_rate_limited` and `image_registry_unreachable`, and one of a run closed with `no_session` after a line of host work, one of a run closed with `no_session` after a `fetch` step that failed with exit status `128`, `link-batch-step-failed.json`, one of a run closed with `no_session` after a `build` step and its `dev.qory.run.built` with `environment_image` and `base`, `link-batch-built.json`, one of a `push` step after a `dev.qory.session.exited`, before the `dev.qory.run.exited`, `link-batch-push-step.json`, one of a `machine` step, `start machine`, with the machine's start lines, right after `dev.qory.run.started`, `link-batch-machine-step.json`, one of a `copy` step after a `dev.qory.session.exited`, before the `dev.qory.run.exited`, `link-batch-copy-step.json`, one with a session's two decisions of the route to `host.qory.invalid`, a request the handler answered with `202` and one with no session running, `503`, `link-batch-qory-host.json`, one of a session with no runtime, with `bare`, `link-batch-session-bare.json`, a join request with `passes` and `model_key`, with `model_provider_credential_name` too, and with `model_key` false, a join answer with `model_provider_credential_name` and one of a run with no model key, a batch answer with `stop` and one with no member, a batch of a `dev.qory.session.exited` with `model_key_limit`, a `push` step and the run's `dev.qory.run.exited`, each `paused` with `model_key_limit`, `link-batch-exited-model-key-limit.json`, one of a `dev.qory.session.exited` `paused` with `model_key_limit` and the runtime's exit status, and one of two `dev.qory.session.transcript` chunks, `link-batch-session-transcript.json`, one of a `dev.qory.session.resume` of each state, `link-batch-session-resume-restored.json`, `link-batch-session-resume-not-restored.json` with its `fix` and `cause`, and `link-batch-session-resume-not-asked.json`, and refusals: `run_closed`, `session_lost` with its `state` and `reason`, `stopped` with `cancelled` and `stopped` and with the starter's `failed` and `checks_failed`, `batch_refused` with its `state` and `reason`, `placeholder_conflict`, `image_unknown`, `image_not_allowed`, `tool_unknown`, `wall_required` and `internal`, once with a `message` of one line and once with one that spans lines, `run_key_invalid` and `run_attached`, from `gateway`, each with today's text as its `message` but `run_closed`, which shows it optional, and the signed `409` `instance_limit` to the registration and `run_key_expired` to the attach from `apiary` with Qory Apiary's `run.url` in its `message`, each the body alone; a batch answer with `stop` `model_key_switch` and one with `model_key_unauthorized`; a batch of a `dev.qory.session.exited`, a `push` step and the run's `dev.qory.run.exited`, each `paused` with `model_key_switch`, and the same `failed` with `model_key_unauthorized`, and one of a `dev.qory.session.exited` alone with each; a batch of a `dev.qory.run.exited` with a member that its schema does not define | the `link-*.schema.json` its name starts with |
+| `fixtures/invalid/` | documents that fail their schema, whose name is `<schema>-<reason>`, a session's `dev.qory.run.exited` with `timeout` and `succeeded`, one with `timeout` and an exit code other than `124`, and one with `interrupted` and `failed`, a `dev.qory.run.started` opened by a session or with a runtime member, a `dev.qory.run.log` whose `session` is `0` or whose `step` is `0` and a `dev.qory.runtime.started` whose `session` is text, a `dev.qory.run.step_started` with a `kind` outside the list, with no `name` or numbered `0`, a `dev.qory.run.step_exited` with no `state`, with a `state` outside the three, `paused` among them, with an `exit_code` of `-2` or with no `duration_ms`, a `dev.qory.session.started` whose `bare` is `false`, one whose `harness` is empty, has a member it does not define or a commit of 39 characters, a `dev.qory.session.exited` `cancelled` with no reason, `succeeded` with exit status 1, of a refused join with exit status 1, with `stopped` and an exit status, `cancelled` with `gateway_lost`, with `peak_memory_bytes` on a refused join, with a `cpu_time_ms` of `-1`, with a `peak_memory_bytes` of `1.5` and with one of 2^53, and, in a session's batch, with `stopped`, `succeeded` with no exit status and `cancelled` with a refusal's code, a run configuration whose `image` has a tag, one whose `image` is the machine's name for one, and one whose `stack_hosts` entry is a URL, a run configuration with an API credential that has `purpose`, with a `purpose` outside the three, and with a `harness_hidden` of text, a run configuration whose host credential has `steps` of `write`, one whose credential with `steps` has an item without `paths`, and one whose API credential has `steps`, a run configuration whose host credential's `apply` item has `methods` that are empty, list a method twice, list `get` or `FETCH`, or are a string, and an adapter's answer whose `apply` item has such `methods`, a `dev.qory.run.egress` with a `channel` other than `stack`, `push`, `run_api` and `qory_host`, a run answer whose `push_proxy_secret` is too short, a run answer whose `credential_hosts` entry has `group` and no `format`, a reload answer with a `push_proxy_secret`, and a `dev.qory.run.policy_applied` whose credential has `hosts` and no `scheme`, or `name` alone, a descriptor rule whose `data` maps `session`, `line`, `truncated` or `summary`, or a member of `session`, a descriptor rule whose `set` sets `session` or a field to an object, whose `from_started` lists `agent_id`, is on a rule of the hooks source or on one of `dev.qory.runtime.started`, and a rule with none of `data`, `set` and `from_started`, a descriptor rule whose `sum` sets `summary`, has no `over`, an `over` that is no dotted path or no `fields`, a descriptor with the type `dev.qory.runtime.message`, a descriptor whose `tools` has no `summary` or a member it does not define, whose `tools.summary` is a list, is empty, has an empty tool name, or has a path that is a number or not a dotted path, a `dev.qory.runtime.text` with no `kind`, a `kind` outside the list, `truncated: false` or a `text` over 64 KiB, a `dev.qory.runtime.tool_result` with no `content`, a `content` that is an object or text over 64 KiB, `truncated: false` or an `agent_type`, a `dev.qory.runtime.tool_denied` with no `tool_use_id` or with a `summary`, a `dev.qory.runtime.tool_started` whose `summary` is a list or over 1 KiB, a runtime event whose `line` is `0` or text, and a `dev.qory.runtime.message`, a run configuration whose API credential has a `pause_for_s` of `0` or of `604801`, a `resets_at` or a `cooldown_until` that is no time, a `use_up_to_percent` of `0` or of `100`, `use_up_to_percent` without `use_up_to_windows`, `use_up_to_windows` without `use_up_to_percent`, an empty `use_up_to_windows`, or one with 12 windows, a window twice or a window in upper case, with seven API credentials, an API credential with no `group`, a host credential with `group`, with a host credential that has `pause_for_s` or `use_up_to_percent` with `use_up_to_windows`, and whose `resume` has no `session_id`, a `run_id` in upper case, or `runs` that are empty, list a run twice, list 257 runs or list a run in upper case, a model keys report whose entry has a `utilization` of `101`, a `status` or a `source` outside the list, a `window` in upper case, `rejected` with no `cooldown_until`, `cooldown_until` with another status, or no `observed_at`, or whose `time` has a fraction or whose `session` is `0`, a model keys answer with no `version`, a link batch answer whose `stop` has no reason or `timeout`, a `dev.qory.session.exited` `failed` or `cancelled` with `model_key_limit`, in an event and in a session's batch, a `dev.qory.session.exited` `paused` with no reason or with `stopped` and exit code `-1`, a session's `dev.qory.run.exited` `failed` or `cancelled` with `model_key_limit` or `paused` with no reason, a run outcome and a batch answer's `end` `paused`, a link refusal whose `state` is `paused`, a `dev.qory.session.transcript` numbered `0`, with an `offset` of `-1`, with no `session_id` or with `bytes` over 32 KiB, a `dev.qory.session.resume` `not_restored` with no `fix`, `restored` with a `cause`, with a `state` outside the three or with a `cause` over 2048 characters, a descriptor whose `resume` has no `args`, a relative `prefix` or a `path` without `{session_id}`, a descriptor whose agent place of an agent's effort has both `frontmatter` and `toml` or neither, one whose `model.agent` has `values` or both keys, a `dev.qory.run.target_write` with a `state` outside the four, with no `path`, with an empty `system`, with a `ref` or with a `request_id` in upper case, and a link batch with a `dev.qory.run.target_write`, among them; and, named `<schema>-beyond-schema-<reason>`, documents that break a rule only the gateway checks, or for a descriptor the session, or for key shapes `mask.Merge`, and pass the schema: a session's `dev.qory.run.exited` `succeeded` with a reason of the starter's, a link batch with a `dev.qory.run.egress` of the gateway's, a CONNECT with no channel, and one each of the route to `host.qory.invalid` with another channel, rule, host or port, a link run request whose `images.start` names none of its `definitions`, a run configuration whose harness credential has `placeholders`, a run configuration whose push credential has `placeholders`, a run configuration whose harness credential, and one whose push credential, has `steps`, a run configuration whose default model provider credential has a `cooldown_until` in 2099, one whose two keys of one group have two endpoints, one whose `resume.runs` ends in another run than `resume.run_id`, and a descriptor rule that sets a field in both `data` and `sum`, or a field and a member of it, or a field in both `set` and `sum`; for model keys of another format, an API credential whose `account_header` or `account_claim` comes alone, without `oauth`, with `oauth` false or beside a header scheme, or is out of its grammar, an `account_header` that is a reserved header or `Authorization`, an `account_claim` of `/` alone or with a control character, and whose `paths` are empty, 33, twice, with an inner `*`, with a `{` or `}` outside a `{}` segment or relative; a secrets request and a model keys report whose `unauthorized` is empty, of 7 or out of its grammar; a `dev.qory.session.exited` and a `dev.qory.run.exited`, in an event and in a link batch, with `model_key_switch` and another state than `paused`, or with `model_key_unauthorized` and another state than `failed`; and a descriptor whose endpoint is a flag or two places, whose `config` breaks its grammar or its limits, whose model key or declared secret has an `account_header`, or whose `resume` has a `prefix` with `*` or an empty `after`; and a run configuration whose API credential's `auth` has a `must_understand` that lists a member the schema does not define, and a `dev.qory.run.exited` and an adapter's answer with such a list; and key shapes: a list that is empty or missing, with a member it does not define, or whose shape has a `name` in upper case, with two hyphens in a row or a hyphen at the end, an empty `prefix` or one with a space, an empty `alphabet` or one with a space or a letter outside ASCII, a `min` of 7 or a fraction, a `max` of 4097, `any_case` or `word_start` as text, a `pattern` member, or no `blank` or no `word_start`, and, beyond the schema, which `mask.Merge` checks, a `name` twice or of 65 characters, a `prefix` of 65, a `max` below the `min`, a `max` of 257 for a `prefix` whose bytes are all in the `alphabet`, 65 shapes, and an `alphabet` with a `-` inside that joins no range, a `-` first, a range down or a range to `-` | the schema the name starts with, expecting a failure, and a pass for each one the name marks beyond the schema |
 | `fixtures/enrolment/` | enrolment requests with a node's code, `qecn_`, one carrying one fingerprint and one carrying two, and a gateway's request with a gateway's code, `qecg_`, under the fixture gateway key, the answer, the answer to the gateway's request, the answer for an adapter's key, `answer-adapter.json`, and for a diagnostics key, `answer-diagnostics.json`, both unsigned, the signed refusals `key_limit` and `key_invalid`, each with one key and during a rotation with two, and the signed `429` `rate_limited` with one key | `enrolment.schema.json`; each proof under the fixture access key, the gateway's under the fixture gateway key, each answer's and refusal's signature under the fixture signing key, `answer-adapter.json` and `answer-diagnostics.json` being checked against the schema alone |
 | `fixtures/known-answers/` | `keys.json`, the fixture access key with its secret, instance id and X25519 keys, and the fixture signing keys, current and next; `signatures.json`, the request, enrolment and answer strings line by line with their signatures, a registration and a run API POST with `?session=3` among the requests, and its answer and the signed enrolment refusals among the answers; `discovery.json`, the body an answer signature covers; `registration.json` and `registration-answer.json`, the registration's body and its answer's; `small-order.json`, the public keys enrolment refuses; `keys.json`'s fixture gateway key, the seed being bytes 97 to 128, with its id `ak_f1xt0re00000000g`; `through-gateway.json`, the run key of `run-key-payload.json` and the requests and answers of a run through a gateway, line by line with their signatures, over `registration-gateway.json`, `registration-gateway-answer.json`, `attach.json`, `attach-answer.json`, `attach-run-configuration.json`, `discovery-gateway.json`, `outcome.json` and `outcome-answer.json`, and, for a fixed exporter value, a binding and an answer of the gateway on its link, signed under the fixture gateway key (Known answers of a run through a gateway, §The server) | `configuration.schema.json` for `discovery.json`, `run-registration.schema.json` for `registration.json` and `run-configuration.schema.json` for `registration-answer.json`, and each file of a run through a gateway against its schema, `run-key.schema.json` for the payload; each key recomputed from its seed, the files of a run through a gateway written again by `go generate ./runkey` and compared, each signature verified and signed again, each point checked with integer arithmetic |
 | `fixtures/sealed/` | the secrets request's fixture: `run-configuration.json`, a run configuration with two credentials; `secrets-request.json`, the request for them; `secrets-answer.json`, its envelope, sealed to the fixture access key with a fixed ephemeral key, bytes 33 to 64, and signed under the fixture signing key; `sealed-plaintext.json`, what it opens to; `vectors.json`, its `info`, `aad`, lengths and hashes and the refused cases; and under `invalid/` envelopes each refused at one step, a wrong `aad`, a wrong `info`, a bad signature, an `exp` past the window, an `exp` too far ahead, another digest, another run id, an unknown suite and a value for a credential not requested, and `plaintext-other-digest.json` and `plaintext-not-requested.json`, the plaintexts the cases of another digest and of a value not requested were sealed from | each file against its schema, and `invalid/` against `secrets-answer.schema.json`, which refuses only the unknown suite; each envelope sealed again with the standard library, its signature verified and signed again, and opened with `crypto/hpke`; each refused one at its step and at no step before |

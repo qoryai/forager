@@ -449,7 +449,7 @@ func (w *renewer) renewedAt(name string, at time.Time) {
 func (r *Run) replaceValue(name string, values sealed.Values) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.harnessGone(name) {
+	if r.harnessGone(name) || r.buildGoneLocked(name) {
 		return false
 	}
 	if r.unopened {

@@ -35,6 +35,13 @@ type remotePush struct {
 
 func newRemotePush(t *testing.T, doc string) *remotePush {
 	t.Helper()
+	return newRemotePushWith(t, doc, nil)
+}
+
+// newRemotePushWith is newRemotePush with prepare, when set, called on the control and
+// the gateway's Config before the gateway starts.
+func newRemotePushWith(t *testing.T, doc string, prepare func(*control, *gateway.Config)) *remotePush {
+	t.Helper()
 	certFile, keyFile, roots := testCertificate(t, t.TempDir())
 	pair, err := tls.LoadX509KeyPair(certFile, keyFile)
 	if err != nil {
@@ -62,6 +69,9 @@ func newRemotePush(t *testing.T, doc string) *remotePush {
 	// machine.
 	p.cfg = gateway.Config{Dir: t.TempDir(), Policy: &gateway.Policy{Version: 1, Egress: gateway.PolicyEgress{Mode: "enforce", Allow: []string{"localhost"}}}}
 	gateway.SetUpstreamRoots(&p.cfg, roots)
+	if prepare != nil {
+		prepare(c, &p.cfg)
+	}
 	p.r = startRemote(t, c, p.cfg)
 	return p
 }

@@ -195,10 +195,10 @@ func refused(err error, fail, quit func(error) error, own func(string, any), end
 
 // linkImages are the machine's images as the run request contains them.
 func linkImages(spec OpenSpec) *server.LinkImages {
-	if spec.Image == "" && len(spec.Images) == 0 {
+	if spec.Image == "" && spec.StartImage == "" && len(spec.Images) == 0 {
 		return nil
 	}
-	out := &server.LinkImages{Default: spec.Image, Allow: spec.ImagesAllow}
+	out := &server.LinkImages{Default: spec.Image, Start: spec.StartImage, Allow: spec.ImagesAllow}
 	for _, d := range spec.Images {
 		out.Definitions = append(out.Definitions, server.LinkImage{Name: d.Name, Ref: d.Ref, Runtime: d.Runtime, Docker: d.Docker})
 	}

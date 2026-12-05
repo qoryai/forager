@@ -35,7 +35,8 @@ import (
 // fetch: FetchImage writes no step and returns nil.
 //
 // An error before the step means nothing is written: the run has no wall, a session of
-// the run is running, the run is closed, a host step is open, a step fetched the image
+// the run is running, the run is closed, a host step is open, the run had its build
+// join and its image is not switched yet ([Run.SwitchImage]), a step fetched the image
 // already, or EngineProxy is not a loopback host:port with a password of the shape a
 // forwarder checks. A failure of the fetch writes its line in the step and ends the
 // step failed, or cancelled when ctx ended, with -1; an image whose user is root is a
@@ -56,6 +57,9 @@ func (r *Run) FetchImage(ctx context.Context) (err error) {
 	}
 	if r.hostStep != nil {
 		return fmt.Errorf("Exit step %d before the image's fetch: one host step is open at a time.", r.hostStep.n)
+	}
+	if err := r.imageReady("the image's fetch"); err != nil {
+		return err
 	}
 	if r.imageStep > 0 {
 		return fmt.Errorf("Fetch the run's image once: step %d fetched it.", r.imageStep)
@@ -135,9 +139,9 @@ func (r *Run) listenEngine(p *EngineProxy) (*forwarder, error) {
 	var fwd *forwarder
 	var err error
 	if r.remote == nil {
-		fwd, err = listenForwarder(p.Addr, r.disc.Proxy.Address, r.answer.ProxySecret, p.Password)
+		fwd, err = listenForwarding(p.Addr, forwarding{dial: dialTCP(r.disc.Proxy.Address), secret: r.answer.ProxySecret, password: p.Password, refuse: r.sessions})
 	} else {
-		fwd, err = listenForwarding(p.Addr, forwarding{dial: r.link.DialProxy, hold: gatewayHold, password: p.Password})
+		fwd, err = listenForwarding(p.Addr, forwarding{dial: r.link.DialProxy, hold: gatewayHold, password: p.Password, refuse: r.sessions})
 	}
 	if err != nil {
 		return nil, unlistened(p.Addr, err)

@@ -2,6 +2,7 @@ package linktest
 
 import (
 	"bufio"
+	"cmp"
 	"encoding/json"
 	"io"
 	"net"
@@ -100,6 +101,9 @@ type Fake struct {
 	onReload  func(runID string) Reply
 	onBatch   func([]map[string]any) Reply
 	onJoin    func(Join) Reply
+	// onSwitch serves POST <run.url>/<run_id>/image; switches are the requests.
+	onSwitch func(Switch) Reply
+	switches []Switch
 	// onTranscript serves GET <run.url>/<run_id>/transcript; transcripts are the run
 	// ids of those requests.
 	onTranscript func(runID string) Reply
@@ -134,6 +138,13 @@ type Join struct {
 	RunID    string
 	Request  server.LinkJoinRequest
 	Answered int
+}
+
+// Switch is one switch_image request the fake received: the run id of its path and the
+// reference of its body.
+type Switch struct {
+	RunID string
+	Ref   string
 }
 
 // StartFake starts a fake gateway with a heartbeat interval of one second, until the
@@ -223,6 +234,17 @@ func (f *Fake) Transcripts() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return slices.Clone(f.transcripts)
+}
+
+// OnSwitch replaces the answer to a switch_image request: by default a 200 with the
+// request's reference by reference, under no runtime, with no nested Docker.
+func (f *Fake) OnSwitch(h func(Switch) Reply) { f.mu.Lock(); f.onSwitch = h; f.mu.Unlock() }
+
+// Switches are the switch_image requests received, in order.
+func (f *Fake) Switches() []Switch {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.switches)
 }
 
 // Joins are the join requests received, in order.
@@ -399,7 +421,8 @@ func dialAddress(addr string) (net.Conn, error) {
 // RunAnswer is the fake's default answer to a run request on the local link: the
 // request's run id and labels, no policy, with the members of policy_applied of none,
 // the proxy secret ProxySecret, the stack proxy secret StackProxySecret, and behind a
-// wall the image the request's default names, none when it names none.
+// wall the image the request's start image names, or else its default, none when it
+// names neither.
 func RunAnswer(req server.LinkRunRequest) map[string]any {
 	labels := req.Labels
 	if labels == nil {
@@ -418,10 +441,12 @@ func RemoteRunAnswer(req server.LinkRunRequest) map[string]any {
 		"version": 1, "run_id": req.RunID,
 		"applied": map[string]any{"mode": "observe", "allow": []string{}, "deny": []string{}, "source": "none"},
 	}
-	if req.Wall && req.Images != nil && req.Images.Default != "" {
-		img := map[string]any{"ref": req.Images.Default}
+	if req.Wall && req.Images != nil && (req.Images.Default != "" || req.Images.Start != "") {
+		// The run starts in the start image when the request has one, as at a gateway.
+		name := cmp.Or(req.Images.Start, req.Images.Default)
+		img := map[string]any{"ref": name}
 		for _, d := range req.Images.Definitions {
-			if d.Name == req.Images.Default {
+			if d.Name == name {
 				img = map[string]any{"name": d.Name, "ref": d.Ref}
 				if d.Runtime != "" {
 					img["runtime"] = d.Runtime
@@ -511,6 +536,9 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 			f.mu.Unlock()
 			reply = h(j)
 			f.mu.Lock()
+		case req.Build:
+			// The gateway numbers no build join.
+			reply = Reply{Status: 200, Body: map[string]any{"version": 1, "build": true}}
 		default:
 			// A join with no model key gets none, as the gateway answers it.
 			model := req.ModelProviderCredentialName
@@ -523,8 +551,22 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 			}
 			reply = Reply{Status: 200, Body: a}
 		}
-		if reply.Status == 200 || reply.Status == 403 {
+		if (reply.Status == 200 || reply.Status == 403) && !req.Build {
 			f.numbered[id]++
+		}
+	case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, runPath+"/") && strings.HasSuffix(r.URL.Path, "/image"):
+		id := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, runPath+"/"), "/image")
+		var req server.LinkSwitchImageRequest
+		json.Unmarshal(body, &req)
+		sw := Switch{RunID: id, Ref: req.Ref}
+		f.switches = append(f.switches, sw)
+		if h := f.onSwitch; h != nil {
+			f.mu.Unlock()
+			reply = h(sw)
+			f.mu.Lock()
+		} else {
+			// The switched image: the reference, under no runtime of the machine's.
+			reply = Reply{Status: 200, Body: map[string]any{"version": 1, "image": map[string]any{"ref": req.Ref, "reference": true}}}
 		}
 	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, runPath+"/") && strings.HasSuffix(r.URL.Path, "/transcript"):
 		id := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, runPath+"/"), "/transcript")

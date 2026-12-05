@@ -47,9 +47,18 @@ type OpenSpec struct {
 	// wall.ca_env. Nil means [wall.DefaultCAEnv]. Behind a Wall the wall sets its names
 	// for the bundle inside instead.
 	CAEnv []string
-	// Image is the agent's image under a Wall when the policy selects none: the name
-	// of one of Images, or a reference.
+	// Image is the agent's image under a Wall when the policy selects none and
+	// StartImage is empty: the name of one of Images, or a reference. It is the
+	// machine's default: an image by reference, the image of a switch included
+	// ([Run.SwitchImage]), starts under its runtime, and the relay starts from it.
 	Image string
+	// StartImage, when set, is the image the run starts in when its policy selects none,
+	// in place of Image: the name of one of Images, never a reference. qory sets it for
+	// a building run to its machine's build image, so the run opens with nested Docker
+	// while the image it switches to still starts under Image's runtime. It needs a
+	// Wall; a name Images does not define is image_unknown, both refused at Open before
+	// the run request. A policy that selects an image wins over it.
+	StartImage string
 	// Images are the images this machine defines; the run's policy selects among them
 	// by name, as it selects credentials and tools, and a selection needs a Wall. The
 	// image the run's sessions start in is fixed at the open. The run request carries
@@ -455,8 +464,41 @@ type SessionSpec struct {
 	// that contains Dir is a refused join, mount_mode_conflict; a read-only one is the
 	// one bind. Join, AgentEnv and SetupEnv return an error before the join request, and
 	// write nothing, for WorkspaceReadOnly in a run with no Wall and beside Setup, which
-	// runs in the agent's container.
+	// runs in the agent's container. In a run that had a build join (Build), a Dir or
+	// one of Mounts, of either mode, that is, contains or lies inside the build join's
+	// Dir or one of its writable Mounts is a refused join, workspace_shared_with_build:
+	// the build session could write there.
 	WorkspaceReadOnly bool
+	// Build makes the join the run's build join: the session that builds the run's
+	// image, such as qory's prebuild, before [Run.SwitchImage] switches the run to that
+	// image. A run with a Wall takes one, before any other join, in the image it opened
+	// with, and then no other join, step, setup or fetch until the switch; a run with no
+	// Wall takes none, since it cannot switch. Its
+	// join request has build and no model key, and the gateway gives it no session
+	// number: the next join is session 1. It writes one step, of kind build_join, from
+	// before its join request until its launch exits, with the launch's output as the
+	// step's log and the launch's exit status as the step's exit_code, and no join, image
+	// or wall step and no session event. Its directory is sessions/build/. Leave Runtime,
+	// Setup and After empty: Join refuses each, since the build session has no runtime
+	// and its one step holds no other step. It gets QORY_RUN_ID, and no QORY_SESSION,
+	// QORY_RUN_API or QORY_HOST_URL.
+	//
+	// It gets none of the run's variables: none of the server's, Variables.Run,
+	// Variables.Machine or LaunchDefaults, by any name, an AGENT_ name and the server's
+	// QORY_RUN_SYSTEM and QORY_RUN_REPOSITORIES among them. OnVariables records each as
+	// lost, [WhyBuild]. LaunchFixed and Env reach it as they reach any session, so pass
+	// there only what the build needs; the names Forager, the wall and nested Docker set,
+	// such as the proxy variables, NO_PROXY, the CA variables and DOCKER_CONFIG, reach it
+	// too. The refusals of the variables, such as variable_reserved, apply as for any
+	// join.
+	//
+	// It gets no proxy password: its proxy variables inside are http://qory-proxy:3128
+	// with no user name or password, so no process of its container can read a password
+	// and write it into the image. It reaches the hosts the policy allows as any session
+	// does. Its requests to host.qory.invalid go to the gateway's proxy, which denies
+	// them, and its requests to the run API get the forwarder's 403
+	// link.RunAPINoSession: no session sent them.
+	Build bool
 	// ForagerFiles are the absolute paths of the caller's files that are Forager's,
 	// such as the directory of qory's forager.yaml with the access key secret. A walled
 	// session refuses a mount, or a workspace, that is, contains or lies inside one of
@@ -744,10 +786,11 @@ type Result struct {
 	// beside them.
 	Dir string
 	// SessionDir is the session's directory in Dir, sessions/<n>/ with n the session's
-	// number: its output.log, its preparation.sh and the files its runtime writes.
+	// number, or sessions/build/ for the build join: its output.log, its preparation.sh
+	// and the files its runtime writes.
 	SessionDir string
 	// Session is the session's number in the run, from 1, as the gateway's join answer
-	// gave it.
+	// gave it; 0 for the build join, which has no number.
 	Session int
 	// ExitCode is the runtime's, or -1 when a signal killed it, whatever State says.
 	ExitCode int

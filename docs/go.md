@@ -214,6 +214,84 @@ local link. Behind a separate gateway the forwarder reaches the gateway's one ad
 over TLS instead, where a bound connection opens the run's proxy with the run key: see
 [the session behind a separate gateway](#the-session-behind-a-separate-gateway).
 
+### The build join and the switch of the image
+
+A run that builds its image runs its build session first, then switches to the image the
+build made, then runs its agent sessions in that image. Set `OpenSpec.StartImage` to
+the name of the machine's build image, one of `OpenSpec.Images` with nested Docker, and
+keep `OpenSpec.Image` the machine's normal default: the run opens in the build image
+when its policy selects none, and the switched image starts under the default's runtime.
+A policy that selects an image wins over `StartImage`. `Open` refuses a `StartImage`
+without a `Wall`, and one that names none of `Images`, `image_unknown`, before the run
+request:
+
+```go
+openSpec.Image, openSpec.StartImage = "base", "build" // the default, and the build image with nested Docker
+run, err := session.Open(ctx, openSpec)                // opens in "build" when the policy selects no image
+// ...
+_, err = run.Join(ctx, session.SessionSpec{Build: true, Command: "/qory/helper", Args: buildArgs, Dir: work,
+	Mounts: []wall.Mount{{Path: out}}})
+img, err := run.SwitchImage(ctx, "registry.example/build/app@sha256:…")
+err = run.FetchImage(ctx)                // fetches img.Ref, as for any image by reference
+res, err := run.Join(ctx, agentSpec)     // session 1, in the switched image
+```
+
+1. **The build join.** A `Join` with `SessionSpec.Build` is the run's build join, before
+   any other join. Leave `Runtime`, `Setup` and `After` empty: `Join` refuses each. The
+   join request has `build: true` and no model key, and the gateway gives the build join
+   no number, so the agent's join after it is session 1. The session writes one step of
+   kind `build_join`, `build join`, from before the join request until the build
+   session's launch exits: the launch's output is the step's log and its exit status the
+   step's `exit_code`. It writes no `join`, `image` or `wall` step, no
+   `dev.qory.session.started`, `dev.qory.session.exited`, `dev.qory.session.resume` or
+   session `dev.qory.run.policy_applied`. The result has `Session` 0 and `SessionDir`
+   `sessions/build/` (`session.BuildDir`). The build session gets `QORY_RUN_ID`, and
+   neither `QORY_SESSION`, `QORY_RUN_API` nor `QORY_HOST_URL`, and no proxy password.
+   It gets none of the run's variables: none of the server's, `Variables.Run`,
+   `Variables.Machine` or `LaunchDefaults`, also by an `AGENT_` name, the server's
+   `QORY_RUN_SYSTEM` and `QORY_RUN_REPOSITORIES` among them. `OnVariables` records each
+   as lost, `session.WhyBuild` (`build`), and `AgentEnv` of the build join's spec
+   leaves them out too. `LaunchFixed` and `Env` reach it as they reach any session, so
+   pass there only what the build needs. The names Forager, the wall and nested Docker
+   set still reach it: the proxy variables, `NO_PROXY`, the CA variables and
+   `DOCKER_CONFIG`.
+   A run with no wall takes no build join, since it cannot switch: "Open the run with a
+   wall for the build join". A run whose setup container still runs takes none either,
+   since the container would get the build-only credential: "Call RemoveSetup before
+   the build join"; and `Setup` during the build join is refused, as during any join. When the build join fails, such as on the gateway's refusal
+   of its join request, the failure's line is the step's last log line, and the step
+   ends failed. When its join request got no answer, the gateway may have taken it:
+   every call after it but `Close` returns "Open a new run: the gateway may have taken
+   the build join".
+2. **The switch.** `Run.SwitchImage(ctx, ref)` sends the link's `switch_image` with ref,
+   a reference pinned by digest, and returns the image the gateway decided: ref, under
+   the runtime of the machine's default image, `OpenSpec.Image`, never the
+   `StartImage`'s, with no nested Docker. The session then removes the run's wall and
+   starts it again for that image, with a new forwarder that gets the run API check
+   when `SetRunAPICheck` set one, before or after the build join. It then reloads the
+   run's configuration, which no longer has the build-only credential, and records its
+   `dev.qory.run.policy_applied`, before `SwitchImage` returns. When that reload fails,
+   `SwitchImage` returns "Call SwitchImage again with the same reference", and joins and
+   steps return the same until it loads. The run's credential hosts are the switch answer's
+   from then on, so the build-only credential's hosts count neither for `FetchImage`
+   nor for a join. The same ref again returns the same image. Another ref
+   after a switch returns "Open a new run to switch to another image", with no request.
+   A reference the gateway refuses is a `*session.Refusal` with its code:
+   `image_not_pinned` for one not pinned by digest, `image_not_allowed` for one under
+   none of the machine's allowed prefixes.
+3. **Before the switch.** In a run that had its build join, `Join`, `RunStep`, `Setup`
+   and `FetchImage` return "Call SwitchImage before …" and write nothing, and so does a
+   second build join ("Open a new run to build again"). `AgentEnv` and `SetupEnv` return
+   the same errors as `Join` for their spec. `SwitchImage` refuses a run with no build
+   join, a setup container that still runs, and a call while the build session runs. When the wall did not start again in the switched
+   image, call `SwitchImage` again with the same ref: until then, joins and steps return
+   "Call SwitchImage again".
+4. **A read-only session after a build.** A join with `WorkspaceReadOnly` whose `Dir`,
+   or one of whose `Mounts` of either mode, is, contains or lies inside the build join's
+   `Dir` or one of its writable `Mounts` is a refused join,
+   `workspace_shared_with_build`, with its `dev.qory.session.exited`. A read-only mount
+   of the build join is no such place.
+
 ### The host proxy
 
 `(*session.Run).HostProxy` starts a forwarder on loopback for programs on the host,
@@ -1008,7 +1086,11 @@ bodies, or the first 1 MiB of each body and answer. A file streams, so it takes 
 Call `Run.SetRunAPICheck` to check each POST that a program behind the wall sends to the
 run API, the agent's or a setup command's, before anything of it reaches the gateway.
 The program gets a refusal at once, and can correct its push. Call it after `Open`, once
-you know whether the run has checks, and before `Setup` and the first `Join`:
+you know whether the run has checks, and before `Setup`, the first `RunStep` and the
+first numbered `Join`. In a run that builds its image you may call it after the build
+join and after `SwitchImage` too: the build session's POSTs get the forwarder's `403`
+`run_api_no_session` before any check, and the switch starts the wall again with a new
+forwarder, which gets the check, also one set before the build join:
 
 ```go
 err := run.SetRunAPICheck(func(ctx context.Context, req session.RunAPIRequest) (*session.RunAPIRefusal, error) {
@@ -1031,14 +1113,19 @@ If you do not call it, the run's forwarder passes every POST on unchecked. It re
 request per connection either way, to set the session on each request to the run API:
 plain-HTTP keep-alive ends, and a head over the limits gets `431`. The call returns an
 error, and changes nothing, when the check is nil; the run has no wall or no control
-plane; the run is closed or closing; the check is set already; `Setup` or a `Join`
-passed its checks; or a connection with the relay's preamble reached the forwarder
-before the call, since the forwarder passed that connection's requests on unchecked. A
+plane; the run is closed or closing; the check is set already; `Setup` passed its
+checks, "Call SetRunAPICheck before Setup", also when `RemoveSetup` followed; a
+`RunStep` passed its checks; a `Join` other than the build join passed its checks,
+"Call SetRunAPICheck before the first numbered Join"; or a connection with the relay's
+preamble reached the forwarder before the call, since the forwarder passed that
+connection's requests on unchecked. Between the build join and the switch no such
+connection counts, since the switch's forwarder is new. A
 connection without the preamble is closed and changes nothing. A connection that shows
 the preamble during the call shows it either before the check is set, and the call
 returns that error, or after it, and every request on it is checked. You may call it
-beside `Setup`, `Join` or `Close`: whichever begins first wins, and `Close` waits for
-the call.
+beside `Setup`, `Join`, `SwitchImage` or `Close`. Of `Setup`, `Join` and `Close`,
+whichever begins first wins, and `Close` waits for the call. A call beside
+`SwitchImage` sets the check for the switched wall.
 
 Close the run when `SetRunAPICheck` returns an error for a run that needs the check: the
 run would otherwise carry its programs' POSTs to the run API unchecked.
@@ -1046,7 +1133,8 @@ run would otherwise carry its programs' POSTs to the run API unchecked.
 The run's forwarder calls the check for every POST to `run-api.qory.invalid` under
 `/v1/runs/<run id>/`, with the path after the run's id, such as `/artifacts`, the header
 without hop-by-hop and `Proxy-` headers, and the whole body. The header has
-`Qory-Session`, the number of the session that sent the POST, `0` for none. GETs, other
+`Qory-Session`, the number of the session that sent the POST. A POST that no running
+session sent gets the forwarder's `403` `run_api_no_session` before the check. GETs, other
 methods, other hosts and CONNECTs pass unchecked.
 
 | The check returns | The program gets | The gateway gets |
@@ -1146,7 +1234,10 @@ inside. The wall's relay writes the address each connection comes from
 (`wall.Launch.ProxyPeer`), and the forwarder serves a request to the route only with the
 password and from the address of the session's agent container, which the enclosure
 reports (`wall.AgentAddresser`). The setup container's requests go to the gateway, which
-denies them, also with the session's password. `Open` fails for a run with a route
+denies them, also with the session's password. A session with `SessionSpec.Build` set,
+one that builds an image, gets no proxy password, so no password can reach the image:
+its requests to the route go to the gateway too, and its requests to the run API get the
+forwarder's `403` `run_api_no_session`. `Open` fails for a run with a route
 behind a wall that is no `wall.AgentAddresser`. The handler gets the method,
 the path, the query, `Content-Type`, the body read whole, and `Qory-Session`, and its
 context ends after 30 seconds, at the session's end or at the run's close. The forwarder
@@ -1660,7 +1751,7 @@ Two packages add to the contract's runtimes what a descriptor cannot contain:
 
 ## The spec
 
-`session.OpenSpec` has the run's fields: `Gateway`, `Wall`, `CAEnv`, `Image`, `Images`,
+`session.OpenSpec` has the run's fields: `Gateway`, `Wall`, `CAEnv`, `Image`, `StartImage`, `Images`,
 `ImagesAllow`, `RunsDir`, `ForagerVersion`, `RunID`, `Labels`, `About`, `Machine`,
 `Setup`, `Report`, `HarnessHidden` and `Masker`. `Machine` is the adapter that made the run's machine, such as
 `aws-ec2`, or `none` when no adapter made it. `Setup` is where the run's setup commands
@@ -2101,7 +2192,9 @@ credential the join request asks the gateway for, for this session.
     occurrence of it in `command` and `args`, as it has `<run>` and `<home>` for the
     run directory and `HarnessHome`.
   - `OnVariables` receives each name, its source and the values that lost, once, before
-    the agent starts.
+    the agent starts. For the build join (`SessionSpec.Build`) every value of the
+    server, `Variables.Run`, `Variables.Machine` and `LaunchDefaults` is lost as
+    `session.WhyBuild`.
   - In a walled run, only a variable of the server, `Variables.Run` or
     `Variables.Machine` whose name starts with `AGENT_`, in exact case, reaches the
     agent, by the rest of its name, with the server's `QORY_RUN_SYSTEM` and
@@ -2177,7 +2270,8 @@ credential the join request asks the gateway for, for this session.
   record. See [the record](events.md#where-the-record-is).
 - `SessionDir`, the session's directory in `Dir`, `sessions/<n>/` with `<n>` its
   number, `session.SessionsDir` and the number: the session's `output.log`, its
-  `preparation.sh` and the files its runtime writes.
+  `preparation.sh` and the files its runtime writes. The build join's is
+  `sessions/build/`, and its `Session` is 0.
 - `ExitCode` and `Signal`, the runtime's, whatever the session's state.
 - `State` and `Reason`, the state and the reason of the session's
   `dev.qory.session.exited`, how the session ended:

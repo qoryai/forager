@@ -19,11 +19,16 @@ type reloader struct {
 	link          *server.Link
 	runURL, runID string
 	report        func(string)
-	// answered is the run-configuration digest of the link's last answer to a reload.
+	// answered is the run-configuration digest of the link's last answer to a reload
+	// or a switch of the run's image.
 	answered func() string
 	ctx      context.Context
 	cancel   context.CancelFunc
 	wg       sync.WaitGroup
+
+	// passMu is held by each fetch and record of a reload, a pass's or [reloader.sync]'s,
+	// so one records after the other and never both at once.
+	passMu sync.Mutex
 
 	mu sync.Mutex
 	// held is the digest of the run configuration the run holds: the run answer's, then
@@ -70,6 +75,51 @@ func (l *reloader) digests(d server.Digests) {
 	l.kick()
 }
 
+// exclusive runs f, a request whose answer may put another policy in force, such as a
+// switch of the run's image, while no reload runs: a reload's fetch and the digest it
+// records are both from before f's answer or both from after it.
+func (l *reloader) exclusive(f func()) {
+	l.passMu.Lock()
+	defer l.passMu.Unlock()
+	f()
+}
+
+// sync fetches the run's configuration and records it before it returns, unless the
+// run holds the digest of the link's last answer already, after any pass that runs:
+// the caller, a switch of the run's image, needs the policy the gateway put in force in
+// place before anything reads it. The error is the reload's: a 410, which ends the run
+// as a pass's does, a refusal, or no answer; nothing is recorded then.
+func (l *reloader) sync(ctx context.Context) error {
+	l.passMu.Lock()
+	defer l.passMu.Unlock()
+	l.mu.Lock()
+	apply, ended, held := l.apply, l.ended, l.held
+	l.mu.Unlock()
+	if apply == nil {
+		return errors.New("the run has not started")
+	}
+	if held != "" && held == l.answered() {
+		return nil
+	}
+	a, err := l.link.Reload(ctx, l.runURL, l.runID)
+	if err != nil {
+		if e, ok := server.Ended(err); ok {
+			ended(e)
+		}
+		return err
+	}
+	// What the reload answered is what the gateway holds in force now: a pass for an
+	// older digest a batch's answer carried has nothing more to fetch.
+	held = l.answered()
+	l.mu.Lock()
+	if held != "" {
+		l.held, l.want = held, held
+	}
+	l.mu.Unlock()
+	apply(a, held)
+	return nil
+}
+
 // kick starts the reload loop when something differs and none runs, or marks a
 // running one to go again. Called with the lock held.
 func (l *reloader) kick() {
@@ -112,6 +162,9 @@ func (l *reloader) loop() {
 // the user itself, and is not asked for again until the digest changes; a reload the
 // gateway did not answer is reported and asked for again on the next answer.
 func (l *reloader) pass() {
+	// A sync may record what the gateway put in force while this pass waits.
+	l.passMu.Lock()
+	defer l.passMu.Unlock()
 	l.mu.Lock()
 	if !l.stale() {
 		l.mu.Unlock()

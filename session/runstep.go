@@ -167,8 +167,9 @@ type runningStep struct {
 // does not implement step containers; the run's image sets nested Docker or a container
 // runtime that steps do not support; another call of the run runs; a host step is
 // open; the run is closed; the setup failed; the setup container runs without
-// Unprivileged; a container of the run may still run (ContainerKept); the run's image
-// by reference was not fetched; spec is refused; a place fails a check; or a place
+// Unprivileged; the run had its build join and its image is not switched yet
+// ([Run.SwitchImage]); a container of the run may still run (ContainerKept); the run's
+// image by reference was not fetched; spec is refused; a place fails a check; or a place
 // bound over the working folder lies in or contains a place that an unprivileged setup
 // container still running can write. A failure of the wall after the step's start ends the step failed, or cancelled when ctx ended,
 // with -1, after its line, and is the error. A step container that could not be
@@ -213,6 +214,8 @@ func (r *Run) RunStep(ctx context.Context, spec StepSpec) (res *StepResult, err 
 		return nil, fmt.Errorf("Open another run: setup step %d of this run failed, so no step runs in it.", r.setupFailed)
 	case r.setupUp != nil && !r.setupUnprivileged:
 		return nil, errors.New("Start the setup with Unprivileged to run steps: the setup container gets credentials.")
+	case r.imageReady("the step") != nil:
+		return nil, r.imageReady("the step")
 	case r.ContainerKept():
 		return nil, wall.ContainerKeptError(r.keptError())
 	case r.byReference && r.imageStep == 0:

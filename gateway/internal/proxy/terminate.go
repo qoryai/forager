@@ -290,8 +290,9 @@ func (t *terminator) tool(host string) *Tool {
 }
 
 // credentials are the credentials that are for the host, by [policy.CredentialFor], in
-// their order; none when t is nil. Several are for one host only when each has paths,
-// or each is a model key ([credential.Held]'s check).
+// their order; none when t is nil. Several are for one host when each has paths, when
+// each is a model key, or when one is a build-only credential beside one other, which
+// comes first ([credential.Held]'s check).
 func (t *terminator) credentials(host string) []*Credential {
 	if t == nil {
 		return nil

@@ -208,34 +208,7 @@ func serveRecorder() int {
 		fmt.Fprintln(os.Stderr, "recorder:", err)
 		return 1
 	}
-	certDER, err1 := base64.StdEncoding.DecodeString(os.Getenv(envAuthority))
-	keyDER, err2 := base64.StdEncoding.DecodeString(os.Getenv(envAuthorityKey))
-	if err := errors.Join(err1, err2); err != nil {
-		return fail(err)
-	}
-	ca, err := x509.ParseCertificate(certDER)
-	if err != nil {
-		return fail(err)
-	}
-	parsed, err := x509.ParsePKCS8PrivateKey(keyDER)
-	if err != nil {
-		return fail(err)
-	}
-	caKey, ok := parsed.(*ecdsa.PrivateKey)
-	if !ok {
-		return fail(errors.New("the authority's key is not ECDSA"))
-	}
-	var ips []net.IP
-	addrs, err := net.InterfaceAddrs()
-	if err != nil {
-		return fail(err)
-	}
-	for _, a := range addrs {
-		if n, ok := a.(*net.IPNet); ok {
-			ips = append(ips, n.IP)
-		}
-	}
-	leaf, err := sign(ca, caKey, ips)
+	leaf, err := ownCertificate()
 	if err != nil {
 		return fail(err)
 	}
@@ -271,6 +244,39 @@ func serveRecorder() int {
 	go func() { errs <- http.Serve(plain, handler) }()
 	go func() { errs <- http.Serve(secure, handler) }()
 	return fail(<-errs)
+}
+
+// ownCertificate is a certificate for the container's own addresses, signed with the
+// authority of its environment, [RecorderEnv].
+func ownCertificate() (*tls.Certificate, error) {
+	certDER, err1 := base64.StdEncoding.DecodeString(os.Getenv(envAuthority))
+	keyDER, err2 := base64.StdEncoding.DecodeString(os.Getenv(envAuthorityKey))
+	if err := errors.Join(err1, err2); err != nil {
+		return nil, err
+	}
+	ca, err := x509.ParseCertificate(certDER)
+	if err != nil {
+		return nil, err
+	}
+	parsed, err := x509.ParsePKCS8PrivateKey(keyDER)
+	if err != nil {
+		return nil, err
+	}
+	caKey, ok := parsed.(*ecdsa.PrivateKey)
+	if !ok {
+		return nil, errors.New("the authority's key is not ECDSA")
+	}
+	var ips []net.IP
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		return nil, err
+	}
+	for _, a := range addrs {
+		if n, ok := a.(*net.IPNet); ok {
+			ips = append(ips, n.IP)
+		}
+	}
+	return sign(ca, caKey, ips)
 }
 
 // recorderAnswer is the text of every answer a recorder makes that no script sets.

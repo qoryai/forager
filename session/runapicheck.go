@@ -30,8 +30,8 @@ type RunAPIRequest struct {
 	// Header is the request's header as the program sent it, without the hop-by-hop
 	// headers, the headers its Connection lists and every Proxy- header. It has the
 	// forwarder's link.QorySessionHeader in place of any the program sent, the number of
-	// the session that sent the POST, 0 for none, also when the program's Connection
-	// lists that header.
+	// the session that sent the POST, also when the program's Connection lists that
+	// header: behind a wall a POST that no running session sent never reaches the check.
 	Header http.Header
 	// Body is the whole body. The forwarder keeps a copy of it, so a change to Body
 	// changes nothing that the gateway gets.
@@ -59,8 +59,12 @@ var ErrRunAPIHold = errors.New("hold the run API POST")
 // the wall sends, the agent's or a setup command's, before anything of it reaches the
 // gateway: a POST to run-api.qory.invalid under /v1/runs/<run id>/, such as a push of
 // artifacts. Call it after [Open], when the caller knows whether the run has checks, and
-// before [Run.Setup] and the first [Run.Join]. Without the call, the run's forwarder
-// passes every POST on unchecked.
+// before [Run.Setup], the first step container ([Run.RunStep]) and the first numbered
+// [Run.Join]. In a run that builds its image it may also follow the build join
+// (SessionSpec.Build) and [Run.SwitchImage]: the build session's POSTs to the run API
+// get the forwarder's 403 run_api_no_session before any check, and the switch starts
+// the wall again with a new forwarder, which gets the check, also one set before the
+// build join. Without the call, the run's forwarder passes every POST on unchecked.
 //
 // The run's forwarder reads the POST whole, as the gateway's route does, then calls
 // check. When it returns nil, nil, the forwarder sends the POST on, the bytes check got
@@ -96,12 +100,15 @@ var ErrRunAPIHold = errors.New("hold the run API POST")
 // with Expect: 100-continue gets the forwarder's 100 Continue, then, once its body goes
 // on, the route's. GETs, other methods and other hosts pass unchecked.
 //
-// SetRunAPICheck may be called from any goroutine, beside Setup, Join and Close too:
-// each of them that begins first makes the call fail, and a Close waits for a call that
-// runs. It returns an error, and changes nothing, when check is nil; the run has no wall
+// SetRunAPICheck may be called from any goroutine, beside Setup, Join, SwitchImage and
+// Close too: each of Setup, Join and Close that begins first makes the call fail, a
+// call beside SwitchImage sets the check for the switched wall, and a Close waits for
+// a call that runs. It returns an error, and changes nothing, when check is nil; the run has no wall
 // or no control plane; the run is closed or closing; the check is set already;
-// [Run.Setup] passed its checks; a [Run.Join] passed its checks; or a connection
-// reached the run's forwarder with the relay's preamble, and so passed on unchecked. A
+// [Run.Setup] passed its checks; a [Run.RunStep] passed its checks; a [Run.Join]
+// other than the build join passed its checks; or a connection reached the run's
+// forwarder with the relay's preamble, and so passed on unchecked. Between the build
+// join's 200 and the switch, no connection counts: the switch's forwarder is new. A
 // connection that shows that preamble during the call shows it either before the check
 // is set, and the call returns that error, or after it, and every request on it is
 // checked. A connection without the preamble is closed, and changes nothing.
@@ -125,15 +132,54 @@ func (r *Run) SetRunAPICheck(check func(ctx context.Context, req RunAPIRequest) 
 		return r.checkShut
 	case r.closing.Err() != nil:
 		return errors.New("Open another run to check its run API: the run is closing.")
+	case r.check != nil:
+		return errCheckSet
 	}
-	// Close writes r.wallFwd only after it set r.checkShut under r.checkMu.
-	return r.wallFwd.setCheck(&runAPICheck{check: check, runID: r.id, done: r.closing, report: r.open.Report})
+	k := &runAPICheck{check: check, runID: r.id, done: r.closing, report: r.open.Report}
+	// While r.forSwitch is true, SwitchImage replaces r.wallFwd, and checkSwitched sets k
+	// on the switched wall's forwarder. A run with no forwarder otherwise is closed:
+	// Close removes it only after it set r.checkShut.
+	if !r.forSwitch {
+		if r.wallFwd == nil {
+			return errCheckClosed
+		}
+		if err := r.wallFwd.setCheck(k); err != nil {
+			return err
+		}
+	}
+	r.check = k
+	return nil
+}
+
+// checkSwitchedWall makes a later [Run.SetRunAPICheck] keep its check for the wall that
+// [Run.SwitchImage] starts, once the build join got its 200: the build session's
+// connections reach the opening wall's forwarder, which then takes no check.
+func (r *Run) checkSwitchedWall() {
+	r.checkMu.Lock()
+	defer r.checkMu.Unlock()
+	r.forSwitch = true
+}
+
+// checkSwitched sets the run's check, when one is set, on the forwarder of the wall the
+// switch started, before any session or step runs in it, and from then on lets
+// [Run.SetRunAPICheck] set a check on that forwarder. After an error the switch closes
+// that wall, and its next try sets the check again.
+func (r *Run) checkSwitched() error {
+	r.checkMu.Lock()
+	defer r.checkMu.Unlock()
+	if r.check != nil {
+		if err := r.wallFwd.setCheck(r.check); err != nil {
+			return err
+		}
+	}
+	r.forSwitch = false
+	return nil
 }
 
 // The errors of [Run.SetRunAPICheck] once Setup, Join or Close began.
 var (
 	errCheckAfterSetup = errors.New("Call SetRunAPICheck before Setup: the setup started.")
-	errCheckAfterJoin  = errors.New("Call SetRunAPICheck before the first Join: a session joined the run.")
+	errCheckAfterJoin  = errors.New("Call SetRunAPICheck before the first numbered Join: a session joined the run.")
 	errCheckAfterStep  = errors.New("Call SetRunAPICheck before the first step: a step container ran.")
 	errCheckClosedRun  = errors.New("Open another run to check its run API: the run is closed.")
 )

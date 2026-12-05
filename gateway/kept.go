@@ -29,7 +29,7 @@ import (
 // The files a separate gateway writes in a run's record directory beside the stream's,
 // each mode 0600, so that a gateway that starts again on the same directory can reopen
 // the run: the run request ([keptRequest]), the policy members given ([givenFile]),
-// the join decisions ([joinsFile]), the mark of the key groups with a model key past its
+// the join decisions ([joinsFile]), the switch of the run's image ([switchFile]), the mark of the key groups with a model key past its
 // limit or out of use after a 401, each with the stop's reason ([limitMark]), and the
 // keys out of use after a 401 ([unauthorizedFile]); the run's CA is [proxy.CACertFile] and
 // [proxy.CAKeyFile]. The local link writes none of them. The stream's Discard and
@@ -73,13 +73,14 @@ type keptRequest struct {
 
 // imagesWithoutUserInfo is a copy of the session's images with each reference, the
 // default's when it is one and each definition's, without its user information
-// ([policy.ImageWithoutUserInfo]); nil for nil. The allowed prefixes, which contain no
-// user information ([policy.CheckImagePrefix]), stay as they are.
+// ([policy.ImageWithoutUserInfo]); nil for nil. The start image, a name, and the
+// allowed prefixes, which contain no user information ([policy.CheckImagePrefix]),
+// stay as they are, so a reopened run starts in the image its open started in.
 func imagesWithoutUserInfo(li *server.LinkImages) *server.LinkImages {
 	if li == nil {
 		return nil
 	}
-	out := &server.LinkImages{Default: policy.ImageWithoutUserInfo(li.Default), Allow: slices.Clone(li.Allow)}
+	out := &server.LinkImages{Default: policy.ImageWithoutUserInfo(li.Default), Start: li.Start, Allow: slices.Clone(li.Allow)}
 	for _, d := range li.Definitions {
 		d.Ref = policy.ImageWithoutUserInfo(d.Ref)
 		out.Definitions = append(out.Definitions, d)
@@ -134,8 +135,10 @@ func readRequest(dir string) (keptRequest, error) {
 // the answer starts the session with, empty for none; NoKey is the request's model_key
 // false; and ModelProviderCredentialName is the request's
 // model_provider_credential_name, empty for none, which the replay of a join compares.
+// A build join's line has Build and no Session.
 type keptJoin struct {
-	Session                     int      `json:"session"`
+	Session                     int      `json:"session,omitempty"`
+	Build                       bool     `json:"build,omitempty"`
 	Accepted                    bool     `json:"accepted"`
 	Passes                      []string `json:"passes"`
 	Model                       string   `json:"model"`
@@ -149,13 +152,13 @@ func (j *join) kept() keptJoin {
 	if passes == nil {
 		passes = []string{}
 	}
-	return keptJoin{Session: j.session, Accepted: j.accepted, Passes: passes, Model: j.model, NoKey: j.noKey, ModelProviderCredentialName: j.credential}
+	return keptJoin{Session: j.session, Build: j.build, Accepted: j.accepted, Passes: passes, Model: j.model, NoKey: j.noKey, ModelProviderCredentialName: j.credential}
 }
 
 // join is the join of the line, with neither its session.started nor its
 // session.exited numbered: the record's events set those.
 func (k keptJoin) join() *join {
-	return &join{session: k.Session, accepted: k.Accepted, passes: slices.Clone(k.Passes), model: k.Model, noKey: k.NoKey, credential: k.ModelProviderCredentialName}
+	return &join{session: k.Session, build: k.Build, accepted: k.Accepted, passes: slices.Clone(k.Passes), model: k.Model, noKey: k.NoKey, credential: k.ModelProviderCredentialName}
 }
 
 // readJoins reads joins.jsonl from dir, in order; no file is no join. A line that does
@@ -164,7 +167,7 @@ func (k keptJoin) join() *join {
 func readJoins(dir string) (joins []keptJoin, torn int, err error) {
 	err = readKeptLines(filepath.Join(dir, joinsFile), func(line []byte) bool {
 		var k keptJoin
-		if json.Unmarshal(line, &k) != nil || k.Session < 1 {
+		if json.Unmarshal(line, &k) != nil || (k.Session < 1) != k.Build {
 			return false
 		}
 		joins = append(joins, k)

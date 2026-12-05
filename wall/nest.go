@@ -106,15 +106,19 @@ var daemonDirs = []string{"/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/us
 
 // daemonEnv is the daemon's environment, which the programs it starts as the enclosure's
 // root inherit: [daemonDirs] as PATH; the proxy the enclosure's environment defines,
-// env's HTTP_PROXY, HTTPS_PROXY and NO_PROXY in either case, for its pulls; and bundle
-// as SSL_CERT_FILE when the run has one, so it trusts the hosts the proxy answers as.
-// Nothing else of the run's environment reaches it: the run sets that for the agent,
-// and a variable such as LD_PRELOAD, LD_LIBRARY_PATH, XTABLES_LIBDIR or DOCKER_TMPDIR
-// would choose, from the workspace, what root loads or where it writes.
+// env's HTTP_PROXY, HTTPS_PROXY and NO_PROXY in either case, for its pulls, each proxy
+// URL without its user name and password ([withoutLogin]); and bundle as SSL_CERT_FILE
+// when the run has one, so it trusts the hosts the proxy answers as. Nothing else of
+// the run's environment reaches it: the run sets that for the agent, and a variable
+// such as LD_PRELOAD, LD_LIBRARY_PATH, XTABLES_LIBDIR or DOCKER_TMPDIR would choose,
+// from the workspace, what root loads or where it writes.
 func daemonEnv(env func(string) string, bundle string) []string {
 	out := []string{"PATH=" + strings.Join(daemonDirs, ":")}
 	for _, k := range []string{"HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy"} {
 		if v := env(k); v != "" {
+			if !strings.EqualFold(k, "NO_PROXY") {
+				v = withoutLogin(v)
+			}
 			out = append(out, k+"="+v)
 		}
 	}
@@ -204,11 +208,25 @@ func passwd(kind, key string) (int, int, bool) {
 	return 0, 0, false
 }
 
+// withoutLogin is the proxy URL v without its user name and password, the session's
+// proxy password among them, so no container or build that the agent starts through
+// the inner daemon gets the password, and no image layer can contain it. A value that
+// is not a URL with a user, such as one with no scheme, is returned as it is.
+func withoutLogin(v string) string {
+	u, err := url.Parse(v)
+	if err != nil || u.User == nil {
+		return v
+	}
+	u.User = nil
+	return u.String()
+}
+
 // nestProxies is the agent's docker configuration: the proxy the enclosure's
-// environment names, by the address its name resolves to, for every container the
-// agent starts and every build. Empty when the environment names no proxy. Of the
-// addresses, the first IPv4 one is taken, since the containers the agent starts have
-// IPv4 alone; the first of any family when there is none.
+// environment names, by the address its name resolves to and with no user name or
+// password, for every container the agent starts and every build. Empty when the
+// environment names no proxy. Of the addresses, the first IPv4 one is taken, since the
+// containers the agent starts have IPv4 alone; the first of any family when there is
+// none.
 func nestProxies(env func(string) string, resolve func(string) ([]string, error)) ([]byte, error) {
 	raw := env("HTTPS_PROXY")
 	if raw == "" {
@@ -238,6 +256,7 @@ func nestProxies(env func(string) string, resolve func(string) ([]string, error)
 		}
 		u.Host = net.JoinHostPort(addr, u.Port())
 	}
+	u.User = nil
 	p := map[string]string{"httpProxy": u.String(), "httpsProxy": u.String()}
 	if no := env("NO_PROXY"); no != "" {
 		p["noProxy"] = no

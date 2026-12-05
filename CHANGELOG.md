@@ -24,8 +24,15 @@ release may change what an existing document does, and says so under Upgrading.
   work sends the run's last session whose join the gateway answered `200`. The gateway
   answers `400` `bad_request` to a request without one `Qory-Session` of `0` or of such a
   session, and signs nothing. `server.Client.RunAPI` takes the session. Behind a wall,
-  every session of a run with a run API gets a proxy password, and the forwarder reads
-  one request per connection. As in a run with a check, this touches only plain HTTP
+  every session of a run with a run API gets a proxy password, apart from a build
+  session (`session.SessionSpec.Build`), and the forwarder reads
+  one request per connection. Behind a wall a request that no running session sent
+  reaches neither the gateway nor Qory Apiary: the forwarder answers it `403`
+  `run_api_no_session`, so `0` comes only from host work before the first session. A
+  plain request to the run API through `Run.HostProxy`, the push proxy, the stack proxy
+  or the engine proxy gets the same `403` from that forwarder, recorded as a refused
+  `dev.qory.run.egress`: host work sends run API requests through `Run.RunAPI`'s client.
+  As in a run with a check, this touches only plain HTTP
   through the forwarder: keep-alive ends, the head limits apply, and a sender that ends
   its side of the connection before the reply gets no reply. HTTPS goes through
   `CONNECT` and does not change.
@@ -412,6 +419,14 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Added
 
+- `session.OpenSpec.StartImage` and the run request's `images.start`: the name of one
+  of the machine's images that a run starts in when its policy selects none, in place
+  of the default. qory sets it for a building run to its machine's build image, so the
+  build join has nested Docker while the image of the switch starts under the runtime
+  of the machine's normal default, `OpenSpec.Image`. A policy that selects an image
+  wins. The session and the gateway refuse a start image that names none of the
+  machine's images, `image_unknown`. The session also refuses a start image without a
+  wall. A reopened run starts in the same image: `request.json` keeps `images.start`.
 - `Result.Duration`: how long the session ran, on every session that returns a result,
   the same time as `duration_ms` of its `dev.qory.session.exited`.
 - `SessionSpec.Inactivity` and `Result.Inactive`: the session stops the runtime as at
@@ -1742,6 +1757,31 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Added
 
+- The gateway reads the run request's `images.start`: a run whose policy selects no
+  image starts in that definition, not the default. A name no definition has is `403`
+  `image_unknown`; a reference, or a `start` without `definitions`, is `400`
+  `invalid_request`. An image by reference, the image of a switch included, and the
+  relay still use the default. `request.json` keeps `start`, so a reopen starts in
+  the same image.
+- A run can build its image and then switch to it. A join request with `build: true`
+  is the build join: the gateway answers it with no session number, and the agent's
+  join after it is session 1. A new `POST <run.url>/<run_id>/image`, switch_image,
+  switches the run once to a pinned reference under `images.allow`, after the build
+  join's step (kind `build_join`) exited and before any other join. The built image
+  runs under the default image's runtime with no nested Docker. A credential with
+  `build_only: true` is set only while the build join runs, from the gateway's `200`
+  to it until its step's `dev.qory.run.step_exited`, and a host it alone claims makes
+  the gateway give new members at each edge, whose `terminated` lists the hosts the
+  proxy terminates then; at the switch the gateway drops
+  it, closes every terminated tunnel to its hosts, and leaves it out after every
+  reload and after a reopen, also of a run whose record has a numbered join. On each
+  of its hosts it may share a path with one other credential. The switch's answer has
+  the run's `credential_hosts` without it, which the session uses from then on. While
+  the run holds one and has not switched, the gateway takes only the build join. New codes:
+  `join_in_build_phase`, `build_join_used`, `build_join_after_switch`,
+  `switch_not_ready`, `switch_after_join`, `image_switched` and `image_not_pinned`.
+  Behind a separate gateway the switch is kept in `image-switch.json`, and a restarted
+  gateway reopens the run in the switched image.
 - `gateway.Config.MaskShapes`: the key shapes a deployment adds to the default ones. The
   gateway replaces a match of either with `***` in the lines of an adapter and of a tool
   that it reports. `gateway.Start` checks them with `mask.Merge` and returns its error,
@@ -2045,6 +2085,12 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Changed
 
+- The link takes a second kind of `dev.qory.run.egress` from a session's batch: its
+  forwarder's refusal of a run API request that no session sent, only with `channel:
+  run_api`, `rule: wall:run-api`, `host: run-api.qory.invalid`, `port: 80`, `method:
+  HTTP`, `decision: denied`, `outcome: refused` and `status: 403`, and no `credential`,
+  `tool` or `path_rule`. Any other `run_api` egress from a session is refused as
+  before, and the report line names the first field that differs.
 - The gateway accepts a session's `dev.qory.run.exited` with a starter's reason when
   it is `failed`, before or after the gateway numbered a join of the run. A starter's
   reason is a code of the reason's pattern that is none of Forager's reserved codes
@@ -2683,6 +2729,10 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Fixed
 
+- Behind the Docker wall, `whoami`, `git`, `ssh` and Node's `os.userInfo()` now work in
+  an image whose `/etc/passwd` has no line for the wall's uid: the agent's, setup, step
+  and After containers get a read-only copy of `/etc/passwd` and `/etc/group` with a
+  line `qory` for the wall's uid and gid added, when the image has none.
 - The Docker wall's errors and refusals print an image's reference without its user
   information: the error of a reference that is not an image reference, a failed
   `docker pull` with its command and the engine's output, a failed `image inspect`
@@ -2714,6 +2764,16 @@ release may change what an existing document does, and says so under Upgrading.
   `session.Closed.WallKept`. Before, `no such file or directory` counted as gone while
   the containers might still run. A failed `docker network rm` still counts `no such`
   and `not found` as gone.
+
+#### Security
+
+- With nested Docker, the daemon and the agent's docker configuration get the proxy
+  URL with no user name or password. Before, they got the session's proxy password,
+  and the docker command passed it to every container the agent started and to every
+  `docker build` as a build argument, so a `RUN` step could write it into a layer of
+  an image the agent pushed. Through that proxy, containers the agent starts no longer
+  reach the route to the caller, and their requests to the run API get the forwarder's
+  `403` `run_api_no_session`.
 
 ### Session
 
@@ -2805,6 +2865,48 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Added
 
+- `session.OpenSpec.StartImage`: the name of one of `Images` the run starts in when
+  its policy selects none, in place of `Image`, sent as the run request's
+  `images.start`. `Open` refuses one that names none of `Images`, `image_unknown`,
+  with a reference's user information left out, and one without a `Wall`, before the
+  run request. The switched image still starts under `Image`'s runtime.
+- `session.SessionSpec.Build` makes the join the run's build join: the session that
+  builds the run's image, such as qory's prebuild, before any other join. Its join
+  request has `build: true` and no model key, and it has no session number: the next
+  join is session 1. It writes one step of kind `build_join`, from before the join
+  request until the build session exits, with the build session's output as the
+  step's log, and no `join`, `image` or `wall` step and no session event. It runs
+  with no runtime, in `sessions/build/` (`session.BuildDir`), with `QORY_RUN_ID` and
+  without `QORY_SESSION`, `QORY_RUN_API` and `QORY_HOST_URL`; `Join` refuses one with a
+  `Runtime`, `Setup` or `After`, a second one, and one while the run's setup container
+  runs ("Call RemoveSetup before the build join"). Behind a wall it gets no proxy
+  password: its proxy variables are `http://qory-proxy:3128`, so no process of its
+  container can read a password and write it into the image. Its requests to
+  `host.qory.invalid` go to the gateway's proxy, which denies them, and its requests
+  to the run API get the forwarder's `403` `run_api_no_session`. It gets none of the
+  run's variables: none of the server's, `Variables.Run`, `Variables.Machine` or
+  `LaunchDefaults`, also by an `AGENT_` name. `OnVariables` records each as lost,
+  `session.WhyBuild`, and `AgentEnv` and `SetupEnv` of the build join's spec leave
+  them out. `LaunchFixed`, `Env` and the names Forager, the wall and nested Docker set
+  still reach it.
+- `session.Run.SwitchImage(ctx, ref)` switches the run's image once, after its build
+  join, to ref, the image the build made, pinned by digest, and returns the image the
+  gateway decided. The session then starts the run's wall again for that image and
+  reloads the run's configuration before it returns. `FetchImage` then fetches it, and steps and joins run
+  in it. Before the switch, a run that had its build join refuses any other join,
+  `RunStep`, `Setup`, `FetchImage`, `AgentEnv` and `SetupEnv`, and writes nothing. A
+  run with no wall takes no build join. A build join whose request got no answer
+  leaves the run to `Close` alone, since the gateway may have taken it.
+  `Run.SetRunAPICheck` stays open after the build join and after the switch, until
+  `Setup`, a `RunStep` or the first numbered join, after which it returns "Call
+  SetRunAPICheck before the first numbered Join". The switched wall's forwarder gets
+  the check, also one set before the build join.
+- A join with `SessionSpec.WorkspaceReadOnly` whose workspace, or one of whose mounts
+  of either mode, is, contains or lies inside the build join's workspace or one of its
+  writable mounts is a refused join,
+  `workspace_shared_with_build`: the build session could write there. The code is in
+  `refusal.Decides` and in the `reason` and `code` enums of `link-batch.schema.json`
+  and `events/run.refused.schema.json`.
 - `session.OpenSpec.MaskShapes`: the key shapes a deployment adds to the default ones
   for a run that makes its masker, which then replaces a match of either with `***`.
   `session.Open` checks them with `mask.Merge` and returns its error, and refuses
@@ -3641,6 +3743,20 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Security
 
+- Behind a wall, the forwarder of a run with a run API passes a request to the run API
+  only when it carries the proxy password of the session that runs, from that session's
+  agent container's address. It answers any other `403` with the body
+  `{"error":"run_api_no_session","message":"Send run API requests from the agent's
+  container of the session that runs, ..."}` (`link.RunAPINoSession`), sends nothing
+  of it on, and writes a `dev.qory.run.egress` with `channel: run_api`, `rule:
+  wall:run-api`, `decision: denied`, `outcome: refused` and `status: 403`, at most one a
+  second. Before, such a request went on with session `0`, which Qory Apiary reads as
+  the newest session, so the build session, the setup container, After's container or a
+  container the agent started with nested Docker could post artifacts or a verdict for
+  the run. A failed call for the agent container's addresses now refuses the request
+  too; its report line reads "The request to run-api.qory.invalid got 403
+  run_api_no_session: no session it could come from." `Run.RunAPI`'s client and a host
+  proxy do not change.
 - The run socket, `QORY_RUN_SOCKET`, refuses a record of the `output` source: the
   session skips it, writes no event for it and reports "socket: refused a record of the
   output source: output records come only from the runtime's standard output". So a
@@ -3666,6 +3782,30 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Added
 
+- `TestDockerNestedConforms` has the case "a build join's docker pushes to a host the
+  run's proxy answers with the run's authority". The build join's docker pulls a base
+  and pushes the image it builds to a registry's front over HTTPS. The run's proxy
+  answers that host with the run's authority, so the push succeeds only when the
+  nested daemon trusts it. The run then switches to the pushed image by its digest,
+  and a session in it reads the proxy that a RUN step of the build wrote: `HTTP_PROXY`
+  and `HTTPS_PROXY` have no user name or password. An adapter's test with `Docker` passes the registry in the new
+  `e2e.Options` field `Registry`, an `e2e.Registry`: `Push`, the front's host:port, the
+  helper started with `e2e.RegistryFrontArgs` and `e2e.RecorderEnv()`, which listens
+  on `e2e.RegistryFrontPort`; `Pull`, the registry's loopback host:port over HTTP; and
+  `Base`, an image with a shell in it. Without `Registry` or `Recorders` the case
+  skips, and fails under `QORY_WALL_REQUIRE`.
+- With nested Docker, the case "the route to host.qory.invalid is reached from inside
+  the wall" also runs a `docker build` from the agent's session, whose RUN step
+  writes `HTTP_PROXY` and `HTTPS_PROXY`: both must have no user name or password,
+  while the session's own proxy has its password.
+- `TestDockerConforms` has the case "the agent's user and group have names": in
+  busybox, whose `/etc/passwd` has no line for the uid that runs the tests, the agent's
+  user is `qory` and its group has a name, busybox's lines stay, the files stay
+  read-only, and `HOME` is `/`.
+- `TestDockerConforms` has the case "an enclosure closed and prepared again under its
+  run id runs", as the session does when a run switches its image: the second
+  enclosure makes its networks and relay again, runs the agent, and its close removes
+  them.
 - `TestDockerNodeUsesTheRunsProxy` runs Node 24 behind the wall in the image of
   `QORY_WALL_NODE_IMAGE`, and fails under `QORY_WALL_REQUIRE` without it. In a setup
   container, a step container and a session, Node's built-in `fetch` gets `200` from

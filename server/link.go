@@ -142,16 +142,42 @@ type LinkJoinRequest struct {
 	// one the gateway holds for the run; empty for the run's default model provider
 	// credential.
 	ModelProviderCredentialName string `json:"model_provider_credential_name,omitempty"`
+	// Build marks the build join: the session that builds the run's image, before the
+	// run switches to it ([Link.SwitchImage]). It gets no session number, and its
+	// ModelKey must be false. A run has at most one.
+	Build bool `json:"build,omitempty"`
 }
 
 // LinkJoinAnswer is what the gateway answers a join request it accepts,
 // contracts/forager/v1/link-join-answer.schema.json: the session's number in the run,
-// from 1, and the model key the session starts with, empty when the gateway holds no
-// model key for the run. A member Forager does not know is ignored.
+// from 1, or Build for the build join, which has no number; and the model key the
+// session starts with, empty when the gateway holds no model key for the run. A member
+// Forager does not know is ignored.
 type LinkJoinAnswer struct {
 	Version                     int    `json:"version"`
-	Session                     int    `json:"session"`
+	Session                     int    `json:"session,omitempty"`
 	ModelProviderCredentialName string `json:"model_provider_credential_name,omitempty"`
+	Build                       bool   `json:"build,omitempty"`
+}
+
+// LinkSwitchImageRequest is the body of the session's POST to <run URL>/<run_id>/image
+// on the link, contracts/forager/v1/link-switch-image-request.schema.json, which
+// switches the run's image once, after its build join: Ref is the image the build
+// made, a reference pinned by digest.
+type LinkSwitchImageRequest struct {
+	Version int    `json:"version"`
+	Ref     string `json:"ref"`
+}
+
+// LinkSwitchImageAnswer is what the gateway answers a switch_image request it accepts,
+// contracts/forager/v1/link-switch-image-answer.schema.json: the image the run gets from
+// now on, in the shape of the run answer's image, and CredentialHosts, the run answer's
+// credential_hosts from now on, without the build-only credential. Empty when the run
+// holds no credential after the switch. A member Forager does not know is ignored.
+type LinkSwitchImageAnswer struct {
+	Version         int                   `json:"version"`
+	Image           LinkImage             `json:"image"`
+	CredentialHosts []LinkCredentialHosts `json:"credential_hosts,omitempty"`
 }
 
 // LinkNarrowing is a session's narrowing of the policy the gateway holds for its run.
@@ -172,7 +198,14 @@ type LinkNarrowingEgress struct {
 // may carry a registry's credentials in its user information: neither the session's
 // client nor the gateway logs or reports one.
 type LinkImages struct {
-	Default     string      `json:"default,omitempty"`
+	Default string `json:"default,omitempty"`
+	// Start, when set, is the image a run starts in when its policy selects none, in
+	// place of Default: the name of one of Definitions. A name no definition has is
+	// image_unknown; a reference, or a Start without Definitions, fails the run
+	// request's schema, invalid_request. A reference, the image of a switch
+	// included, still starts under Default's runtime. qory sets it for a building run
+	// to its machine's build image.
+	Start       string      `json:"start,omitempty"`
 	Definitions []LinkImage `json:"definitions,omitempty"`
 	Allow       []string    `json:"allow,omitempty"`
 }
@@ -1105,6 +1138,38 @@ func (k *Link) Join(ctx context.Context, runURL, runID string, req LinkJoinReque
 	var a LinkJoinAnswer
 	if err := k.fetch(ctx, k.http, "the join request", http.MethodPost, u, body, func(h http.Header) { h.Set("Content-Type", LinkContentType) }, "link-join-answer.schema.json", &a); err != nil {
 		return nil, err
+	}
+	if a.Build != req.Build {
+		return nil, &DocumentError{"the join answer", k.at(u), errors.New("its build is not the request's")}
+	}
+	return &a, nil
+}
+
+// SwitchImage switches the run's image to ref, a reference pinned by digest, a POST of
+// a [LinkSwitchImageRequest] to <runURL>/<runID>/image, and returns the gateway's
+// answer: the image it decided, ref under the runtime of the run's default image with
+// no Docker, and the run's credential hosts from now on.
+// The gateway takes one switch per run, after the build join exited and before any
+// other join. A 410 is the end of the run, [Ended]; a coded refusal, such as
+// image_not_pinned or image_not_allowed, is an [*accesskey.Refusal].
+func (k *Link) SwitchImage(ctx context.Context, runURL, runID, ref string) (*LinkSwitchImageAnswer, error) {
+	if err := k.onLink("the run URL", runURL); err != nil {
+		return nil, fmt.Errorf("%s: %w", k.name, accesskey.ShownError(err))
+	}
+	if !runIDShape.MatchString(runID) {
+		return nil, errors.New("the switch_image request: the run id is not a UUID in the canonical lower-case form")
+	}
+	body, err := json.Marshal(LinkSwitchImageRequest{Version: 1, Ref: ref})
+	if err != nil {
+		return nil, fmt.Errorf("the switch_image request: %w", err)
+	}
+	u := strings.TrimSuffix(runURL, "/") + "/" + runID + "/image"
+	var a LinkSwitchImageAnswer
+	if err := k.fetch(ctx, k.http, "the switch_image request", http.MethodPost, u, body, func(h http.Header) { h.Set("Content-Type", LinkContentType) }, "link-switch-image-answer.schema.json", &a); err != nil {
+		return nil, err
+	}
+	if err := checkRunMembers(nil, nil, nil, &a.Image); err != nil {
+		return nil, &DocumentError{"the switch_image answer", k.at(u), err}
 	}
 	return &a, nil
 }

@@ -100,10 +100,29 @@ const QoryHostURL = "http://" + QoryHost
 
 // QorySessionHeader is the header the route sets on each request it hands to the
 // handler: the number of the session that runs, whose programs sent the request. The
-// run's forwarder sets it on each request to [RunAPIHost] too, with the number of the
-// session that sent it, 0 for none, in place of any the program sent; the gateway
-// takes that number to Qory Apiary as ?session=<n>.
+// run's forwarder sets it on each request to [RunAPIHost] too, in place of any the
+// program sent: behind a wall the number of the session that runs, for a request with
+// that session's proxy password from its agent's container, and without a wall the
+// number of the session it serves; a host program's request through Run.RunAPI has the
+// run's last session or 0. A request that no running session sent, behind a wall or
+// through a host proxy, gets [RunAPINoSession] and goes no further. The gateway takes the
+// number to Qory Apiary as ?session=<n>.
 const QorySessionHeader = "Qory-Session"
+
+// RunAPIChannel and RunAPIRule are the channel and the rule of every
+// dev.qory.run.egress of the run API: the gateway writes one per request that reaches
+// its proxy, and a walled session writes its forwarder's refusals, [RunAPINoSession].
+const (
+	RunAPIChannel = "run_api"
+	RunAPIRule    = "wall:run-api"
+)
+
+// RunAPINoSession is the code of a walled run's forwarder's 403 to a request to
+// [RunAPIHost] that no running session sent: one with no proxy password or another, or
+// from another address than the agent's container of the session whose password it
+// has, such as one from the build session, the setup container or a container the
+// agent started.
+const RunAPINoSession = "run_api_no_session"
 
 // MaxQoryHostBody is the largest body, in bytes, of a request to the route and of the
 // handler's answer.

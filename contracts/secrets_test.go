@@ -1063,10 +1063,10 @@ func TestRunRefusedCodes(t *testing.T) {
 		"secrets_not_allowed",
 		"server_needs_wall", "session_lost", "stopped", "target_differs_from_credential",
 		"tool_unknown", "unauthorized", "unavailable", "unsupported_contract_version",
-		"variable_reserved", "workspace_not_served", "wrong_gateway",
+		"variable_reserved", "workspace_not_served", "workspace_shared_with_build", "wrong_gateway",
 	}
-	if len(want) != 50 {
-		t.Fatalf("%d codes in the test's list; want 50", len(want))
+	if len(want) != 51 {
+		t.Fatalf("%d codes in the test's list; want 51", len(want))
 	}
 	if got := slices.Sorted(slices.Values(s.Then.Properties.Code.Enum)); !slices.Equal(got, want) {
 		t.Errorf("run.refused codes %q; want %q", got, want)

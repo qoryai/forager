@@ -27,8 +27,9 @@ const (
 	// ToolUnknown is a tool the machine does not define, or one a server selects that
 	// the node's policy leaves out.
 	ToolUnknown = "tool_unknown"
-	// ImageUnknown is an image the machine does not define, or a server's image other
-	// than the one the node's policy selects.
+	// ImageUnknown is an image the machine does not define, a server's image other
+	// than the one the node's policy selects, or a start image that names none of the
+	// machine's images.
 	ImageUnknown = "image_unknown"
 	// ImageNotAllowed is an image a policy names by its reference pinned by digest
 	// that no prefix of the machine's images.allow covers: its name is the reference.
@@ -99,6 +100,11 @@ const (
 	// whether an earlier walled run, whose session is gone, still has containers: its
 	// names are the earlier run's id and the path of its entry in the registry.
 	EngineUnreachable = "engine_unreachable"
+	// WorkspaceSharedWithBuild is a walled run's join with a read-only workspace whose
+	// working directory is, contains or lies inside a place the run's build join could
+	// write: its workspace or one of its writable mounts. Its names are the working
+	// directory and that place, in that order.
+	WorkspaceSharedWithBuild = "workspace_shared_with_build"
 )
 
 // Decides reports whether Forager decides the code, one of this package's: a
@@ -107,7 +113,7 @@ func Decides(code string) bool {
 	switch code {
 	case RunConfigurationInvalid, ToolUnknown, ImageUnknown, ImageNotAllowed, ImageUserRoot, ImageMissing,
 		ImageAccessDenied, ImageRateLimited, ImageRegistryUnreachable, VariableReserved, PlaceholderConflict, ModelKeyMissing, MountContainsForagerFiles, MountModeConflict, MountTargetConflict, MountSharedWithRun,
-		MountThroughLink, EngineUnreachable:
+		MountThroughLink, EngineUnreachable, WorkspaceSharedWithBuild:
 		return true
 	}
 	return false

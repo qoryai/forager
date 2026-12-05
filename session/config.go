@@ -7,6 +7,7 @@ import (
 
 	"github.com/qoryai/forager/accesskey"
 	"github.com/qoryai/forager/policy"
+	"github.com/qoryai/forager/refusal"
 	"github.com/qoryai/forager/session/internal/variables"
 )
 
@@ -97,6 +98,7 @@ const (
 	WhyFixed      = variables.WhyFixed
 	WhyUnwalled   = variables.WhyUnwalled
 	WhyNotAgent   = variables.WhyNotAgent
+	WhyBuild      = variables.WhyBuild
 
 	WhyEndpointUncovered  = variables.WhyEndpointUncovered
 	WhyEndpointUnreadable = variables.WhyEndpointUnreadable
@@ -132,7 +134,7 @@ const (
 // by its reference pinned by digest under one of [OpenSpec.ImagesAllow], so a repository
 // chooses what it runs under only among what the machine allows.
 type Image struct {
-	// Name is what a policy, or [OpenSpec.Image], selects it by.
+	// Name is what a policy, [OpenSpec.StartImage] or [OpenSpec.Image] selects it by.
 	Name string
 	// Ref is the image's reference, pinned by digest where the machine wants the same
 	// image every time.
@@ -168,7 +170,8 @@ var imageNameShape = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]{0,63}$`)
 // a runtime among them, a name defined twice, an entry of ImagesAllow that cannot be
 // one, an empty one, *, or one that is not the start of a reference in lower case, and
 // an ImagesAllow without a default Image. The gateway resolves the policy's selection
-// against the table; these checks have no code.
+// against the table; these checks have no code. A StartImage that names none of Images
+// is image_unknown, the gateway's code for it.
 func checkImages(spec OpenSpec) error {
 	for _, d := range spec.Images {
 		if err := d.Check(); err != nil {
@@ -189,6 +192,12 @@ func checkImages(spec OpenSpec) error {
 	}
 	if len(spec.ImagesAllow) > 0 && spec.Image == "" {
 		return errors.New("images.allow needs a default image, whose runtime an image by reference starts under")
+	}
+	if spec.StartImage != "" && !seen[spec.StartImage] {
+		// A reference here may contain a registry's credentials: leave them out.
+		start := policy.ImageWithoutUserInfo(spec.StartImage)
+		return refusal.New(refusal.ImageUnknown, []string{accesskey.ShownName(start, false)},
+			"Set StartImage to the name of one of Images: %s is not one of their names", accesskey.ShownName(start, true))
 	}
 	return nil
 }

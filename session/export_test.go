@@ -276,3 +276,24 @@ func SetFreeSpace(free func(path string) (int64, error)) (restore func()) {
 // RelayPeer reports whether a walled run's forwarder reads the relay's peer line after
 // the preamble, as the relay writes it with wall.Launch.ProxyPeer.
 func (r *Run) RelayPeer() bool { return r.relayPeer }
+
+// RealmUseHosts are the hosts of the credential uses the check of a registry's token
+// realm reads from the run's members now, in order.
+func RealmUseHosts(r *Run) []string {
+	var out []string
+	for _, u := range r.realmCredentials().uses {
+		out = append(out, u.hosts...)
+	}
+	return out
+}
+
+// RunAPICheckSet reports whether the walled run's forwarder has the check of
+// Run.SetRunAPICheck.
+func RunAPICheckSet(r *Run) bool {
+	if r.wallFwd == nil {
+		return false
+	}
+	r.wallFwd.mu.Lock()
+	defer r.wallFwd.mu.Unlock()
+	return r.wallFwd.check != nil
+}

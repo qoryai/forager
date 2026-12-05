@@ -103,7 +103,7 @@ func TestASeparateGatewayKeepsWhatReopensARun(t *testing.T) {
 	})
 	r := startRemote(t, c, cfg)
 	req := server.LinkRunRequest{Wall: true, Narrowing: &server.LinkNarrowing{Egress: server.LinkNarrowingEgress{Allow: []string{"localhost"}}},
-		Images: &server.LinkImages{Default: "base", Definitions: []server.LinkImage{{Name: "base", Ref: "registry.example/base:1"}}}}
+		Images: &server.LinkImages{Default: "base", Start: "build", Definitions: []server.LinkImage{{Name: "base", Ref: "registry.example/base:1"}, {Name: "build", Ref: "registry.example/build:1"}}}}
 	e := r.open(t, runKeyFor(t, runID, nil), req)
 	mu.Lock()
 	if len(atOpen) > 0 {

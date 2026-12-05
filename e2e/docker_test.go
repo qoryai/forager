@@ -48,6 +48,8 @@ func TestDockerConforms(t *testing.T) {
 	t.Run("a target through a link in the image is refused", targetThroughImageLink)
 	t.Run("a read-only target below a sticky directory of the image is bound", readOnlyTargetBelowSticky)
 	t.Run("a read-only file at /etc/codex/hooks.json stays as it is", codexHooksFileStays)
+	t.Run("the agent's user and group have names", agentUserHasNames)
+	t.Run("an enclosure closed and prepared again under its run id runs", preparedAgain)
 }
 
 // TestDockerNestedConforms runs the suite against an image with a Docker of the agent's
@@ -163,7 +165,11 @@ func conform(t *testing.T, image, rt string, docker bool) {
 	// leaves its cases to the run without.
 	var reference, rootReference, unpublished, allow string
 	var relayImage func(string) (string, error)
-	if !docker {
+	// With one, the build join pushes the image it builds to a registry of the test's.
+	var pushed e2e.Registry
+	if docker {
+		pushed = frontedRegistry(t, command, helper, origin)
+	} else {
 		reference, rootReference, unpublished, allow = referenceImages(t, command, image)
 		relayImage = func(runID string) (string, error) {
 			out, err := exec.Command(command, "inspect", "--format", "{{.Config.Image}}", "qory-"+runID+"-relay").Output()
@@ -185,6 +191,7 @@ func conform(t *testing.T, image, rt string, docker bool) {
 		HomeImage:     homeImage,
 		EngineID:      strings.TrimSpace(string(engine)),
 		Recorders:     recorders,
+		Registry:      pushed,
 		Forwarder:     []string{wall.HelperPath, "forward"},
 		Exec:          append([]string{wall.HelperPath}, e2e.ExecArgs...),
 		Probe:         wall.HelperPath,
@@ -533,22 +540,7 @@ var pushedDigest = regexp.MustCompile(`digest: (sha256:[0-9a-f]{64})`)
 // prefix that covers them. Everything it made is removed, by name, when the test ends.
 func referenceImages(t *testing.T, command, base string) (nonroot, root, unpublished, allow string) {
 	t.Helper()
-	name := fmt.Sprintf("qory-walltest-registry-%d", os.Getpid())
-	if out, err := exec.Command(command, "run", "--detach", "--rm", "--name", name, "--publish", "127.0.0.1::5000",
-		"--env", "REGISTRY_STORAGE_DELETE_ENABLED=true",
-		// The store in memory, not in a volume, which a run's leftovers would count.
-		"--mount", "type=tmpfs,dst=/var/lib/registry", registry).CombinedOutput(); err != nil {
-		t.Fatalf("the registry: %v: %s", err, out)
-	}
-	t.Cleanup(func() { exec.Command(command, "rm", "--force", name).Run() })
-	out, err := exec.Command(command, "port", name, "5000/tcp").Output()
-	if err != nil {
-		t.Fatalf("the registry's port: %v", err)
-	}
-	_, port, ok := strings.Cut(strings.TrimSpace(strings.SplitN(string(out), "\n", 2)[0]), "127.0.0.1:")
-	if !ok {
-		t.Fatalf("the registry's port: %q", out)
-	}
+	port := startRegistry(t, command, fmt.Sprintf("qory-walltest-registry-%d", os.Getpid()), "REGISTRY_STORAGE_DELETE_ENABLED=true")
 	allow = "localhost:" + port + "/walltest/"
 	push := func(repository, user string) string {
 		tag := fmt.Sprintf("%s%s:%d", allow, repository, os.Getpid())
@@ -558,15 +550,7 @@ func referenceImages(t *testing.T, command, base string) (nonroot, root, unpubli
 			t.Fatalf("the image %s: %v: %s", tag, err, out)
 		}
 		t.Cleanup(func() { exec.Command(command, "image", "rm", tag).Run() })
-		// The registry takes a moment to listen.
-		var out []byte
-		var err error
-		for range 50 {
-			if out, err = exec.Command(command, "push", tag).CombinedOutput(); err == nil {
-				break
-			}
-			time.Sleep(200 * time.Millisecond)
-		}
+		out, err := pushOnceListening(command, tag)
 		m := pushedDigest.FindSubmatch(out)
 		if err != nil || m == nil {
 			t.Fatalf("the push of %s: %v: %s", tag, err, out)
@@ -599,6 +583,94 @@ func referenceImages(t *testing.T, command, base string) (nonroot, root, unpubli
 	}
 	// The non-root image sets a name the runtime denies, which the run sees unset.
 	return push("nonroot", "USER 1000:1000\nENV ANTHROPIC_BEDROCK_BASE_URL=https://image.invalid/\n"), push("root", ""), unpublished, allow
+}
+
+// startRegistry starts the registry in a container of the name, with env added to its
+// environment, published on this machine's loopback, and returns its port there. The
+// container is removed when the test ends.
+func startRegistry(t *testing.T, command, name string, env ...string) (port string) {
+	t.Helper()
+	// The store in memory, not in a volume, which a run's leftovers would count.
+	args := []string{"run", "--detach", "--rm", "--name", name, "--publish", "127.0.0.1::5000", "--mount", "type=tmpfs,dst=/var/lib/registry"}
+	for _, kv := range env {
+		args = append(args, "--env", kv)
+	}
+	if out, err := exec.Command(command, append(args, registry)...).CombinedOutput(); err != nil {
+		t.Fatalf("the registry: %v: %s", err, out)
+	}
+	t.Cleanup(func() { exec.Command(command, "rm", "--force", name).Run() })
+	out, err := exec.Command(command, "port", name, "5000/tcp").Output()
+	if err != nil {
+		t.Fatalf("the registry's port: %v", err)
+	}
+	_, port, ok := strings.Cut(strings.TrimSpace(strings.SplitN(string(out), "\n", 2)[0]), "127.0.0.1:")
+	if !ok {
+		t.Fatalf("the registry's port: %q", out)
+	}
+	return port
+}
+
+// pushOnceListening pushes tag, again for up to ten seconds while the push fails: the
+// registry takes a moment to listen. It returns the last push's output.
+func pushOnceListening(command, tag string) ([]byte, error) {
+	var out []byte
+	var err error
+	for range 50 {
+		if out, err = exec.Command(command, "push", tag).CombinedOutput(); err == nil {
+			break
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	return out, err
+}
+
+// frontedRegistry starts a registry of the test's, published on this machine's
+// loopback, and its front: the helper with [e2e.RegistryFrontArgs] in a busybox with
+// the suite's authority, which answers HTTPS on the engine's network and passes every
+// request on to the registry. It pushes base to the registry as walltest/base. When
+// the test ends it removes both containers, the base's tag and what the engine
+// fetched of walltest/built.
+func frontedRegistry(t *testing.T, command, helper, base string) e2e.Registry {
+	t.Helper()
+	name := fmt.Sprintf("qory-walltest-pushed-%d", os.Getpid())
+	// The registry answers with a Location of the host it is asked by, not the front's.
+	port := startRegistry(t, command, name, "REGISTRY_HTTP_RELATIVEURLS=true")
+	address := func(container string) string {
+		t.Helper()
+		ip, err := exec.Command(command, "inspect", "--format", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}", container).Output()
+		if err != nil || strings.TrimSpace(string(ip)) == "" {
+			t.Fatalf("the address of %s: %q %v", container, ip, err)
+		}
+		return strings.TrimSpace(string(ip))
+	}
+	front := name + "-front"
+	args := []string{"run", "--detach", "--name", front, "--mount", "type=bind,src=" + helper + ",dst=/walltest,readonly"}
+	for _, kv := range e2e.RecorderEnv() {
+		args = append(args, "--env", kv)
+	}
+	args = append(append(append(args, "--entrypoint", "/walltest", busybox), e2e.RegistryFrontArgs...), "http://"+address(name)+":5000")
+	if out, err := exec.Command(command, args...).CombinedOutput(); err != nil {
+		t.Fatalf("the registry's front: %v: %s", err, out)
+	}
+	t.Cleanup(func() { exec.Command(command, "rm", "--force", front).Run() })
+	e2e.AwaitRecorder(t, command, front)
+	pull := "localhost:" + port
+	reg := e2e.Registry{Push: address(front) + ":" + e2e.RegistryFrontPort, Pull: pull, Base: fmt.Sprintf("walltest/base:%d", os.Getpid())}
+	tag := pull + "/" + reg.Base
+	if out, err := exec.Command(command, "tag", base, tag).CombinedOutput(); err != nil {
+		t.Fatalf("the tag %s: %v: %s", tag, err, out)
+	}
+	t.Cleanup(func() { exec.Command(command, "image", "rm", tag).Run() })
+	if out, err := pushOnceListening(command, tag); err != nil {
+		t.Fatalf("the push of %s: %v: %s", tag, err, out)
+	}
+	t.Cleanup(func() {
+		out, _ := exec.Command(command, "image", "ls", "--quiet", "--filter", "reference="+pull+"/walltest/built").Output()
+		if ids := strings.Fields(string(out)); len(ids) > 0 {
+			exec.Command(command, append([]string{"image", "rm", "--force"}, ids...)...).Run()
+		}
+	})
+	return reg
 }
 
 // busybox is the image the relay's own tests start from.
@@ -849,6 +921,68 @@ cat "$f"`
 	}
 	if _, err := os.Stat(filepath.Join(dir, "written")); err != nil {
 		t.Errorf("the workspace on this machine: %v", err)
+	}
+}
+
+// agentUserHasNames requires that the agent's user and group in busybox, whose
+// /etc/passwd has no line for the uid of the user that runs the tests, have names: qory
+// for the user, and a name for the group, qory or the image's. busybox's lines stay, root's
+// among them, the files stay read-only, and HOME is /, as for a user with no line.
+func agentUserHasNames(t *testing.T) {
+	command, helper := relayEngine(t)
+	script := `id -un
+id -gn
+grep -c '^root:x:0:0:' /etc/passwd
+echo "HOME=$HOME"
+{ echo x >> /etc/passwd; } 2>/dev/null && echo did write /etc/passwd
+{ echo x >> /etc/group; } 2>/dev/null && echo did write /etc/group`
+	r := startEnclosure(t, command, helper, wall.Request{Image: busybox}, "-c", script)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	out := r.start(ctx, t)()
+	want := regexp.MustCompile(`^qory\n([a-z][a-z0-9_-]*)\n1\nHOME=/\n$`)
+	if !want.MatchString(out) {
+		t.Errorf("the agent printed %q; want qory, a group name, root's line once, HOME=/, and no line with \"did\"", out)
+	}
+}
+
+// preparedAgain requires that an enclosure, closed, can be prepared again under the same
+// run id, as the session does when a run switches its image: the second enclosure makes
+// its networks and its relay again and runs the agent, and its close removes them.
+func preparedAgain(t *testing.T) {
+	command, helper := relayEngine(t)
+	w := &wall.Docker{Command: command, Helper: helper, RelayArgs: e2e.RelayArgs, NestArgs: e2e.NestArgs}
+	runID := fmt.Sprintf("walltest-again-%d-%d", os.Getpid(), time.Now().UnixNano())
+	dir := t.TempDir()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	for _, word := range []string{"first", "second"} {
+		e, err := w.Prepare(ctx, wall.Request{RunID: runID, Image: busybox})
+		if err != nil {
+			t.Fatalf("the %s prepare: %v", word, err)
+		}
+		t.Cleanup(func() { e.Close(context.Background()) })
+		proxy, err := net.Listen("tcp", e.ProxyAddr())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { proxy.Close() })
+		agent, err := e.Wrap(ctx, wall.Launch{Command: "sh", Args: []string{"-c", "echo " + word}, Dir: dir, Mounts: []wall.Mount{{Path: dir}},
+			Proxy: proxy.Addr().String(), ProxyToken: relaySecret})
+		if err != nil {
+			t.Fatalf("the %s wrap: %v", word, err)
+		}
+		if out := (relayRun{agent: agent}).start(ctx, t)(); out != word+"\n" {
+			t.Errorf("the %s agent printed %q", word, out)
+		}
+		if err := e.Close(ctx); err != nil {
+			t.Fatalf("the %s close: %v", word, err)
+		}
+		proxy.Close()
+	}
+	out, err := exec.Command(command, "ps", "-a", "--filter", "label=dev.qory.run="+runID, "--format", "{{.Names}}").CombinedOutput()
+	if err != nil || strings.TrimSpace(string(out)) != "" {
+		t.Errorf("the containers left of the run: %q %v", out, err)
 	}
 }
 

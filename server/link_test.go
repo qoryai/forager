@@ -575,6 +575,67 @@ func TestTheLinkReadsATranscript(t *testing.T) {
 	}
 }
 
+// TestTheLinkSendsABuildJoinAndASwitch pins the build join and the switch_image request
+// on the link: a build join carries build and reads an answer with build and no session
+// number, an answer whose build is not the request's is refused, and a switch posts the
+// reference to <run.url>/<run_id>/image and returns the image and the credential hosts
+// of the answer, or the gateway's coded refusal.
+func TestTheLinkSendsABuildJoinAndASwitch(t *testing.T) {
+	const ref = "registry.example/build/app@sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+	var got []string
+	joinAnswer := `{"version":1,"build":true}`
+	switchAnswer := `{"version":1,"image":{"ref":"` + ref + `","runtime":"sysbox-runc","reference":true},` +
+		`"credential_hosts":[{"name":"registry","hosts":["registry.example"],"placeholders":[]}]}`
+	switchStatus := 200
+	g := linktest.Start(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		got = append(got, r.Method+" "+r.URL.Path+" "+string(b))
+		if strings.HasSuffix(r.URL.Path, "/sessions") {
+			answer(w, 200, joinAnswer)
+			return
+		}
+		answer(w, switchStatus, switchAnswer)
+	}))
+	k, _ := newLink(t, g)
+	ctx := context.Background()
+	runURL := "http://localhost/v1/run-configuration"
+	a, err := k.Join(ctx, runURL, runID, server.LinkJoinRequest{Passes: []string{"HOME"}, Build: true})
+	if err != nil || !a.Build || a.Session != 0 {
+		t.Fatalf("the build join: %+v, %v", a, err)
+	}
+	if want := `POST /v1/run-configuration/` + runID + `/sessions {"version":1,"passes":["HOME"],"model_key":false,"build":true}`; got[0] != want {
+		t.Errorf("the build join request %q, want %q", got[0], want)
+	}
+	if _, err := k.Join(ctx, runURL, runID, server.LinkJoinRequest{Passes: []string{"HOME"}, ModelKey: true}); err == nil || !strings.Contains(err.Error(), "its build is not the request's") {
+		t.Errorf("an answer with build to a join without it: %v", err)
+	}
+	joinAnswer = `{"version":1,"session":1}`
+	if _, err := k.Join(ctx, runURL, runID, server.LinkJoinRequest{Passes: []string{"HOME"}, Build: true}); err == nil {
+		t.Error("an answer with a session number to a build join passed")
+	}
+	sw, err := k.SwitchImage(ctx, runURL, runID, ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if img := sw.Image; img.Ref != ref || img.Runtime != "sysbox-runc" || !img.Reference || img.Docker {
+		t.Errorf("the switch's image %+v", img)
+	}
+	if want := []server.LinkCredentialHosts{{Name: "registry", Hosts: []string{"registry.example"}, Placeholders: []string{}}}; !reflect.DeepEqual(sw.CredentialHosts, want) {
+		t.Errorf("the switch's credential hosts %+v, want %+v", sw.CredentialHosts, want)
+	}
+	if want := `POST /v1/run-configuration/` + runID + `/image {"version":1,"ref":"` + ref + `"}`; got[len(got)-1] != want {
+		t.Errorf("the switch request %q, want %q", got[len(got)-1], want)
+	}
+	switchStatus, switchAnswer = 409, `{"error":"image_switched","from":"gateway","message":"the run switched its image already"}`
+	var ref409 *accesskey.Refusal
+	if _, err := k.SwitchImage(ctx, runURL, runID, ref); !errors.As(err, &ref409) || ref409.Code != "image_switched" || ref409.Status != 409 {
+		t.Errorf("a refused switch: %v", err)
+	}
+	if _, err := k.SwitchImage(ctx, runURL, "R", ref); err == nil {
+		t.Error("a run id of another form")
+	}
+}
+
 // TestTheRunAnswerNeverShowsItsProxySecret pins that a run answer prints and logs
 // without its proxy secret, its stack proxy secret and its push proxy secret under every
 // verb, and that a link

@@ -29,14 +29,19 @@
       "$ref": "events/run.started.schema.json#/properties/about"
     },
     "images": {
-      "description": "The session's images, which the gateway resolves the policy's image selection against: the machine's default and the images the machine defines. A reference is not secret, but it may carry a registry's credentials in its user information: the gateway never logs or reports one. Absent means none.",
+      "description": "The session's images, which the gateway resolves the policy's image selection against: the machine's default, the image a run starts in when its policy selects none, and the images the machine defines. A reference is not secret, but it may carry a registry's credentials in its user information: the gateway never logs or reports one. Absent means none. Without a wall the gateway reads no images.",
       "type": "object",
       "additionalProperties": false,
+      "dependentRequired": {"start": ["definitions"]},
       "properties": {
         "default": {
-          "description": "The machine's default image: the name of one of definitions, or a reference, which starts under the engine's default runtime with no daemon. A name the definitions hold is read as that image first.",
+          "description": "The machine's default image: the name of one of definitions, or a reference, which starts under the engine's default runtime with no daemon. A name the definitions hold is read as that image first. A run starts in it when its policy selects none and start is absent. An image by reference, the image of a switch included, starts under the default's runtime, and the relay starts from the default.",
           "type": "string",
           "minLength": 1
+        },
+        "start": {
+          "description": "The image a run starts in when its policy selects none, in place of default: the name of one of definitions, never a reference, which the schema refuses, and only with definitions. A name the definitions do not hold is refused, image_unknown. A policy that selects an image wins over it. qory sets it for a building run to its machine's build image, so the run opens with nested Docker while the image it switches to starts under the default's runtime.",
+          "$ref": "policy.schema.json#/$defs/image_name"
         },
         "definitions": {
           "description": "The images the machine defines, which a policy selects by name.",
@@ -76,7 +81,7 @@
       "required": ["ref"],
       "properties": {
         "name": {
-          "description": "What a policy, or the machine's default, selects it by. Absent for the machine's default given as a reference, and for an image the policy names by its reference.",
+          "description": "What a policy, the machine's start image or its default selects it by. Absent for the machine's default given as a reference, and for an image the policy names by its reference.",
           "$ref": "policy.schema.json#/$defs/image_name"
         },
         "ref": {

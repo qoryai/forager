@@ -69,7 +69,8 @@ type Config struct {
 	// at the start and at every reload.
 	Selects []Selection
 	// Images are the images the run's policy selects among, and the one it starts in
-	// when the policy selects none; they mean something only behind a wall.
+	// when the policy selects none, Start or else Default; they mean something only
+	// behind a wall.
 	Images Images
 	// Narrowing is the session's narrowing of the policy, behind a separate gateway
 	// alone; nil means none. It narrows the start's policy and every policy a reload
@@ -117,6 +118,15 @@ type Config struct {
 	// a tool that the run reports: the default shapes and the gateway's
 	// Config.MaskShapes, as mask.Merge returns them. Nil is mask.Shapes.
 	MaskShapes []mask.Shape
+	// Switched is the reference a reopened run switched its image to, as its record has
+	// it ([Run.SwitchImage]); empty for an open, and for a run that did not switch. The
+	// run starts in that image, and its build-only credential is out: no secrets
+	// request asks for its value, and the proxy never sets it.
+	Switched string
+	// BuildOver says a reopened run's record has a numbered join and no switch: its
+	// build-only credential, which today's run configuration may list, is out as after a
+	// switch, and the run is in no build phase.
+	BuildOver bool
 }
 
 // Fetched is one run configuration as the server answered it.
@@ -144,7 +154,8 @@ type Run struct {
 	beside []map[string][]string
 	// start is the policy pinned at the start: the run's tools are fixed by it, and
 	// img is the image it resolved to, fixed too, and named the image its run
-	// configuration named, empty when it named none.
+	// configuration named, empty when it named none. A reload is checked against img
+	// and named, also after the run switched its image.
 	start *policy.Loaded
 	img   Image
 	named string
@@ -208,6 +219,15 @@ type Run struct {
 	// no string at it ([credential.AccountClaim]), fixed when the run opens: the proxy
 	// never sets them ([Run.KeysOut]).
 	keysOut []string
+	// switched is the image the run switched to ([Run.SwitchImage]), nil before the
+	// switch: from then on it is the run's image, and the build-only credential is out.
+	switched *Image
+	// buildOver is [Config.BuildOver]: the build-only credential is out, as after a
+	// switch.
+	buildOver bool
+	// buildIn says the run's build join is open ([Run.SetBuildJoin]): only then is the
+	// build-only credential among the proxy's uses ([Run.InForce]).
+	buildIn bool
 }
 
 // storedSet is what a run configuration says of the run's credentials: its credentials
@@ -223,10 +243,11 @@ type storedSet struct {
 // node's beside a server's and a ceiling's the node's policy was put under included,
 // and one that selects an image, a [*refusal.NeedsWall]: its credentials are the
 // gateway's to set with or without a wall. Behind a wall the
-// policy's image, or the one the run configuration names, is resolved among
-// [Config.Images]: a definition that cannot be
+// policy's image, or the one the run configuration names, or else the machine's start
+// image or default, is resolved among [Config.Images]: a definition that cannot be
 // one, a name defined twice, an allow list that cannot be one, a name the machine does
-// not define, image_unknown, a reference not pinned by digest, run_configuration_invalid,
+// not define, image_unknown, a start image that names no definition, image_unknown,
+// a reference not pinned by digest, run_configuration_invalid,
 // and one under none of the allowed prefixes, image_not_allowed, are no run.
 func Decide(cfg Config) (*Run, error) {
 	if cfg.Report == nil {
@@ -301,6 +322,14 @@ func Decide(cfg Config) (*Run, error) {
 			return nil, err
 		}
 		r.img, r.relay = img, cfg.Images.defaultImage().Ref
+		r.buildOver = cfg.BuildOver
+		if cfg.Switched != "" {
+			to, err := cfg.Images.switchTo(cfg.Switched)
+			if err != nil {
+				return nil, fmt.Errorf("the image the run switched to: %w", err)
+			}
+			r.switched = &to
+		}
 	}
 	r.start, r.pol = pol, pol
 	return r, nil
@@ -339,7 +368,7 @@ func (r *Run) Hold(ctx context.Context) error {
 			return err
 		}
 	}
-	held, err := r.hold(ctx, r.start)
+	held, err := r.hold(ctx, r.start, r.buildDone())
 	if err != nil {
 		r.clearValues()
 		return err
@@ -417,7 +446,7 @@ func (r *Run) open(ctx context.Context) error {
 	var names []string
 	var entries []server.RunCredential
 	for _, c := range r.stored {
-		if r.leftOut(c.Name) {
+		if r.leftOut(c.Name) || r.buildGone(c.Name) {
 			continue
 		}
 		names = append(names, c.Name)
@@ -631,7 +660,7 @@ func (r *Run) Held() *credential.Held {
 }
 
 // Uses are the held credentials as the proxy sets them.
-func (r *Run) Uses() []proxy.Credential { return ProxyUses(r.Held()) }
+func (r *Run) Uses() []proxy.Credential { return r.InForce(ProxyUses(r.Held())) }
 
 // StackHosts are the stack_hosts of the run configuration the run started with, in
 // its order, nil when it has none: fixed when the run starts, so a reload with other
@@ -680,9 +709,125 @@ func (r *Run) StackChecked(host string) StackCheck {
 	return StackAllowed
 }
 
-// Image is the image the run starts in, resolved among [Config.Images]: zero without a
-// wall, and a Ref alone when the default is a reference.
-func (r *Run) Image() Image { return r.img }
+// Image is the run's image, resolved among [Config.Images]: the one it starts in, or,
+// once it switched, the one it switched to ([Run.SwitchImage]); zero without a wall,
+// and a Ref alone when the default is a reference.
+func (r *Run) Image() Image {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.switched != nil {
+		return *r.switched
+	}
+	return r.img
+}
+
+// Switched is the reference the run switched its image to, empty before the switch.
+func (r *Run) Switched() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.switched == nil {
+		return ""
+	}
+	return r.switched.Ref
+}
+
+// buildDone reports whether the run's build-only credential is out for good: the run
+// switched its image, or its record had a numbered join and no switch
+// ([Config.BuildOver]).
+func (r *Run) buildDone() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.switched != nil || r.buildOver
+}
+
+// hasBuildOnly reports whether the run configuration has a build-only credential.
+func (r *Run) hasBuildOnly() bool {
+	return slices.ContainsFunc(r.stored, func(c server.RunCredential) bool { return c.BuildOnly && c.Work() })
+}
+
+// BuildPhase reports whether the run is in its build phase: its run configuration has
+// a build-only credential, and the run has not switched its image, nor had a numbered
+// join before a reopen. The gateway then takes the build join alone.
+func (r *Run) BuildPhase() bool { return !r.buildDone() && r.hasBuildOnly() }
+
+// SetBuildJoin records whether the run's build join is open, from the gateway's 200 to
+// it until its step's dev.qory.run.step_exited, and reports whether that changes the
+// proxy's uses ([Run.InForce]): only for a run with a build-only credential that is
+// not out for good.
+func (r *Run) SetBuildJoin(open bool) bool {
+	r.mu.Lock()
+	changed := r.buildIn != open && r.switched == nil && !r.buildOver
+	r.buildIn = open
+	r.mu.Unlock()
+	return changed && r.hasBuildOnly()
+}
+
+// InForce are uses, the proxy's credentials of a decision or of the credentials held,
+// as the proxy sets them now: without the build-only credential, apart from while the
+// run's build join is open before the switch. Every privileged request in that window
+// gets it, so the session refuses a build join while the run's setup container runs,
+// and a setup during the build join: no setup container, and no container after the
+// build join, gets the build-only credential.
+func (r *Run) InForce(uses []proxy.Credential) []proxy.Credential {
+	r.mu.Lock()
+	in := r.buildIn && r.switched == nil && !r.buildOver
+	r.mu.Unlock()
+	if in {
+		return uses
+	}
+	return slices.DeleteFunc(slices.Clone(uses), func(u proxy.Credential) bool {
+		return slices.ContainsFunc(r.stored, func(c server.RunCredential) bool { return c.Name == u.Name && c.BuildOnly })
+	})
+}
+
+// buildGone reports whether name is the build-only credential of a run that switched
+// its image: no secrets request asks for its value, no renewal puts one back, and the
+// proxy never sets it.
+func (r *Run) buildGone(name string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.buildGoneLocked(name)
+}
+
+// buildGoneLocked is [Run.buildGone], called with r.mu held.
+func (r *Run) buildGoneLocked(name string) bool {
+	return (r.switched != nil || r.buildOver) && slices.ContainsFunc(r.stored, func(c server.RunCredential) bool { return c.Name == name && c.BuildOnly })
+}
+
+// SwitchImage decides the switch of the run's image to ref, the image its build join
+// made, once: ref must be a reference pinned by digest, image_not_pinned, under one of
+// the machine's allowed prefixes, image_not_allowed; it starts under the runtime of the
+// run's default image, with no Docker ([Images.resolve]). The decision holds the
+// run's credentials again without the build-only one, for the caller to set on the
+// proxy in one step and [Run.Commit]: from then on [Run.Image] is the switched image,
+// every reload keeps it, and the build-only credential's value is gone. The same ref
+// again after the switch is an unchanged decision with the switched image; another
+// ref is image_switched. A run without a wall has no image to switch.
+func (r *Run) SwitchImage(ctx context.Context, ref string) (*Decision, error) {
+	if !r.cfg.Wall {
+		return nil, errors.New("a run without a wall has no image to switch")
+	}
+	r.mu.Lock()
+	switched := r.switched
+	r.mu.Unlock()
+	if switched != nil {
+		if switched.Ref == ref {
+			return &Decision{Unchanged: true, Policy: r.Policy(), Image: *switched}, nil
+		}
+		shown := accesskey.ShownName(ref, false)
+		return nil, refusal.New(CodeImageSwitched, []string{shown}, "the run switched its image to %s already, and takes one switch", accesskey.ShownName(switched.Ref, false))
+	}
+	img, err := r.cfg.Images.switchTo(ref)
+	if err != nil {
+		return nil, err
+	}
+	pol := r.Policy()
+	fresh, err := r.hold(ctx, pol, true)
+	if err != nil {
+		return nil, err
+	}
+	return &Decision{Policy: pol, Uses: ProxyUses(fresh), Guard: r.GuardNames(), Image: img, held: fresh, switched: &img}, nil
+}
 
 // RelayImage is the reference of the machine's default image, which the wall starts
 // the run's relay from: empty without a wall, or when the machine has no default.
@@ -1049,8 +1194,9 @@ type Decision struct {
 	// Guard are the names a guarded proxy opens under it ([GuardNames]): entries of the
 	// node's policy that the policy before the session's narrowing allows.
 	Guard []string
-	// Image is the image the policy resolves to, the one the run started in: a reload
-	// that resolves to another is refused. Zero without a wall.
+	// Image is the run's image: the one the run started in, which a reload's policy
+	// must resolve to, or the one it switched to ([Run.SwitchImage]). Zero without a
+	// wall.
 	Image Image
 	// CredentialsChanged says the policy selects other credentials than the one in
 	// force.
@@ -1059,6 +1205,8 @@ type Decision struct {
 	// computed is the digest Forager computed of the run configuration's bytes, empty
 	// when it was not read from bytes.
 	computed string
+	// switched is the image of a decision of [Run.SwitchImage], nil for a reload's.
+	switched *Image
 }
 
 // Discard stops the renewals of the decision's credentials, for a decision the
@@ -1137,7 +1285,7 @@ func (r *Run) decide(ctx context.Context, next *policy.Loaded, named string) (*D
 	} else if next != r.img {
 		return nil, errors.New("the run configuration selects another image than the run started in; a run's image is fixed when it starts")
 	}
-	fresh, err := r.hold(ctx, &in)
+	fresh, err := r.hold(ctx, &in, r.buildDone())
 	if err != nil {
 		return nil, err
 	}
@@ -1169,7 +1317,7 @@ func (r *Run) decide(ctx context.Context, next *policy.Loaded, named string) (*D
 	}
 	return &Decision{
 		Policy: &in, Uses: ProxyUses(fresh), held: fresh,
-		Image:              r.img,
+		Image:              r.Image(),
 		CredentialsChanged: !sameSelection(in.Policy.Credentials, r.Policy().Policy.Credentials),
 	}, nil
 }
@@ -1195,11 +1343,28 @@ func (r *Run) Commit(d *Decision) {
 	if d.Unchanged {
 		return
 	}
+	var build []string
+	if d.switched != nil {
+		for _, c := range r.stored {
+			if c.BuildOnly {
+				build = append(build, c.Name)
+			}
+		}
+		// No renewal of the build-only credential is planned from here on, and one in
+		// flight keeps no value of it ([Run.replaceValue]).
+		r.renew.drop(build)
+	}
 	r.mu.Lock()
 	old := r.held
 	r.pol, r.held, r.runDigest, r.guard = d.Policy, d.held, d.Policy.RunConfiguration, d.Guard
 	if d.computed != "" {
 		r.computed = d.computed
+	}
+	if d.switched != nil {
+		r.switched = d.switched
+		for _, name := range build {
+			r.values.Drop(name)
+		}
 	}
 	r.mu.Unlock()
 	if old != nil {
@@ -1210,12 +1375,13 @@ func (r *Run) Commit(d *Decision) {
 // hold resolves the credentials a policy selects, as the machine defines them, beside
 // the run configuration's credentials the run started with, which replace a machine's
 // credential that claims one of their hosts, and refuses a placeholder the run passes
-// a value for: at the start and at every reload alike.
-func (r *Run) hold(ctx context.Context, pol *policy.Loaded) (*credential.Held, error) {
+// a value for: at the start and at every reload alike. With switched, the build-only
+// credential is left out.
+func (r *Run) hold(ctx context.Context, pol *policy.Loaded, switched bool) (*credential.Held, error) {
 	if err := r.checkPushHosts(pol); err != nil {
 		return nil, err
 	}
-	held, err := credential.ResolveWith(ctx, r.defs, pol.Policy.Credentials, r.storedUses(), r.storedDefault, pol.Policy.Egress.Mode, pol.Policy.Egress.Listed(), r.cfg.Report, r.cfg.MaskShapes)
+	held, err := credential.ResolveWith(ctx, r.defs, pol.Policy.Credentials, r.storedUses(switched), r.storedDefault, pol.Policy.Egress.Mode, pol.Policy.Egress.Listed(), r.cfg.Report, r.cfg.MaskShapes)
 	if err != nil {
 		return nil, err
 	}
@@ -1334,14 +1500,14 @@ func claimedBy(held *credential.Held) func(string) string {
 // renewal replaces it, so a request that is still being served when the run ends copies
 // the value whole or gets none, and never reads bytes while they are overwritten. A
 // value with expires_at has the renewer's Rejected, which every reload's uses share.
-func (r *Run) storedUses() []credential.Stored {
+func (r *Run) storedUses(switched bool) []credential.Stored {
 	var out []credential.Stored
 	for _, c := range r.stored {
-		if !c.Work() {
+		if !c.Work() || (switched && c.BuildOnly) {
 			continue
 		}
 		name := c.Name
-		out = append(out, credential.Stored{Name: name, Apply: r.applyOf(name), Placeholders: c.Placeholders, Steps: c.Steps, Format: c.Format, Endpoint: c.Endpoint, OAuth: c.Auth.OAuth,
+		out = append(out, credential.Stored{Name: name, Apply: r.applyOf(name), Placeholders: c.Placeholders, Steps: c.Steps, BuildOnly: c.BuildOnly, Format: c.Format, Endpoint: c.Endpoint, OAuth: c.Auth.OAuth,
 			AccountHeader: c.Auth.AccountHeader, AccountClaim: c.Auth.AccountClaim, Entry: keyEntry(c), Rejected: r.renew.rejected(name), Value: func() []byte {
 				r.mu.Lock()
 				defer r.mu.Unlock()
@@ -1398,7 +1564,19 @@ func ProxyUses(held *credential.Held) []proxy.Credential {
 	}
 	keys := GroupKeys(held)
 	uses := make([]proxy.Credential, 0, len(held.Uses))
-	for _, u := range held.Uses {
+	// The build-only credential first, so the proxy sets it on a host and path it claims
+	// with another credential ([credential.Use.BuildOnly]); the rest in the held order.
+	ordered := slices.Clone(held.Uses)
+	slices.SortStableFunc(ordered, func(a, b *credential.Use) int {
+		switch {
+		case a.BuildOnly == b.BuildOnly:
+			return 0
+		case a.BuildOnly:
+			return -1
+		}
+		return 1
+	})
+	for _, u := range ordered {
 		c := proxy.Credential{Name: u.Name, Hosts: u.Hosts, Scheme: u.Scheme, Username: u.Username, Header: u.Header, Paths: u.Paths, Methods: u.Methods, PushRef: u.PushRef,
 			StepRead: u.Steps == server.StepsRead}
 		if u.Format != "" {

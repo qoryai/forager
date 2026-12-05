@@ -64,8 +64,8 @@ func TestNestFindsTheAgentsIDs(t *testing.T) {
 // TestNestGivesTheInnerContainersTheProxyByAddress pins the agent's docker
 // configuration: the proxy the enclosure's environment names, its name resolved, since
 // the containers the agent starts do not resolve it, to its IPv4 address when it has
-// one, with NO_PROXY carried; nothing when there is no proxy; an error when the name
-// does not resolve.
+// one, with NO_PROXY carried and with no user name or password; nothing when there is
+// no proxy; an error when the name does not resolve.
 func TestNestGivesTheInnerContainersTheProxyByAddress(t *testing.T) {
 	resolve := func(name string) ([]string, error) {
 		switch name {
@@ -124,7 +124,28 @@ func TestNestGivesTheInnerContainersTheProxyByAddress(t *testing.T) {
 	if _, err := nestProxies(env(map[string]string{"HTTPS_PROXY": "::"}), resolve); err == nil {
 		t.Error("a proxy that is not a URL was written")
 	}
+	// The session's proxy password stays out of the configuration, so no container or
+	// build the agent starts gets it: with a port, without one, by a name that resolves
+	// to an IPv6 address, and with an IPv6 address.
+	for raw, want := range map[string]string{
+		"http://qory:" + nestPassword + "@qory-proxy:3128":    "http://172.25.0.2:3128",
+		"http://qory:" + nestPassword + "@10.0.0.5":           "http://10.0.0.5",
+		"http://qory:" + nestPassword + "@qory-proxy-v6:3128": "http://[fd8a:1b2c:3d4e:5f60::2]:3128",
+		"http://qory:" + nestPassword + "@[fd00::5]:3128":     "http://[fd00::5]:3128",
+		"http://qory@qory-proxy:3128":                         "http://172.25.0.2:3128",
+	} {
+		b, err := nestProxies(env(map[string]string{"HTTPS_PROXY": raw}), resolve)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p := proxies(b); p["httpProxy"] != want || p["httpsProxy"] != want || strings.Contains(string(b), nestPassword) {
+			t.Errorf("%s: got %s, want %s for both", raw, b, want)
+		}
+	}
 }
+
+// nestPassword stands in for a session's proxy password; it is no real one.
+const nestPassword = "fakenestpasswordforthisexampleonly0123456"
 
 // TestNestNeedsAUserNamespace pins that a Docker of the agent's own starts only where
 // the enclosure's root is not the machine's: a map that says otherwise, or cannot be
@@ -269,9 +290,10 @@ func TestNestWritesTheAgentsDockerConfigurationForItAlone(t *testing.T) {
 
 // TestNestStartsTheDaemonWithTheProxyAndTheSystemPath pins what the daemon, and
 // everything it starts as the enclosure's root, runs with: the system directories as
-// PATH whatever the run's lists, the proxy in both cases, and the wall's bundle when the
-// run has one. What the run sets for the agent, a PATH into the workspace, a library to
-// preload, where the daemon keeps things, stays the agent's.
+// PATH whatever the run's lists, the proxy in both cases without its user name and
+// password, and the wall's bundle when the run has one. What the run sets for the
+// agent, a PATH into the workspace, a library to preload, where the daemon keeps
+// things, stays the agent's.
 func TestNestStartsTheDaemonWithTheProxyAndTheSystemPath(t *testing.T) {
 	run := map[string]string{
 		"PATH":              "/work/node_modules/.bin:/work/bin:/usr/bin:/bin",
@@ -309,6 +331,19 @@ func TestNestStartsTheDaemonWithTheProxyAndTheSystemPath(t *testing.T) {
 		{run, BundlePath, append(append([]string{system}, proxies...), "SSL_CERT_FILE="+BundlePath)},
 		{run, "", append([]string{system}, proxies...)},
 		{map[string]string{"PATH": "/work/bin", "LD_PRELOAD": "/work/preload.so"}, "", []string{system}},
+		// The session's proxy password stays out of the daemon's environment: with a
+		// port, without one, and with an IPv6 address. A value with no user name, or
+		// that is not a URL, stays as it is.
+		{map[string]string{
+			"HTTP_PROXY":  "http://qory:" + nestPassword + "@qory-proxy:3128",
+			"HTTPS_PROXY": "http://qory:" + nestPassword + "@qory-proxy",
+			"http_proxy":  "http://qory:" + nestPassword + "@[fd00::5]:3128",
+			"https_proxy": "qory-proxy:3128",
+			"NO_PROXY":    "localhost,127.0.0.1,::1",
+		}, "", []string{system,
+			"HTTP_PROXY=http://qory-proxy:3128", "HTTPS_PROXY=http://qory-proxy", "NO_PROXY=localhost,127.0.0.1,::1",
+			"http_proxy=http://[fd00::5]:3128", "https_proxy=qory-proxy:3128",
+		}},
 	} {
 		if got := daemonEnv(env(tc.vars), tc.bundle); strings.Join(got, "\n") != strings.Join(tc.want, "\n") {
 			t.Errorf("bundle %q: got\n%s\nwant\n%s", tc.bundle, strings.Join(got, "\n"), strings.Join(tc.want, "\n"))

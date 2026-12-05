@@ -264,7 +264,8 @@ and the log lines of each step.
 
 - `dev.qory.run.step_started` has `step`, the step's number in the run from 1, `name`,
   a readable name such as `fetch github.com/example-org/app`, and `kind`: `fetch`,
-  `compose`, `image`, `setup`, `join`, `wall`, `build`, `push`, `machine` or `copy`.
+  `compose`, `image`, `setup`, `join`, `build_join`, `wall`, `build`, `push`,
+  `machine`, `copy`, `after` or `container`.
 - `dev.qory.run.step_exited` has the same `step`, `state` (`succeeded`, `failed` or
   `cancelled`), `exit_code`, -1 when no process exit status exists, and `duration_ms`.
 - Each host line of a step is a `dev.qory.run.log` with the step's number in `step`,
@@ -281,6 +282,10 @@ a time, apart from a join during a `copy` step:
   caller writes its lines from a file the machine wrote. Its `duration_ms` is the time
   to write the lines; the start's times are in the lines. `copy` is host work that
   copies the session's work out of the wall.
+- A run that builds its image writes one `build_join` step around its build join: from
+  before the build join's request until the build session has exited. Its
+  `dev.qory.run.step_exited` ends the build join at the gateway, and only then may the
+  run switch its image.
 - Each join writes a `join` step, `join session <n>`, around its join request and the
   session's checks. It ends before `dev.qory.session.started`, or `failed` before the
   `dev.qory.session.exited` of a refused join.

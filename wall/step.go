@@ -87,8 +87,9 @@ func (e *dockerEnclosure) step() string { return e.base + "-step" }
 // refuses an engine on which a step could mount, [dockerEnclosure.stepEngine], and a
 // mount whose Target goes through a symbolic link in the image,
 // [dockerEnclosure.targetLinks], as Wrap does. It starts the
-// relay and runs the run's first use of the enclosure when neither ran, as Wrap does,
-// and returns docker start --attach of the container.
+// relay and runs the run's first use of the enclosure when neither ran, and binds the
+// copies of /etc/passwd and /etc/group, as Wrap does, and returns docker start --attach
+// of the container.
 func (e *dockerEnclosure) WrapStep(ctx context.Context, l Launch) (Launch, error) {
 	if err := e.stepEngine(ctx); err != nil {
 		return Launch{}, err
@@ -125,6 +126,10 @@ func (e *dockerEnclosure) WrapStep(ctx context.Context, l Launch) (Launch, error
 	if err != nil {
 		return Launch{}, err
 	}
+	users, err := e.userMounts(ctx, "step", l, false)
+	if err != nil {
+		return Launch{}, err
+	}
 	create := []string{"create", "--name", e.step(), "--label", e.label(), "--network", e.inside()}
 	if e.req.Runtime != "" {
 		create = append(create, "--runtime", e.req.Runtime)
@@ -145,6 +150,9 @@ func (e *dockerEnclosure) WrapStep(ctx context.Context, l Launch) (Launch, error
 	}
 	if bundle != "" {
 		create = append(create, "--mount", bundle)
+	}
+	for _, m := range users {
+		create = append(create, "--mount", m)
 	}
 	create = append(create, e.neverPull()...)
 	create = append(create, "--entrypoint", l.Command, e.req.Image)

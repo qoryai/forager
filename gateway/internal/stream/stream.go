@@ -437,6 +437,32 @@ func proxied(ev *event.Event) bool {
 	return ev.Type == event.RunEgress || ev.Type == event.RunTargetWrite
 }
 
+// Release ends h with no event to wait for: what it holds joins the group made before
+// it when that one still waits, and is numbered now otherwise, in order, as
+// [Run.releaseWaiting] numbers it. A nil h, or one released already, does nothing.
+func (r *Run) Release(h *Hold) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	i := slices.Index(r.waiting, h)
+	if h == nil || i < 0 {
+		return
+	}
+	if i > 0 {
+		prev := r.waiting[i-1]
+		prev.evs = append(prev.evs, h.evs...)
+		r.waiting = slices.Delete(r.waiting, i, i+1)
+		return
+	}
+	r.waiting = slices.Delete(r.waiting, 0, 1)
+	for _, ev := range h.evs {
+		if proxied(ev) && !r.started {
+			r.held = append(r.held, ev)
+			continue
+		}
+		r.number(ev)
+	}
+}
+
 // releaseWaiting numbers the first n groups of waiting events, in order: a run.egress
 // or a run.target_write before run.started is held for it. Called with the lock held.
 func (r *Run) releaseWaiting(n int) {
@@ -635,9 +661,9 @@ func syncDirs(dirs ...string) error {
 // the run's CA certificate and key, the policy members given, the join decisions, the
 // mark of a model key past its limit or out of use after a 401 and the temporary file
 // of its write, the keys out of use after a 401 and the temporary file of their write,
-// and the egress held at a suspend
-// ([heldFile]). [Run.Discard] and [Stream.Reclaim] remove them by name.
-var keptFiles = []string{"request.json", "ca.pem", "ca.key", "given.jsonl", "joins.jsonl", "model-key-limit", "model-key-limit.tmp", "model-keys-unauthorized.json", "model-keys-unauthorized.json.tmp", heldFile}
+// the switch of the run's image and the temporary file of its write, and the egress
+// held at a suspend ([heldFile]). [Run.Discard] and [Stream.Reclaim] remove them by name.
+var keptFiles = []string{"request.json", "ca.pem", "ca.key", "given.jsonl", "joins.jsonl", "model-key-limit", "model-key-limit.tmp", "model-keys-unauthorized.json", "model-keys-unauthorized.json.tmp", "image-switch.json", "image-switch.json.tmp", heldFile}
 
 // KeptFiles is the names of the files [RemoveKept] removes, in order.
 func KeptFiles() []string { return slices.Clone(keptFiles) }

@@ -33,6 +33,15 @@ limits:
   and `NO_PROXY` from the docker command's configuration, and not `NODE_USE_ENV_PROXY`:
   pass `--env NODE_USE_ENV_PROXY=1` to `docker run`.
 
+Behind a wall, in a run with a route to its caller or a run API, the proxy URL of each
+session has a password of that session, `http://qory:<password>@qory-proxy:3128`. A
+session with `SessionSpec.Build` set, one that builds an image, gets
+`http://qory-proxy:3128` with no password, so no password can reach the image it builds.
+It reaches the hosts the policy allows, but not `host.qory.invalid`, and its requests to
+the run API get the forwarder's `403` `run_api_no_session`: the run API takes a request
+only from the agent's container of the session that runs, with that session's
+password.
+
 A value that the server, the run, the machine or the harness passes for any of these
 names is denied: see the contract's
 [denied names](../contracts/forager/v1/README.md#variables).
@@ -62,6 +71,15 @@ names is denied: see the contract's
 - The relay copies a fixed port to the run's forwarder, opening every connection with the
   run's hop token, and decides nothing. It forwards no packet between its networks.
 - Neither the relay nor the agent's container runs the image's health check.
+- The agent's user has a name inside, so `whoami`, `git`, `ssh` and Node's
+  `os.userInfo()` work. When the image's `/etc/passwd` has no line for the wall's uid,
+  the wall binds a read-only copy of it with the line `qory:x:<uid>:<gid>::<home>:/bin/sh`
+  added, where the home is the container's `HOME`, else `/`. `/etc/group` gets
+  `qory:x:<gid>:` the same way. The name is `qory-<uid>` or `qory-<gid>` when the image
+  already has a `qory`. The image's lines stay as they are. The setup, step and After
+  containers get the same lines. There is no line for a wall user given by name or as a
+  uid alone. See the contract's
+  [wall section](../contracts/forager/v1/README.md#the-wall).
 - With `SessionSpec.After`, once the runtime exits the session removes the agent's
   container and starts After's: a container of the same image on the same inside
   network, run as the same user with the same hardening and no health check, that
@@ -1013,7 +1031,7 @@ signal, so the run's exit status is the same as without the helper.
 The machine defines the images a run may start in, `OpenSpec.Images`, and the session sends
 them with a walled run's request. The run's policy selects one by name, with `image`, as
 it selects credentials and tools; the gateway resolves the selection and its answer
-names the image. Without a selection, the run starts in `Image`.
+names the image. Without a selection, the run starts in `StartImage` when it is set, else in `Image`.
 
 `qory` reads `wall.images` from `forager.yaml`: named images, each with a `ref`, and a
 `runtime` and `docker` when it needs them. It reads `wall.image` too, the image a run
@@ -1237,8 +1255,16 @@ wall, separate from the machine's:
 - `wall.Nest` starts `dockerd`, and the daemon starts `containerd`, `runc` and
   `iptables`, from the image's system directories, `/usr/local/sbin`, `/usr/local/bin`,
   `/usr/sbin`, `/usr/bin`, `/sbin` and `/bin`: these are the daemon's `PATH`.
-- Of the run's environment, the daemon gets the proxy and, when the run has one, the
-  run's certificate bundle.
+- Of the run's environment, the daemon gets the proxy, with no user name or password,
+  and, when the run has one, the run's certificate bundle.
+- The agent's docker configuration sets the proxy, with no user name or password, for
+  every container the agent starts and for every `docker build`, as the `HTTP_PROXY` and
+  `HTTPS_PROXY` build arguments. A `RUN` step that writes its environment into a layer
+  writes no proxy password. Through that proxy, those containers and builds reach the
+  hosts the policy allows, but not `host.qory.invalid`, and their requests to the run
+  API get the forwarder's `403` `run_api_no_session`. The agent's environment keeps the
+  session's password: a container that the agent passes it to reaches the route, and
+  the run API while its requests come from the agent container's address.
 - Unless the enclosure's environment has a non-empty `DOCKER_CONFIG`, the image's
   included, the agent's docker configuration is `/run/qory/docker` and its
   `config.json`, the agent's, 0700 and 0600, in a `/run/qory` that is root's, mode

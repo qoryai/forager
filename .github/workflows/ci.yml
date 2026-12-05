@@ -520,7 +520,7 @@ jobs:
           CGO_ENABLED: "0"
           QORY_WALL_REQUIRE: "1"
           QORY_WALL_RUNTIME: sysbox-runc
-        run: go test ./e2e -count=1 -v -run TestDockerNestedConforms
+        run: go test ./e2e -count=1 -timeout 30m -v -run TestDockerNestedConforms
 
       - name: Show Sysbox's log and AppArmor denials
         if: failure()

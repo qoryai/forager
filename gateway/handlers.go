@@ -695,28 +695,48 @@ func otherOpen(joins map[int]join, n int) bool {
 
 // sessionEgress is why the link refuses a dev.qory.run.egress in a session's batch,
 // empty when it takes it: the gateway writes every other decision, so it takes only a
-// decision of the route to link.QoryHost, which the session's forwarder serves. Each
-// must hold: channel qory_host, rule wall:qory-host, host host.qory.invalid, port 80
-// and method HTTP, and no credential, tool or path_rule, which only the gateway's
-// decisions have. The text contains the first field that differs and the value it has.
+// decision of the route to link.QoryHost, which the session's forwarder serves, and the
+// forwarder's refusal of a request to link.RunAPIHost that no running session sent.
+// A decision of the route must hold: channel qory_host, rule wall:qory-host, host
+// host.qory.invalid, port 80 and method HTTP. A refusal of the run API must hold:
+// channel run_api, rule wall:run-api, host run-api.qory.invalid, port 80, method HTTP,
+// decision denied, outcome refused and status 403. Neither has a credential, tool or
+// path_rule, which only the gateway's decisions have. The text contains the first
+// field that differs and the value it has.
 func sessionEgress(data map[string]any) string {
-	for _, f := range []struct {
+	type field struct {
 		name string
 		want any
-	}{
+	}
+	want := []field{
 		{"channel", link.QoryHostChannel},
 		{"rule", link.QoryHostRule},
 		{"host", link.QoryHost},
 		{"port", float64(80)},
 		{"method", "HTTP"},
-	} {
+	}
+	what := "decisions of the route to " + link.QoryHost
+	if data["channel"] == link.RunAPIChannel {
+		want = []field{
+			{"channel", link.RunAPIChannel},
+			{"rule", link.RunAPIRule},
+			{"host", link.RunAPIHost},
+			{"port", float64(80)},
+			{"method", "HTTP"},
+			{"decision", "denied"},
+			{"outcome", "refused"},
+			{"status", float64(http.StatusForbidden)},
+		}
+		what = "decisions of the route to " + link.QoryHost + " and refusals of " + link.RunAPIHost + " with no session"
+	}
+	for _, f := range want {
 		if got, ok := data[f.name]; !ok || got != f.want {
-			return fmt.Sprintf("a run.egress from the session whose %s is %s, not %v: the session writes only decisions of the route to %s", f.name, shownField(got, ok), f.want, link.QoryHost)
+			return fmt.Sprintf("a run.egress from the session whose %s is %s, not %v: the session writes only %s", f.name, shownField(got, ok), f.want, what)
 		}
 	}
 	for _, name := range []string{"credential", "tool", "path_rule"} {
 		if got, ok := data[name]; ok {
-			return fmt.Sprintf("a run.egress from the session whose %s is %s, not absent: the session writes only decisions of the route to %s", name, shownField(got, ok), link.QoryHost)
+			return fmt.Sprintf("a run.egress from the session whose %s is %s, not absent: the session writes only %s", name, shownField(got, ok), what)
 		}
 	}
 	return ""
@@ -768,6 +788,8 @@ func (lr *linkRun) check(body []byte, evs []event.Event) string {
 	for _, j := range lr.joins {
 		joins[j.session] = *j
 	}
+	// The build join, as the batch's step events change it.
+	buildOpen, buildStep := lr.buildOpen(), lr.buildStep
 	lr.mu.Unlock()
 	fresh := map[string]bool{}
 	for _, ev := range evs {
@@ -814,7 +836,18 @@ func (lr *linkRun) check(body []byte, evs []event.Event) string {
 					return "a run.exited while a join is open"
 				}
 			}
+			if buildOpen {
+				return "a run.exited while the build join is open"
+			}
 			final = true
+		case event.StepStarted, event.StepExited:
+			switch n, started := buildStepOf(ev.Type, data); {
+			case n == 0:
+			case started:
+				buildStep = n
+			case n == buildStep:
+				buildOpen = false
+			}
 		case event.SessionStarted:
 			n := sessionOf(data)
 			j, ok := joins[n]
@@ -891,6 +924,11 @@ func (lr *linkRun) accepted(evs []event.Event) bool {
 			lr.startedAt, _ = time.Parse(time.RFC3339Nano, ev.Time)
 		case event.SessionStarted, event.SessionExited:
 			lr.joined(ev)
+		case event.StepStarted, event.StepExited:
+			var data map[string]any
+			if raw, ok := ev.Data.(json.RawMessage); ok && json.Unmarshal(raw, &data) == nil && lr.stepped(ev.Type, data) && !lr.ended {
+				lr.buildEnded()
+			}
 		case event.RunExited, event.RunRefused:
 			lr.final, final = true, true
 		}

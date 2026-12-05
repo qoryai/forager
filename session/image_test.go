@@ -2,7 +2,9 @@ package session_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -117,6 +119,26 @@ func TestTheImageIsTheOneTheGatewayAnswers(t *testing.T) {
 	}
 }
 
+// TestTheRunRequestHasTheStartImage pins OpenSpec.StartImage: the run request's images
+// have it as start, beside the default; a start image that names no definition is
+// image_unknown before the run request.
+func TestTheRunRequestHasTheStartImage(t *testing.T) {
+	sp, g := specGateway(t, "FAKE_EXIT=0")
+	sp.Wall, sp.Image, sp.StartImage, sp.Images = &openWall{}, "base", "with-docker", images
+	if _, err := run(context.Background(), sp); err != nil {
+		t.Fatal(err)
+	}
+	if req := g.Requests()[0]; req.Images == nil || req.Images.Default != "base" || req.Images.Start != "with-docker" || len(req.Images.Definitions) != 2 {
+		t.Errorf("the run request's images %+v", req.Images)
+	}
+	sp, g = specGateway(t, "FAKE_EXIT=0")
+	sp.Wall, sp.Image, sp.StartImage, sp.Images = &openWall{}, "base", "nobody-defined", images
+	var ref *session.Refusal
+	if _, err := run(context.Background(), sp); !errors.As(err, &ref) || ref.Code != "image_unknown" || !slices.Equal(ref.Names, []string{"nobody-defined"}) || len(g.Requests()) != 0 {
+		t.Errorf("a start image nobody defined: %v, %d run requests", err, len(g.Requests()))
+	}
+}
+
 // TestSessionStartedHasTheImageWithoutUserInformation pins the image of
 // dev.qory.session.started for a reference with a registry's credentials in its user
 // information: the record has the reference without them, and the wall gets it whole.
@@ -191,9 +213,10 @@ func orNil(want string) any {
 // TestARunWhoseImageCannotHoldDoesNotStart pins what stops a run before its wall is
 // built: an image selected without a wall, the gateway's wall_required, which the
 // session words as it always has; an image the machine does not define, the
-// gateway's image_unknown; a definition that cannot be one and a name defined twice,
-// which the session refuses before the gateway hears of the run; and a default that
-// is no image, which the wall refuses.
+// gateway's image_unknown; a definition that cannot be one, a name defined twice, a
+// start image that names no definition and one without a wall, which the session
+// refuses before the gateway hears of the run; and a default that is no image, which
+// the wall refuses.
 func TestARunWhoseImageCannotHoldDoesNotStart(t *testing.T) {
 	refuse := func(code string, names ...string) func(*linktest.Fake) {
 		return func(g *linktest.Fake) {
@@ -214,6 +237,12 @@ func TestARunWhoseImageCannotHoldDoesNotStart(t *testing.T) {
 		"a definition that is none":  {func(s *runSpec) { s.Images = []session.Image{{Name: "with-docker", Ref: "i", Docker: true}} }, nil, "needs a runtime", false},
 		"a name defined twice":       {func(s *runSpec) { s.Images = append(s.Images, images[0]) }, nil, "defined twice", false},
 		"a default that is no image": {func(s *runSpec) { s.Image = "" }, nil, "wall open", true},
+		"a start image nobody defined": {func(s *runSpec) { s.StartImage = "nobody-defined" }, nil,
+			`Set StartImage to the name of one of Images: "nobody-defined" is not one of their names: image_unknown: nobody-defined`, false},
+		// A reference with a registry's credentials: the refusal leaves them out.
+		"a start image by reference": {func(s *runSpec) { s.StartImage = "u:secret@example.com/agent@sha256:" + strings.Repeat("a", 64) }, nil,
+			`Set StartImage to the name of one of Images: "example.com/agent@sha256:` + strings.Repeat("a", 64) + `" is not one of their names: image_unknown: example.com/agent@sha256:`, false},
+		"a start image without a wall": {func(s *runSpec) { s.Wall, s.StartImage = nil, "with-docker" }, nil, "Set Wall or leave StartImage empty: a start image needs a wall", false},
 	} {
 		w := &failWall{}
 		sp, g := specGateway(t, "FAKE_EXIT=0")
@@ -222,8 +251,13 @@ func TestARunWhoseImageCannotHoldDoesNotStart(t *testing.T) {
 		}
 		sp.Wall, sp.Image, sp.Images = w, "base", append([]session.Image(nil), images...)
 		c.change(&sp)
-		if _, err := run(context.Background(), sp); err == nil || !strings.Contains(err.Error(), c.want) {
+		_, err := run(context.Background(), sp)
+		if err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: %v, want %q", name, err, c.want)
+		}
+		var ref *session.Refusal
+		if err != nil && (strings.Contains(err.Error(), "secret") || errors.As(err, &ref) && strings.Contains(strings.Join(ref.Names, " "), "secret")) {
+			t.Errorf("%s: the refusal shows a registry's credentials: %v", name, err)
 		}
 		if asked := len(g.Requests()) > 0; asked != c.asked {
 			t.Errorf("%s: the gateway was asked %v, want %v", name, asked, c.asked)

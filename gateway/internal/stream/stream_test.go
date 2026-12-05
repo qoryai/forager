@@ -902,3 +902,37 @@ func TestAFileErrorPrintsAPhraseForASecretInThePath(t *testing.T) {
 		check("Resend", err, fs.ErrNotExist)
 	}
 }
+
+// TestAReleasedHoldWaitsForNothing pins Release: a Hold released with no event to wait
+// for numbers what it holds at once, in order; one released while an earlier Hold still
+// waits joins that one's group, which its policy_applied releases.
+func TestAReleasedHoldWaitsForNothing(t *testing.T) {
+	s := New(Config{Dir: t.TempDir()})
+	runID := event.NewRunID()
+	r, _ := s.Open(runID)
+	r.Accept([]event.Event{
+		sessionEvent(runID, event.RunStarted, map[string]any{}),
+		sessionEvent(runID, event.PolicyApplied, map[string]any{"digest": "a"}),
+	})
+	h := r.Hold()
+	r.Emit(event.RunEgress, egress("one.example"))
+	r.Release(h)
+	r.Release(h)
+	r.Emit(event.RunEgress, egress("two.example"))
+	hb := r.Hold()
+	r.Await(hb, appliedDigest("b"), event.RunEgress)
+	r.Emit(event.RunEgress, egress("three.example"))
+	hc := r.Hold()
+	r.Emit(event.RunEgress, egress("four.example"))
+	r.Release(hc)
+	r.Accept([]event.Event{
+		sessionEvent(runID, event.RunLog, map[string]any{}),
+		sessionEvent(runID, event.PolicyApplied, map[string]any{"digest": "b"}),
+	})
+	r.Close(context.Background())
+	rec := readRecord(t, r.Dir())
+	contiguous(t, runID, rec)
+	if got, want := hostsAndTypes(rec), "run.started run.policy_applied run.egress:one.example run.egress:two.example run.log run.policy_applied run.egress:three.example run.egress:four.example"; got != want {
+		t.Errorf("the record: %s, want %s", got, want)
+	}
+}
