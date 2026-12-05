@@ -267,7 +267,8 @@ func eachNoContainerKept(err error) bool {
 // that calls docker fails with Docker's error, in its step's lines.
 //
 // An error before the steps means nothing is written: the run has no wall, a session of
-// the run is running or joined it, the setup ran already, a host step is open, the run
+// the run is running or joined it, the run had its build join and its image is not
+// switched yet ([Run.SwitchImage]), the setup ran already, a host step is open, the run
 // is closed, a container of the run may still run (ContainerKept), the commands or Env
 // are refused, Dir fails a check, the run's wall does not implement the setup
 // container's calls, or, after a step, the relay did not start again. A setup command that exits otherwise
@@ -290,6 +291,8 @@ func (r *Run) Setup(ctx context.Context, spec SetupSpec) (err error) {
 		return errors.New("Open another run to run its setup: the run is closed.")
 	case r.numbered > 0:
 		return fmt.Errorf("Run the setup before the first join: session %d joined the run.", r.numbered)
+	case r.imageReady("the setup") != nil:
+		return r.imageReady("the setup")
 	case r.setupFirst > 0:
 		return fmt.Errorf("Run the setup once per run: it ran in steps %d to %d.", r.setupFirst, r.setupLast)
 	case r.ContainerKept():
@@ -492,8 +495,8 @@ func (r *Run) Setup(ctx context.Context, spec SetupSpec) (err error) {
 //
 // An error before the step means nothing is removed and nothing is written: another call
 // of the run is running, a [Run.Join] with its session among them; the run is closed; or
-// the setup container runs and a host step is open, or the agent's container of a session
-// could not be removed and may still run. A removal that fails ends the step failed, or
+// the setup container runs and a host step is open, or the agent's container of a session,
+// or of the build join, could not be removed and may still run. A removal that fails ends the step failed, or
 // cancelled when ctx ended, with -1, after its line, and is the error. The setup
 // container may then still run and change the working folder, so close the run, and run
 // no push or other host step that reads the working folder after this error: no session
@@ -517,6 +520,8 @@ func (r *Run) RemoveSetup(ctx context.Context) (err error) {
 	// before Join lets go: only an Unwrap that failed leaves the agent's container behind.
 	case r.keptBy > 0:
 		return wall.ContainerKeptError(fmt.Errorf("Close the run: the agent's container of session %d could not be removed and may still run, so the setup container stays until the close.", r.keptBy))
+	case r.buildKept:
+		return wall.ContainerKeptError(errors.New("Close the run: the build session's container could not be removed and may still run, so the setup container stays until the close."))
 	}
 	return r.removeSetupContainer(ctx)
 }

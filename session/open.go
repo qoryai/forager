@@ -125,7 +125,16 @@ type Run struct {
 	checkShut error
 	// keptBy is the number of the session whose wall's removal failed, 0 for none:
 	// its entry among the walled runs still going stays, and no session joins after it.
-	keptBy int
+	// buildKept is the same for the build join, which has no number.
+	keptBy    int
+	buildKept bool
+	// buildJoin is the step of the run's build join that the gateway answered 200, 0
+	// before one; buildPlaces are the places that build join could write, its workspace
+	// and its writable mounts, as they resolved. switched is the reference
+	// [Run.SwitchImage] switched the run's image to, empty before the switch.
+	buildJoin   int
+	buildPlaces []shown
+	switched    string
 	// wallFailed is true once removing a container of the run's wall failed, and stays
 	// true: the close copies it to [Closed.WallKept]. Join, RemoveSetup and Close set it
 	// under the joining lock; [Run.ContainerKept] reads it without that lock, which a
@@ -675,8 +684,9 @@ func (r *Run) System() string { return r.answer.Values()[envRunSystem] }
 // variables, the repositories the run may fetch; empty when the server sets none.
 func (r *Run) Repositories() string { return r.answer.Values()[envRunRepositories] }
 
-// Image is the image of the run answer, the one the agent's enclosure starts from; the
-// zero Image in a run with no wall or when the run answer has no image.
+// Image is the image of the run answer, the one the agent's enclosure starts from, and
+// after [Run.SwitchImage] the switched image; the zero Image in a run with no wall or
+// when the run answer has no image.
 func (r *Run) Image() Image { return r.img }
 
 // AgentEnv is the environment a session of spec gets from the server's variables,

@@ -1056,7 +1056,7 @@ func TestABuildSessionHasNoProxyPassword(t *testing.T) {
 	hasRunAPI(g)
 	w := &openWall{}
 	sp.Wall, sp.Image = w, "example.com/agent:1"
-	sp.Build = true
+	sp.Build, sp.Runtime, sp.RuntimeInstall = true, nil, nil
 	h := &recorder{}
 	s := startRouteSession(t, sp, h)
 	defer s.r.Close(context.Background(), session.Outcome{State: event.StateSucceeded})

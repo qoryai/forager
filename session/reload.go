@@ -70,6 +70,11 @@ func (l *reloader) digests(d server.Digests) {
 	l.kick()
 }
 
+// now schedules a reload for the digest of the link's last answer, as digests does
+// for a batch's: an answer other than a batch's, such as a switch of the run's image,
+// may carry a digest no batch has carried yet.
+func (l *reloader) now() { l.digests(server.Digests{RunConfiguration: l.answered()}) }
+
 // kick starts the reload loop when something differs and none runs, or marks a
 // running one to go again. Called with the lock held.
 func (l *reloader) kick() {

@@ -1,0 +1,442 @@
+package session_test
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/qoryai/forager/event"
+	"github.com/qoryai/forager/gateway"
+	"github.com/qoryai/forager/internal/linktest"
+	refusals "github.com/qoryai/forager/refusal"
+	"github.com/qoryai/forager/session"
+	"github.com/qoryai/forager/wall"
+)
+
+// The tests of this file pin the build join (SessionSpec.Build) and
+// (*session.Run).SwitchImage: one build session with no number, then one switch of the
+// run's image to the image the build made.
+
+// built is the reference of the image a build made, under the machine's allowed
+// prefix.
+const built = "registry.example/agents/built@sha256:c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3"
+
+// buildSpec is a build join of sp: no runtime, and a shell that runs script.
+func buildSpec(sp runSpec, script string, args ...string) session.SessionSpec {
+	b := sp.SessionSpec
+	b.Build, b.Runtime, b.RuntimeInstall = true, nil, nil
+	b.Command, b.Args = installedShell, append([]string{"-c", script}, args...)
+	return b
+}
+
+// openBuild opens a run of sp behind a pulling wall, in the machine's image "base", and
+// joins its build session, which prints "built". The run's image is not switched yet.
+func openBuild(t *testing.T, sp runSpec) (*session.Run, *pullingWall, *session.Result) {
+	t.Helper()
+	w := &pullingWall{}
+	sp.Wall, sp.Image, sp.Images, sp.ImagesAllow = w, "base", images, []string{"registry.example/agents/"}
+	ctx := context.Background()
+	r, err := session.Open(ctx, opened(sp))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { r.Close(context.Background(), session.Outcome{State: event.StateSucceeded}) })
+	res, err := r.Join(ctx, buildSpec(sp, "echo built"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r, w, res
+}
+
+// TestABuildJoinHasNoNumber pins a build join, the switch and the agent's join after
+// it: the build join is one step of kind build_join with the build session's output
+// as its log and no session event; the join request has build and no model key; the
+// switch starts the wall again in the switched image; FetchImage fetches it; and the
+// agent's join is session 1, in that image.
+func TestABuildJoinHasNoNumber(t *testing.T) {
+	defer session.SetManifestCheck(func(context.Context, string) error { return nil })()
+	sp, g := specGateway(t, "FAKE_EXIT=0")
+	r, w, res := openBuild(t, sp)
+	if res.Session != 0 || res.ExitCode != 0 || res.State != event.StateSucceeded || res.SessionDir != filepath.Join(r.Dir(), session.SessionsDir, session.BuildDir) {
+		t.Errorf("the build join's result %+v", res)
+	}
+	ctx := context.Background()
+	img, err := r.SwitchImage(ctx, built)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := (session.Image{Ref: built}); img != want || r.Image() != want {
+		t.Errorf("the switch returned %+v, the run's image is %+v, want %+v", img, r.Image(), want)
+	}
+	want := wall.Request{RunID: r.ID(), Image: built, Pull: true}
+	if w.req != want || w.closed != 1 {
+		t.Errorf("the wall was prepared for %+v and closed %d times, want %+v once", w.req, w.closed, want)
+	}
+	if err := r.FetchImage(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(w.pulls) != 1 || w.pulls[0] != want {
+		t.Errorf("the pulls %+v, want one of %+v", w.pulls, want)
+	}
+	agent, err := r.Join(ctx, sp.SessionSpec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if agent.Session != 1 {
+		t.Errorf("the agent's join is session %d, want 1", agent.Session)
+	}
+	if _, err := r.Close(ctx, session.Outcome{State: event.StateSucceeded}); err != nil {
+		t.Fatal(err)
+	}
+	steps := []string{"step 1 build_join build join", "log <nil> 1 built", "step 1 succeeded 0",
+		"step 2 image " + built, "step 2 succeeded -1", "step 3 join join session 1", "step 3 succeeded -1", "session 1 started",
+		"step 4 wall start the wall", "step 4 succeeded -1", "session 1 exited", "run exited"}
+	if got := stepOrder(events(t, agent)); !slices.Equal(got, steps) {
+		t.Errorf("the steps:\n%q\nwant\n%q", got, steps)
+	}
+	joins := g.Joins()
+	if len(joins) != 2 || !joins[0].Request.Build || joins[0].Request.ModelKey || joins[1].Request.Build || !joins[1].Request.ModelKey {
+		t.Errorf("the join requests %+v", joins)
+	}
+	if s := g.Switches(); len(s) != 1 || s[0].Ref != built {
+		t.Errorf("the switches %+v", s)
+	}
+}
+
+// TestTheBuildSessionGetsNoSessionVariables pins the build session's environment:
+// QORY_RUN_ID, and neither QORY_SESSION nor QORY_RUN_API, in a run with a run API.
+func TestTheBuildSessionGetsNoSessionVariables(t *testing.T) {
+	sp, g := specGateway(t)
+	hasRunAPI(g)
+	out := filepath.Join(t.TempDir(), "env")
+	sp.Wall, sp.Image = &openWall{}, "example.com/agent:1"
+	r, err := session.Open(context.Background(), opened(sp))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close(context.Background(), session.Outcome{State: event.StateSucceeded})
+	script := `echo "id=${` + session.EnvRunID + `:-} session=${` + session.EnvSession + `:-} api=${` + session.EnvRunAPI + `:-}" > "$0"`
+	if _, err := r.Join(context.Background(), buildSpec(sp, script, out)); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := string(b), "id="+r.ID()+" session= api=\n"; got != want {
+		t.Errorf("the build session's variables %q, want %q", got, want)
+	}
+}
+
+// TestNothingRunsBeforeTheSwitch pins what a run with a build join refuses before its
+// switch, writing nothing: an agent's join, a step, the setup, the image's fetch and a
+// second build join; and the switch's own refusals: one with no build join, one while
+// the build session runs, and one to another reference after the switch.
+func TestNothingRunsBeforeTheSwitch(t *testing.T) {
+	sp, g := specGateway(t, "FAKE_EXIT=0")
+	w := &pullingWall{}
+	sp.Wall, sp.Image, sp.Images, sp.ImagesAllow = w, "base", images, []string{"registry.example/agents/"}
+	ctx := context.Background()
+	r, err := session.Open(ctx, opened(sp))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close(ctx, session.Outcome{State: event.StateSucceeded})
+	if _, err := r.SwitchImage(ctx, built); err == nil || !strings.HasPrefix(err.Error(), "Join the build session first") {
+		t.Errorf("a switch with no build join: %v", err)
+	}
+	// The build session waits for a file, while the switch is tried.
+	marker := filepath.Join(t.TempDir(), "go")
+	done := make(chan error, 1)
+	go func() {
+		_, err := r.Join(ctx, buildSpec(sp, `while [ ! -e "$0" ]; do sleep 0.05; done`, marker))
+		done <- err
+	}()
+	waitFor(t, func() bool { return len(g.Joins()) == 1 })
+	if _, err := r.SwitchImage(ctx, built); err == nil || !strings.HasPrefix(err.Error(), "Switch the image after the run's other call returns") {
+		t.Errorf("a switch while the build session runs: %v", err)
+	}
+	os.WriteFile(marker, nil, 0o600)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	const before = "Call SwitchImage before"
+	if _, err := r.Join(ctx, sp.SessionSpec); err == nil || !strings.HasPrefix(err.Error(), before) {
+		t.Errorf("an agent's join before the switch: %v", err)
+	}
+	if _, err := r.RunStep(ctx, session.StepSpec{Name: "step", Command: []string{"true"}}); err == nil || !strings.HasPrefix(err.Error(), before) {
+		t.Errorf("a step before the switch: %v", err)
+	}
+	if err := r.Setup(ctx, session.SetupSpec{Dir: sp.Dir, Commands: twoCommands[:1]}); err == nil || !strings.HasPrefix(err.Error(), before) {
+		t.Errorf("the setup before the switch: %v", err)
+	}
+	if err := r.FetchImage(ctx); err == nil || !strings.HasPrefix(err.Error(), before) {
+		t.Errorf("the image's fetch before the switch: %v", err)
+	}
+	if _, err := r.Join(ctx, buildSpec(sp, "true")); err == nil || !strings.HasPrefix(err.Error(), "Open a new run to build again") {
+		t.Errorf("a second build join: %v", err)
+	}
+	if len(g.Joins()) != 1 {
+		t.Errorf("the gateway got %d join requests, want the build join's alone", len(g.Joins()))
+	}
+	first, err := r.SwitchImage(ctx, built)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := r.SwitchImage(ctx, built)
+	if err != nil || again != first || w.closed != 1 {
+		t.Errorf("the same switch again: %+v %v, the wall closed %d times, want %+v and once", again, err, w.closed, first)
+	}
+	other := strings.Replace(built, "c3c3", "d4d4", 1)
+	if _, err := r.SwitchImage(ctx, other); err == nil || !strings.HasPrefix(err.Error(), "Open a new run to switch to another image") {
+		t.Errorf("a switch to another reference: %v", err)
+	}
+	if s := g.Switches(); len(s) != 2 {
+		t.Errorf("the gateway got the switches %+v, want the same reference twice", s)
+	}
+	if steps := stepOrder(events(t, &session.Result{Dir: r.Dir()})); len(steps) != 2 {
+		t.Errorf("the steps %q, want the build join's alone", steps)
+	}
+}
+
+// TestABuildJoinRefusesWhatWritesAnotherStep pins the build join's own refusals, which
+// write nothing: a runtime, setup commands, After, and a build join after an agent's
+// join.
+func TestABuildJoinRefusesWhatWritesAnotherStep(t *testing.T) {
+	sp, g := specGateway(t, "FAKE_EXIT=0")
+	sp.Wall, sp.Image = &afterWall{}, "example.com/agent:1"
+	ctx := context.Background()
+	r, err := session.Open(ctx, opened(sp))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close(ctx, session.Outcome{State: event.StateSucceeded})
+	withRuntime := buildSpec(sp, "true")
+	withRuntime.Runtime = sp.Runtime
+	withSetup := buildSpec(sp, "true")
+	withSetup.Setup = twoCommands[:1]
+	withAfter := buildSpec(sp, "true")
+	withAfter.After = []string{"true"}
+	for _, c := range []struct {
+		spec session.SessionSpec
+		want string
+	}{
+		{withRuntime, "Leave SessionSpec.Runtime nil for the build join"},
+		{withSetup, "Leave SessionSpec.Setup and SessionSpec.After empty"},
+		{withAfter, "Leave SessionSpec.Setup and SessionSpec.After empty"},
+	} {
+		if _, err := r.Join(ctx, c.spec); err == nil || !strings.HasPrefix(err.Error(), c.want) {
+			t.Errorf("%v, want %q", err, c.want)
+		}
+	}
+	if _, err := r.Join(ctx, sp.SessionSpec); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Join(ctx, buildSpec(sp, "true")); err == nil || !strings.HasPrefix(err.Error(), "Send the build join before any other join") {
+		t.Errorf("a build join after the agent's: %v", err)
+	}
+	if len(g.Joins()) != 1 {
+		t.Errorf("the gateway got %d join requests, want the agent's alone", len(g.Joins()))
+	}
+}
+
+// TestAReadRunSharesNoPlaceWithTheBuild pins workspace_shared_with_build: after a build
+// join with a workspace, a writable mount and a read-only mount, a join with a
+// read-only workspace that is the build's workspace, lies inside its writable mount or
+// contains it is refused, with its dev.qory.session.exited; one in the build's
+// read-only mount joins.
+func TestAReadRunSharesNoPlaceWithTheBuild(t *testing.T) {
+	defer session.SetManifestCheck(func(context.Context, string) error { return nil })()
+	sp, _ := specGateway(t, "FAKE_EXIT=0")
+	top := t.TempDir()
+	work, out, ro := filepath.Join(top, "work"), filepath.Join(top, "out", "image"), filepath.Join(top, "cache")
+	for _, d := range []string{work, filepath.Join(out, "sub"), ro} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w := &pullingWall{}
+	sp.Wall, sp.Image, sp.Images, sp.ImagesAllow = w, "base", images, []string{"registry.example/agents/"}
+	ctx := context.Background()
+	r, err := session.Open(ctx, opened(sp))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close(ctx, session.Outcome{State: event.StateSucceeded})
+	b := buildSpec(sp, "true")
+	b.Dir, b.Mounts = work, []wall.Mount{{Path: out}, {Path: ro, ReadOnly: true}}
+	if _, err := r.Join(ctx, b); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.SwitchImage(ctx, built); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.FetchImage(ctx); err != nil {
+		t.Fatal(err)
+	}
+	read := sp.SessionSpec
+	read.WorkspaceReadOnly = true
+	for _, dir := range []string{work, filepath.Join(out, "sub"), filepath.Dir(out)} {
+		read.Dir = dir
+		_, err := r.Join(ctx, read)
+		ref := refusalOf(t, refusals.WorkspaceSharedWithBuild, err)
+		if ref != nil && !strings.HasPrefix(ref.Detail, "Give the read-only session a workspace apart from the build join's places") {
+			t.Errorf("%s: the refusal's text %q", dir, ref.Detail)
+		}
+	}
+	read.Dir = ro
+	if res, err := r.Join(ctx, read); err != nil || res.Session != 4 {
+		t.Errorf("a read-only workspace in the build's read-only mount: %+v %v, want session 4", res, err)
+	}
+	var reasons []string
+	for _, e := range ofType(events(t, &session.Result{Dir: r.Dir()}), event.SessionExited) {
+		reason, _ := data(e)["reason"].(string)
+		reasons = append(reasons, reason)
+	}
+	if want := []string{refusals.WorkspaceSharedWithBuild, refusals.WorkspaceSharedWithBuild, refusals.WorkspaceSharedWithBuild, ""}; !slices.Equal(reasons, want) {
+		t.Errorf("the sessions exited with %q, want %q", reasons, want)
+	}
+}
+
+// TestTheSwitchReloadsThePolicy pins the reload after the switch: the switch's answer
+// has another run-configuration digest, and the session fetches the run's
+// configuration and writes its dev.qory.run.policy_applied without waiting for a
+// batch's answer.
+func TestTheSwitchReloadsThePolicy(t *testing.T) {
+	sp, g := specGateway(t, "FAKE_EXIT=0")
+	g.SetRunDigest("sha256:" + strings.Repeat("a", 64))
+	g.OnSwitch(func(s linktest.Switch) linktest.Reply {
+		g.SetRunDigest("sha256:" + strings.Repeat("b", 64))
+		return linktest.Reply{Status: http.StatusOK, Body: map[string]any{"version": 1, "image": map[string]any{"ref": s.Ref, "reference": true}}}
+	})
+	r, _, _ := openBuild(t, sp)
+	applied := func() int {
+		return len(ofType(events(t, &session.Result{Dir: r.Dir()}), event.PolicyApplied))
+	}
+	before := applied()
+	if _, err := r.SwitchImage(context.Background(), built); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool { return len(g.Reloads()) > 0 && applied() == before+1 })
+}
+
+// TestASwitchThatTheGatewayRefusesChangesNothing pins a switch the gateway refuses,
+// image_not_pinned: the refusal with its code, the run's image and wall as they were,
+// and an agent's join still refused until a switch succeeds.
+func TestASwitchThatTheGatewayRefusesChangesNothing(t *testing.T) {
+	sp, g := specGateway(t, "FAKE_EXIT=0")
+	g.OnSwitch(func(linktest.Switch) linktest.Reply {
+		return linktest.Reply{Status: http.StatusForbidden, Body: map[string]any{"error": "image_not_pinned", "from": "gateway", "message": "Pin the image by its digest."}}
+	})
+	r, w, _ := openBuild(t, sp)
+	ctx := context.Background()
+	opening := r.Image()
+	var ref *session.Refusal
+	if _, err := r.SwitchImage(ctx, "registry.example/agents/built:1"); !errors.As(err, &ref) || ref.Code != "image_not_pinned" {
+		t.Fatalf("the switch: %v, want image_not_pinned", err)
+	}
+	if r.Image() != opening || w.closed != 0 {
+		t.Errorf("the run's image %+v, the wall closed %d times, want %+v and none", r.Image(), w.closed, opening)
+	}
+	if _, err := r.Join(ctx, sp.SessionSpec); err == nil || !strings.HasPrefix(err.Error(), "Call SwitchImage before") {
+		t.Errorf("an agent's join after a refused switch: %v", err)
+	}
+}
+
+// TestARealGatewayTakesABuildJoinAndASwitch pins the build join and the switch through a
+// real gateway on the local link: the gateway takes the build join, ends it at its
+// step's step_exited, takes the switch, and numbers the agent's join 1; its record has
+// the build_join step, no session event of the build join, and the policy_applied of
+// the switch's reload.
+func TestARealGatewayTakesABuildJoinAndASwitch(t *testing.T) {
+	defer session.SetManifestCheck(func(context.Context, string) error { return nil })()
+	c := newControl(t)
+	c.serve(`{"version":1,"egress":{"mode":"enforce","allow":["a.example"]}}`)
+	w := &pullingWall{}
+	sp := spec(t, "FAKE_EXIT=0")
+	sp.Wall, sp.Image, sp.Images, sp.ImagesAllow = w, "with-docker", images, []string{"registry.example/agents/"}
+	rg := startGateway(t, &sp, gateway.Config{Server: c.server(), Heartbeat: time.Second})
+	ctx := context.Background()
+	r, err := session.Open(ctx, opened(sp))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Join(ctx, buildSpec(sp, "echo built")); err != nil {
+		t.Fatal(err)
+	}
+	img, err := r.SwitchImage(ctx, built)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := (session.Image{Ref: built, Runtime: "sysbox-runc"}); img != want {
+		t.Errorf("the switched image %+v, want %+v", img, want)
+	}
+	if again, err := r.SwitchImage(ctx, built); err != nil || again != img {
+		t.Errorf("the same switch again: %+v %v", again, err)
+	}
+	if err := r.FetchImage(ctx); err != nil {
+		t.Fatal(err)
+	}
+	res, err := r.Join(ctx, sp.SessionSpec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Session != 1 {
+		t.Errorf("the agent's join is session %d, want 1", res.Session)
+	}
+	if _, err := r.Close(ctx, session.Outcome{State: event.StateSucceeded}); err != nil {
+		t.Fatal(err)
+	}
+	if d := rg.close(t); d != (gateway.Delivery{}) {
+		t.Errorf("delivery %+v", d)
+	}
+	numbered := record(t, res)
+	steps := stepOrder(numbered)
+	if len(steps) < 3 || steps[0] != "step 1 build_join build join" || steps[1] != "log <nil> 1 built" || steps[2] != "step 1 succeeded 0" {
+		t.Errorf("the gateway's record begins with %q", steps)
+	}
+	var sessions []any
+	for _, e := range slices.Concat(ofType(numbered, event.SessionStarted), ofType(numbered, event.SessionExited)) {
+		sessions = append(sessions, data(e)["session"])
+	}
+	if !slices.Equal(sessions, []any{float64(1), float64(1)}) {
+		t.Errorf("the session events of sessions %v, want 1 alone", sessions)
+	}
+	if got := ofType(numbered, event.PolicyApplied); len(got) != 3 {
+		t.Errorf("the gateway numbered %d policy_applied, want the open's, the switch's and the agent's", len(got))
+	}
+}
+
+// TestTheBuildSessionWritesNoRuntimeEvent pins that what a process of the build session
+// sends over the session's socket, a hook's record and a setup step's, writes no event:
+// the build join's record has its step, its log and nothing of a session.
+func TestTheBuildSessionWritesNoRuntimeEvent(t *testing.T) {
+	sp, _ := specGateway(t)
+	sp.Wall, sp.Image = &openWall{}, "example.com/agent:1"
+	r, err := session.Open(context.Background(), opened(sp))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := buildSpec(sp, "")
+	b.Command, b.Args = os.Args[0], nil
+	b.Env = append(b.Env, "FAKE_SOCKET_RECORDS="+strings.Join([]string{
+		`{"source": "hook", "record": {"hook_event_name": "SessionStart", "session_id": "forged", "source": "startup"}}`,
+		`{"source": "setup", "record": {"event": "started", "name": "forged"}}`,
+	}, "\n"))
+	if _, err := r.Join(context.Background(), b); err != nil {
+		t.Fatal(err)
+	}
+	r.Close(context.Background(), session.Outcome{State: event.StateSucceeded})
+	for _, e := range events(t, &session.Result{Dir: r.Dir()}) {
+		typ, _ := e["type"].(string)
+		if _, ok := data(e)["session"]; ok || strings.HasPrefix(typ, "dev.qory.runtime.") || strings.HasPrefix(typ, "dev.qory.session.") {
+			t.Errorf("the build session wrote %s %v", typ, data(e))
+		}
+	}
+}

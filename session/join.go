@@ -105,6 +105,11 @@ const endedBeforeJoin = "the session did not start: the run has ended already"
 // exits 0 at that stop, or at the time limit's, has exited 0, and its
 // dev.qory.session.exited is recorded and its Result returned like any other.
 //
+// A build join (SessionSpec.Build) writes one build_join step in place of these steps
+// and of the session events, and returns a Result with Session 0. In a run that had its
+// build join, Join returns an error and writes nothing for any other join until
+// [Run.SwitchImage] switched the run's image, and for a second build join.
+//
 // The run's masker replaces the run's secrets in the error's text and in a refusal's,
 // and errors.As gives a refusal's masked copy with its code.
 func (r *Run) Join(ctx context.Context, spec SessionSpec) (*Result, error) {
@@ -145,6 +150,9 @@ func (r *Run) join(ctx context.Context, spec SessionSpec) (*Result, error) {
 	if r.setupFailed > 0 {
 		return nil, fmt.Errorf("Open another run: setup step %d of this run failed, so no session can join it.", r.setupFailed)
 	}
+	if err := r.checkBuild(spec); err != nil {
+		return nil, err
+	}
 	s, rt, err := r.checkSession(spec)
 	if err != nil {
 		return nil, err
@@ -172,8 +180,13 @@ func (r *Run) join(ctx context.Context, spec SessionSpec) (*Result, error) {
 	defer stopFollow()
 	// The join step spans the join request and the session's checks, up to the
 	// session's dev.qory.session.started; the session lies outside it. Its name has the
-	// number the gateway gives the next join it answers.
-	step := r.startStep(event.StepJoin, fmt.Sprintf("join session %d", r.numbered+1))
+	// number the gateway gives the next join it answers. The build join's step spans
+	// the whole build session instead, up to its exit.
+	kind, name := event.StepJoin, fmt.Sprintf("join session %d", r.numbered+1)
+	if spec.Build {
+		kind, name = event.StepBuildJoin, buildJoinName
+	}
+	step := r.startStep(kind, name)
 	answer, number, err := r.joinRequest(runCtx, s, step)
 	var res *Result
 	if err == nil {
@@ -276,9 +289,14 @@ func (r *Run) checkSession(spec SessionSpec) (runSpec, runtimes.Runtime, error) 
 // A 410 ends the run. A failure that leaves unknown whether the gateway numbered the
 // join keeps the close from writing no_session. The request asks the gateway to set no
 // model key for a session with no runtime, which has no default model provider
-// credential.
+// credential. The gateway numbers no build join: its 200 makes step the run's build
+// join, and a 403 ends step alone, with no dev.qory.session.exited.
 func (r *Run) joinRequest(ctx context.Context, s runSpec, step *Step) (*server.LinkJoinAnswer, int, error) {
-	answer, unanswered, err := r.tryJoin(ctx, server.LinkJoinRequest{Passes: passes(s), ModelKey: s.Runtime != nil, ModelProviderCredentialName: s.ModelProviderCredentialName})
+	answer, unanswered, err := r.tryJoin(ctx, server.LinkJoinRequest{Passes: passes(s), ModelKey: s.Runtime != nil, ModelProviderCredentialName: s.ModelProviderCredentialName, Build: s.Build})
+	if err == nil && s.Build {
+		r.buildJoin = step.n
+		return answer, 0, nil
+	}
 	if err == nil {
 		r.numbered = answer.Session
 		r.accepted.Store(int64(answer.Session))
@@ -290,6 +308,13 @@ func (r *Run) joinRequest(ctx context.Context, s runSpec, step *Step) (*server.L
 		return nil, 0, &Refusal{Code: e.Code, Status: http.StatusGone, From: e.From, Text: endedBeforeJoin}
 	}
 	var ref *Refusal
+	if errors.As(err, &ref) && ref.Status == http.StatusForbidden && s.Build {
+		// The gateway numbers no build join, and the build join has no
+		// dev.qory.session.exited: its step's end is its outcome.
+		ref.Detail = "the gateway"
+		step.end(event.StateFailed, -1)
+		return nil, 0, ref
+	}
 	if errors.As(err, &ref) && ref.Status == http.StatusForbidden {
 		// The gateway numbers the joins it answers 200 or 403 in the order they arrive,
 		// and the run's joins arrive one after another: this one is the next number.
@@ -303,7 +328,7 @@ func (r *Run) joinRequest(ctx context.Context, s runSpec, step *Step) (*server.L
 	// answer under a key the run key does not name may follow a join the gateway
 	// numbered.
 	var status *server.StatusError
-	if unanswered || !errors.Is(err, errJoinUnsent) && !errors.As(err, &status) && !errors.As(err, &ref) {
+	if !s.Build && (unanswered || !errors.Is(err, errJoinUnsent) && !errors.As(err, &status) && !errors.As(err, &ref)) {
 		r.maybeJoined = true
 	}
 	step.end(event.StateFailed, -1)
@@ -436,6 +461,9 @@ func (r *Run) wallKept() error {
 	if r.keptBy > 0 {
 		return fmt.Errorf("Open a new run. The wall of session %d could not be removed and may still run, so this run takes no more sessions.", r.keptBy)
 	}
+	if r.buildKept {
+		return errors.New("Open a new run. The wall of the build session could not be removed and may still run, so this run takes no more sessions.")
+	}
 	return nil
 }
 
@@ -472,11 +500,18 @@ func (r *Run) refusedJoin(n int, err error) {
 // session's dev.qory.session.exited.
 func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Runtime, answer *server.LinkJoinAnswer, n int, joined *Step) (*Result, error) {
 	dir := r.dir
+	// build is the build join, which has no number: its one step, joined, spans the
+	// whole session, and it writes no session event.
+	build := spec.Build
 	// sessionDir is the session's directory, made once the session's checks before the
 	// runtime's preparation pass. It stays exactly when dev.qory.session.started is
 	// written: a failure before that removes it, with what the preparation wrote, and
-	// the record has the join's dev.qory.session.exited.
+	// the record has the join's dev.qory.session.exited. The build join's is
+	// sessions/build/, and stays once its launch starts.
 	sessionDir := filepath.Join(dir, SessionsDir, strconv.Itoa(n))
+	if build {
+		sessionDir = filepath.Join(dir, SessionsDir, BuildDir)
+	}
 	made := false
 	discard := func() {
 		if !made {
@@ -517,6 +552,18 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 	failWith := func(err error, reason string) (*Result, error) {
 		if !started {
 			discard()
+		}
+		// The build join's failure is its step's: the failure's line in the step, then
+		// the step's end, failed, or cancelled when the run was closed.
+		if build {
+			if errors.Is(context.Cause(runCtx), errRunClosed) {
+				e := r.closedBy.get()
+				endStep(event.StateCancelled)
+				return nil, &Refusal{Code: e.Code, Status: http.StatusGone, From: e.From, Text: endedBeforeJoin}
+			}
+			r.writeLog("stderr", 0, joined.n, []byte(neutral(hidden.Replace(string(failureLine(err))))))
+			endStep(event.StateFailed)
+			return nil, err
 		}
 		if errors.Is(context.Cause(runCtx), errRunClosed) {
 			e := r.closedBy.get()
@@ -564,6 +611,14 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 	plan, err := checkMounts(spec, dir, sessionDir)
 	if err != nil {
 		return fail(err)
+	}
+	if err := r.sharedWithBuild(spec.SessionSpec); err != nil {
+		return fail(err)
+	}
+	if build && spec.Wall != nil {
+		if err := r.keepBuildPlaces(spec.SessionSpec); err != nil {
+			return fail(err)
+		}
 	}
 	markSetup(plan.sources, r.setupUp != nil)
 	// The installed runtime's folder, bound read-only, is checked against the walled
@@ -750,8 +805,13 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 	if spec.Wall == nil {
 		spec.Env = withoutNames(spec.Env, []string{EnvRunAPI, EnvQoryHost})
 	}
-	ownEnv := []string{EnvRunID + "=" + r.id, EnvSession + "=" + strconv.Itoa(n)}
-	if r.answer.RunAPI != "" {
+	// The build session has no number, and no use for the run API: it gets the run's id
+	// alone.
+	ownEnv := []string{EnvRunID + "=" + r.id}
+	if !build {
+		ownEnv = append(ownEnv, EnvSession+"="+strconv.Itoa(n))
+	}
+	if r.answer.RunAPI != "" && !build {
 		ownEnv = append(ownEnv, EnvRunAPI+"="+r.answer.RunAPI)
 	}
 	// The route to OpenSpec.QoryRoute is a runtime's launch's alone: the run's setup
@@ -793,15 +853,21 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 	// The resume arguments go before an argument of the launch, so the arguments are
 	// checked again with them: in exec --enable -cx=y, --enable takes -cx=y as its value,
 	// and resume <id> before the last argument leaves -cx=y alone, a pair that sets x.
-	prepared, resumed, restore, err := r.resumeLaunch(runCtx, rt.Name(), resume, spec.Wall != nil, transcriptAt, wrapEnv, prepared,
-		func(at int, added []string) error {
-			if c, ok := rt.(runtimes.ArgsChecker); ok {
-				return c.CheckArgs(resumedArgs(base, settingsArgs, at, added))
-			}
-			return nil
-		})
-	if err != nil {
-		return fail(err)
+	// The build join resumes nothing and writes no dev.qory.session.resume: the run's
+	// first agent session still tries.
+	var resumed resumeOutcome
+	var restore *restored
+	if !build {
+		prepared, resumed, restore, err = r.resumeLaunch(runCtx, rt.Name(), resume, spec.Wall != nil, transcriptAt, wrapEnv, prepared,
+			func(at int, added []string) error {
+				if c, ok := rt.(runtimes.ArgsChecker); ok {
+					return c.CheckArgs(resumedArgs(base, settingsArgs, at, added))
+				}
+				return nil
+			})
+		if err != nil {
+			return fail(err)
+		}
 	}
 	// The session's setup commands run inside, after the runtime's preparation, and then
 	// start the launch as the runtime prepared it.
@@ -877,10 +943,13 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 		cols, rows = terminalSize(spec.Stdin)
 	}
 	// The join ends here, and the session starts: every failure of the wall follows
-	// the session's start.
-	endStep(event.StateSucceeded)
+	// the session's start. The build join's step goes on, and it writes no session
+	// event: its directory stays from here on.
+	if !build {
+		endStep(event.StateSucceeded)
+		r.write(event.SessionStarted, r.sessionStarted(spec, rt, n, prepared, shown, neutral, interactive, cols, rows))
+	}
 	started, start = true, time.Now()
-	r.write(event.SessionStarted, r.sessionStarted(spec, rt, n, prepared, shown, neutral, interactive, cols, rows))
 	if line := resumed.line(); line != "" {
 		r.writeLog("stderr", n, 0, []byte(neutral(line)+"\n"))
 	}
@@ -894,19 +963,22 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 	}
 	// policyApplied is this session's members of policy_applied: its variables as
 	// resolved, the variables its credentials' placeholders are in, and the harness's
-	// hosts. Each reload while the session runs records them too.
-	sessionMembers := map[string]any{"variables": shownVariables(vars.Applied)}
-	if cv := credentialVariables(credentialHosts); cv != nil {
-		sessionMembers["credential_variables"] = cv
+	// hosts. Each reload while the session runs records them too. The build join, which
+	// has no dev.qory.session.started, writes none.
+	if !build {
+		sessionMembers := map[string]any{"variables": shownVariables(vars.Applied)}
+		if cv := credentialVariables(credentialHosts); cv != nil {
+			sessionMembers["credential_variables"] = cv
+		}
+		if spec.Declared != nil {
+			sessionMembers["harness_hosts"] = shownValues(spec.Declared)
+		}
+		r.emitMu.Lock()
+		r.sessionApplied = sessionMembers
+		r.record(event.PolicyApplied, r.policyApplied(withoutHarness(r.members)))
+		r.emitMu.Unlock()
+		defer r.setApplied(nil)
 	}
-	if spec.Declared != nil {
-		sessionMembers["harness_hosts"] = shownValues(spec.Declared)
-	}
-	r.emitMu.Lock()
-	r.sessionApplied = sessionMembers
-	r.record(event.PolicyApplied, r.policyApplied(withoutHarness(r.members)))
-	r.emitMu.Unlock()
-	defer r.setApplied(nil)
 	if spec.Wall != nil {
 		// refused is a failure of the image or the wall step: a refusal's code, such as
 		// an image that runs as root, is the reason the session ended; another failure,
@@ -922,15 +994,22 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 		// check of the image's manifest, the wall's pull and the check of its user.
 		// After a fetch, the wall finds the image by its digest and the join writes no
 		// image step.
+		// The build join fetches inside its step, and starts the wall there too.
 		if puller, ok := spec.Wall.(wall.Puller); ok && r.byReference && r.imageStep == 0 {
-			open = r.startStep(event.StepImage, r.imageShown())
+			if !build {
+				open = r.startStep(event.StepImage, r.imageShown())
+			}
 			if err := r.pullImage(runCtx, puller); err != nil {
 				return refused(err)
 			}
 			r.imageStep = open.n
-			endStep(event.StateSucceeded)
+			if !build {
+				endStep(event.StateSucceeded)
+			}
 		}
-		open = r.startStep(event.StepWall, "start the wall")
+		if !build {
+			open = r.startStep(event.StepWall, "start the wall")
+		}
 		enclosure = r.enclosure
 		if len(spec.After) > 0 {
 			if _, ok := enclosure.(wall.AfterWrapper); !ok {
@@ -963,7 +1042,11 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 					// The agent's container may outlive the session: the entry stays, and
 					// is the run's while one of the run's containers exists.
 					r.listed.keep()
-					r.keptBy = n
+					if build {
+						r.buildKept = true
+					} else {
+						r.keptBy = n
+					}
 					r.wallFailed.Store(true)
 				}
 				unwrapErr = err
@@ -1200,11 +1283,21 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 		r.write(event.SessionResume, r.resumeData(n, resumed, neutral))
 	}
 	// The wall step ends as the launch starts: the setup commands, each in its setup
-	// step, then the runtime, which runs in none of the join's steps.
-	endStep(event.StateSucceeded)
+	// step, then the runtime, which runs in none of the join's steps. The build
+	// session's output is its step's log.
+	if !build {
+		endStep(event.StateSucceeded)
+	}
 	logs := func(stream string) func([]byte) {
 		return func(b []byte) {
 			r.write(event.RunLog, map[string]any{"stream": stream, "bytes": encode(b), "session": n})
+		}
+	}
+	if build {
+		logs = func(stream string) func([]byte) {
+			return func(b []byte) {
+				r.write(event.RunLog, map[string]any{"stream": stream, "bytes": encode(b), "step": joined.n})
+			}
 		}
 	}
 	output := func(m map[string]any, line int) {
@@ -1214,7 +1307,9 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 		output = nil
 	}
 	resized := func(cols, rows int) {
-		r.write(event.RunResized, map[string]any{"cols": cols, "rows": rows, "session": n})
+		if !build {
+			r.write(event.RunResized, map[string]any{"cols": cols, "rows": rows, "session": n})
+		}
 	}
 	trDir := spec.Dir
 	if spec.Wall != nil {
@@ -1297,7 +1392,10 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 	// The session counts as the one that runs while its launch runs, with the route to
 	// OpenSpec.QoryRoute open to it, until before anything of the session's end is
 	// written.
-	closeRoute := r.sessions.open(n, walledPassword, route != nil)
+	closeRoute := func() {}
+	if !build {
+		closeRoute = r.sessions.open(n, walledPassword, route != nil)
+	}
 	defer closeRoute()
 	if interactive {
 		exit, err = proc.runPTY(limited)
@@ -1334,6 +1432,9 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 	}
 	// A setup step still open when the launch ended has no exit status.
 	setupSteps.finish(closed || timedOut || inactive || cancelled)
+	if build {
+		return r.endBuild(joined, err, closed, timedOut, inactive, cancelled, exit, start, sessionDir)
+	}
 	if err != nil && !closed {
 		r.stops.end()
 		if writesResult {
@@ -1606,7 +1707,11 @@ func neutralRoot(placeholder string) string {
 // once, as OpenSpec.Report passes it on.
 func (r *Run) launchLine(spec runSpec, n int, prepared runtimes.Launch) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "session %d starts on this machine:", n)
+	if spec.Build {
+		b.WriteString("the build session starts on this machine:")
+	} else {
+		fmt.Fprintf(&b, "session %d starts on this machine:", n)
+	}
 	if h := hostname(); h != "" {
 		fmt.Fprintf(&b, " host %s,", accesskey.ShownName(h, false))
 	}
