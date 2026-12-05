@@ -2859,7 +2859,8 @@ release may change what an existing document does, and says so under Upgrading.
   step's log, and no `join`, `image` or `wall` step and no session event. It runs
   with no runtime, in `sessions/build/` (`session.BuildDir`), with `QORY_RUN_ID` and
   without `QORY_SESSION`, `QORY_RUN_API` and `QORY_HOST_URL`; `Join` refuses one with a
-  `Runtime`, `Setup` or `After`, and a second one. Behind a wall it gets no proxy
+  `Runtime`, `Setup` or `After`, a second one, and one while the run's setup container
+  runs ("Call RemoveSetup before the build join"). Behind a wall it gets no proxy
   password: its proxy variables are `http://qory-proxy:3128`, so no process of its
   container can read a password and write it into the image. Its requests to
   `host.qory.invalid` go to the gateway's proxy, which denies them, and its requests

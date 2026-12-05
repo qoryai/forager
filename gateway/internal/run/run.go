@@ -762,8 +762,10 @@ func (r *Run) SetBuildJoin(open bool) bool {
 
 // InForce are uses, the proxy's credentials of a decision or of the credentials held,
 // as the proxy sets them now: without the build-only credential, apart from while the
-// run's build join is open before the switch. So no setup container started before
-// the build join, and no container after it, gets the build-only credential.
+// run's build join is open before the switch. Every privileged request in that window
+// gets it, so the session refuses a build join while the run's setup container runs,
+// and a setup during the build join: no setup container, and no container after the
+// build join, gets the build-only credential.
 func (r *Run) InForce(uses []proxy.Credential) []proxy.Credential {
 	r.mu.Lock()
 	in := r.buildIn && r.switched == nil && !r.buildOver

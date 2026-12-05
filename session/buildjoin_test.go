@@ -888,3 +888,48 @@ func TestTheBuildContainerGoesBeforeItsStepEnds(t *testing.T) {
 		})
 	}
 }
+
+// TestNoSetupContainerRunsBesideTheBuildJoin pins that a setup container never runs while
+// the gateway sets the build-only credential: a build join while the setup container
+// runs is refused, with nothing sent to the gateway, and goes on once RemoveSetup took
+// the container away; a setup while the build session runs is refused.
+func TestNoSetupContainerRunsBesideTheBuildJoin(t *testing.T) {
+	sp, g := specGateway(t, "FAKE_EXIT=0")
+	w := &setupWall{}
+	sp.Wall, sp.Image = w, "example.com/agent:1"
+	ctx := context.Background()
+	r, err := session.Open(ctx, opened(sp))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close(ctx, session.Outcome{State: event.StateSucceeded})
+	if err := r.Setup(ctx, session.SetupSpec{Dir: sp.Dir, Commands: twoCommands[:1]}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Join(ctx, buildSpec(sp, "true")); err == nil || !strings.HasPrefix(err.Error(), "Call RemoveSetup before the build join") {
+		t.Errorf("a build join while the setup container runs: %v", err)
+	}
+	if n := len(g.Joins()); n != 0 {
+		t.Errorf("the gateway got %d join requests, want none", n)
+	}
+	if err := r.RemoveSetup(ctx); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(t.TempDir(), "go")
+	done := make(chan error, 1)
+	go func() {
+		_, err := r.Join(ctx, buildSpec(sp, `while [ ! -e "$0" ]; do sleep 0.05; done`, marker))
+		done <- err
+	}()
+	waitFor(t, func() bool { return len(g.Joins()) == 1 })
+	if err := r.Setup(ctx, session.SetupSpec{Dir: sp.Dir, Commands: twoCommands[:1]}); err == nil || !strings.HasPrefix(err.Error(), "Run the setup before the first join: a session of the run is still running") {
+		t.Errorf("a setup while the build session runs: %v", err)
+	}
+	os.WriteFile(marker, nil, 0o600)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if w.starts != 1 {
+		t.Errorf("the setup container started %d times, want once", w.starts)
+	}
+}

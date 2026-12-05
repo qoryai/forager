@@ -241,7 +241,9 @@ res, err := run.Join(ctx, agentSpec)     // session 1, in the switched image
    `sessions/build/` (`session.BuildDir`). The build session gets `QORY_RUN_ID`, and
    neither `QORY_SESSION`, `QORY_RUN_API` nor `QORY_HOST_URL`, and no proxy password.
    A run with no wall takes no build join, since it cannot switch: "Open the run with a
-   wall for the build join". When the build join fails, such as on the gateway's refusal
+   wall for the build join". A run whose setup container still runs takes none either,
+   since the container would get the build-only credential: "Call RemoveSetup before
+   the build join"; and `Setup` during the build join is refused, as during any join. When the build join fails, such as on the gateway's refusal
    of its join request, the failure's line is the step's last log line, and the step
    ends failed. When its join request got no answer, the gateway may have taken it:
    every call after it but `Close` returns "Open a new run: the gateway may have taken

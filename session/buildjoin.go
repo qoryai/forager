@@ -27,8 +27,8 @@ const BuildDir = "build"
 
 // checkBuild refuses a build join the run does not take, before anything is written: a
 // build join in a run with no wall, which cannot switch its image, with a runtime, with
-// SessionSpec.Setup or SessionSpec.After, during a host step, after the run's build
-// join, or after a session joined. A join that is no build join is refused while the
+// SessionSpec.Setup or SessionSpec.After, during a host step, while the setup container
+// runs, after the run's build join, or after a session joined. A join that is no build join is refused while the
 // run waits for its switch ([Run.imageReady]); what is the call, as that error's fix
 // names it, such as "the join".
 func (r *Run) checkBuild(spec SessionSpec, what string) error {
@@ -46,6 +46,8 @@ func (r *Run) checkBuild(spec SessionSpec, what string) error {
 		return errors.New("Leave SessionSpec.Setup and SessionSpec.After empty for the build join: the build join writes one step, build_join, around the whole build session.")
 	case r.hostStep != nil:
 		return fmt.Errorf("Exit step %d before the build join: the build join's step is one of the run's steps.", r.hostStep.n)
+	case r.setupUp != nil:
+		return errors.New("Call RemoveSetup before the build join: the gateway sets the build-only credential during the build join, and the setup container still runs.")
 	case r.buildJoin > 0:
 		return fmt.Errorf("Open a new run to build again: the run had its build join, step %d, and takes one.", r.buildJoin)
 	case r.numbered > 0 || r.maybeJoined:

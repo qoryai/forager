@@ -1683,8 +1683,9 @@ run.
   as the read credential of the same registry. The proxy sets the build-only
   credential there only while the build join runs: from the gateway's `200` to the
   build join until the gateway receives its step's `dev.qory.run.step_exited`. Before
-  and after that, the other one; so a setup container started before the build join
-  never gets the build-only credential. At the build join's start and end the proxy
+  and after that, the other one. The session refuses a build join while the run's setup
+  container runs, and a setup during the build join, so no setup container gets the
+  build-only credential. At the build join's start and end the proxy
   closes every terminated tunnel to its hosts. When a host the build-only credential
   alone claims makes the hosts the proxy terminates change there, the gateway gives
   new members, as a reload does: the reload answer's `applied` lists the hosts it
