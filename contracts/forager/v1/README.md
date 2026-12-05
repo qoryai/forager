@@ -6098,8 +6098,9 @@ takes off nothing of the forwarder's.
   password.
 - A build session, `SessionSpec.Build` in Go, gets `0`, its setup commands too: it has
   no proxy password.
-- A container or a build that the agent starts with nested Docker gets `0`: nested
-  Docker passes on the proxy with no password (§The wall, Nested Docker).
+- A container or a build that the agent starts with nested Docker gets `0` through the
+  proxy nested Docker sets, which has no password (§The wall, Nested Docker). One that
+  the agent passes its proxy URL with the password to gets the session's number.
 - A step container and a setup with `Unprivileged` get no number: the gateway answers
   their requests `403` before it reads the header.
 
@@ -6389,8 +6390,9 @@ A container of an earlier session that the wall leaves running has that session'
 password, and gets `503` `session_not_running` while a later session runs. A build
 session, `SessionSpec.Build` in Go, gets a proxy URL with no password,
 `http://qory-proxy:3128`, so no password can reach the image it builds: its requests to
-the route go to the gateway's proxy, as the setup container's do. Nested Docker passes
-on the proxy with no password too (§The wall, Nested Docker). The forwarder takes every
+the route go to the gateway's proxy, as the setup container's do. The proxy that nested
+Docker sets for the containers the agent starts has no password either (§The wall,
+Nested Docker). The forwarder takes every
 `Proxy-Authorization` off a request before anything of it reaches the gateway. A run
 with a route behind a wall that does not report the agent's address does not open.
 

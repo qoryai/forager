@@ -2726,8 +2726,8 @@ release may change what an existing document does, and says so under Upgrading.
   URL with no user name or password. Before, they got the session's proxy password,
   and the docker command passed it to every container the agent started and to every
   `docker build` as a build argument, so a `RUN` step could write it into a layer of
-  an image the agent pushed. Containers the agent starts no longer reach the route to
-  the caller, and their requests to the run API carry session `0`.
+  an image the agent pushed. Through that proxy, containers the agent starts no longer
+  reach the route to the caller, and their requests to the run API carry session `0`.
 
 ### Session
 

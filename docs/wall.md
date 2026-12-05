@@ -1258,9 +1258,10 @@ wall, separate from the machine's:
 - The agent's docker configuration sets the proxy, with no user name or password, for
   every container the agent starts and for every `docker build`, as the `HTTP_PROXY` and
   `HTTPS_PROXY` build arguments. A `RUN` step that writes its environment into a layer
-  writes no proxy password. Those containers and builds reach the hosts the policy
-  allows, but not `host.qory.invalid`, and their requests to the run API carry session
-  `0`.
+  writes no proxy password. Through that proxy, those containers and builds reach the
+  hosts the policy allows, but not `host.qory.invalid`, and their requests to the run
+  API carry session `0`. The agent's environment keeps the session's password: a
+  container that the agent passes it to reaches both.
 - Unless the enclosure's environment has a non-empty `DOCKER_CONFIG`, the image's
   included, the agent's docker configuration is `/run/qory/docker` and its
   `config.json`, the agent's, 0700 and 0600, in a `/run/qory` that is root's, mode
