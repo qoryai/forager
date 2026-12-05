@@ -1007,8 +1007,7 @@ func buildThenSwitch(t *testing.T, o Options) {
 	}
 	host, _, _ := wall.RegistryManifest(o.Reference)
 	name, _, _ := strings.Cut(host, ":")
-	// The run has a control plane: a gateway without one cannot take the switch yet.
-	g, closeGateway := startGateway(t, gateway.Config{Version: "walltest", Server: variablesServer(t, nil),
+	g, closeGateway := startGateway(t, gateway.Config{Version: "walltest",
 		Policy: &gateway.Policy{Version: 1, Egress: gateway.PolicyEgress{Mode: "enforce", Allow: []string{name}}}}, runs)
 	runID := event.NewRunID()
 	r, err := session.Open(ctx, session.OpenSpec{RunsDir: runs, Gateway: g, Wall: o.Wall, Image: o.Image,

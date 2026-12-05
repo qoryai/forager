@@ -134,8 +134,9 @@ func (r *Run) sharedWithBuild(spec SessionSpec) error {
 // again for the switched image, with a new relay and forwarder. [Run.FetchImage] then
 // fetches the switched image, as for any image by reference, and every step and join
 // after it runs in it. The switch puts a new policy in force at the gateway, which
-// leaves the run's build-only credential out: the session reloads it and writes the
-// reload's dev.qory.run.policy_applied.
+// leaves the run's build-only credential out: the session takes the run's credential
+// hosts from the switch's answer, and reloads the policy and writes the reload's
+// dev.qory.run.policy_applied.
 //
 // A run switches once: after its build join exited, and before any other join or
 // step. The same ref again after a switch that succeeded sends the request again and
@@ -182,7 +183,7 @@ func (r *Run) SwitchImage(ctx context.Context, ref string) (img Image, err error
 		}
 		r.unflushed = false
 	}
-	a, err := r.link.SwitchImage(ctx, r.disc.Run.URL, r.id, ref)
+	sw, err := r.link.SwitchImage(ctx, r.disc.Run.URL, r.id, ref)
 	if err != nil {
 		if e, ok := server.Ended(err); ok {
 			r.end(e)
@@ -190,9 +191,14 @@ func (r *Run) SwitchImage(ctx context.Context, ref string) (img Image, err error
 		}
 		return Image{}, err
 	}
+	a := sw.Image
 	if !a.Reference || a.Docker {
 		return Image{}, errors.New("Use a gateway that switches to the image by its reference, with no nested Docker: its switch_image answer has another image.")
 	}
+	// The credentials from now on: the build-only credential's hosts no longer count for
+	// the image's fetch, the check of a registry's token realm or a join. An answer
+	// with none means the run holds none.
+	r.answer.CredentialHosts = sw.CredentialHosts
 	if r.switched != "" && r.enclosure != nil {
 		return r.img, nil
 	}
