@@ -49,6 +49,7 @@ func TestDockerConforms(t *testing.T) {
 	t.Run("a read-only target below a sticky directory of the image is bound", readOnlyTargetBelowSticky)
 	t.Run("a read-only file at /etc/codex/hooks.json stays as it is", codexHooksFileStays)
 	t.Run("the agent's user and group have names", agentUserHasNames)
+	t.Run("an enclosure closed and prepared again under its run id runs", preparedAgain)
 }
 
 // TestDockerNestedConforms runs the suite against an image with a Docker of the agent's
@@ -872,6 +873,46 @@ echo "HOME=$HOME"
 	want := regexp.MustCompile(`^qory\n([a-z][a-z0-9_-]*)\n1\nHOME=/\n$`)
 	if !want.MatchString(out) {
 		t.Errorf("the agent printed %q; want qory, a group name, root's line once, HOME=/, and no line with \"did\"", out)
+	}
+}
+
+// preparedAgain requires that an enclosure, closed, can be prepared again under the same
+// run id, as the session does when a run switches its image: the second enclosure makes
+// its networks and its relay again and runs the agent, and its close removes them.
+func preparedAgain(t *testing.T) {
+	command, helper := relayEngine(t)
+	w := &wall.Docker{Command: command, Helper: helper, RelayArgs: e2e.RelayArgs, NestArgs: e2e.NestArgs}
+	runID := fmt.Sprintf("walltest-again-%d-%d", os.Getpid(), time.Now().UnixNano())
+	dir := t.TempDir()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	for _, word := range []string{"first", "second"} {
+		e, err := w.Prepare(ctx, wall.Request{RunID: runID, Image: busybox})
+		if err != nil {
+			t.Fatalf("the %s prepare: %v", word, err)
+		}
+		t.Cleanup(func() { e.Close(context.Background()) })
+		proxy, err := net.Listen("tcp", e.ProxyAddr())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { proxy.Close() })
+		agent, err := e.Wrap(ctx, wall.Launch{Command: "sh", Args: []string{"-c", "echo " + word}, Dir: dir, Mounts: []wall.Mount{{Path: dir}},
+			Proxy: proxy.Addr().String(), ProxyToken: relaySecret})
+		if err != nil {
+			t.Fatalf("the %s wrap: %v", word, err)
+		}
+		if out := (relayRun{agent: agent}).start(ctx, t)(); out != word+"\n" {
+			t.Errorf("the %s agent printed %q", word, out)
+		}
+		if err := e.Close(ctx); err != nil {
+			t.Fatalf("the %s close: %v", word, err)
+		}
+		proxy.Close()
+	}
+	out, err := exec.Command(command, "ps", "-a", "--filter", "label=dev.qory.run="+runID, "--format", "{{.Names}}").CombinedOutput()
+	if err != nil || strings.TrimSpace(string(out)) != "" {
+		t.Errorf("the containers left of the run: %q %v", out, err)
 	}
 }
 
