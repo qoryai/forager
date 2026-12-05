@@ -165,6 +165,9 @@ func CheckCredentials(creds []RunCredential, model string) error {
 			}
 		}
 	}
+	if err := checkBuildOnly(creds); err != nil {
+		return err
+	}
 	if err := checkKeyGroups(creds); err != nil {
 		return err
 	}
@@ -181,6 +184,33 @@ func CheckCredentials(creds []RunCredential, model string) error {
 	case i >= 0 && creds[i].Format == "":
 		return refusal.New(refusal.RunConfigurationInvalid, refusal.Shown(model),
 			"Set default_model_provider_credential_name to a credential that has a format.\nThe credential %s has no format, so it is not a model key", accesskey.ShownName(model, true))
+	}
+	return nil
+}
+
+// checkBuildOnly refuses what a build-only credential cannot be, each
+// [refusal.RunConfigurationInvalid] with the credential's name: a second one, one with a
+// purpose other than work, and one with placeholders or steps, which only sessions and
+// steps after the switch would use, when the gateway sets it no longer.
+func checkBuildOnly(creds []RunCredential) error {
+	seen := ""
+	for _, c := range creds {
+		if !c.BuildOnly {
+			continue
+		}
+		name := accesskey.ShownName(c.Name, true)
+		switch {
+		case seen != "":
+			return refusal.New(refusal.RunConfigurationInvalid, refusal.Shown(c.Name),
+				"Mark one credential build_only.\nThe credentials %s and %s are both build_only", accesskey.ShownName(seen, true), name)
+		case !c.Work():
+			return refusal.New(refusal.RunConfigurationInvalid, refusal.Shown(c.Name),
+				"Remove build_only from the credential %s, or its purpose.\nA build_only credential is for the run's proxy, purpose work", name)
+		case len(c.Placeholders) > 0 || c.Steps != "":
+			return refusal.New(refusal.RunConfigurationInvalid, refusal.Shown(c.Name),
+				"Remove placeholders and steps from the credential %s.\nA build_only credential is set only for the build join", name)
+		}
+		seen = c.Name
 	}
 	return nil
 }

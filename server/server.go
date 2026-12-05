@@ -397,6 +397,10 @@ type RunCredential struct {
 	// Steps is a host credential's steps: [StepsRead] for one the run's proxy also sets
 	// on a step's GET and HEAD to its hosts and paths; empty for one no step gets.
 	Steps string `json:"steps,omitzero"`
+	// BuildOnly marks a host credential the run's proxy sets only until the run switches
+	// its image after its build join, such as a registry credential that may push: from
+	// the switch on the gateway leaves it out. A run has at most one.
+	BuildOnly bool `json:"build_only,omitzero"`
 }
 
 // StepsRead is run-configuration.schema.json's one value of a host credential's steps.
