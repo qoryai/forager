@@ -1698,6 +1698,9 @@ run.
   closes every terminated tunnel of the run's proxy to the credential's hosts. Every
   `dev.qory.run.policy_applied` after the switch leaves it out, and so does a reopened
   run after the switch, or one whose record has a numbered join.
+- A push token the registry issued before the switch stays valid for the push token
+  lifetime the control plane sets for the registry. Only the build container could
+  have kept one.
 
 **Push credentials.** A host credential with `purpose: push` is for qory's push of the
 work item's branch. Qory Apiary lists only the repository's git paths, such as

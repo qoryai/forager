@@ -667,7 +667,9 @@ registry. Mark that credential `build_only: true`:
   setup container gets it. Then the
   session switches the run to the built image. From the switch on, the gateway
   drops the value, closes every terminated tunnel to its hosts, and leaves it out after
-  every reload and after a restart.
+  every reload and after a restart. A push token the registry issued before the switch
+  stays valid for the push token lifetime the control plane sets. Only the build
+  container could have kept one.
 - Until the switch, the gateway takes no join but the build join.
 - On each of its hosts it may share a path with one other credential, such as the
   registry's read credential: the build-only one is set until the switch, the other one
