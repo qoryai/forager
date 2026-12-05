@@ -2608,7 +2608,10 @@ outside every session, before the first join. The `wall` step of the removal lie
 every session, before the first join, between joins, or after the last join and before
 the close. The caller writes the lines of a `machine` step from a file the machine
 wrote. Its `duration_ms` is the time to write the lines; the start's times are in the
-lines. Each join writes its steps:
+lines. A run that builds its image writes one `build_join` step around its build join,
+before any other join: from before the build join's request until the build session
+has exited. Its `dev.qory.run.step_exited` ends the build join at the gateway (§The
+gateway's link, The build join). Each join writes its steps:
 
 1. **The join step**, `join`, with the name `join session <n>`, the number the gateway
    gives the next join. It spans the join request and the session's checks, and ends right

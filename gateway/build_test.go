@@ -3,6 +3,7 @@ package gateway_test
 import (
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptrace"
 	"os"
@@ -198,6 +199,11 @@ func TestABuildJoinThenASwitch(t *testing.T) {
 	if sw.status != http.StatusOK {
 		t.Fatalf("the switch: %d %s", sw.status, sw.body)
 	}
+	// The digest changes, so the session reloads and writes the policy_applied that
+	// the egress after the switch waits for.
+	if before, after := a.header.Get(server.HeaderRunConfiguration), sw.header.Get(server.HeaderRunConfiguration); before == "" || after == "" || before == after {
+		t.Errorf("the run configuration digest: %q before the switch, %q after it", before, after)
+	}
 	validDocument(t, "link-switch-image-answer.schema.json", sw.body)
 	want := `{"version":1,"image":{"ref":"` + builtRef + `","runtime":"sysbox-runc","reference":true}}`
 	if string(sw.body) != want {
@@ -271,6 +277,9 @@ func TestAReopenAfterTheSwitch(t *testing.T) {
 	if got := gateway.Tokens(b.p.r.g, b.id); !reflect.DeepEqual(got, map[string]string{"registry": pullSecret}) {
 		t.Errorf("after the reopen the proxy sets %v", got)
 	}
+	if _, err := b.p.client(t, b.e, link.StackLine(b.key)).Get("http://other.example.net/"); err == nil {
+		t.Error("the stack proxy answered after the reopen of a run with a build join")
+	}
 	var doc server.LinkReloadAnswer
 	if err := json.Unmarshal(b.e.reload(t).body, &doc); err != nil || doc.Image == nil || doc.Image.Ref != builtRef || doc.Image.Docker || !doc.Image.Reference {
 		t.Errorf("the reload answer after the reopen: %+v, %v", doc.Image, err)
@@ -326,21 +335,28 @@ func TestAReopenWithTheBuildJoinOpen(t *testing.T) {
 
 // TestARunThatBuildsClosesWithNoSession pins the close rules after a build join and a
 // switch with no agent join: the build join is no numbered join, so a run.exited with
-// image_missing, failed, exit code -1, and one with no_session are accepted. A
+// image_missing, failed, exit code -1, and one with no_session are accepted, also after
+// a restart. A
 // run.exited while the build join is open is refused, and the run ends batch_refused.
 func TestARunThatBuildsClosesWithNoSession(t *testing.T) {
 	for reason, data := range map[string]map[string]any{
 		"image_missing": {"state": "failed", "exit_code": -1, "duration_ms": 5, "reason": "image_missing"},
 		"no_session":    {"state": "failed", "exit_code": -1, "duration_ms": 5, "reason": "no_session"},
 	} {
-		t.Run(reason, func(t *testing.T) {
-			b := newBuildRun(t, true)
-			b.built(t)
-			b.switched(t)
-			if got := b.e.post(t, ev(b.id, event.RunExited, data)); got.status != http.StatusAccepted {
-				t.Errorf("a run.exited with %s after the build join: %d %s", reason, got.status, got.body)
-			}
-		})
+		for _, restart := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s restart %v", reason, restart), func(t *testing.T) {
+				b := newBuildRun(t, true)
+				b.built(t)
+				b.switched(t)
+				if restart {
+					after := b.p.r.restart(t, b.p.cfg)
+					b.p.r, b.e.r = after, after
+				}
+				if got := b.e.post(t, ev(b.id, event.RunExited, data)); got.status != http.StatusAccepted {
+					t.Errorf("a run.exited with %s after the build join: %d %s", reason, got.status, got.body)
+				}
+			})
+		}
 	}
 	b := newBuildRun(t, true)
 	if a := b.join(t, buildJoin); a.status != http.StatusOK {
@@ -369,5 +385,79 @@ func TestABuildJoinWithNoBuildOnlyCredential(t *testing.T) {
 	}
 	if got := b.e.post(t, sessionStarted(b.id, 1), sessionExited(b.id, 1), exited(b.id)); got.status != http.StatusAccepted {
 		t.Fatalf("the agent's session: %d %s", got.status, got.body)
+	}
+}
+
+// TestAJoinBeforeTheBuildJoin pins a run whose agent joined first: a build join is 400
+// invalid_request, and a switch 409 switch_after_join.
+func TestAJoinBeforeTheBuildJoin(t *testing.T) {
+	b := newBuildRun(t, false)
+	if got := b.join(t, agentJoin); got.status != http.StatusOK || !strings.Contains(string(got.body), `"session":1`) {
+		t.Fatalf("the agent's join: %d %s", got.status, got.body)
+	}
+	refused(t, "a build join after the agent's join", b.join(t, buildJoin), http.StatusBadRequest, "invalid_request", "gateway",
+		"Send the build join before any other join: a session joined the run already.")
+	if got := b.switchTo(t, builtRef); got.status != http.StatusConflict || got.refusal()["error"] != "switch_after_join" {
+		t.Errorf("a switch after the agent's join: %d %s", got.status, got.body)
+	}
+}
+
+// TestASwitchWrittenBeforeAStop pins a gateway that stopped after it wrote
+// image-switch.json and before it put the switch in force: the reopened run is in the
+// switched image without registry_build, the same switch gets 200, and the session's
+// policy_applied of the reload's members is accepted.
+func TestASwitchWrittenBeforeAStop(t *testing.T) {
+	b := newBuildRun(t, true)
+	b.built(t)
+	kept := `{"version":1,"ref":"` + builtRef + `","build_over":true}` + "\n"
+	if err := os.WriteFile(filepath.Join(b.p.cfg.Dir, "runs", b.id, "image-switch.json"), []byte(kept), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	after := b.p.r.restart(t, b.p.cfg)
+	b.p.r, b.e.r = after, after
+	if got := b.e.post(t, heartbeat(b.id)); got.status != http.StatusAccepted {
+		t.Fatalf("the first batch after the restart: %d %s", got.status, got.body)
+	}
+	if got := gateway.Tokens(b.p.r.g, b.id); !reflect.DeepEqual(got, map[string]string{"registry": pullSecret}) {
+		t.Errorf("after the reopen the proxy sets %v", got)
+	}
+	if got := b.switchTo(t, builtRef); got.status != http.StatusOK || !strings.Contains(string(got.body), builtRef) {
+		t.Errorf("the same switch after the reopen: %d %s", got.status, got.body)
+	}
+	reload := b.e.reload(t)
+	if strings.Contains(string(appliedOf(t, reload.body)), "registry_build") {
+		t.Errorf("the reload after the reopen lists registry_build: %s", reload.body)
+	}
+	if got := b.e.post(t, applied(b.id, appliedOf(t, reload.body))); got.status != http.StatusAccepted {
+		t.Fatalf("the policy_applied after the reopen: %d %s", got.status, got.body)
+	}
+	if got := b.join(t, agentJoin); got.status != http.StatusOK || !strings.Contains(string(got.body), `"session":1`) {
+		t.Errorf("the agent's join: %d %s", got.status, got.body)
+	}
+}
+
+// TestTheBuildJoinGetsNoModelKey pins the model key around a build join in a run whose
+// default model provider credential is model: from the build join's 200 a request with
+// model's placeholder reaches the provider with no key, also after a restart, and once
+// the build join's step exited it gets model again.
+func TestTheBuildJoinGetsNoModelKey(t *testing.T) {
+	o := startOpenAIRemote(t)
+	if a := o.r.do(t, o.key, http.MethodPost, "/qory-link/run-configuration/"+o.runID()+"/sessions", []byte(buildJoin)); a.status != http.StatusOK {
+		t.Fatalf("the build join: %d %s", a.status, a.body)
+	}
+	steps := buildSteps(o.runID(), 1)
+	o.posted(t, steps[0])
+	if _, calls := o.send(t); strings.Join(calls, ",") != "" {
+		t.Errorf("during the build join the provider got %q; want no key", calls)
+	}
+	o.r = o.r.restart(t, o.cfg)
+	o.e.r = o.r
+	o.posted(t, heartbeat(o.runID()))
+	if _, calls := o.send(t); strings.Join(calls, ",") != "" {
+		t.Errorf("during the build join after the restart the provider got %q; want no key", calls)
+	}
+	o.posted(t, steps[1])
+	if _, calls := o.send(t); strings.Join(calls, ",") != "model" {
+		t.Errorf("after the build join the provider got %q; want model", calls)
 	}
 }

@@ -139,7 +139,7 @@ func (g *Gateway) reopen(c *reopenCall, runID string, p presented) {
 //     with fresh values, as an open does ([linkRun.decide]), its proxy ending TLS with
 //     the CA of step 2; the key group passed again when the record has the mark of a
 //     passed limit refusal; and the proxy's model key that of the open join;
-//  7. the stack proxy when no join is numbered, else the harness credentials closed;
+//  7. the stack proxy when no join request came, else the harness credentials closed;
 //  8. the members given made again; when they differ from the members in force at the
 //     suspend ([inForce]), every run.egress waits for the session's policy_applied of
 //     them, as a reload's does.
@@ -203,10 +203,11 @@ func (g *Gateway) reopenSteps(runID string, p presented) (lr *linkRun, final boo
 	if err := lr.rebuild(re.Record, joins, given); err != nil {
 		return fail(true, err)
 	}
-	// A build join has no number; like a numbered join, its request closed the stack
-	// proxy, and the members given since then list no harness credential.
+	// A join request came: a numbered join's or the build join's. Either closed the
+	// stack proxy, and the members given since then list no harness credential. The
+	// build join has no number, so nothing else here counts it.
 	lr.mu.Lock()
-	numbered := len(lr.joins) > 0 || lr.build != nil
+	joined := len(lr.joins) > 0 || lr.build != nil
 	lr.mu.Unlock()
 	// A switch in the record starts the run in the switched image, without its
 	// build-only credential; one that does not read ends the run, so it never reopens
@@ -340,7 +341,7 @@ func (g *Gateway) reopenSteps(runID string, p presented) (lr *linkRun, final boo
 			group.SetActive(open.model)
 		}
 	}
-	if numbered {
+	if joined {
 		// The run's first join request closed the stack proxy.
 		lr.r.CloseHarness()
 	} else if err := lr.openStack(true, ca); err != nil {
@@ -353,8 +354,8 @@ func (g *Gateway) reopenSteps(runID string, p presented) (lr *linkRun, final boo
 	}
 
 	lr.mu.Lock()
-	// A run with a join numbered gives the members of a join, without the harness's.
-	lr.opened = numbered
+	// A run with a join request gives the members of a join, without the harness's.
+	lr.opened = joined
 	fresh := lr.refresh()
 	lr.opened = true
 	lr.last = time.Now()
@@ -362,7 +363,7 @@ func (g *Gateway) reopenSteps(runID string, p presented) (lr *linkRun, final boo
 	if err := lr.keep(fresh); err != nil {
 		g.report(fmt.Sprintf("run %s: writing its policy members to its record: %v", runID, err))
 	}
-	if now := fresh[len(fresh)-1]; !reflect.DeepEqual(inForce(given, numbered), now) {
+	if now := fresh[len(fresh)-1]; !reflect.DeepEqual(inForce(given, joined), now) {
 		// A policy put in force while the gateway was stopped: as a reload's, every
 		// run.egress waits for the session's policy_applied of it.
 		hold := st.Hold()
@@ -395,11 +396,11 @@ func readKeptCA(dir, runID string) (*proxy.CA, error) {
 }
 
 // inForce are the members of dev.qory.run.policy_applied in force at the run's
-// suspend, of those given in order: the last, or, when a join is numbered, the last
+// suspend, of those given in order: the last, or, when a join request came, the last
 // without a harness credential, since a join's members list none. nil for none.
-func inForce(given []map[string]any, numbered bool) map[string]any {
+func inForce(given []map[string]any, joined bool) map[string]any {
 	for i := len(given) - 1; i >= 0; i-- {
-		if !numbered || !hasHarness(given[i]) {
+		if !joined || !hasHarness(given[i]) {
 			return given[i]
 		}
 	}
