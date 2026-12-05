@@ -7,6 +7,7 @@ import (
 
 	"github.com/qoryai/forager/accesskey"
 	"github.com/qoryai/forager/policy"
+	"github.com/qoryai/forager/refusal"
 	"github.com/qoryai/forager/session/internal/variables"
 )
 
@@ -168,7 +169,8 @@ var imageNameShape = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]{0,63}$`)
 // a runtime among them, a name defined twice, an entry of ImagesAllow that cannot be
 // one, an empty one, *, or one that is not the start of a reference in lower case, and
 // an ImagesAllow without a default Image. The gateway resolves the policy's selection
-// against the table; these checks have no code.
+// against the table; these checks have no code. A StartImage that names none of Images
+// is image_unknown, the gateway's code for it.
 func checkImages(spec OpenSpec) error {
 	for _, d := range spec.Images {
 		if err := d.Check(); err != nil {
@@ -189,6 +191,10 @@ func checkImages(spec OpenSpec) error {
 	}
 	if len(spec.ImagesAllow) > 0 && spec.Image == "" {
 		return errors.New("images.allow needs a default image, whose runtime an image by reference starts under")
+	}
+	if spec.StartImage != "" && !seen[spec.StartImage] {
+		return refusal.New(refusal.ImageUnknown, []string{accesskey.ShownName(spec.StartImage, false)},
+			"Set StartImage to the name of one of Images: the start image %s names no definition", accesskey.ShownName(spec.StartImage, true))
 	}
 	return nil
 }

@@ -419,6 +419,14 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Added
 
+- `session.OpenSpec.StartImage` and the run request's `images.start`: the name of one
+  of the machine's images that a run starts in when its policy selects none, in place
+  of the default. qory sets it for a building run to its machine's build image, so the
+  build join has nested Docker while the image of the switch starts under the runtime
+  of the machine's normal default, `OpenSpec.Image`. A policy that selects an image
+  wins. The session and the gateway refuse a start image that names none of the
+  machine's images, `image_unknown`, and the session one without a wall. A reopened
+  run starts in the same image: `request.json` keeps `images.start`.
 - `Result.Duration`: how long the session ran, on every session that returns a result,
   the same time as `duration_ms` of its `dev.qory.session.exited`.
 - `SessionSpec.Inactivity` and `Result.Inactive`: the session stops the runtime as at

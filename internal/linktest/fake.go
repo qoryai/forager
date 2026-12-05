@@ -2,6 +2,7 @@ package linktest
 
 import (
 	"bufio"
+	"cmp"
 	"encoding/json"
 	"io"
 	"net"
@@ -420,7 +421,8 @@ func dialAddress(addr string) (net.Conn, error) {
 // RunAnswer is the fake's default answer to a run request on the local link: the
 // request's run id and labels, no policy, with the members of policy_applied of none,
 // the proxy secret ProxySecret, the stack proxy secret StackProxySecret, and behind a
-// wall the image the request's default names, none when it names none.
+// wall the image the request's start image names, or else its default, none when it
+// names neither.
 func RunAnswer(req server.LinkRunRequest) map[string]any {
 	labels := req.Labels
 	if labels == nil {
@@ -439,10 +441,12 @@ func RemoteRunAnswer(req server.LinkRunRequest) map[string]any {
 		"version": 1, "run_id": req.RunID,
 		"applied": map[string]any{"mode": "observe", "allow": []string{}, "deny": []string{}, "source": "none"},
 	}
-	if req.Wall && req.Images != nil && req.Images.Default != "" {
-		img := map[string]any{"ref": req.Images.Default}
+	if req.Wall && req.Images != nil && (req.Images.Default != "" || req.Images.Start != "") {
+		// The run starts in the start image when the request has one, as at a gateway.
+		name := cmp.Or(req.Images.Start, req.Images.Default)
+		img := map[string]any{"ref": name}
 		for _, d := range req.Images.Definitions {
-			if d.Name == req.Images.Default {
+			if d.Name == name {
 				img = map[string]any{"name": d.Name, "ref": d.Ref}
 				if d.Runtime != "" {
 					img["runtime"] = d.Runtime

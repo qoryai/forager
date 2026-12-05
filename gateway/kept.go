@@ -73,13 +73,14 @@ type keptRequest struct {
 
 // imagesWithoutUserInfo is a copy of the session's images with each reference, the
 // default's when it is one and each definition's, without its user information
-// ([policy.ImageWithoutUserInfo]); nil for nil. The allowed prefixes, which contain no
-// user information ([policy.CheckImagePrefix]), stay as they are.
+// ([policy.ImageWithoutUserInfo]); nil for nil. The start image, a name, and the
+// allowed prefixes, which contain no user information ([policy.CheckImagePrefix]),
+// stay as they are, so a reopened run starts in the image its open started in.
 func imagesWithoutUserInfo(li *server.LinkImages) *server.LinkImages {
 	if li == nil {
 		return nil
 	}
-	out := &server.LinkImages{Default: policy.ImageWithoutUserInfo(li.Default), Allow: slices.Clone(li.Allow)}
+	out := &server.LinkImages{Default: policy.ImageWithoutUserInfo(li.Default), Start: li.Start, Allow: slices.Clone(li.Allow)}
 	for _, d := range li.Definitions {
 		d.Ref = policy.ImageWithoutUserInfo(d.Ref)
 		out.Definitions = append(out.Definitions, d)

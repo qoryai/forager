@@ -481,8 +481,9 @@ func TestASwitchThatTheGatewayRefusesChangesNothing(t *testing.T) {
 }
 
 // TestARealGatewayTakesABuildJoinAndASwitch pins the build join and the switch through a
-// real gateway on the local link: the gateway takes the build join, ends it at its
-// step's step_exited, takes the switch, and numbers the agent's join 1; its record has
+// real gateway on the local link: the run opens in its StartImage, the gateway takes
+// the build join, ends it at its step's step_exited, takes the switch to an image
+// under the default's runtime, and numbers the agent's join 1; its record has
 // the build_join step, no session event of the build join, and the policy_applied of
 // the switch's reload.
 func TestARealGatewayTakesABuildJoinAndASwitch(t *testing.T) {
@@ -491,12 +492,17 @@ func TestARealGatewayTakesABuildJoinAndASwitch(t *testing.T) {
 	c.serve(`{"version":1,"egress":{"mode":"enforce","allow":["a.example"]}}`)
 	w := &pullingWall{}
 	sp := spec(t, "FAKE_EXIT=0")
-	sp.Wall, sp.Image, sp.Images, sp.ImagesAllow = w, "with-docker", images, []string{"registry.example/agents/"}
+	// The run opens in the build image, with-docker, and the default, base, gives the
+	// switched image its runtime: none.
+	sp.Wall, sp.Image, sp.StartImage, sp.Images, sp.ImagesAllow = w, "base", "with-docker", images, []string{"registry.example/agents/"}
 	rg := startGateway(t, &sp, gateway.Config{Server: c.server(), Heartbeat: time.Second})
 	ctx := context.Background()
 	r, err := session.Open(ctx, opened(sp))
 	if err != nil {
 		t.Fatal(err)
+	}
+	if r.Image() != images[1] {
+		t.Errorf("the run opened in %+v, want with-docker", r.Image())
 	}
 	if _, err := r.Join(ctx, buildSpec(sp, "echo built")); err != nil {
 		t.Fatal(err)
@@ -505,7 +511,7 @@ func TestARealGatewayTakesABuildJoinAndASwitch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := (session.Image{Ref: built, Runtime: "sysbox-runc"}); img != want {
+	if want := (session.Image{Ref: built}); img != want {
 		t.Errorf("the switched image %+v, want %+v", img, want)
 	}
 	if again, err := r.SwitchImage(ctx, built); err != nil || again != img {

@@ -1612,7 +1612,7 @@ func images(li *server.LinkImages) run.Images {
 	if li == nil {
 		return run.Images{}
 	}
-	out := run.Images{Default: li.Default, Allow: li.Allow}
+	out := run.Images{Default: li.Default, Start: li.Start, Allow: li.Allow}
 	for _, d := range li.Definitions {
 		out.Defined = append(out.Defined, run.Image{Name: d.Name, Ref: d.Ref, Runtime: d.Runtime, Docker: d.Docker})
 	}

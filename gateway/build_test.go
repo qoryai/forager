@@ -87,13 +87,19 @@ func newBuildRun(t *testing.T, build bool) *buildRun {
 // gateway's Config before the gateway starts.
 func newBuildRunWith(t *testing.T, build bool, prepare func(*control, *gateway.Config)) *buildRun {
 	t.Helper()
+	return newBuildRunIn(t, build, prepare, buildImages)
+}
+
+// newBuildRunIn is newBuildRunWith with images as the run request's images.
+func newBuildRunIn(t *testing.T, build bool, prepare func(*control, *gateway.Config), images *server.LinkImages) *buildRun {
+	t.Helper()
 	p := newRemotePushWith(t, buildRunDoc(build), prepare)
 	p.r.c.mu.Lock()
 	p.r.c.secrets = map[string]string{"registry_build": buildSecret, "registry": pullSecret}
 	p.r.c.mu.Unlock()
 	runID := event.NewRunID()
 	key := runKeyFor(t, runID, nil)
-	e := p.r.open(t, key, server.LinkRunRequest{Wall: true, Images: buildImages})
+	e := p.r.open(t, key, server.LinkRunRequest{Wall: true, Images: images})
 	return &buildRun{p: p, e: e, key: key, id: runID}
 }
 
@@ -356,6 +362,52 @@ func TestAReopenAfterTheSwitch(t *testing.T) {
 	}
 	if got := b.e.post(t, sessionStarted(b.id, 1), sessionExited(b.id, 1), exited(b.id)); got.status != http.StatusAccepted {
 		t.Fatalf("the agent's session: %d %s", got.status, got.body)
+	}
+}
+
+// startBuildImages are the run request's images of a building run that opens in the
+// machine's build image: the default, base, under runc with no Docker, and the start
+// image, build, under sysbox-runc with nested Docker.
+var startBuildImages = &server.LinkImages{Default: "base", Start: "build", Allow: []string{"registry.example/build/"},
+	Definitions: []server.LinkImage{
+		{Name: "base", Ref: "registry.example/base@sha256:b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0", Runtime: "runc"},
+		{Name: "build", Ref: "registry.example/build@sha256:c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1", Runtime: "sysbox-runc", Docker: true},
+	}}
+
+// TestABuildingRunOpensInTheStartImage pins images.start behind a separate gateway: the
+// run answer has the start image, build, and the relay the default's reference;
+// request.json keeps start, so after a restart the reload answer still has build; the
+// switch then gives the built reference under the default's runtime, runc, with no
+// Docker. A start that names no definition is 403 image_unknown from the gateway.
+func TestABuildingRunOpensInTheStartImage(t *testing.T) {
+	b := newBuildRunIn(t, true, nil, startBuildImages)
+	start, base := startBuildImages.Definitions[1], startBuildImages.Definitions[0]
+	if b.e.a.Image == nil || *b.e.a.Image != start || b.e.a.RelayImage != base.Ref {
+		t.Fatalf("the run answer's image %+v, relay %q; want build, relay from base", b.e.a.Image, b.e.a.RelayImage)
+	}
+	after := b.p.r.restart(t, b.p.cfg)
+	b.p.r, b.e.r = after, after
+	if got := b.e.post(t, heartbeat(b.id)); got.status != http.StatusAccepted {
+		t.Fatalf("the first batch after the restart: %d %s", got.status, got.body)
+	}
+	var doc server.LinkReloadAnswer
+	if err := json.Unmarshal(b.e.reload(t).body, &doc); err != nil || doc.Image == nil || *doc.Image != start {
+		t.Fatalf("the reload answer after the reopen: %+v, %v; want build", doc.Image, err)
+	}
+	b.built(t)
+	sw := b.switchTo(t, builtRef)
+	var ans server.LinkSwitchImageAnswer
+	if err := json.Unmarshal(sw.body, &ans); sw.status != http.StatusOK || err != nil ||
+		ans.Image != (server.LinkImage{Ref: builtRef, Runtime: "runc", Reference: true}) {
+		t.Errorf("the switch: %d %s; want the built reference under runc with no Docker", sw.status, sw.body)
+	}
+
+	images := *startBuildImages
+	images.Start = "nobody-defined"
+	a := b.p.r.tryOpen(t, runKeyFor(t, event.NewRunID(), nil), server.LinkRunRequest{Wall: true, Images: &images})
+	if a.status != http.StatusForbidden || a.refusal()["error"] != "image_unknown" || a.refusal()["from"] != "gateway" ||
+		!slices.Equal(anyStrings(a.refusal()["names"]), []string{"nobody-defined"}) {
+		t.Errorf("a start that names no definition: %d %s", a.status, a.body)
 	}
 }
 

@@ -198,7 +198,13 @@ type LinkNarrowingEgress struct {
 // may carry a registry's credentials in its user information: neither the session's
 // client nor the gateway logs or reports one.
 type LinkImages struct {
-	Default     string      `json:"default,omitempty"`
+	Default string `json:"default,omitempty"`
+	// Start, when set, is the image a run starts in when its policy selects none, in
+	// place of Default: the name of one of Definitions, never a reference, or the
+	// gateway refuses the run, image_unknown. A reference, the image of a switch
+	// included, still starts under Default's runtime. qory sets it for a building run
+	// to its machine's build image.
+	Start       string      `json:"start,omitempty"`
 	Definitions []LinkImage `json:"definitions,omitempty"`
 	Allow       []string    `json:"allow,omitempty"`
 }

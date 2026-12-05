@@ -69,7 +69,8 @@ type Config struct {
 	// at the start and at every reload.
 	Selects []Selection
 	// Images are the images the run's policy selects among, and the one it starts in
-	// when the policy selects none; they mean something only behind a wall.
+	// when the policy selects none, Start or else Default; they mean something only
+	// behind a wall.
 	Images Images
 	// Narrowing is the session's narrowing of the policy, behind a separate gateway
 	// alone; nil means none. It narrows the start's policy and every policy a reload
@@ -242,10 +243,11 @@ type storedSet struct {
 // node's beside a server's and a ceiling's the node's policy was put under included,
 // and one that selects an image, a [*refusal.NeedsWall]: its credentials are the
 // gateway's to set with or without a wall. Behind a wall the
-// policy's image, or the one the run configuration names, is resolved among
-// [Config.Images]: a definition that cannot be
+// policy's image, or the one the run configuration names, or else the machine's start
+// image or default, is resolved among [Config.Images]: a definition that cannot be
 // one, a name defined twice, an allow list that cannot be one, a name the machine does
-// not define, image_unknown, a reference not pinned by digest, run_configuration_invalid,
+// not define, image_unknown, a start image that names no definition, image_unknown,
+// a reference not pinned by digest, run_configuration_invalid,
 // and one under none of the allowed prefixes, image_not_allowed, are no run.
 func Decide(cfg Config) (*Run, error) {
 	if cfg.Report == nil {

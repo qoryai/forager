@@ -288,8 +288,12 @@ func open(ctx context.Context, spec OpenSpec, masker *mask.Masker, made bool) (*
 	if err := checkMachine(spec); err != nil {
 		return nil, err
 	}
-	// The checks of the machine's image table have no code: the open makes them before
-	// the run request, as before the gateway resolves a selection.
+	// The checks of the machine's image table have no code, but for a start image that
+	// names no definition: the open makes them before the run request, as before the
+	// gateway resolves a selection.
+	if spec.StartImage != "" && spec.Wall == nil {
+		return nil, errors.New("Set Wall or leave StartImage empty: a start image needs a wall")
+	}
 	if spec.Wall != nil {
 		if err := checkImages(spec); err != nil {
 			return nil, err

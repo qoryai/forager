@@ -217,10 +217,17 @@ over TLS instead, where a bound connection opens the run's proxy with the run ke
 ### The build join and the switch of the image
 
 A run that builds its image runs its build session first, then switches to the image the
-build made, then runs its agent sessions in that image:
+build made, then runs its agent sessions in that image. Set `OpenSpec.StartImage` to
+the name of the machine's build image, one of `OpenSpec.Images` with nested Docker, and
+keep `OpenSpec.Image` the machine's normal default: the run opens in the build image
+when its policy selects none, and the switched image starts under the default's runtime.
+A policy that selects an image wins over `StartImage`. `Open` refuses a `StartImage`
+without a `Wall`, and one that names none of `Images`, `image_unknown`, before the run
+request:
 
 ```go
-run, err := session.Open(ctx, openSpec) // the machine's image with nested Docker, by name
+openSpec.Image, openSpec.StartImage = "base", "build" // the default, and the build image with nested Docker
+run, err := session.Open(ctx, openSpec)                // opens in "build" when the policy selects no image
 // ...
 _, err = run.Join(ctx, session.SessionSpec{Build: true, Command: "/qory/helper", Args: buildArgs, Dir: work,
 	Mounts: []wall.Mount{{Path: out}}})
@@ -250,7 +257,8 @@ res, err := run.Join(ctx, agentSpec)     // session 1, in the switched image
    the build join".
 2. **The switch.** `Run.SwitchImage(ctx, ref)` sends the link's `switch_image` with ref,
    a reference pinned by digest, and returns the image the gateway decided: ref, under
-   the runtime of the machine's default image, with no nested Docker. The session then
+   the runtime of the machine's default image, `OpenSpec.Image`, never the
+   `StartImage`'s, with no nested Docker. The session then
    removes the run's wall and starts it again for that image, and reloads the run's
    configuration, which no longer has the build-only credential, and records its
    `dev.qory.run.policy_applied`, before `SwitchImage` returns. When that reload fails,

@@ -138,13 +138,15 @@ func buildPush(t *testing.T, o Options) {
 	tag := "walltest/built:" + runID
 	g, closeGateway := startGateway(t, gateway.Config{Version: "walltest", Server: variablesServer(t, nil),
 		Policy: &gateway.Policy{Version: 1, Egress: gateway.PolicyEgress{Mode: "enforce", Allow: []string{front, pullHost}},
-			Credentials: []gateway.PolicyCredential{{Name: registryCred}}, Image: "suite"},
+			Credentials: []gateway.PolicyCredential{{Name: registryCred}}},
 		Credentials: []gateway.Credential{{Name: registryCred, Env: registryTokenVar, Hosts: []string{front}, Scheme: "bearer"}}}, runs)
 	image := o.Image
 	if o.HomeImage != "" {
 		image = o.HomeImage
 	}
-	r, err := session.Open(ctx, session.OpenSpec{RunsDir: runs, Gateway: g, Wall: o.Wall, Image: o.Image,
+	// The run opens in the machine's build image, suite, with nested Docker; the pushed
+	// image starts under the default's runtime.
+	r, err := session.Open(ctx, session.OpenSpec{RunsDir: runs, Gateway: g, Wall: o.Wall, Image: o.Image, StartImage: "suite",
 		Images:      []session.Image{{Name: "suite", Ref: image, Runtime: o.Runtime, Docker: true}},
 		ImagesAllow: []string{o.Registry.Pull + "/walltest/"}, RunID: runID, ForagerVersion: "walltest"})
 	if err != nil {

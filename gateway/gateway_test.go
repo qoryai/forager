@@ -831,6 +831,35 @@ func TestAWalledRunInAnImageByReference(t *testing.T) {
 	h.close()
 }
 
+// TestALocalRunStartsInTheStartImage pins images.start on the local link: with no
+// selection the run starts in the start image and its relay from the default; a policy
+// that selects an image wins; a start that names no definition is 403 image_unknown.
+func TestALocalRunStartsInTheStartImage(t *testing.T) {
+	base := server.LinkImage{Name: "base", Ref: "registry.example/agents/base@sha256:" + strings.Repeat("0", 64), Runtime: "runc"}
+	build := server.LinkImage{Name: "build", Ref: "registry.example/agents/build@sha256:" + strings.Repeat("1", 64), Runtime: "sysbox-runc", Docker: true}
+	images := &server.LinkImages{Default: "base", Start: "build", Definitions: []server.LinkImage{base, build}}
+	h := start(t, gateway.Config{})
+	a := h.open(server.LinkRunRequest{Wall: true, Images: images})
+	if a.Image == nil || *a.Image != build || a.RelayImage != base.Ref {
+		t.Errorf("no selection: the image %+v, the relay's %q", a.Image, a.RelayImage)
+	}
+	h.post(exited(a.RunID))
+	h.close()
+
+	h = start(t, gateway.Config{Policy: &gateway.Policy{Version: 1, Egress: gateway.PolicyEgress{Mode: "observe"}, Image: "base"}})
+	a = h.open(server.LinkRunRequest{Wall: true, Images: images})
+	if a.Image == nil || *a.Image != base {
+		t.Errorf("a policy that selects base: the image %+v", a.Image)
+	}
+	h.post(exited(a.RunID))
+	images.Start = "nobody-defined"
+	var r *accesskey.Refusal
+	if _, err := h.tryOpen(server.LinkRunRequest{Wall: true, Images: images}); !errors.As(err, &r) || r.Code != "image_unknown" || r.Status != http.StatusForbidden || r.From != "gateway" || !slices.Equal(r.Names, []string{"nobody-defined"}) {
+		t.Errorf("a start that names no definition: %v", err)
+	}
+	h.close()
+}
+
 func anyStrings(v any) []string {
 	list, _ := v.([]any)
 	out := make([]string, len(list))
