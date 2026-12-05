@@ -97,7 +97,9 @@ func (lr *linkRun) buildRule(req *server.LinkJoinRequest) (code, text string) {
 // joinBuild accepts the build join req, or refuses it with conflict, a placeholder of
 // the run's among its passes: the decision goes to the record's joins.jsonl on the one
 // address before the answer, with no session number. From its 200 the build join is
-// open, and the proxy sets no model key, since its model_key is false. Called with
+// open, and the proxy sets no model key, since its model_key is false. The window is
+// decided under lr.mu with the build join set, so a dev.qory.run.step_exited of its
+// step the gateway accepted before, or accepts meanwhile, leaves it shut. Called with
 // lr.mu held, which it lets go of.
 func (lr *linkRun) joinBuild(s *side, w http.ResponseWriter, r *http.Request, req *server.LinkJoinRequest, conflict error) {
 	j := &join{build: true, accepted: conflict == nil, passes: slices.Clone(req.Passes), noKey: true}
@@ -116,15 +118,23 @@ func (lr *linkRun) joinBuild(s *side, w http.ResponseWriter, r *http.Request, re
 		return
 	}
 	lr.build = j
-	lr.mu.Unlock()
 	if conflict != nil {
+		lr.mu.Unlock()
 		refuseOpen(w, conflict)
 		return
 	}
-	lr.setBuildJoin(true, false)
-	if held := lr.r.Held(); held != nil && held.DefaultCredential != "" {
-		lr.px.SetNoModelKey()
+	// The session may have ended the build join's step before the gateway set it,
+	// such as at its timeout: the build join is over from the start.
+	if lr.buildStep > 0 && lr.buildDone == lr.buildStep {
+		j.exited = true
 	}
+	if lr.buildOpen() {
+		lr.setBuildJoin(true)
+		if held := lr.r.Held(); held != nil && held.DefaultCredential != "" {
+			lr.px.SetNoModelKey()
+		}
+	}
+	lr.mu.Unlock()
 	lr.keys.Resume()
 	lr.buildAnswer(s, w, r)
 }
@@ -162,17 +172,21 @@ func buildStepOf(typ string, data map[string]any) (n int, started bool) {
 
 // stepped records a step event of the run's stream on its build join: the step of a
 // dev.qory.run.step_started of kind build_join, and the end of the open build join at
-// the dev.qory.run.step_exited of that step. It reports whether the build join ended.
-// Called with lr.mu held.
+// the dev.qory.run.step_exited of that step, which buildDone keeps for a build join the
+// gateway has not set yet. It reports whether the build join ended. Called with lr.mu
+// held.
 func (lr *linkRun) stepped(typ string, data map[string]any) bool {
 	n, started := buildStepOf(typ, data)
 	switch {
 	case n == 0:
 	case started:
 		lr.buildStep = n
-	case n == lr.buildStep && lr.buildOpen():
-		lr.build.exited = true
-		return true
+	case n == lr.buildStep:
+		lr.buildDone = n
+		if lr.buildOpen() {
+			lr.build.exited = true
+			return true
+		}
 	}
 	return false
 }
@@ -181,7 +195,7 @@ func (lr *linkRun) stepped(typ string, data map[string]any) bool {
 // model provider credential again, of a key group the group's active key, and no
 // longer sets the build-only credential. Called with lr.mu held.
 func (lr *linkRun) buildEnded() {
-	lr.setBuildJoin(false, true)
+	lr.setBuildJoin(false)
 	lr.keys.Resume()
 	if held := lr.r.Held(); held != nil && held.DefaultCredential != "" {
 		lr.px.SetModelKey(held.DefaultCredential)
@@ -198,9 +212,9 @@ func (lr *linkRun) buildEnded() {
 // claims, the gateway gives new members with the hosts it terminates now, as a
 // reload's change does: the session's policy_applied of them comes before the
 // run.egress the proxy decides from here on, and the tunnels it closed go first. A run
-// with no build-only credential, or one that switched, changes nothing. locked is true
-// when the caller holds lr.mu.
-func (lr *linkRun) setBuildJoin(open, locked bool) {
+// with no build-only credential, or one that switched, changes nothing. Called with
+// lr.mu held.
+func (lr *linkRun) setBuildJoin(open bool) {
 	lr.usesMu.Lock()
 	if !lr.r.SetBuildJoin(open) {
 		lr.usesMu.Unlock()
@@ -222,10 +236,6 @@ func (lr *linkRun) setBuildJoin(open, locked bool) {
 		lr.st.Await(hold, nil, event.RunEgress, data...)
 		lr.st.Release(hold)
 		return
-	}
-	if !locked {
-		lr.mu.Lock()
-		defer lr.mu.Unlock()
 	}
 	f := lr.compute()
 	if err := lr.keep(f.given); err != nil {

@@ -97,7 +97,7 @@ type linkRun struct {
 	joining sync.Mutex
 	// usesMu orders what sets the proxy's credentials: a decision put in force with its
 	// commit, and the build join's start and end ([linkRun.setBuildJoin]). It is taken
-	// with mu free, and nothing takes mu while it holds it.
+	// after mu, or with mu free, and nothing takes mu while it holds it.
 	usesMu sync.Mutex
 
 	mu sync.Mutex
@@ -122,6 +122,10 @@ type linkRun struct {
 	// dev.qory.run.step_started of kind build_join, 0 before one.
 	build     *join
 	buildStep int
+	// buildDone is the step of the last dev.qory.run.step_exited of buildStep the
+	// gateway accepted, also one before it set build: a build join whose step ended
+	// before its 200 never opens.
+	buildDone int
 	// given are the members of dev.qory.run.policy_applied the gateway decides, for each
 	// policy it put in force for the run, as the answers carry them.
 	given []map[string]any

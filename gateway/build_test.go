@@ -770,3 +770,32 @@ func TestTheRecordFollowsTheHostsTheBuildJoinTerminates(t *testing.T) {
 		t.Errorf("the record has %v, want %v", kinds, want)
 	}
 }
+
+// TestABuildStepThatEndedBeforeItsJoinOpensNoWindow pins a build join whose step the
+// gateway accepted as exited before the build join, as when the session's build join
+// times out before its request is answered: the build join's 200 leaves registry_build
+// out, so the window never opens, and the switch is taken. After the switch a token
+// request that asks for push scope gets registry's value: the proxy picks the
+// credential by host, method and path, and the query changes nothing.
+func TestABuildStepThatEndedBeforeItsJoinOpensNoWindow(t *testing.T) {
+	b := newBuildRun(t, true)
+	if got := b.e.post(t, buildSteps(b.id, 1)...); got.status != http.StatusAccepted {
+		t.Fatalf("the build join's step: %d %s", got.status, got.body)
+	}
+	if a := b.join(t, buildJoin); a.status != http.StatusOK {
+		t.Fatalf("the build join: %d %s", a.status, a.body)
+	}
+	if got := gateway.Tokens(b.p.r.g, b.id); !reflect.DeepEqual(got, map[string]string{"registry": pullSecret}) {
+		t.Errorf("after a build join whose step ended the proxy sets %v", got)
+	}
+	b.switched(t)
+	c := b.p.client(t, b.e, link.RelayLine(b.key))
+	resp, err := c.Get("https://localhost:" + b.p.port + "/registry/token?service=registry.example&scope=repository:build/app:push,pull")
+	if err != nil {
+		t.Fatalf("the push-scope token request: %v", err)
+	}
+	resp.Body.Close()
+	if got := b.p.requests(); len(got) != 1 || got[0] != "GET /registry/token "+pullAuth {
+		t.Errorf("a push-scope token request after the switch reached the origin as %q; want registry's value", got)
+	}
+}
