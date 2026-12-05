@@ -1,0 +1,165 @@
+package run_test
+
+import (
+	"context"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/qoryai/forager/gateway/internal/run"
+	"github.com/qoryai/forager/refusal"
+)
+
+// buildDoc is the run configuration of a run that builds its image: registry_build, the
+// build-only credential, and registry, which may only pull, on one host and path.
+const buildDoc = `{"version":1,"security_policy":{"version":1,"egress":{"mode":"enforce","allow":["apiary.example"]}},"credentials":[` +
+	`{"name":"registry_build","build_only":true,"apply":[{"hosts":["apiary.example"],"scheme":"basic","username":"build","paths":["/registry/token"]}]},` +
+	`{"name":"registry","apply":[{"hosts":["apiary.example"],"scheme":"basic","username":"pull","paths":["/registry/token","/v2/*"]}]}]}`
+
+// built is the reference of the image the build made, under the allowed prefix.
+const built = "registry.example/build/app@sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+
+// buildImages are a machine's images for a building run: the default with nested
+// Docker under sysbox-runc, and the prefix the built image is under.
+var buildImages = run.Images{Default: "with-docker", Defined: images, Allow: []string{"registry.example/build/"}}
+
+// buildConfig is a walled run of buildDoc, switched to switched at a reopen ("" for an
+// open).
+func buildConfig(t *testing.T, s *controlPlane, switched string) run.Config {
+	return run.Config{RunID: runID, Wall: true, Server: true, Images: buildImages, Fetched: computed(t, buildDoc, digest('1')), Secrets: s.fetch, Switched: switched}
+}
+
+// usedNames are the names of the credentials the run's proxy sets, in its order.
+func usedNames(r *run.Run) []string {
+	var out []string
+	for _, u := range r.Uses() {
+		out = append(out, u.Name)
+	}
+	return out
+}
+
+// TestARunSwitchesItsImageOnce pins the switch: before it the run is in its build phase,
+// its image the opening one, and the proxy sets registry_build first; the switch to the
+// built reference gives that reference under the default's runtime with no Docker; once
+// committed, the image is the switched one, the build phase is over and the proxy sets
+// registry alone, with registry_build's value gone; the same reference again is an
+// unchanged decision, and another is image_switched.
+func TestARunSwitchesItsImageOnce(t *testing.T) {
+	r := open(t, buildConfig(t, &controlPlane{answer: harnessValue}, ""))
+	if !r.BuildPhase() || r.Image() != images[1] || r.Switched() != "" {
+		t.Fatalf("before the switch: build phase %v, image %+v", r.BuildPhase(), r.Image())
+	}
+	if got := usedNames(r); !slices.Equal(got, []string{"registry_build", "registry"}) || value(r, "registry_build") != "value-of-registry_build" {
+		t.Fatalf("before the switch the proxy sets %v", got)
+	}
+	d, err := r.SwitchImage(context.Background(), built)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := run.Image{Ref: built, Runtime: "sysbox-runc", Reference: true}
+	if d.Image != want || d.Unchanged || !r.BuildPhase() {
+		t.Fatalf("the decision %+v; build phase before the commit %v", d, r.BuildPhase())
+	}
+	if names := func() (out []string) {
+		for _, u := range d.Uses {
+			out = append(out, u.Name)
+		}
+		return out
+	}(); !slices.Equal(names, []string{"registry"}) {
+		t.Errorf("the decision's uses %v, want registry alone", names)
+	}
+	r.Commit(d)
+	if r.Image() != want || r.Switched() != built || r.BuildPhase() {
+		t.Errorf("after the switch: image %+v, build phase %v", r.Image(), r.BuildPhase())
+	}
+	if got := usedNames(r); !slices.Equal(got, []string{"registry"}) || value(r, "registry") != "value-of-registry" {
+		t.Errorf("after the switch the proxy sets %v", got)
+	}
+	again, err := r.SwitchImage(context.Background(), built)
+	if err != nil || !again.Unchanged || again.Image != want {
+		t.Errorf("the same reference again: %+v, %v", again, err)
+	}
+	other := strings.Replace(built, "a1a1", "b2b2", 1)
+	if _, err := r.SwitchImage(context.Background(), other); err == nil {
+		t.Error("another reference after the switch passed")
+	} else if code, _ := refusalOf(err); code != run.CodeImageSwitched {
+		t.Errorf("another reference after the switch: %v", err)
+	}
+}
+
+// TestASwitchToAnImageThatIsNotPinnedOrAllowedIsRefused pins the reference's checks: a
+// tag, a name the machine defines and an empty value are image_not_pinned; a pinned
+// reference under no allowed prefix is image_not_allowed; a run without a wall switches
+// nothing. Each leaves the run as it was.
+func TestASwitchToAnImageThatIsNotPinnedOrAllowedIsRefused(t *testing.T) {
+	r := open(t, buildConfig(t, &controlPlane{answer: harnessValue}, ""))
+	for ref, want := range map[string]string{
+		"registry.example/build/app:latest": run.CodeImageNotPinned,
+		"base":                              run.CodeImageNotPinned,
+		"":                                  run.CodeImageNotPinned,
+		strings.Replace(built, "registry.example/build/", "elsewhere.example/", 1): refusal.ImageNotAllowed,
+	} {
+		if _, err := r.SwitchImage(context.Background(), ref); err == nil {
+			t.Errorf("%q: switched", ref)
+		} else if code, _ := refusalOf(err); code != want {
+			t.Errorf("%q: %v, want %s", ref, err, want)
+		}
+	}
+	if r.Image() != images[1] || !r.BuildPhase() {
+		t.Errorf("after refused switches: image %+v, build phase %v", r.Image(), r.BuildPhase())
+	}
+	unwalled := open(t, run.Config{RunID: runID, Server: true, Fetched: computed(t, buildDoc, digest('1')), Secrets: (&controlPlane{answer: harnessValue}).fetch})
+	if _, err := unwalled.SwitchImage(context.Background(), built); err == nil {
+		t.Error("a run without a wall switched")
+	}
+}
+
+// TestAReloadAfterTheSwitchKeepsTheSwitchedImage pins a reload after the switch: the run
+// configuration still names no image, which the opening image is checked against, so
+// the reload takes effect, keeps the switched image and leaves registry_build out.
+func TestAReloadAfterTheSwitchKeepsTheSwitchedImage(t *testing.T) {
+	r := open(t, buildConfig(t, &controlPlane{answer: harnessValue}, ""))
+	d, err := r.SwitchImage(context.Background(), built)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Commit(d)
+	next := strings.Replace(buildDoc, `"allow":["apiary.example"]`, `"allow":["apiary.example","api.example"]`, 1)
+	d, err = reload(t, r, computed(t, next, digest('2')))
+	if err != nil {
+		t.Fatalf("a reload after the switch: %v", err)
+	}
+	var names []string
+	for _, u := range d.Uses {
+		names = append(names, u.Name)
+	}
+	if d.Image != r.Image() || d.Image.Ref != built || !slices.Equal(names, []string{"registry"}) {
+		t.Errorf("the reload's decision: image %+v, uses %v", d.Image, names)
+	}
+	r.Commit(d)
+	if got := usedNames(r); !slices.Equal(got, []string{"registry"}) || r.Image().Ref != built {
+		t.Errorf("after the reload the proxy sets %v in %+v", got, r.Image())
+	}
+}
+
+// TestAReopenAfterTheSwitchStartsInTheSwitchedImage pins Config.Switched: the reopened
+// run starts in the switched image, out of its build phase; its secrets request leaves
+// registry_build out, and the proxy sets registry alone. A switched reference the
+// machine no longer allows fails the reopen.
+func TestAReopenAfterTheSwitchStartsInTheSwitchedImage(t *testing.T) {
+	s := &controlPlane{answer: harnessValue}
+	r := open(t, buildConfig(t, s, built))
+	if r.Image().Ref != built || r.Image().Runtime != "sysbox-runc" || r.Image().Docker || r.BuildPhase() || r.Switched() != built {
+		t.Errorf("the reopened run: image %+v, build phase %v", r.Image(), r.BuildPhase())
+	}
+	if got := s.called(); len(got) != 1 || !slices.Equal(got[0], []string{digest('c'), "registry"}) {
+		t.Errorf("the secrets requests %v, want one for registry alone", got)
+	}
+	if got := usedNames(r); !slices.Equal(got, []string{"registry"}) {
+		t.Errorf("the proxy sets %v, want registry alone", got)
+	}
+	cfg := buildConfig(t, &controlPlane{answer: harnessValue}, strings.Replace(built, "registry.example/build/", "elsewhere.example/", 1))
+	if _, err := run.Decide(cfg); err == nil || !strings.Contains(err.Error(), "the image the run switched to") {
+		t.Errorf("a switched image the machine no longer allows: %v", err)
+	}
+}
