@@ -13,6 +13,7 @@
     "GIT_SSL_CAINFO",
     "GIT_SSL_CAPATH",
     "HOME",
+    "IS_SANDBOX",
     "LD_PRELOAD",
     "NODE_EXTRA_CA_CERTS",
     "NODE_OPTIONS",

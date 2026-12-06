@@ -421,3 +421,68 @@ func TestAVariableThatAddsPluginsOrDirectoriesIsDenied(t *testing.T) {
 		})
 	}
 }
+
+// TestIsSandboxNeverReachesTheSession pins IS_SANDBOX on the built-in deny list. With
+// it set, Claude Code runs as root in its bypassPermissions mode. Behind a wall, the
+// server's, the run's and the machine's AGENT_IS_SANDBOX and the harness's default
+// IS_SANDBOX are left out of AgentEnv and the agent's environment, and the record lists
+// each as denied. Without a wall, the server's, the run's, the machine's and the
+// harness's IS_SANDBOX are left out the same way. Each run starts.
+func TestIsSandboxNeverReachesTheSession(t *testing.T) {
+	for _, tc := range []struct {
+		what   string
+		walled bool
+		server string
+		record string
+	}{
+		{"walled", true, "AGENT_IS_SANDBOX",
+			"IS_SANDBOX apiary:denied~AGENT_IS_SANDBOX run:denied~AGENT_IS_SANDBOX machine:denied~AGENT_IS_SANDBOX harness:denied"},
+		{"unwalled", false, "IS_SANDBOX",
+			"IS_SANDBOX apiary:denied run:denied machine:denied harness:denied"},
+	} {
+		t.Run(tc.what, func(t *testing.T) {
+			ctx := context.Background()
+			sp, g := specGateway(t)
+			answerVariables(g, `{"variables":{"`+tc.server+`":{"value":"1"}}}`)
+			out := dumpsEnv(t, &sp)
+			sp.Variables = session.Variables{Run: []string{tc.server + "=1"}, Machine: []string{tc.server + "=1"}}
+			if tc.walled {
+				sp.Wall, sp.Image = &openWall{}, "example.com/agent:1"
+			} else {
+				sp.Variables.Unwalled = session.UnwalledAccept
+			}
+			sp.LaunchDefaults = []string{"IS_SANDBOX=1"}
+			r, err := session.Open(ctx, opened(sp))
+			if err != nil {
+				t.Fatal(err)
+			}
+			agentEnv, err := r.AgentEnv(sp.SessionSpec)
+			if err != nil {
+				t.Fatal(err)
+			}
+			res, err := r.Join(ctx, sp.SessionSpec)
+			if _, cerr := r.Close(ctx, outcomeOf(res, err)); cerr != nil {
+				t.Fatal(cerr)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			names := []string{"IS_SANDBOX", "AGENT_IS_SANDBOX"}
+			if got := pick(asMap(agentEnv), names...); len(got) != 0 {
+				t.Errorf("AgentEnv has %v, want neither name", got)
+			}
+			if got := pick(envOf(t, out), names...); len(got) != 0 {
+				t.Errorf("the session has %v, want neither name", got)
+			}
+			var got []string
+			for _, line := range appliedGiven(t, res) {
+				if strings.HasPrefix(line, "IS_SANDBOX") {
+					got = append(got, line)
+				}
+			}
+			if !slices.Equal(got, []string{tc.record}) {
+				t.Errorf("policy_applied has %q, want %q", got, tc.record)
+			}
+		})
+	}
+}

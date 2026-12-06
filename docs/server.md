@@ -174,13 +174,13 @@ and for each name the run takes the value of the highest that sets it:
   defaults. The list is the contract's
   [`denied-variables.json`](../contracts/forager/v1/denied-variables.json), the runtime's
   `denies`, and `SessionSpec.Variables.Deny`. It holds the session's names, the proxy's, the
-  trust store's, Docker's, `PATH`, `NODE_OPTIONS`, `BUN_OPTIONS`, `LD_PRELOAD`, `BASH_ENV` and
-  `HOME`, and in `model_keys` and `forge_tokens` the model keys' variables, `ANTHROPIC_API_KEY`,
-  `ANTHROPIC_AUTH_TOKEN` and `CLAUDE_CODE_OAUTH_TOKEN`, and the forge tokens', `GH_TOKEN`,
-  `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN`, `GITHUB_ENTERPRISE_TOKEN`, `GITLAB_TOKEN`,
-  `GL_TOKEN` and `BITBUCKET_TOKEN`. A credential's placeholder may take a credential's
-  name. The built-in list leaves out a value the harness computes as well; the
-  runtime's `denies` and `Variables.Deny` leave those in.
+  trust store's, Docker's, `PATH`, `NODE_OPTIONS`, `BUN_OPTIONS`, `LD_PRELOAD`, `BASH_ENV`,
+  `HOME` and `IS_SANDBOX`, and in `model_keys` and `forge_tokens` the model keys' variables,
+  `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` and `CLAUDE_CODE_OAUTH_TOKEN`, and the forge
+  tokens', `GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN`, `GITHUB_ENTERPRISE_TOKEN`,
+  `GITLAB_TOKEN`, `GL_TOKEN` and `BITBUCKET_TOKEN`. A credential's placeholder may take a
+  credential's name. The built-in list leaves out a value the harness computes as well;
+  the runtime's `denies` and `Variables.Deny` leave those in.
 - A value of a fixed name from any other source is left out.
 - The server's value of a variable the runtime declares or reserves, or one a
   credential is read from, is left out. A node's value of a declared one reaches the
