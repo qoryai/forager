@@ -1902,7 +1902,7 @@ the gateway passed it:
 - `dev.qory.run.built`'s `image`, `environment_image`, `base` and `commit`.
 - `dev.qory.run.exited`'s `reason`, and `dev.qory.run.refused`'s `names`.
 - The errors the run's other methods return, such as `HostProxy`, `StackProxy`,
-  `EngineProxy`, `AgentEnv`, `SetupEnv` and `Built`, apart from the engine proxy's
+  `EngineProxy`, `AgentEnv`, `SetupEnv`, `Inside` and `Built`, apart from the engine proxy's
   password.
 - A value split across two calls of `Step.Log`.
 - The files the run writes for the runtime to read, such as the setup script in the
@@ -2227,10 +2227,12 @@ credential the join request asks the gateway for, for this session.
   - `(*session.Run).Inside(spec)` returns how a path on this machine is written for
     the containers of a session of `spec`. In a run whose image is a reference, by its
     policy or after `SwitchImage`, the function writes a path in the bind that holds
-    the workspace below `/workspace`, as `Join` writes `LaunchFixed` and
-    `LaunchDefaults`, and leaves a path outside that bind as it is. In any other run it
-    returns the path as it is. The function holds for the next `Join` with the same
-    `spec`. qory passes `inputs.json`'s `qory.outbox` and each
+    the workspace below `/workspace`, as `Join` writes it. It leaves every other path
+    as it is, also a path in the installed runtime's folder, which `Join` writes at
+    `/qory/runtime/<runtime>`. In any other run it returns the path as it is. Spell
+    each path as `Dir` spells the workspace: the function matches text, so a path
+    through a link, such as `/private/var` for `/var`, stays a path on this machine, as
+    in `Join`. The function holds for the next `Join` with the same `spec`. qory passes `inputs.json`'s `qory.outbox` and each
     `qory.start_commits[].path` through it when it writes a session's inputs, after
     the switch. The errors are the ones `AgentEnv` returns for `spec` before it
     resolves the variables. `Inside` writes nothing and sends no request.

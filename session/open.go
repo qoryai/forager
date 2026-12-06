@@ -757,9 +757,12 @@ func (r *Run) SetupEnv(spec SessionSpec) ([]string, error) {
 // Inside returns how a path on this machine is written for the containers of a
 // session of spec. In a run whose image is a reference, by its policy or after
 // [Run.SwitchImage], the function writes each path in the bind that holds the
-// workspace below /workspace, at whole components, as Join writes LaunchFixed and
-// LaunchDefaults, and leaves a path outside that bind as it is. In any other run it
-// returns its argument. The function holds for the next Join with the same spec.
+// workspace below /workspace, at whole components, as Join writes it. It leaves every
+// other path as it is, also a path in the installed runtime's folder, which Join
+// writes at /qory/runtime/<runtime>. In any other run it returns its argument. Spell
+// each path as SessionSpec.Dir spells the workspace: the function matches text, so a
+// path through a link, such as /private/var for /var, stays a path on this machine,
+// as in Join. The function holds for the next Join with the same spec.
 // qory passes inputs.json's qory.outbox and each qory.start_commits[].path through
 // it when it writes a session's inputs, after the switch. The errors are the ones
 // AgentEnv returns for spec before it resolves the variables: the run is closed,

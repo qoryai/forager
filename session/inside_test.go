@@ -2,6 +2,7 @@ package session_test
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -61,13 +62,15 @@ func TestInsideOfARunByNameIsThePath(t *testing.T) {
 }
 
 // TestInsideOfARunByReferenceIsAtTheWorkspace pins Inside in a run whose policy names
-// its image by reference: a path in the workspace is below /workspace, and a path
-// outside it stays as it is, as AgentEnv writes LaunchDefaults.
+// its image by reference: the workspace and a path in it are at /workspace, and a
+// path outside it stays as it is, as AgentEnv writes LaunchDefaults and as Join
+// writes the working directory and the environment inside.
 func TestInsideOfARunByReferenceIsAtTheWorkspace(t *testing.T) {
 	ctx := context.Background()
+	w := &targetWall{}
 	sp, g := specGateway(t, "FAKE_EXIT=0")
 	byReference(g)
-	sp.Wall, sp.Image, sp.Images, sp.ImagesAllow = &targetWall{}, "base", images, []string{"registry.example/agents/"}
+	sp.Wall, sp.Image, sp.Images, sp.ImagesAllow = w, "base", images, []string{"registry.example/agents/"}
 	pathDefaults(t, &sp)
 	r, err := session.Open(ctx, opened(sp))
 	if err != nil {
@@ -78,7 +81,109 @@ func TestInsideOfARunByReferenceIsAtTheWorkspace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if got := inside(sp.Dir); got != "/workspace" {
+		t.Errorf("Inside(%s) = %s, want /workspace", sp.Dir, got)
+	}
 	checkInside(t, r, sp.SessionSpec, inside, "/workspace/outbox")
+	joinedAsInside(t, r, w, sp, inside)
+}
+
+// joinedAsInside joins sp to r, walled by w, and checks that the working directory and
+// LaunchDefaults inside are what inside writes.
+func joinedAsInside(t *testing.T, r *session.Run, w *targetWall, sp runSpec, inside func(string) string) {
+	t.Helper()
+	if _, err := r.Join(context.Background(), sp.SessionSpec); err != nil {
+		t.Fatal(err)
+	}
+	if w.got.Dir != inside(sp.Dir) {
+		t.Errorf("Join's working directory inside is %s, Inside's %s", w.got.Dir, inside(sp.Dir))
+	}
+	for _, kv := range sp.LaunchDefaults {
+		name, value, _ := strings.Cut(kv, "=")
+		if !slices.Contains(w.got.Env, name+"="+inside(value)) {
+			t.Errorf("Join's environment has no %s=%s: %v", name, inside(value), w.got.Env)
+		}
+	}
+}
+
+// TestInsideOfAMountThatHoldsTheWorkspace pins Inside in a run by reference whose
+// workspace lies in a mount: a path anywhere in the mount is below /workspace, at its
+// names below the mount, as Join shows it.
+func TestInsideOfAMountThatHoldsTheWorkspace(t *testing.T) {
+	ctx := context.Background()
+	w := &targetWall{}
+	sp, g := specGateway(t, "FAKE_EXIT=0")
+	byReference(g)
+	sp.Wall, sp.Image, sp.Images, sp.ImagesAllow = w, "base", images, []string{"registry.example/agents/"}
+	outer := t.TempDir()
+	sp.Dir = filepath.Join(outer, "ws")
+	if err := os.Mkdir(sp.Dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sp.Mounts = []wall.Mount{{Path: outer}}
+	sp.LaunchDefaults = []string{"IN=" + sp.Dir + "/outbox", "OTHER=" + outer + "/other"}
+	r, err := session.Open(ctx, opened(sp))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close(ctx, session.Outcome{State: event.StateSucceeded})
+	inside, err := r.Inside(sp.SessionSpec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]string{sp.Dir: "/workspace/ws", sp.Dir + "/outbox": "/workspace/ws/outbox", outer + "/other": "/workspace/other"} {
+		if got := inside(path); got != want {
+			t.Errorf("Inside(%s) = %s, want %s", path, got, want)
+		}
+	}
+	joinedAsInside(t, r, w, sp, inside)
+}
+
+// TestInsideOfABuildJoinByReference pins Inside of a build join's spec in a run whose
+// policy names its image by reference: the build join's places get the checks, and a
+// path in the workspace is below /workspace, as Join shows it.
+func TestInsideOfABuildJoinByReference(t *testing.T) {
+	ctx := context.Background()
+	w := &targetWall{}
+	sp, g := specGateway(t, "FAKE_EXIT=0")
+	byReference(g)
+	sp.Wall, sp.Image, sp.Images, sp.ImagesAllow = w, "base", images, []string{"registry.example/agents/"}
+	r, err := session.Open(ctx, opened(sp))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close(ctx, session.Outcome{State: event.StateSucceeded})
+	b := buildSpec(sp, "true")
+	inside, err := r.Inside(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := inside(sp.Dir + "/outbox"); got != "/workspace/outbox" {
+		t.Errorf("Inside of the build join: %s", got)
+	}
+	if _, err := r.Join(ctx, b); err != nil {
+		t.Fatal(err)
+	}
+	if w.got.Dir != inside(sp.Dir) {
+		t.Errorf("the build join's working directory inside is %s, Inside's %s", w.got.Dir, inside(sp.Dir))
+	}
+}
+
+// TestInsideOfAClosedRun pins Inside's error after Close.
+func TestInsideOfAClosedRun(t *testing.T) {
+	ctx := context.Background()
+	sp, _ := specGateway(t, "FAKE_EXIT=0")
+	r, err := session.Open(ctx, opened(sp))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Close(ctx, session.Outcome{State: event.StateSucceeded}); err != nil {
+		t.Fatal(err)
+	}
+	want := "open a new run for the session's paths: the run is closed"
+	if _, err := r.Inside(sp.SessionSpec); err == nil || err.Error() != want {
+		t.Errorf("Inside of a closed run: %v, want %s", err, want)
+	}
 }
 
 // TestInsideFollowsTheSwitch pins Inside in a run that builds: the path as it is
