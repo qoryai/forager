@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -57,20 +58,22 @@ var manifestHook func(ctx context.Context, image string) error
 // http for a registry on loopback, which the engine reaches without TLS. A 401 with a
 // Bearer challenge is followed by a GET of the challenge's realm with its service and
 // the scope repository:<repository>:pull, with no Authorization, and the HEAD again with
-// the realm's token. A realm on another host than the registry's is asked only when no
-// credential or tool of the run applies to its host, or when each credential that
-// applies has paths and one matches the realm's path, [manifestCheck.realmRefused]:
-// a registry cannot have the check fetch a token with a credential set for other paths,
-// such as a forge's API. Only a 200 passes, with a Docker-Content-Digest equal to the
+// the realm's token. Then checkManifest returns what gets a fresh token from that
+// realm in the same way for each pull, [Run.pullToken]; nil for a registry that asked
+// for none, and with [manifestHook]. A realm on another host than the registry's is
+// asked only when no credential or tool of the run applies to its host, or when each
+// credential that applies has paths and one matches the realm's path,
+// [manifestCheck.realmRefused]: a registry cannot have the check fetch a token with a
+// credential set for other paths, such as a forge's API. Only a 200 passes, with a Docker-Content-Digest equal to the
 // digest when the registry sends one. A 404 is image_missing. A 401 or 403 is
 // image_access_denied, a 429 image_rate_limited, and a registry or realm the check does
 // not reach, [unreachable], image_registry_unreachable, each a refusal whose name is
 // the image and whose detail starts with what to fix. A host the run's proxy denies is
 // an error that names the host to allow; any other answer or failure is an error whose
 // first words say what to fix. The token is held in memory alone and is in no error.
-func (r *Run) checkManifest(ctx context.Context) error {
+func (r *Run) checkManifest(ctx context.Context) (func(context.Context) (string, error), error) {
 	if manifestHook != nil {
-		return manifestHook(ctx, r.img.Ref)
+		return nil, manifestHook(ctx, r.img.Ref)
 	}
 	// The check reads the reference without its user information: a registry's
 	// credentials there go into no request, error or refusal of the check.
@@ -78,7 +81,44 @@ func (r *Run) checkManifest(ctx context.Context) error {
 	c := manifestCheck{client: r.manifestClient(), image: accesskey.ShownName(ref, false), ended: ctx.Err}
 	c.host, c.repository, c.digest = wall.RegistryManifest(ref)
 	c.held = r.realmCredentials
-	return c.check(ctx)
+	challenges, err := c.check(ctx)
+	if err != nil || challenges == nil {
+		return nil, err
+	}
+	return func(ctx context.Context) (string, error) { return r.pullToken(ctx, c, challenges) }, nil
+}
+
+// minToken is the fewest bytes of a token that [Run.pullToken] passes on.
+const minToken = 16
+
+// bearerToken is the shape of a token that [Run.pullToken] passes on, RFC 6750's
+// b64token.
+var bearerToken = regexp.MustCompile(`^[A-Za-z0-9._~+/-]+=*$`)
+
+// pullToken gets a fresh token from the realm of the registry's Bearer challenges, as
+// the check does ([manifestCheck.token]), under [manifestWait]: the realm's service as
+// the challenge gives it, the scope repository:<repository>:pull, and the run's
+// credentials, which the run's proxy sets. A token shorter than minToken or not of the
+// shape of [bearerToken] is an error, since the masker would replace that text in every
+// line of the run, such as "unauthorized". The run's masker gets the token before it
+// is returned, so no line the run writes or reports shows it; a token the masker
+// refuses, over mask.MaxSecretSize bytes or past mask.MaxSecrets values, is a Report
+// line, and the pull goes on, since the wall leaves the token out of its own errors.
+func (r *Run) pullToken(ctx context.Context, c manifestCheck, challenges []string) (string, error) {
+	getting, cancel := context.WithTimeout(ctx, manifestWait)
+	defer cancel()
+	getting = context.WithValue(getting, proxyDialsKey{}, &proxyDials{})
+	token, realm, err := c.token(getting, challenges, pullAct)
+	if err != nil {
+		return "", err
+	}
+	if len(token) < minToken || !bearerToken.MatchString(token) {
+		return "", fmt.Errorf("Check the token realm at %s: its token for %s %s is not a bearer token of %d characters or more.", accesskey.ShownValue(realm, false), pullAct, c.image, minToken)
+	}
+	if err := r.masker.AddSecret([]byte(token)); err != nil {
+		r.open.Report("the registry token of the image's pull is not masked: " + err.Error())
+	}
+	return token, nil
 }
 
 // imageShown is the run's image reference without its user information
@@ -87,20 +127,21 @@ func (r *Run) checkManifest(ctx context.Context) error {
 // wall's pull alone gets the reference whole.
 func (r *Run) imageShown() string { return policy.ImageWithoutUserInfo(r.img.Ref) }
 
-// check runs the check under [manifestWait]. A check that runs out of that time is
-// image_registry_unreachable, unless its error is a [proxyConnError] or a dial of the
-// run's proxy did not open, [proxyDials]: the fix is then at the gateway.
-func (c manifestCheck) check(ctx context.Context) error {
+// check runs the check under [manifestWait] and returns the Bearer challenges of a
+// registry that asked for a token, [manifestCheck.run]. A check that runs out of that
+// time is image_registry_unreachable, unless its error is a [proxyConnError] or a dial
+// of the run's proxy did not open, [proxyDials]: the fix is then at the gateway.
+func (c manifestCheck) check(ctx context.Context) ([]string, error) {
 	checking, cancel := context.WithTimeout(ctx, manifestWait)
 	defer cancel()
 	checking = context.WithValue(checking, proxyDialsKey{}, &proxyDials{})
-	err := c.run(checking)
+	challenges, err := c.run(checking)
 	var conn *proxyConnError
 	if err != nil && ctx.Err() == nil && errors.Is(checking.Err(), context.DeadlineExceeded) && !errors.As(err, &conn) && !proxyDialHung(checking) {
-		return c.refuse(refusal.ImageRegistryUnreachable, "Check that the run's proxy reaches %s within %s: the check of the image %s at its registry timed out",
+		return nil, c.refuse(refusal.ImageRegistryUnreachable, "Check that the run's proxy reaches %s within %s: the check of the image %s at its registry timed out",
 			accesskey.ShownValue(c.host, false), manifestWait, c.image)
 	}
-	return err
+	return challenges, err
 }
 
 // manifestClient is the client of the check, [manifestHTTPClient], over [Run.dialProxy],
@@ -371,12 +412,12 @@ func (c manifestCheck) refuse(code, format string, a ...any) error {
 // credential_hosts lists, or a use whose host the answer masks, is refused, since the
 // check cannot read what the proxy would set; one no credential or tool applies to
 // passes, since the request carries no credential of the run.
-func (c manifestCheck) realmRefused(realm *url.URL, held heldCredentials) error {
+func (c manifestCheck) realmRefused(realm *url.URL, held heldCredentials, act string) error {
 	shownRealm := accesskey.ShownValue(realm.Hostname(), true)
 	host, ok := policy.Host(realm.Hostname())
 	if !ok {
-		return fmt.Errorf("Check the registry at %s: its Bearer challenge to the check of the image %s has the token realm host %s, which is not an ASCII host name or an IP address in canonical form.",
-			accesskey.ShownValue(c.host, false), c.image, shownRealm)
+		return fmt.Errorf("Check the registry at %s: its Bearer challenge to %s %s has the token realm host %s, which is not an ASCII host name or an IP address in canonical form.",
+			accesskey.ShownValue(c.host, false), act, c.image, shownRealm)
 	}
 	if c.sameHost(host, realm) {
 		return nil
@@ -385,8 +426,8 @@ func (c manifestCheck) realmRefused(realm *url.URL, held heldCredentials) error 
 	for _, t := range held.tools {
 		if _, ok := policy.Match(t.hosts, host); ok {
 			return fmt.Errorf("Use a registry with no token realm on %s, which the run's tool %s serves: the run's proxy passes the token request to that tool, "+
-				"and the check of the image %s asks a realm on another host only where no tool of the run serves it.",
-				shownRealm, accesskey.ShownName(t.name, false), c.image)
+				"and %s %s asks a realm on another host only where no tool of the run serves it.",
+				shownRealm, accesskey.ShownName(t.name, false), act, c.image)
 		}
 	}
 	escaped := realm.EscapedPath()
@@ -417,11 +458,11 @@ func (c manifestCheck) realmRefused(realm *url.URL, held heldCredentials) error 
 		return nil
 	case used:
 		return fmt.Errorf("Set paths on the run's credentials for %s, with one that covers %s: the token realm of the registry at %s is on that host, "+
-			"and the check of the image %s asks a realm on another host only where no run credential applies, or one whose paths cover the realm's path.",
-			shownRealm, accesskey.ShownValue(escaped, false), accesskey.ShownValue(c.host, false), c.image)
+			"and %s %s asks a realm on another host only where no run credential applies, or one whose paths cover the realm's path.",
+			shownRealm, accesskey.ShownValue(escaped, false), accesskey.ShownValue(c.host, false), act, c.image)
 	case answered || unread:
 		return fmt.Errorf("Check the credentials of the gateway's answer for %s: it lists a credential for that host with no use, or a use whose hosts are masked, "+
-			"so the check of the image %s cannot tell what the run's proxy sets on a token request to that host.", shownRealm, c.image)
+			"so %s %s cannot tell what the run's proxy sets on a token request to that host.", shownRealm, act, c.image)
 	}
 	return nil
 }
@@ -452,45 +493,49 @@ func port(scheme, p string) string {
 	return "443"
 }
 
-// run requests the manifest, and the token when the registry asks for one.
-func (c manifestCheck) run(ctx context.Context) error {
+// run requests the manifest, and the token when the registry asks for one. A check
+// that passes returns the registry's WWW-Authenticate values when it asked for a token,
+// nil otherwise.
+func (c manifestCheck) run(ctx context.Context) ([]string, error) {
 	manifest := scheme(c.host) + "://" + c.host + "/v2/" + c.repository + "/manifests/" + c.digest
 	status, header, err := c.head(ctx, manifest, "")
 	if err != nil {
-		return c.failed(ctx, c.host, err)
+		return nil, c.failed(ctx, c.host, err, checkAct)
 	}
+	var challenges []string
 	if status == http.StatusUnauthorized {
-		token, realm, err := c.token(ctx, header.Values("WWW-Authenticate"))
+		challenges = header.Values("WWW-Authenticate")
+		token, realm, err := c.token(ctx, challenges, checkAct)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if status, header, err = c.head(ctx, manifest, token); err != nil {
-			return c.failed(ctx, c.host, err)
+			return nil, c.failed(ctx, c.host, err, checkAct)
 		}
 		if status == http.StatusUnauthorized {
-			return c.refuse(refusal.ImageAccessDenied, "Give the run a credential that may pull %s: its registry returned 401 to the check of its manifest with the token from %s",
+			return nil, c.refuse(refusal.ImageAccessDenied, "Give the run a credential that may pull %s: its registry returned 401 to the check of its manifest with the token from %s",
 				c.image, accesskey.ShownValue(realm, false))
 		}
 	}
 	switch status {
 	case http.StatusOK:
 		if got := header.Get("Docker-Content-Digest"); got != "" && got != c.digest {
-			return fmt.Errorf("Check the registry at %s: it answered the check of the image %s with the digest %s.", accesskey.ShownValue(c.host, false), c.image, accesskey.ShownValue(got, false))
+			return nil, fmt.Errorf("Check the registry at %s: it answered the check of the image %s with the digest %s.", accesskey.ShownValue(c.host, false), c.image, accesskey.ShownValue(got, false))
 		}
-		return nil
+		return challenges, nil
 	case http.StatusNotFound:
-		return refusal.New(refusal.ImageMissing, []string{c.image}, "the image %s is not in its registry: the registry answered 404 to the check of its manifest", c.image)
+		return nil, refusal.New(refusal.ImageMissing, []string{c.image}, "the image %s is not in its registry: the registry answered 404 to the check of its manifest", c.image)
 	case http.StatusForbidden:
 		// A HEAD has no body: the 403 of a path rule or of plain http to a host with a
 		// credential, from the run's proxy, looks the same as the registry's.
-		return c.refuse(refusal.ImageAccessDenied, "Give the run a credential that may pull %s, or a path rule that covers /v2/%s/manifests/ on %s: the check of its manifest got 403 from its registry or from the run's proxy",
+		return nil, c.refuse(refusal.ImageAccessDenied, "Give the run a credential that may pull %s, or a path rule that covers /v2/%s/manifests/ on %s: the check of its manifest got 403 from its registry or from the run's proxy",
 			c.image, accesskey.ShownValue(c.repository, false), accesskey.ShownValue(c.host, false))
 	case http.StatusTooManyRequests:
 		// The run's proxy returns 429 too, at gateway.run_limits on a host it terminates.
-		return c.refuse(refusal.ImageRateLimited, "Run again once the rate limit of the registry at %s resets, give the run a credential with a higher limit, or raise gateway.run_limits of the gateway: "+
+		return nil, c.refuse(refusal.ImageRateLimited, "Run again once the rate limit of the registry at %s resets, give the run a credential with a higher limit, or raise gateway.run_limits of the gateway: "+
 			"the check of the image %s got 429 from its registry or from the run's proxy%s", accesskey.ShownValue(c.host, false), c.image, retryAfter(header))
 	}
-	return fmt.Errorf("Check the registry at %s: it answered %d to the check of the image %s.", accesskey.ShownValue(c.host, false), status, c.image)
+	return nil, fmt.Errorf("Check the registry at %s: it answered %d to the check of the image %s.", accesskey.ShownValue(c.host, false), status, c.image)
 }
 
 // head sends the HEAD of the manifest, with token as its Bearer when set.
@@ -511,21 +556,28 @@ func (c manifestCheck) head(ctx context.Context, manifest, token string) (int, h
 	return resp.StatusCode, resp.Header, nil
 }
 
+// checkAct and pullAct are what asks a token realm, as the texts of a failure name it:
+// the check of the image's manifest, and the token request for the engine's pull.
+const (
+	checkAct = "the check of the image"
+	pullAct  = "the pull of the image"
+)
+
 // token gets a token from the realm of the registry's Bearer challenge, and returns it
-// with the realm's host.
-func (c manifestCheck) token(ctx context.Context, challenges []string) (token, realmHost string, err error) {
+// with the realm's host. act, [checkAct] or [pullAct], is what its failures name.
+func (c manifestCheck) token(ctx context.Context, challenges []string, act string) (token, realmHost string, err error) {
 	params, bearer := bearerChallenge(challenges)
 	if !bearer {
-		return "", "", c.refuse(refusal.ImageAccessDenied, "Give the run a credential for %s: its registry returned 401 to the check of the image %s with no Bearer challenge",
-			accesskey.ShownValue(c.host, false), c.image)
+		return "", "", c.refuse(refusal.ImageAccessDenied, "Give the run a credential for %s: its registry returned 401 to %s %s with no Bearer challenge",
+			accesskey.ShownValue(c.host, false), act, c.image)
 	}
 	realm, err := url.Parse(params["realm"])
 	if err != nil || realm.Host == "" || realm.Scheme != "https" && (realm.Scheme != "http" || scheme(realm.Hostname()) != "http") {
-		return "", "", fmt.Errorf("Check the registry at %s: the realm of its Bearer challenge to the check of the image %s is neither https nor http on loopback.", accesskey.ShownValue(c.host, false), c.image)
+		return "", "", fmt.Errorf("Check the registry at %s: the realm of its Bearer challenge to %s %s is neither https nor http on loopback.", accesskey.ShownValue(c.host, false), act, c.image)
 	}
 	// The run's credentials are read here, right before the request for a token, so a
 	// reload during the check's HEAD is part of the rule.
-	if err := c.realmRefused(realm, c.held()); err != nil {
+	if err := c.realmRefused(realm, c.held(), act); err != nil {
 		return "", "", err
 	}
 	q := realm.Query()
@@ -536,11 +588,11 @@ func (c manifestCheck) token(ctx context.Context, challenges []string) (token, r
 	realm.RawQuery = q.Encode()
 	req, err := http.NewRequestWithContext(withTunnel(ctx), http.MethodGet, realm.String(), nil)
 	if err != nil {
-		return "", "", c.failed(ctx, realm.Hostname(), err)
+		return "", "", c.failed(ctx, realm.Hostname(), err, act)
 	}
 	resp, err := c.client.Do(req)
 	if err != nil {
-		return "", "", c.failed(ctx, realm.Hostname(), err)
+		return "", "", c.failed(ctx, realm.Hostname(), err, act)
 	}
 	defer resp.Body.Close()
 	shownRealm := accesskey.ShownValue(realm.Host, false)
@@ -550,20 +602,20 @@ func (c manifestCheck) token(ctx context.Context, challenges []string) (token, r
 		return "", "", c.refuse(refusal.ImageAccessDenied, "Give the run a credential for %s that may pull %s, or a path rule that covers %s on %s: the token request got 403 from the realm or from the run's proxy",
 			shownRealm, c.image, accesskey.ShownValue(realm.EscapedPath(), false), shownRealm)
 	case http.StatusUnauthorized:
-		return "", "", c.refuse(refusal.ImageAccessDenied, "Give the run a credential for %s that may pull %s: the token realm returned 401 to the check of the image",
-			shownRealm, c.image)
+		return "", "", c.refuse(refusal.ImageAccessDenied, "Give the run a credential for %s that may pull %s: the token realm returned 401 to %s",
+			shownRealm, c.image, act)
 	case http.StatusTooManyRequests:
 		return "", "", c.refuse(refusal.ImageRateLimited, "Run again once the rate limit of the token realm at %s resets, give the run a credential for %s with a higher limit, or raise gateway.run_limits of the gateway: "+
 			"the token request for the image %s got 429 from the realm or from the run's proxy%s", shownRealm, shownRealm, c.image, retryAfter(resp.Header))
 	default:
-		return "", "", fmt.Errorf("the check of the image %s got %d from the token realm %s", c.image, resp.StatusCode, shownRealm)
+		return "", "", fmt.Errorf("%s %s got %d from the token realm %s", act, c.image, resp.StatusCode, shownRealm)
 	}
 	var answer struct {
 		Token       string `json:"token"`
 		AccessToken string `json:"access_token"`
 	}
 	if json.NewDecoder(io.LimitReader(resp.Body, maxTokenAnswer)).Decode(&answer) != nil || answer.Token == "" && answer.AccessToken == "" {
-		return "", "", fmt.Errorf("Check the token realm at %s: its answer to the check of the image %s contains no token.", shownRealm, c.image)
+		return "", "", fmt.Errorf("Check the token realm at %s: its answer to %s %s contains no token.", shownRealm, act, c.image)
 	}
 	if answer.Token == "" {
 		answer.Token = answer.AccessToken
@@ -577,20 +629,20 @@ func (c manifestCheck) token(ctx context.Context, challenges []string) (token, r
 // does not reach, [unreachable], is image_registry_unreachable with the request's
 // error, unless a dial of the run's proxy hung, [proxyDialHung]; any other failure is
 // the request's error with no code.
-func (c manifestCheck) failed(ctx context.Context, host string, err error) error {
+func (c manifestCheck) failed(ctx context.Context, host string, err error, act string) error {
 	var d *deniedHost
 	if errors.As(err, &d) {
 		said := ""
 		if d.said != "" {
 			said = " (" + accesskey.ShownValue(d.said, false) + ")"
 		}
-		return fmt.Errorf("Allow %s in the node's policy, and in the server's policy for a run from a server.\nThe run's proxy denied the check of the image %s at its registry%s.", accesskey.ShownValue(d.host, false), c.image, said)
+		return fmt.Errorf("Allow %s in the node's policy, and in the server's policy for a run from a server.\nThe run's proxy denied %s %s at its registry%s.", accesskey.ShownValue(d.host, false), act, c.image, said)
 	}
 	if (c.ended == nil || c.ended() == nil) && !proxyDialHung(ctx) && unreachable(err) {
-		return c.refuse(refusal.ImageRegistryUnreachable, "Check that the run's proxy reaches %s: the check of the image %s at its registry failed (%s)",
-			accesskey.ShownValue(host, false), c.image, accesskey.ShownError(err))
+		return c.refuse(refusal.ImageRegistryUnreachable, "Check that the run's proxy reaches %s: %s %s at its registry failed (%s)",
+			accesskey.ShownValue(host, false), act, c.image, accesskey.ShownError(err))
 	}
-	return fmt.Errorf("Check that %s answers through the run's proxy: the check of the image %s at its registry failed (%s).", accesskey.ShownValue(host, false), c.image, accesskey.ShownError(err))
+	return fmt.Errorf("Check that %s answers through the run's proxy: %s %s at its registry failed (%s).", accesskey.ShownValue(host, false), act, c.image, accesskey.ShownError(err))
 }
 
 // unreachable reports whether err is a request of the check that did not reach the

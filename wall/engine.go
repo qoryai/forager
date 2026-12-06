@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -109,7 +110,7 @@ func (d *Docker) Engine(ctx context.Context) Engine {
 		}
 		e.Env, set[name] = append(e.Env, name+"="+value), true
 	}
-	if home, err := os.UserHomeDir(); err == nil && !set["DOCKER_CONFIG"] {
+	if home, err := homeDir(); err == nil && !set["DOCKER_CONFIG"] {
 		e.Env = append(e.Env, "DOCKER_CONFIG="+filepath.Join(home, ".docker"))
 	}
 	// The selection is pinned by the variables the command itself reads; the others
@@ -277,6 +278,22 @@ func engineCommand(ctx context.Context, argv, env []string) *exec.Cmd {
 	cmd := hostCommand(ctx, argv)
 	cmd.Env = withSelection(cmd.Env, env)
 	return cmd
+}
+
+// homeDir is this user's home as the docker command finds it: HOME, else the home of
+// the user's entry in the system's user database.
+func homeDir() (string, error) {
+	if home, err := os.UserHomeDir(); err == nil {
+		return home, nil
+	}
+	u, err := user.Current()
+	if err != nil {
+		return "", err
+	}
+	if u.HomeDir == "" {
+		return "", errors.New("the user has no home")
+	}
+	return u.HomeDir, nil
 }
 
 // withSelection is an environment without any variable that selects an engine, and then

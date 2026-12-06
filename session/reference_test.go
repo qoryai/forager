@@ -35,7 +35,9 @@ type targetWall struct {
 	pulls  []wall.Request
 }
 
-func (w *targetWall) Pull(_ context.Context, req wall.Request, _ []byte, _ []string) error {
+var _ wall.Puller = (*targetWall)(nil)
+
+func (w *targetWall) Pull(_ context.Context, req wall.Request, _ []byte, _ []string, _ func(context.Context) (string, error)) error {
 	w.pulls = append(w.pulls, req)
 	return w.refuse
 }

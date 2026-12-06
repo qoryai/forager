@@ -385,7 +385,7 @@ type SessionSpec struct {
 	// ModelProviderCredentialName is the name of the model key the session starts with,
 	// one of the model keys the gateway holds for the run; empty means the run's
 	// default model provider credential. The join request contains it. A session with
-	// no Runtime starts with no model key: Join, AgentEnv and SetupEnv refuse
+	// no Runtime starts with no model key: Join, AgentEnv, SetupEnv and Inside refuse
 	// ModelProviderCredentialName beside a nil Runtime before any request.
 	ModelProviderCredentialName string
 	// OnVariables, when not nil, is called once the session's variables are resolved,
@@ -462,7 +462,7 @@ type SessionSpec struct {
 	// still write it, and a setup command may have written it: [Run.Setup] binds it
 	// writable until [Run.RemoveSetup] removes the setup container. A writable mount
 	// that contains Dir is a refused join, mount_mode_conflict; a read-only one is the
-	// one bind. Join, AgentEnv and SetupEnv return an error before the join request, and
+	// one bind. Join, AgentEnv, SetupEnv and Inside return an error before the join request, and
 	// write nothing, for WorkspaceReadOnly in a run with no Wall and beside Setup, which
 	// runs in the agent's container. In a run that had a build join (Build), a Dir or
 	// one of Mounts, of either mode, that is, contains or lies inside the build join's

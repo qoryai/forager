@@ -993,7 +993,9 @@ func TestAJoinRefusesAStepsPlacesOverTheWorkspace(t *testing.T) {
 // pullingStepWall is a stepWall that fetches a run's image by reference.
 type pullingStepWall struct{ *stepWall }
 
-func (pullingStepWall) Pull(context.Context, wall.Request, []byte, []string) error { return nil }
+func (pullingStepWall) Pull(context.Context, wall.Request, []byte, []string, func(context.Context) (string, error)) error {
+	return nil
+}
 
 // TestAStepBindsItsPlacesUnderTheWorkspace pins a step of a run whose policy sets its
 // image by name, and of one that sets it by reference: in both, the working folder is

@@ -225,6 +225,7 @@ func conform(t *testing.T, image, rt string, docker bool) {
 		t.Run("the wall finds an image held by its digest with its registry gone, and Pull fails", func(t *testing.T) { heldWithoutRegistry(t, command, helper, image) })
 		t.Run("Pull fetches an image by reference and its first container finds it", func(t *testing.T) { pullThenPrepare(t, command, helper, image) })
 		t.Run("Pull refuses an image its registry does not have", func(t *testing.T) { pullMissing(t, command, helper, image) })
+		t.Run("Pull hands the engine the token it gets, and a fresh one after a 401", func(t *testing.T) { pullWithToken(t, command, helper, image) })
 		t.Run("under an engine proxy a missing machine's image fails the run", func(t *testing.T) { neverPullsMissing(t, command, helper, image) })
 	}
 }
@@ -287,8 +288,9 @@ func neverPullsMissing(t *testing.T, command, helper, base string) {
 // test's under two names, removes it from the engine and pulls it by the first name's
 // digest, the way a workflow pulls a private image before a run, and then removes the
 // registry. The wall's enclosure, prepared and wrapped with no Pull, starts the image
-// by the name it was pulled by with no registry to ask. Its Pull fails in docker pull,
-// since the engine reaches for the registry on both image stores; that shows contact
+// by the name it was pulled by with no registry to ask. Its Pull fails in docker pull
+// with image_registry_unreachable, since the engine reaches for the registry on both
+// image stores; that shows contact
 // alone, not a request for the manifest, which the session's check makes before a run
 // (e2e.go, byReference). The same content by the other name, which the engine does not
 // hold by that name, is refused at the wrap that would start its first container, and
@@ -362,14 +364,14 @@ func heldWithoutRegistry(t *testing.T, command, helper, base string) {
 	w := &wall.Docker{Command: command, Helper: helper, RelayArgs: e2e.RelayArgs, NestArgs: e2e.NestArgs}
 	heldReq := wall.Request{RunID: fmt.Sprintf("walltest-held-%d-%d", os.Getpid(), time.Now().UnixNano()), Image: held, RelayImage: base, Pull: true}
 	var refused *accesskey.Refusal
-	if err := w.Pull(context.Background(), heldReq, nil, nil); err == nil {
+	if err := w.Pull(context.Background(), heldReq, nil, nil, nil); err == nil {
 		t.Errorf("%s, held, was pulled with no registry to reach", held)
-	} else if errors.As(err, &refused) || !strings.Contains(err.Error(), " pull") {
-		t.Errorf("the pull of %s, held, failed other than in docker pull: %v", held, err)
+	} else if !errors.As(err, &refused) || refused.Code != refusal.ImageRegistryUnreachable || !strings.Contains(err.Error(), " pull") {
+		t.Errorf("the pull of %s, held, with no registry to reach: %v, want image_registry_unreachable from docker pull", held, err)
 	}
 	req := wall.Request{RunID: fmt.Sprintf("walltest-held-%d-%d", os.Getpid(), time.Now().UnixNano()), Image: notHeld, RelayImage: base, Pull: true}
 	unheldWrapIsRefused(t, w, req)
-	if err := w.Pull(context.Background(), req, nil, nil); err == nil {
+	if err := w.Pull(context.Background(), req, nil, nil, nil); err == nil {
 		t.Errorf("%s, the same content by a name the engine does not hold, was pulled with no registry to fetch it from", notHeld)
 	} else if !strings.Contains(err.Error(), " pull") {
 		t.Errorf("the pull of %s failed other than in docker pull: %v", notHeld, err)
@@ -433,7 +435,7 @@ func pullThenPrepare(t *testing.T, command, helper, base string) {
 	req := wall.Request{RunID: fmt.Sprintf("walltest-pull-%d-%d", os.Getpid(), time.Now().UnixNano()), Image: ref, RelayImage: base, Pull: true}
 	unheldWrapIsRefused(t, w, req)
 	ca := []byte("-----BEGIN CERTIFICATE-----\nMIIBwalltestRUN\n-----END CERTIFICATE-----\n")
-	if err := w.Pull(context.Background(), req, ca, []string{"auth.registry.example"}); err != nil {
+	if err := w.Pull(context.Background(), req, ca, []string{"auth.registry.example"}, nil); err != nil {
 		t.Fatalf("the pull of %s: %v", ref, err)
 	}
 	if left, err := os.ReadDir(certs); err != nil || len(left) != 0 {
@@ -454,8 +456,8 @@ func pullThenPrepare(t *testing.T, command, helper, base string) {
 // that allows deletes, removes it from the engine, and deletes its manifest from the
 // registry. Pull refuses with image_missing a digest the repository does not have, a
 // repository the registry does not have and the deleted digest, each with the
-// reference as its name; a registry address with no listener is the pull's error, with
-// no code.
+// reference as its name; a registry address with no listener is
+// image_registry_unreachable.
 func pullMissing(t *testing.T, command, helper, base string) {
 	name := fmt.Sprintf("qory-walltest-missing-registry-%d", os.Getpid())
 	if out, err := exec.Command(command, "run", "--detach", "--rm", "--name", name, "--publish", "127.0.0.1::5000",
@@ -509,7 +511,7 @@ func pullMissing(t *testing.T, command, helper, base string) {
 	w := &wall.Docker{Command: command, Helper: helper, RelayArgs: e2e.RelayArgs, NestArgs: e2e.NestArgs}
 	pull := func(ref string) error {
 		req := wall.Request{RunID: fmt.Sprintf("walltest-missing-%d-%d", os.Getpid(), time.Now().UnixNano()), Image: ref, RelayImage: base, Pull: true}
-		return w.Pull(context.Background(), req, nil, nil)
+		return w.Pull(context.Background(), req, nil, nil, nil)
 	}
 	for _, ref := range []string{host + "/walltest-missing/app" + zero, host + "/walltest-missing/none" + zero, deleted} {
 		err := pull(ref)
@@ -520,8 +522,8 @@ func pullMissing(t *testing.T, command, helper, base string) {
 	}
 	unreachable := "localhost:1/walltest-missing/app" + zero
 	var r *accesskey.Refusal
-	if err := pull(unreachable); err == nil || errors.As(err, &r) {
-		t.Errorf("the pull of %s, a registry address with no listener: %v, want the pull's error", unreachable, err)
+	if err := pull(unreachable); !errors.As(err, &r) || r.Code != refusal.ImageRegistryUnreachable || !slices.Equal(r.Names, []string{unreachable}) {
+		t.Errorf("the pull of %s, a registry address with no listener: %v, want image_registry_unreachable", unreachable, err)
 	}
 }
 

@@ -3,6 +3,7 @@ package session_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"reflect"
@@ -45,10 +46,13 @@ type pullingWall struct {
 	during func(ctx context.Context) error
 	cas    [][]byte
 	hosts  [][]string
+	tokens []func(context.Context) (string, error)
 }
 
-func (w *pullingWall) Pull(ctx context.Context, req wall.Request, ca []byte, hosts []string) error {
-	w.pulls, w.cas, w.hosts = append(w.pulls, req), append(w.cas, ca), append(w.hosts, hosts)
+var _ wall.Puller = (*pullingWall)(nil)
+
+func (w *pullingWall) Pull(ctx context.Context, req wall.Request, ca []byte, hosts []string, token func(context.Context) (string, error)) error {
+	w.pulls, w.cas, w.hosts, w.tokens = append(w.pulls, req), append(w.cas, ca), append(w.hosts, hosts), append(w.tokens, token)
 	if w.during != nil {
 		return w.during(ctx)
 	}
@@ -75,7 +79,8 @@ func imageWithCredentials(g *linktest.Fake) {
 // named after the reference; during the pull alone a forwarder listens at the engine
 // proxy's address, passes a request with its password on to the gateway's proxy and
 // closes one without it unanswered; the wall's pull gets the run's certificate and the
-// hosts of the run's credentials; the join that follows writes no image step and asks
+// hosts of the run's credentials, and no token source from a registry that asks for no
+// token; the join that follows writes no image step and asks
 // the wall for the image by reference, which it pulls no more; and the password is in
 // no file of the run directory, no request to the link and no report.
 func TestTheImageIsFetchedThroughTheEngineProxy(t *testing.T) {
@@ -126,6 +131,10 @@ func TestTheImageIsFetchedThroughTheEngineProxy(t *testing.T) {
 			if len(w.cas) != 1 || string(w.cas[0]) != authority || !slices.Equal(w.hosts[0], []string{"auth.registry.example"}) {
 				t.Errorf("the pull got the certificate %q and the hosts %q", w.cas, w.hosts)
 			}
+			// The test's registry answers the manifest with no token challenge.
+			if w.tokens[0] != nil {
+				t.Error("the pull from a registry that asks for no token got a token source")
+			}
 			res, err := r.Join(ctx, sp.SessionSpec)
 			if err != nil {
 				t.Fatal(err)
@@ -148,7 +157,7 @@ func TestTheImageIsFetchedThroughTheEngineProxy(t *testing.T) {
 }
 
 // TestTheImageIsFetchedOverTheMachinesNetwork pins FetchImage without an engine proxy:
-// the image step, and a pull with no certificate and no hosts; and that a run whose
+// the image step, and a pull with no certificate, no hosts and no token source; and that a run whose
 // image the machine defines has nothing to fetch, with no step.
 func TestTheImageIsFetchedOverTheMachinesNetwork(t *testing.T) {
 	sp, g := specGateway(t, "FAKE_EXIT=0")
@@ -163,8 +172,8 @@ func TestTheImageIsFetchedOverTheMachinesNetwork(t *testing.T) {
 	if err := r.FetchImage(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if len(w.pulls) != 1 || w.cas[0] != nil || w.hosts[0] != nil {
-		t.Errorf("the pulls %+v, with %q and %q", w.pulls, w.cas, w.hosts)
+	if len(w.pulls) != 1 || w.cas[0] != nil || w.hosts[0] != nil || w.tokens[0] != nil {
+		t.Errorf("the pulls %+v, with %q and %q, and a token source %v", w.pulls, w.cas, w.hosts, w.tokens[0] != nil)
 	}
 	closed, err := r.Close(ctx, session.Outcome{State: event.StateSucceeded})
 	if err != nil {
@@ -237,6 +246,12 @@ func TestAFetchThatFailsEndsItsStep(t *testing.T) {
 			"the image " + pinned + " runs as root; a run's image runs as the wall's user: image_user_root: " + pinned},
 		{"an image its registry does not have", refusals.New(refusals.ImageMissing, []string{pinned}, "the image %s is not in its registry", pinned), false, "failed",
 			"the image " + pinned + " is not in its registry: image_missing: " + pinned},
+		{"a pull its registry denies", refusals.New(refusals.ImageAccessDenied, []string{pinned}, "Give the run a credential that may pull %s: its registry denied Docker's pull (x)", pinned), false, "failed",
+			"Give the run a credential that may pull " + pinned + ": its registry denied Docker's pull (x): image_access_denied: " + pinned},
+		{"a pull its registry rate limits", refusals.New(refusals.ImageRateLimited, []string{pinned}, "Run again once the rate limit of the registry of %s resets: Docker's pull got 429 (x)", pinned), false, "failed",
+			"Run again once the rate limit of the registry of " + pinned + " resets: Docker's pull got 429 (x): image_rate_limited: " + pinned},
+		{"a pull that does not reach its registry", refusals.New(refusals.ImageRegistryUnreachable, []string{pinned}, "Check that Docker on the machine reaches the registry of %s: Docker's pull failed (x)", pinned), false, "failed",
+			"Check that Docker on the machine reaches the registry of " + pinned + ": Docker's pull failed (x): image_registry_unreachable: " + pinned},
 		{"a pull whose context ends", context.Canceled, true, "cancelled", "context canceled"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -262,16 +277,14 @@ func TestAFetchThatFailsEndsItsStep(t *testing.T) {
 				t.Fatal(err)
 			}
 			err = r.FetchImage(ctx)
-			var ref *session.Refusal
+			var ref, wanted *session.Refusal
 			switch {
 			case err == nil:
 				t.Fatal("the fetch returned no error")
 			case strings.Contains(err.Error(), enginePassword):
 				t.Errorf("the error contains the password: %v", err)
-			case c.name == "an image whose user is root" && (!errors.As(err, &ref) || ref.Code != refusals.ImageUserRoot):
-				t.Errorf("the refusal: %v", err)
-			case c.name == "an image its registry does not have" && (!errors.As(err, &ref) || ref.Code != refusals.ImageMissing):
-				t.Errorf("the refusal: %v", err)
+			case errors.As(c.err, &wanted) && (!errors.As(err, &ref) || ref.Code != wanted.Code || !slices.Equal(ref.Names, wanted.Names)):
+				t.Errorf("the refusal: %v, want %s", err, wanted.Code)
 			}
 			if conn, err := net.Dial("tcp", addr); err == nil {
 				conn.Close()
@@ -485,5 +498,154 @@ func TestAFetchThatPanicsEndsItsStep(t *testing.T) {
 	want := []string{"step 1 image " + pinned, "step 1 failed -1", "step 2 fetch fetch github.com/example-org/app", "step 2 succeeded 0", "run exited"}
 	if got := stepOrder(events(t, &session.Result{Dir: closed.Dir})); !slices.Equal(got, want) {
 		t.Errorf("the steps:\n%q\nwant\n%q", got, want)
+	}
+}
+
+// TestTheEnginesPullGetsAFreshTokenEachTime pins the token source the wall's pull gets
+// with an engine proxy from a registry that asks for a token, for the run's image by
+// reference from the open, on one machine and behind a separate gateway, and for the
+// image a build join's switch names: each call gets a new token from the realm of the
+// registry's challenge, through the run's proxy, after the check's own, with the
+// challenge's service and the scope of a pull of the image's repository. A pull that
+// fails with the token in its error fails the image step with the token in no error,
+// no file of the run directory, no request to the link and no report.
+func TestTheEnginesPullGetsAFreshTokenEachTime(t *testing.T) {
+	for _, c := range []struct {
+		name               string
+		separate, switched bool
+	}{
+		{name: "an image by reference, one machine"},
+		{name: "an image by reference, separate gateway", separate: true},
+		{name: "a switched image", switched: true},
+	} {
+		for _, fails := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, the pull fails %v", c.name, fails), func(t *testing.T) {
+				reg := &scripted{status: 401, withToken: 200, challenge: bearer, numbered: true}
+				registry := startRegistry(reg)
+				defer registry.Close()
+				defer session.SetManifestRoots(session.SetManifestRoots(registry.ca))
+				sp, g := specGateway(t, "FAKE_EXIT=0")
+				if c.separate {
+					g = startRemote(t)
+					g.SetInterval(30)
+					sp.Gateway = session.RemoteGateway{RunKey: g.RunKey(t, event.NewRunID()), TLS: server.RemoteTLS{CAFile: g.CAFile()}}
+				}
+				g.OnConnect(func(string) string { return registry.addr() })
+				sp.EngineProxy = &session.EngineProxy{Addr: freeLoopback(t), Password: enginePassword}
+				reports := reportsOf(t, &sp)
+				ctx := context.Background()
+				var r *session.Run
+				var w *pullingWall
+				image, repository := pinned, "agents%2Fapp"
+				if c.switched {
+					sp.Runtime, sp.RuntimeInstall = nil, nil
+					r, w, _ = openBuild(t, sp)
+					if _, err := r.SwitchImage(ctx, built); err != nil {
+						t.Fatal(err)
+					}
+					image, repository = built, "agents%2Fbuilt"
+				} else {
+					byReference(g)
+					w = &pullingWall{}
+					sp.Wall, sp.Image, sp.ImagesAllow = w, "example.com/agent:1", []string{"registry.example/"}
+					var err error
+					if r, err = session.Open(ctx, opened(sp)); err != nil {
+						t.Fatal(err)
+					}
+				}
+				var got []string
+				w.during = func(ctx context.Context) error {
+					token := w.tokens[len(w.tokens)-1]
+					if token == nil {
+						return errors.New("the pull got no token source")
+					}
+					for range 2 {
+						tok, err := token(ctx)
+						if err != nil {
+							return err
+						}
+						got = append(got, tok)
+					}
+					if fails {
+						return fmt.Errorf("Error response from daemon: told to fail with %s", got[1])
+					}
+					return nil
+				}
+				err := r.FetchImage(ctx)
+				if fails != (err != nil) {
+					t.Fatalf("the fetch: %v", err)
+				}
+				if err != nil && (strings.Contains(err.Error(), registryToken) || !strings.Contains(err.Error(), "told to fail with ***")) {
+					t.Errorf("the fetch's error: %v", err)
+				}
+				if want := []string{registryToken + "-2", registryToken + "-3"}; !slices.Equal(got, want) {
+					t.Errorf("the pull's tokens %q, want %q", got, want)
+				}
+				query := "scope=repository%3A" + repository + "%3Apull&service=registry.example "
+				reg.mu.Lock()
+				realm := reg.realm
+				reg.mu.Unlock()
+				if want := []string{query, query, query}; !slices.Equal(realm, want) {
+					t.Errorf("the realm's requests %q, want %q", realm, want)
+				}
+				if len(w.pulls) != 1 || w.pulls[0].Image != image {
+					t.Errorf("the pulls %+v, want one of %s", w.pulls, image)
+				}
+				closed, cerr := r.Close(ctx, session.Outcome{State: event.StateSucceeded})
+				if cerr != nil {
+					t.Fatal(cerr)
+				}
+				noSecretIn(t, registryToken, closed.Dir, g, reports())
+			})
+		}
+	}
+}
+
+// TestThePullsTokenIsChecked pins the token the engine's pull asks for: a token shorter
+// than 16 characters, or not of a bearer token's shape, is an error that names the
+// realm, before the run's masker gets it; and a realm that fails at the pull names the
+// pull, not the check, in its refusal.
+func TestThePullsTokenIsChecked(t *testing.T) {
+	notBearer := "Check the token realm at auth.registry.example: its token for the pull of the image " + pinned + " is not a bearer token of 16 characters or more."
+	for _, c := range []struct {
+		name string
+		reg  *scripted
+		want string
+		code string
+	}{
+		{name: "a short token", reg: &scripted{status: 401, withToken: 200, challenge: bearer, laterToken: "unauthorized"}, want: notBearer},
+		{name: "a token with a space", reg: &scripted{status: 401, withToken: 200, challenge: bearer, laterToken: "manifest unknown to registry"}, want: notBearer},
+		{name: "a realm that returns 401 at the pull", reg: &scripted{status: 401, withToken: 200, challenge: bearer, laterStatus: 401}, code: refusals.ImageAccessDenied,
+			want: "Give the run a credential for auth.registry.example that may pull " + pinned + ": the token realm returned 401 to the pull of the image"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			registry := startRegistry(c.reg)
+			defer registry.Close()
+			defer session.SetManifestRoots(session.SetManifestRoots(registry.ca))
+			sp, g := specGateway(t, "FAKE_EXIT=0")
+			g.OnConnect(func(string) string { return registry.addr() })
+			byReference(g)
+			w := &pullingWall{}
+			w.during = func(ctx context.Context) error {
+				_, err := w.tokens[0](ctx)
+				return err
+			}
+			sp.Wall, sp.Image, sp.ImagesAllow = w, "example.com/agent:1", []string{"registry.example/"}
+			sp.EngineProxy = &session.EngineProxy{Addr: freeLoopback(t), Password: enginePassword}
+			ctx := context.Background()
+			r, err := session.Open(ctx, opened(sp))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer r.Close(ctx, session.Outcome{State: event.StateFailed, ExitCode: -1})
+			err = r.FetchImage(ctx)
+			var ref *session.Refusal
+			switch {
+			case c.code == "" && (err == nil || errors.As(err, &ref) || err.Error() != c.want):
+				t.Errorf("the fetch: %v\nwant %s", err, c.want)
+			case c.code != "" && (!errors.As(err, &ref) || ref.Code != c.code || ref.Detail != c.want):
+				t.Errorf("the fetch: %v\nwant %s with the detail %s", err, c.code, c.want)
+			}
+		})
 	}
 }

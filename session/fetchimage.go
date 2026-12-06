@@ -26,7 +26,9 @@ import (
 // its Addr, passes on only a request with its Password, and reaches the gateway's proxy
 // as the host proxy does, and, for a run with a certificate authority, the engine
 // trusts the run's certificate for the image's registry host and for each host of the
-// run's credentials. Without EngineProxy the engine pulls over the machine's network.
+// run's credentials. For a registry that asks for a token, the session gets a fresh one
+// through the run's proxy right before each pull, and the engine sends it and asks no
+// token realm. Without EngineProxy the engine pulls over the machine's network.
 // A join after a fetch that succeeded finds the image by its digest and writes no
 // image step; the first join of a run with no such fetch fetches the image in its image
 // step, after its dev.qory.session.started.
@@ -101,18 +103,21 @@ func (r *Run) wallRequest() wall.Request {
 // pullImage checks the run's image by reference at its registry with the run's
 // credentials, [Run.checkManifest], and then runs the wall's pull of it: with
 // OpenSpec.EngineProxy behind the engine proxy's forwarder, which a deferred call
-// closes, also on a panic, and with the run's certificate for the image's registry host
-// and the hosts of the run's credentials. A check that fails pulls nothing. The caller
-// holds r.joining and writes the step. The error is as the check or the pull returned
-// it: the caller writes its line through the run's masker, and FetchImage returns it
-// masked.
+// closes, also on a panic, with the run's certificate for the image's registry host
+// and the hosts of the run's credentials, and, for a registry that asked the check for
+// a token, with what gets a fresh one through the run's proxy for each pull
+// ([Run.pullToken]), so the engine asks no token realm. A check that fails pulls
+// nothing. The caller holds r.joining and writes the step. The error is as the check
+// or the pull returned it: the caller writes its line through the run's masker, and
+// FetchImage returns it masked.
 func (r *Run) pullImage(ctx context.Context, puller wall.Puller) (err error) {
-	if err := r.checkManifest(ctx); err != nil {
+	token, err := r.checkManifest(ctx)
+	if err != nil {
 		return err
 	}
 	p := r.open.EngineProxy
 	if p == nil {
-		return puller.Pull(ctx, r.wallRequest(), nil, nil)
+		return puller.Pull(ctx, r.wallRequest(), nil, nil, nil)
 	}
 	fwd, err := r.listenEngine(p)
 	if err != nil {
@@ -123,7 +128,7 @@ func (r *Run) pullImage(ctx context.Context, puller wall.Puller) (err error) {
 	for _, c := range r.answer.CredentialHosts {
 		hosts = append(hosts, c.Hosts...)
 	}
-	return puller.Pull(ctx, r.wallRequest(), r.authority, hosts)
+	return puller.Pull(ctx, r.wallRequest(), r.authority, hosts, token)
 }
 
 // listenEngine starts the engine proxy's forwarder at p.Addr, after checkEngineProxy

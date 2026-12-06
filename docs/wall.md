@@ -1058,7 +1058,14 @@ does not reach, by DNS, connection, TLS or time, is `image_registry_unreachable`
 contract's §Images, An image pulled through the gateway, lists the cases.
 Then the wall pulls the image, also when the engine holds it by that digest, and the
 engine fetches the layers it lacks: through the run's proxy with an engine proxy,
-otherwise over the machine's network with the engine's credentials. The wall refuses
+otherwise over the machine's network with the engine's credentials. A pull that fails
+gets the same codes from what the engine prints: a denied pull is
+`image_access_denied`, a rate limit `image_rate_limited`, and a registry the engine does
+not reach, or a 502 from the run's proxy, `image_registry_unreachable`. Any other
+failure of the pull, such as a missing layer or a host the run's proxy denies, has no
+code. With an engine proxy the refusal names the run's credential as the fix, and for a
+rate limit also `gateway.run_limits`; without one it names the engine's login on the
+machine. The wall refuses
 with `image_user_root` an image whose user is root: no user, `root`, uid 0, or a name the image's `/etc/passwd` maps to
 uid 0. An image whose user is a name its `/etc/passwd` does not map, or that has no
 `/etc/passwd`, is refused the same way, since its user cannot be checked: give the user
@@ -1122,7 +1129,28 @@ passes on only a request with the password.
 For a run with a certificate authority, the Docker wall writes the run's certificate as
 `qory-run-<id>.crt` in the directory of the image's registry host and of each host of
 the run's credentials, and removes the files when the step ends, also when the pull
-fails. Each later join finds the image by its digest and writes no `image` step. The
+fails.
+
+For a registry that asks for a token, the session gets a fresh token through the run's
+proxy right before each pull, as the check of the manifest does: from the realm of the
+registry's challenge, with the challenge's `service` and the scope
+`repository:<repository>:pull`. The Docker wall writes the token into `config.json`
+(mode 0600) as the `registrytoken` of the image's registry. The file is in a private
+`qory-wall-*` directory, and `docker pull` runs with `DOCKER_CONFIG` set to it. The
+engine sends the token to the registry and asks no token endpoint. So the token
+endpoint needs no `certs.d` file. This matters because Docker Engine's containerd image
+store fetches a token with a client that trusts only the system's authorities. A pull
+whose output says `unauthorized`, `not authorized` or `authentication required`, such
+as for a token that expired, gets a fresh token and runs once more. The engine cannot
+renew a token it was given, so a pull that takes longer than two lifetimes of the
+registry's token fails: a registry whose tokens last less than the pull takes can fail
+a long pull. The wall removes the directory after the pull, also when it fails. The
+engine stays the one the wall selected: the directory links to the contexts of the
+docker command's configuration, and the pull reads its TLS files where it read them
+before. The token is in no command line, error or record. A
+registry that asks for no token is pulled as before, with no token.
+
+Each later join finds the image by its digest and writes no `image` step. The
 agent's container, After's container, the setup container, and the container the wall
 reads the image's files from, are created with `--pull=never`, so the engine pulls the image in the
 `image` step alone. Without

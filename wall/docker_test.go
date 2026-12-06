@@ -44,6 +44,12 @@ type recorder struct {
 	// failOut, when set, is what a command that fail selects prints, in place of
 	// "Error response from daemon: told to fail".
 	failOut string
+	// pullOuts are what the docker pulls print in turn: each non-empty one fails the
+	// pull, an empty one passes it, and the pulls after them pass. pulled are what each
+	// docker pull with a configuration of its own, DOCKER_CONFIG in its selection, found
+	// in it, [pulledConfig].
+	pullOuts []string
+	pulled   []pulledConfig
 	// version is what docker version prints; empty prints 28.0.0. noIPv6 has the
 	// engine give a network created with --ipv6 no IPv6 subnet; ipv6 notes that the
 	// inside network was created with --ipv6.
@@ -180,10 +186,21 @@ func (r *recorder) run(_ context.Context, argv, env []string) ([]byte, error) {
 	}
 	line := words(argv)
 	r.lines = append(r.lines, line)
-	if r.onPull != nil && strings.HasPrefix(line, "docker pull ") {
+	pull := strings.HasPrefix(line, "docker pull ")
+	if pull {
+		r.notePull(env)
+	}
+	if r.onPull != nil && pull {
 		r.onPull()
 	}
 	switch {
+	case pull && len(r.pullOuts) > 0:
+		out := r.pullOuts[0]
+		r.pullOuts = r.pullOuts[1:]
+		if out != "" {
+			return []byte(out), errors.New("exit status 1")
+		}
+		return nil, nil
 	case strings.HasPrefix(line, "docker rm ") && len(r.rms) > 0:
 		out := r.rms[0]
 		if len(r.rms) > 1 {

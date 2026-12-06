@@ -2502,6 +2502,10 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Upgrading
 
+- A wall outside Forager that is a `wall.Puller`: `Pull` takes a fifth argument,
+  `token`, which gets the bearer token of the image's registry. Call it right before
+  each pull and give the token to the engine, or ignore it to pull as before. A nil
+  `token` or an empty token means none.
 - Bind each `Launch.Mounts` entry at its `Target` when it has one, in a wall outside
   Forager, and bind the list in its order: a read-only mount may lie inside a writable
   one by their places inside, and comes after it. Bind `Launch.Transcript.Path` at
@@ -2729,6 +2733,30 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Fixed
 
+- With an engine proxy, the Docker wall now pulls a run's image from a registry whose
+  token endpoint the run's proxy answers with the run's certificate. Before, the pull
+  failed with `x509: certificate signed by unknown authority`: Docker Engine's
+  containerd image store fetches the token with a client that trusts only the system's
+  authorities and reads no `certs.d` folder. Now the session gets a fresh token through
+  the run's proxy right before each pull, with the `service` of the registry's
+  challenge and the scope of a pull of the image's repository. The wall gives it to
+  `docker pull` as the registry's `registrytoken`, so the engine asks no token
+  endpoint. A pull whose output says `unauthorized`, `not authorized` or
+  `authentication required` gets a fresh token and runs once more.
+  The token is in a `config.json` of mode 0600 in a private directory that the wall
+  removes after the pull, and in no command line, error or record. A registry that asks
+  for no token, and a pull without an engine proxy, work as before.
+- The Docker wall's pull of a run's image now ends a failure the registry caused with
+  the image code the session's check of the manifest uses, as a refusal with the image
+  as its name and the engine's line in its detail: a denied pull, after the second pull
+  with a fresh token, is `image_access_denied`; a rate limit is `image_rate_limited`;
+  and a registry the engine does not reach, by DNS, connection, TLS or time, or a 502 of
+  the run's proxy, is `image_registry_unreachable`. A run whose image step fails so then
+  closes with that code. Before, these were errors with no code, and a run that had not
+  joined closed as `no_session`. A missing layer or platform, a proxy that refuses the
+  engine, a host the run's proxy denies, and a pull whose context ended stay errors with
+  no code. Without an engine proxy, the text names the engine's login on the machine as
+  the fix, not the run's credential.
 - Behind the Docker wall, `whoami`, `git`, `ssh` and Node's `os.userInfo()` now work in
   an image whose `/etc/passwd` has no line for the wall's uid: the agent's, setup, step
   and After containers get a read-only copy of `/etc/passwd` and `/etc/group` with a
@@ -2889,6 +2917,13 @@ release may change what an existing document does, and says so under Upgrading.
   `session.WhyBuild`, and `AgentEnv` and `SetupEnv` of the build join's spec leave
   them out. `LaunchFixed`, `Env` and the names Forager, the wall and nested Docker set
   still reach it.
+- `session.Run.Inside(spec)` returns how a path on this machine is written for the
+  containers of a session of `spec`: below `/workspace` for a path in the bind that
+  holds the workspace, in a run whose image is a reference by its policy or after
+  `SwitchImage`, and as it is otherwise. qory passes `inputs.json`'s `qory.outbox` and
+  `qory.start_commits[].path` through it when it writes a session's inputs. It holds
+  for the next `Join` with the same `spec`, and returns the errors `AgentEnv` returns
+  for `spec` before it resolves the variables.
 - `session.Run.SwitchImage(ctx, ref)` switches the run's image once, after its build
   join, to ref, the image the build made, pinned by digest, and returns the image the
   gateway decided. The session then starts the run's wall again for that image and

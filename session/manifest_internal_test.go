@@ -146,11 +146,11 @@ func TestAResetIsTheRegistrysOnlyOnTheTunnel(t *testing.T) {
 		resetConn(c)
 	})
 	var ref *accesskey.Refusal
-	err := testCheck(dialTo(before)).check(ctx)
+	_, err := testCheck(dialTo(before)).check(ctx)
 	if errors.As(err, &ref) || err == nil || !strings.HasPrefix(err.Error(), "Check that registry.example answers through the run's proxy: ") {
 		t.Errorf("a reset before the CONNECT returned: %v, want today's text with no code", err)
 	}
-	err = testCheck(dialTo(after)).check(ctx)
+	_, err = testCheck(dialTo(after)).check(ctx)
 	if !errors.As(err, &ref) || ref.Code != refusal.ImageRegistryUnreachable {
 		t.Errorf("a reset on the tunnel: %v, want image_registry_unreachable", err)
 	}
@@ -169,12 +169,12 @@ func TestAHungDialOfTheProxyHasNoCode(t *testing.T) {
 		return nil, ctx.Err()
 	}
 	var ref *accesskey.Refusal
-	if err := testCheck(hung).check(ctx); err == nil || errors.As(err, &ref) {
+	if _, err := testCheck(hung).check(ctx); err == nil || errors.As(err, &ref) {
 		t.Errorf("a hung dial of the run's proxy: %v, want an error with no code", err)
 	}
 	holding := fakeProxy(t, func(c *net.TCPConn) { c.Read(make([]byte, 1)) })
 	want := "Check that the run's proxy reaches registry.example within 200ms: the check of the image registry.example/agents/app@sha256:" + strings.Repeat("b2", 32) + " at its registry timed out"
-	if err := testCheck(dialTo(holding)).check(ctx); !errors.As(err, &ref) || ref.Code != refusal.ImageRegistryUnreachable || ref.Detail != want {
+	if _, err := testCheck(dialTo(holding)).check(ctx); !errors.As(err, &ref) || ref.Code != refusal.ImageRegistryUnreachable || ref.Detail != want {
 		t.Errorf("a CONNECT held with no status: %v, want image_registry_unreachable with the detail %s", err, want)
 	}
 }
@@ -186,12 +186,12 @@ func TestAFailureAfterTheCallersEndHasNoCode(t *testing.T) {
 	cause := &net.OpError{Op: "dial", Net: "tcp", Err: os.NewSyscallError("connect", syscall.ECONNREFUSED)}
 	c := manifestCheck{host: "registry.example", image: "registry.example/agents/app:1"}
 	var ref *accesskey.Refusal
-	if err := c.failed(context.Background(), c.host, cause); !errors.As(err, &ref) || ref.Code != refusal.ImageRegistryUnreachable {
+	if err := c.failed(context.Background(), c.host, cause, checkAct); !errors.As(err, &ref) || ref.Code != refusal.ImageRegistryUnreachable {
 		t.Errorf("with no end: %v, want image_registry_unreachable", err)
 	}
 	c.ended = func() error { return context.Canceled }
 	want := "Check that registry.example answers through the run's proxy: the check of the image registry.example/agents/app:1 at its registry failed (dial tcp: connect: connection refused)."
-	if err := c.failed(context.Background(), c.host, cause); errors.As(err, &ref) || err.Error() != want {
+	if err := c.failed(context.Background(), c.host, cause, checkAct); errors.As(err, &ref) || err.Error() != want {
 		t.Errorf("after the caller's end: %v\nwant %s with no code", err, want)
 	}
 }

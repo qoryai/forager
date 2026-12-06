@@ -212,7 +212,7 @@ func (d *Docker) Files() []string {
 		if abs, err := filepath.Abs(conf); err == nil {
 			out = append(out, abs)
 		}
-	} else if home, err := os.UserHomeDir(); err == nil {
+	} else if home, err := homeDir(); err == nil {
 		out = append(out, filepath.Join(home, ".docker"))
 	}
 	return out
@@ -466,6 +466,9 @@ type dockerEnclosure struct {
 	// env is the engine's selection every command of the run's runs with, nil for
 	// Forager's own environment.
 	env []string
+	// token gets the bearer token of the pull of the run's image, Pull's token; nil for
+	// a pull with none.
+	token func(context.Context) (string, error)
 	// stepEngineOK is true once [dockerEnclosure.stepEngine] passed for the run.
 	stepEngineOK bool
 	// stepDataDir is the engine's DockerRootDir when it is a folder on this machine,
@@ -504,8 +507,13 @@ func (e *dockerEnclosure) label() string   { return "dev.qory.run=" + e.req.RunI
 // failure's command and output have the run's image references without their user
 // information ([dockerEnclosure.withoutLogins]): docker pull's argument is one.
 func (e *dockerEnclosure) docker(ctx context.Context, args ...string) ([]byte, error) {
+	return e.dockerWith(ctx, e.env, args...)
+}
+
+// dockerWith is [dockerEnclosure.docker] with env in place of the engine's selection.
+func (e *dockerEnclosure) dockerWith(ctx context.Context, env []string, args ...string) ([]byte, error) {
 	argv := append([]string{e.command()}, args...)
-	out, err := e.sys.run(ctx, argv, e.env)
+	out, err := e.sys.run(ctx, argv, env)
 	if err != nil {
 		shown := e.withoutLogins(strings.Join(argv[:min(3, len(argv))], " "))
 		return out, fmt.Errorf("wall docker: %s: %w: %s", accesskey.ShownValue(shown, false), accesskey.ShownError(err), accesskey.ShownValue(e.withoutLogins(string(bytes.TrimSpace(out))), false))
@@ -612,23 +620,105 @@ func (e *dockerEnclosure) pull(ctx context.Context) error {
 	return nil
 }
 
-// fetch runs docker pull of the run's image. A pull whose output shows that the image's
-// registry has no manifest of the reference, or no repository of its name, [imageMissing],
-// is image_missing, with the reference as its name; when the engine pulls from the
-// image's registry alone, any other failure, such as a denied pull, an unreachable
-// registry or a timeout, is the pull's error. On the containerd image store of Docker
-// Engine 29 (containerd 2.x), a 404 from a mirror is image_missing when the upstream
-// cannot be reached or its authorization fails; a 403 or another error status from the
-// upstream is a failure with no code. The classic image store, and containerd 1.7 in
-// Docker 26 and 27, return the upstream's error.
+// fetch runs docker pull of the run's image, [dockerEnclosure.pullImage]. A pull whose
+// output shows that the image's registry has no manifest of the reference, or no
+// repository of its name, [imageMissing], is image_missing, with the reference as its
+// name. Any other failure whose output the engine wrote, "Error response from daemon",
+// is read for its kind, as the session's check of the manifest reads its answers
+// ([pullFailure]): a denied pull, after the second pull with a fresh token, is
+// image_access_denied, a rate limit image_rate_limited, and a registry the engine does
+// not reach, by DNS, connection, TLS or time, image_registry_unreachable, each a
+// refusal whose name is the reference and whose detail starts with what to fix. A pull
+// whose context ended, and any other failure, such as a missing layer or platform or a
+// proxy that refused the engine, is the pull's error. On the containerd image store of
+// Docker Engine 29 (containerd 2.x), a 404 from a mirror is image_missing when the
+// upstream cannot be reached or its authorization fails. The classic image store, and
+// containerd 1.7 in Docker 26 and 27, return the upstream's error.
 func (e *dockerEnclosure) fetch(ctx context.Context) error {
-	out, err := e.docker(ctx, "pull", e.req.Image)
-	if err != nil && imageMissing(out) {
-		image := accesskey.ShownName(policy.ImageWithoutUserInfo(e.req.Image), false)
+	out, err := e.pullImage(ctx)
+	if err == nil {
+		return nil
+	}
+	image := accesskey.ShownName(policy.ImageWithoutUserInfo(e.req.Image), false)
+	if imageMissing(out) {
 		return refusal.New(refusal.ImageMissing, []string{image}, "the image %s is not in its registry", image)
+	}
+	if ctx.Err() != nil {
+		return err
+	}
+	said := accesskey.ShownValue(e.withoutLogins(lastLine(out)), false)
+	// With NeverPull the engine pulls through the run's proxy, with the run's
+	// credentials; without it, over the machine's network with the engine's.
+	proxied := e.req.NeverPull
+	switch pullFailure(out) {
+	case refusal.ImageAccessDenied:
+		if proxied {
+			return refusal.New(refusal.ImageAccessDenied, []string{image}, "Give the run a credential that may pull %s: its registry denied Docker's pull (%s)", image, said)
+		}
+		return refusal.New(refusal.ImageAccessDenied, []string{image}, "Give Docker on the machine a login that may pull %s: its registry denied Docker's pull (%s)", image, said)
+	case refusal.ImageRateLimited:
+		if proxied {
+			// The run's proxy returns 429 too, at gateway.run_limits on a host it terminates.
+			return refusal.New(refusal.ImageRateLimited, []string{image}, "Run again once the rate limit of the registry of %s resets, give the run a credential with a higher limit, or raise gateway.run_limits of the gateway: Docker's pull got 429 (%s)", image, said)
+		}
+		return refusal.New(refusal.ImageRateLimited, []string{image}, "Run again once the rate limit of the registry of %s resets, or give Docker on the machine a login with a higher limit: Docker's pull got 429 (%s)", image, said)
+	case refusal.ImageRegistryUnreachable:
+		return refusal.New(refusal.ImageRegistryUnreachable, []string{image}, "Check that Docker on the machine reaches the registry of %s: Docker's pull failed (%s)", image, said)
 	}
 	return err
 }
+
+// lastLine is the last line of out that is not empty, trimmed.
+func lastLine(out []byte) string {
+	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	return strings.TrimSpace(lines[len(lines)-1])
+}
+
+// pullFailure is the image code of a failed docker pull's output, empty for none. Only
+// a line the engine wrote, "Error response from daemon", has one, so a failure to
+// reach the engine itself has none. Quoted text and URLs, such as a request's URL or
+// the image's reference, are removed first, so a repository path such as
+// "team/build-429" decides nothing. In this order: a rate limit, "toomanyrequests",
+// "too many requests" or "rate limit", is image_rate_limited; a 401, [unauthorized], or
+// a denial of the registry, such as "pull access denied", "denied: " or "403
+// Forbidden", but not a file's "permission denied", is image_access_denied; and a
+// request that did not reach the registry, [unreachedPull], is
+// image_registry_unreachable, unless the engine's proxy refused it, "proxyconnect",
+// whose fix is at the proxy. A bare "Forbidden", the status the run's proxy gives a
+// host its policy denies, has no code: its fix is the policy, not a credential.
+func pullFailure(out []byte) string {
+	if !bytes.Contains(out, []byte("Error response from daemon")) {
+		return ""
+	}
+	said := quotedOrURL.ReplaceAll(out, nil)
+	switch {
+	case rateLimitedPull.Match(said):
+		return refusal.ImageRateLimited
+	case unauthorized(said) || deniedPull.Match(said):
+		return refusal.ImageAccessDenied
+	case unreachedPull.Match(said) && !bytes.Contains(said, []byte("proxyconnect")):
+		return refusal.ImageRegistryUnreachable
+	}
+	return ""
+}
+
+// What docker pull prints, Docker Engine 26 to 29, for a rate limit, a denial and a
+// registry it does not reach. The containerd image store prints the status of a
+// request with no body, "429 Too Many Requests" or "403 Forbidden", and the registry's
+// message of one with a body; the classic store prints the error code first, such as
+// "toomanyrequests: " or "denied: ". A request that did not reach the registry shows
+// Go's error of the dial, the name lookup, the TLS handshake or the time out. Behind
+// the engine proxy, the run's proxy answers the engine's CONNECT itself, and Go keeps
+// only the status text: "Too Many Requests" at gateway.run_limits, "Forbidden" for a
+// host its policy denies, and "Bad Gateway" when its own connection to the host fails.
+// A registry's own "502 Bad Gateway" has no code, as for the check.
+var (
+	quotedOrURL     = regexp.MustCompile(`"[^"\n]*"|https?://[^\s"]*`)
+	rateLimitedPull = regexp.MustCompile(`(?i)\btoomanyrequests\b|\btoo many requests\b|\brate limit\b`)
+	deniedPull      = regexp.MustCompile(`(?i)\baccess denied\b|access to the resource is denied|\bdenied: |\b403 Forbidden\b`)
+	unreachedPull   = regexp.MustCompile(`(?i)\bdial tcp\b|connection refused|connection reset|no such host|server misbehaving|network is unreachable|i/o timeout|` +
+		`\btls: |\bx509: |TLS handshake timeout|Client\.Timeout exceeded|request canceled while waiting for connection|(?m):\s*Bad Gateway\s*$|context deadline exceeded`)
+)
 
 // What docker pull prints, Docker Engine 26 to 29, when the image's registry has no
 // manifest of it. With the classic image store (moby's distribution/errors.go), the line
@@ -667,8 +757,9 @@ func imageMissing(out []byte) bool {
 // the image's /etc/passwd from, in deferred calls that also run on a panic. A host that
 // cannot be a directory name, such as a *. pattern, gets no certificate. The engine
 // reads a host's directory at each pull, so the run's certificate is trusted for the
-// pull alone.
-func (d *Docker) Pull(ctx context.Context, req Request, ca []byte, hosts []string) (err error) {
+// pull alone. With token, docker pull gets the bearer token in a config.json made for
+// that pull, [dockerEnclosure.pullImage].
+func (d *Docker) Pull(ctx context.Context, req Request, ca []byte, hosts []string, token func(context.Context) (string, error)) (err error) {
 	sys, user, err := d.checked(req)
 	if err != nil || !req.Pull {
 		return err
@@ -680,7 +771,7 @@ func (d *Docker) Pull(ctx context.Context, req Request, ca []byte, hosts []strin
 		}
 		defer func() { err = errors.Join(err, remove()) }()
 	}
-	e := &dockerEnclosure{d: d, sys: sys, req: req, user: user, base: "qory-" + req.RunID, env: d.selected()}
+	e := &dockerEnclosure{d: d, sys: sys, req: req, user: user, base: "qory-" + req.RunID, env: d.selected(), token: token}
 	defer func() { err = errors.Join(err, e.Close(context.WithoutCancel(ctx))) }()
 	return e.pull(ctx)
 }
