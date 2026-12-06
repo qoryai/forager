@@ -466,6 +466,9 @@ type dockerEnclosure struct {
 	// env is the engine's selection every command of the run's runs with, nil for
 	// Forager's own environment.
 	env []string
+	// token gets the bearer token of the pull of the run's image, Pull's token; nil for
+	// a pull with none.
+	token func(context.Context) (string, error)
 	// stepEngineOK is true once [dockerEnclosure.stepEngine] passed for the run.
 	stepEngineOK bool
 	// stepDataDir is the engine's DockerRootDir when it is a folder on this machine,
@@ -504,8 +507,13 @@ func (e *dockerEnclosure) label() string   { return "dev.qory.run=" + e.req.RunI
 // failure's command and output have the run's image references without their user
 // information ([dockerEnclosure.withoutLogins]): docker pull's argument is one.
 func (e *dockerEnclosure) docker(ctx context.Context, args ...string) ([]byte, error) {
+	return e.dockerWith(ctx, e.env, args...)
+}
+
+// dockerWith is [dockerEnclosure.docker] with env in place of the engine's selection.
+func (e *dockerEnclosure) dockerWith(ctx context.Context, env []string, args ...string) ([]byte, error) {
 	argv := append([]string{e.command()}, args...)
-	out, err := e.sys.run(ctx, argv, e.env)
+	out, err := e.sys.run(ctx, argv, env)
 	if err != nil {
 		shown := e.withoutLogins(strings.Join(argv[:min(3, len(argv))], " "))
 		return out, fmt.Errorf("wall docker: %s: %w: %s", accesskey.ShownValue(shown, false), accesskey.ShownError(err), accesskey.ShownValue(e.withoutLogins(string(bytes.TrimSpace(out))), false))
@@ -612,7 +620,7 @@ func (e *dockerEnclosure) pull(ctx context.Context) error {
 	return nil
 }
 
-// fetch runs docker pull of the run's image. A pull whose output shows that the image's
+// fetch runs docker pull of the run's image, [dockerEnclosure.pullImage]. A pull whose output shows that the image's
 // registry has no manifest of the reference, or no repository of its name, [imageMissing],
 // is image_missing, with the reference as its name; when the engine pulls from the
 // image's registry alone, any other failure, such as a denied pull, an unreachable
@@ -622,7 +630,7 @@ func (e *dockerEnclosure) pull(ctx context.Context) error {
 // upstream is a failure with no code. The classic image store, and containerd 1.7 in
 // Docker 26 and 27, return the upstream's error.
 func (e *dockerEnclosure) fetch(ctx context.Context) error {
-	out, err := e.docker(ctx, "pull", e.req.Image)
+	out, err := e.pullImage(ctx)
 	if err != nil && imageMissing(out) {
 		image := accesskey.ShownName(policy.ImageWithoutUserInfo(e.req.Image), false)
 		return refusal.New(refusal.ImageMissing, []string{image}, "the image %s is not in its registry", image)
@@ -667,8 +675,9 @@ func imageMissing(out []byte) bool {
 // the image's /etc/passwd from, in deferred calls that also run on a panic. A host that
 // cannot be a directory name, such as a *. pattern, gets no certificate. The engine
 // reads a host's directory at each pull, so the run's certificate is trusted for the
-// pull alone.
-func (d *Docker) Pull(ctx context.Context, req Request, ca []byte, hosts []string) (err error) {
+// pull alone. With token, docker pull gets the bearer token in a configuration of its
+// own, [dockerEnclosure.pullImage].
+func (d *Docker) Pull(ctx context.Context, req Request, ca []byte, hosts []string, token func(context.Context) (string, error)) (err error) {
 	sys, user, err := d.checked(req)
 	if err != nil || !req.Pull {
 		return err
@@ -680,7 +689,7 @@ func (d *Docker) Pull(ctx context.Context, req Request, ca []byte, hosts []strin
 		}
 		defer func() { err = errors.Join(err, remove()) }()
 	}
-	e := &dockerEnclosure{d: d, sys: sys, req: req, user: user, base: "qory-" + req.RunID, env: d.selected()}
+	e := &dockerEnclosure{d: d, sys: sys, req: req, user: user, base: "qory-" + req.RunID, env: d.selected(), token: token}
 	defer func() { err = errors.Join(err, e.Close(context.WithoutCancel(ctx))) }()
 	return e.pull(ctx)
 }

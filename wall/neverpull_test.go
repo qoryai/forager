@@ -21,7 +21,7 @@ func startAll(t *testing.T, req Request) ([]string, string) {
 	t.Helper()
 	rec := &recorder{t: t, gateway: "172.30.0.1", uid: 1000, user: `"1000:1000"`}
 	d := &Docker{Helper: "/h", RelayArgs: []string{"relay"}, HoldArgs: []string{"hold"}, sys: rec}
-	if err := d.Pull(context.Background(), req, nil, nil); err != nil {
+	if err := d.Pull(context.Background(), req, nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	e, err := d.Prepare(context.Background(), req)
@@ -137,7 +137,7 @@ func TestDockerFailsARunWhoseMachineImageIsMissing(t *testing.T) {
 	rec := &recorder{t: t, gateway: "172.30.0.1", uid: 1000, user: `"1000:1000"`, fail: "-image ", failOut: "Error response from daemon: No such image: " + byReference}
 	d := &Docker{Helper: "/h", RelayArgs: []string{"relay"}, HoldArgs: []string{"hold"}, sys: rec}
 	req := Request{RunID: runID, Image: byReference, RelayImage: "example.com/relay:1", Pull: true, NeverPull: true}
-	if err := d.Pull(context.Background(), req, nil, nil); err != nil {
+	if err := d.Pull(context.Background(), req, nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	e, err := d.Prepare(context.Background(), req)

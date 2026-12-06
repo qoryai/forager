@@ -7492,9 +7492,14 @@ The agent's container, After's container, the setup container, and the container
 wall reads the image's files from, are created with `--pull=never`, so the engine pulls the image in the image
 step alone. Docker Engine reads that directory at each pull. On its classic image store it reads
 none for `docker.io`, so an image there comes only through a blind relay, with no
-credential; on its containerd image store this is unverified. Without
-`EngineProxy` the engine pulls over the machine's network. The password is in no event,
-no record and no error line. With `EngineProxy` the Docker wall starts no pull outside
+credential; on its containerd image store this is unverified. For a registry that
+asks for a token, the session gets a fresh one through the run's proxy right before each
+pull, from the realm of the registry's challenge with its `service` and the scope
+`repository:<repository>:pull`, and the Docker wall hands it to the engine as the
+registry's bearer token, so the engine asks no token realm. A pull the registry answers
+`401` gets a fresh token and runs once more. Without
+`EngineProxy` the engine pulls over the machine's network. The password and the token
+are in no event, no record and no error line. With `EngineProxy` the Docker wall starts no pull outside
 the run's image step, also none of an image the machine defines: the session sets
 `NeverPull` on the wall's request, and the Docker wall creates the relay and every
 container of the run's image with `--pull=never`, so no pull the wall starts goes

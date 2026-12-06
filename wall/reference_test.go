@@ -34,7 +34,7 @@ func TestDockerFetchesAnImageByReferenceFirst(t *testing.T) {
 	rec := &recorder{t: t, gateway: "172.30.0.1", uid: 1000, user: `"1000:1000"`}
 	d := &Docker{Helper: "/h", RelayArgs: []string{"relay"}, sys: rec}
 	req := Request{RunID: runID, Image: byReference, RelayImage: "example.com/agent:1", Pull: true}
-	if err := d.Pull(context.Background(), req, nil, nil); err != nil {
+	if err := d.Pull(context.Background(), req, nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	e, err := d.Prepare(context.Background(), req)
@@ -136,7 +136,7 @@ func TestDockerRefusesAnImageWhoseUserIsRoot(t *testing.T) {
 			rec.files = map[string]string{"/etc/passwd": passwd}
 		}
 		d := &Docker{Helper: "/h", RelayArgs: []string{"relay"}, sys: rec}
-		err := d.Pull(context.Background(), Request{RunID: runID, Image: byReference, RelayImage: "example.com/agent:1", Pull: true}, nil, nil)
+		err := d.Pull(context.Background(), Request{RunID: runID, Image: byReference, RelayImage: "example.com/agent:1", Pull: true}, nil, nil, nil)
 		var r *accesskey.Refusal
 		switch {
 		case !c.root && err != nil:
@@ -160,7 +160,7 @@ func TestDockerLeavesNothingWhenTheFetchFails(t *testing.T) {
 	rec := &recorder{t: t, gateway: "172.30.0.1", uid: 1000, fail: "docker pull"}
 	d := &Docker{Helper: "/h", RelayArgs: []string{"relay"}, sys: rec}
 	req := Request{RunID: runID, Image: byReference, RelayImage: "example.com/agent:1", Pull: true}
-	if err := d.Pull(context.Background(), req, nil, nil); err == nil {
+	if err := d.Pull(context.Background(), req, nil, nil, nil); err == nil {
 		t.Fatal("an image that cannot be fetched was pulled")
 	}
 	if len(rec.lines) != 1 || at(rec.lines, "docker pull "+byReference) != 0 {
@@ -232,7 +232,7 @@ func TestDockerRefusesAnImageItsRegistryDoesNotHave(t *testing.T) {
 				rec.held = []string{byReference}
 			}
 			d := &Docker{Helper: "/h", RelayArgs: []string{"relay"}, sys: rec}
-			err := d.Pull(context.Background(), Request{RunID: runID, Image: byReference, RelayImage: "example.com/agent:1", Pull: true}, nil, nil)
+			err := d.Pull(context.Background(), Request{RunID: runID, Image: byReference, RelayImage: "example.com/agent:1", Pull: true}, nil, nil, nil)
 			var r *accesskey.Refusal
 			switch {
 			case len(rec.lines) != 1 || at(rec.lines, "docker pull "+byReference) != 0:
@@ -266,7 +266,7 @@ func TestDockerPullsAnImageItHoldsByTheDigest(t *testing.T) {
 	} {
 		rec := &recorder{t: t, gateway: "172.30.0.1", uid: 1000, user: `"1000:1000"`, held: c.held}
 		d := &Docker{Helper: "/h", RelayArgs: []string{"relay"}, sys: rec}
-		if err := d.Pull(context.Background(), Request{RunID: runID, Image: c.image, RelayImage: "example.com/agent:1", Pull: true}, nil, nil); err != nil {
+		if err := d.Pull(context.Background(), Request{RunID: runID, Image: c.image, RelayImage: "example.com/agent:1", Pull: true}, nil, nil, nil); err != nil {
 			t.Errorf("%s held as %v: %v", c.image, c.held, err)
 			continue
 		}
@@ -278,7 +278,7 @@ func TestDockerPullsAnImageItHoldsByTheDigest(t *testing.T) {
 
 	rec := &recorder{t: t, gateway: "172.30.0.1", uid: 1000, user: `"root"`, held: []string{byReference}}
 	d := &Docker{Helper: "/h", RelayArgs: []string{"relay"}, sys: rec}
-	err := d.Pull(context.Background(), Request{RunID: runID, Image: byReference, RelayImage: "example.com/agent:1", Pull: true}, nil, nil)
+	err := d.Pull(context.Background(), Request{RunID: runID, Image: byReference, RelayImage: "example.com/agent:1", Pull: true}, nil, nil, nil)
 	var r *accesskey.Refusal
 	if !errors.As(err, &r) || r.Code != refusal.ImageUserRoot {
 		t.Errorf("a held image whose user is root: %v, want image_user_root", err)
@@ -293,7 +293,7 @@ func TestDockerPullsAnImageItHoldsByTheDigest(t *testing.T) {
 	}{{`"1000:1000"`, false}, {`"root"`, true}, {"null", true}} {
 		rec := &recorder{t: t, gateway: "172.30.0.1", uid: 1000, user: "null", pulledUser: c.after, held: []string{byReference}}
 		d := &Docker{Helper: "/h", RelayArgs: []string{"relay"}, sys: rec}
-		err := d.Pull(context.Background(), Request{RunID: runID, Image: byReference, RelayImage: "example.com/agent:1", Pull: true}, nil, nil)
+		err := d.Pull(context.Background(), Request{RunID: runID, Image: byReference, RelayImage: "example.com/agent:1", Pull: true}, nil, nil, nil)
 		var r *accesskey.Refusal
 		switch {
 		case !c.root && err != nil:
@@ -455,7 +455,7 @@ func TestDockerNeedsANumericUserForAnImageByReference(t *testing.T) {
 		rec := &recorder{t: t, gateway: "172.30.0.1", uid: 1000, user: `"1000:1000"`, held: []string{byReference}}
 		d := &Docker{Helper: "/h", RelayArgs: []string{"relay"}, User: c.user, sys: rec}
 		req := Request{RunID: runID, Image: byReference, RelayImage: "example.com/agent:1", Pull: true}
-		if err := d.Pull(context.Background(), req, nil, nil); (err == nil) != c.ok || (!c.ok && len(rec.lines) != 0) {
+		if err := d.Pull(context.Background(), req, nil, nil, nil); (err == nil) != c.ok || (!c.ok && len(rec.lines) != 0) {
 			t.Errorf("%s: Pull: %v, after:\n%s", c.user, err, strings.Join(rec.lines, "\n"))
 		}
 		rec.lines = nil
@@ -493,7 +493,7 @@ func TestDockerNeedsTheMachinesImageForTheRelay(t *testing.T) {
 	if _, err := d.Prepare(context.Background(), Request{RunID: runID, Image: byReference, Pull: true}); err == nil || !strings.Contains(err.Error(), "RelayImage") {
 		t.Errorf("an image by reference without RelayImage: %v", err)
 	}
-	if err := d.Pull(context.Background(), Request{RunID: runID, Image: byReference, Pull: true}, nil, nil); err == nil || !strings.Contains(err.Error(), "RelayImage") {
+	if err := d.Pull(context.Background(), Request{RunID: runID, Image: byReference, Pull: true}, nil, nil, nil); err == nil || !strings.Contains(err.Error(), "RelayImage") {
 		t.Errorf("the pull of an image by reference without RelayImage: %v", err)
 	}
 	if len(rec.lines) != 0 {
@@ -510,7 +510,7 @@ func TestDockerStopsReadingAFileOverTheLimit(t *testing.T) {
 	const most = fileLimit + tarAllowance + 1
 	rec := &recorder{t: t, gateway: "172.30.0.1", uid: 1000, user: `"app"`, endless: "/etc/passwd"}
 	d := &Docker{Helper: "/h", RelayArgs: []string{"relay"}, sys: rec}
-	err := d.Pull(context.Background(), Request{RunID: runID, Image: byReference, RelayImage: "example.com/agent:1", Pull: true}, nil, nil)
+	err := d.Pull(context.Background(), Request{RunID: runID, Image: byReference, RelayImage: "example.com/agent:1", Pull: true}, nil, nil, nil)
 	var r *accesskey.Refusal
 	if !errors.As(err, &r) || r.Code != refusal.ImageUserRoot {
 		t.Errorf("an endless /etc/passwd: %v, want image_user_root", err)
@@ -590,7 +590,7 @@ func TestDockerTrustsTheRunsCertificateForThePullAlone(t *testing.T) {
 			if c.name != "no certificate" {
 				given = []byte(ca)
 			}
-			err := d.Pull(ctx, Request{RunID: runID, Image: byReference, RelayImage: "example.com/agent:1", Pull: true}, given, hosts)
+			err := d.Pull(ctx, Request{RunID: runID, Image: byReference, RelayImage: "example.com/agent:1", Pull: true}, given, hosts, nil)
 			if (err != nil) != (c.fail != "") {
 				t.Errorf("the pull: %v", err)
 			}
@@ -623,7 +623,7 @@ func TestDockerRemovesTheCertificatesBeforeAFailedWrite(t *testing.T) {
 	}
 	rec := &recorder{t: t, gateway: "172.30.0.1", uid: 1000, user: `"1000:1000"`}
 	d := &Docker{Helper: "/h", RelayArgs: []string{"relay"}, CertsDir: dir, sys: rec}
-	err := d.Pull(context.Background(), Request{RunID: runID, Image: byReference, RelayImage: "example.com/agent:1", Pull: true}, ca, []string{"auth.registry.example"})
+	err := d.Pull(context.Background(), Request{RunID: runID, Image: byReference, RelayImage: "example.com/agent:1", Pull: true}, ca, []string{"auth.registry.example"}, nil)
 	want := "Make " + dir + " writable for this user, as the machine's start unit does: the run's certificate for auth.registry.example could not be written ("
 	if err == nil || !strings.HasPrefix(err.Error(), want) {
 		t.Errorf("the second host's write: %v, want an error that starts with %s", err, want)
@@ -662,7 +662,7 @@ func TestDockerRefusesASymbolicLinkInCertsDir(t *testing.T) {
 			}
 			rec := &recorder{t: t, gateway: "172.30.0.1", uid: 1000, user: `"1000:1000"`}
 			d := &Docker{Helper: "/h", RelayArgs: []string{"relay"}, CertsDir: dir, sys: rec}
-			err := d.Pull(context.Background(), Request{RunID: runID, Image: byReference, RelayImage: "example.com/agent:1", Pull: true}, ca, nil)
+			err := d.Pull(context.Background(), Request{RunID: runID, Image: byReference, RelayImage: "example.com/agent:1", Pull: true}, ca, nil, nil)
 			want := fmt.Sprintf(c.want, link) + ": the run's certificate for registry.example is not written through the symbolic link."
 			if err == nil || err.Error() != want {
 				t.Errorf("Pull: %v, want %s", err, want)
@@ -707,7 +707,7 @@ func TestDockerRefusesALinkMadeAfterItsChecks(t *testing.T) {
 			defer func() { trustPause = nil }()
 			rec := &recorder{t: t, gateway: "172.30.0.1", uid: 1000, user: `"1000:1000"`}
 			d := &Docker{Helper: "/h", RelayArgs: []string{"relay"}, CertsDir: dir, sys: rec}
-			err := d.Pull(context.Background(), Request{RunID: runID, Image: byReference, RelayImage: "example.com/agent:1", Pull: true}, ca, nil)
+			err := d.Pull(context.Background(), Request{RunID: runID, Image: byReference, RelayImage: "example.com/agent:1", Pull: true}, ca, nil, nil)
 			if want := "Make " + dir + " writable for this user"; err == nil || !strings.HasPrefix(err.Error(), want) {
 				t.Errorf("Pull: %v, want an error that starts with %s", err, want)
 			}
@@ -731,7 +731,7 @@ func TestDockerCleansUpAPullThatPanics(t *testing.T) {
 	d := &Docker{Helper: "/h", RelayArgs: []string{"relay"}, CertsDir: dir, sys: rec}
 	recovered := func() (v any) {
 		defer func() { v = recover() }()
-		d.Pull(context.Background(), Request{RunID: runID, Image: byReference, RelayImage: "example.com/agent:1", Pull: true}, []byte("CA"), nil)
+		d.Pull(context.Background(), Request{RunID: runID, Image: byReference, RelayImage: "example.com/agent:1", Pull: true}, []byte("CA"), nil, nil)
 		return nil
 	}()
 	if recovered != "docker cp" {
@@ -763,7 +763,7 @@ func TestDockerSaysHowToFixACertificateItCannotWriteOrRemove(t *testing.T) {
 	defer os.Chmod(dir, 0o755)
 	rec := &recorder{t: t, gateway: "172.30.0.1", uid: 1000, user: `"1000:1000"`}
 	d := &Docker{Helper: "/h", RelayArgs: []string{"relay"}, CertsDir: dir, sys: rec}
-	err := d.Pull(context.Background(), req, ca, nil)
+	err := d.Pull(context.Background(), req, ca, nil, nil)
 	want := "Make " + dir + " writable for this user, as the machine's start unit does: the run's certificate for registry.example could not be written (mkdir " + filepath.Join(dir, "registry.example") + ": permission denied)."
 	if err == nil || err.Error() != want {
 		t.Errorf("an unwritable CertsDir: %v, want %s", err, want)
@@ -778,7 +778,7 @@ func TestDockerSaysHowToFixACertificateItCannotWriteOrRemove(t *testing.T) {
 	rec.onPull = func() { os.Chmod(host, 0o500) }
 	defer os.Chmod(host, 0o755)
 	d = &Docker{Helper: "/h", RelayArgs: []string{"relay"}, CertsDir: dir, sys: rec}
-	err = d.Pull(context.Background(), req, ca, nil)
+	err = d.Pull(context.Background(), req, ca, nil, nil)
 	f := filepath.Join(host, "qory-run-"+runID+".crt")
 	want = "Remove " + f + " by hand: the run's certificate stays trusted for registry.example until it is removed (remove " + f + ": permission denied)."
 	if err == nil || err.Error() != want {
@@ -798,7 +798,7 @@ func TestTheWallPrintsAnImageWithoutUserInformation(t *testing.T) {
 	ctx := context.Background()
 	pull := func(rec *recorder) error {
 		d := &Docker{Helper: "/h", RelayArgs: []string{"relay"}, sys: rec}
-		return d.Pull(ctx, Request{RunID: runID, Image: login + byReference, RelayImage: "example.com/agent:1", Pull: true}, nil, nil)
+		return d.Pull(ctx, Request{RunID: runID, Image: login + byReference, RelayImage: "example.com/agent:1", Pull: true}, nil, nil, nil)
 	}
 	wrap := func(rec *recorder) error {
 		d := &Docker{Helper: "/h", RelayArgs: []string{"relay"}, sys: rec}

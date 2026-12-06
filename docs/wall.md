@@ -1122,7 +1122,24 @@ passes on only a request with the password.
 For a run with a certificate authority, the Docker wall writes the run's certificate as
 `qory-run-<id>.crt` in the directory of the image's registry host and of each host of
 the run's credentials, and removes the files when the step ends, also when the pull
-fails. Each later join finds the image by its digest and writes no `image` step. The
+fails.
+
+For a registry that asks for a token, the session gets a fresh token through the run's
+proxy right before each pull, as the check of the manifest does: from the realm of the
+registry's challenge, with the challenge's `service` and the scope
+`repository:<repository>:pull`. The Docker wall writes the token into `config.json`
+(mode 0600) as the `registrytoken` of the image's registry. The file is in a private
+`qory-wall-*` directory, and `docker pull` runs with `DOCKER_CONFIG` set to it. The
+engine sends the token to the registry and asks no token endpoint. So the token
+endpoint needs no `certs.d` file. This matters because Docker Engine's containerd image
+store fetches a token with a client that trusts only the system's authorities. A pull
+the registry answers `401`, such as for a token that expired, gets a fresh token and
+runs once more. The wall removes the directory after the pull, also when it fails. The
+engine stays the one the wall selected: the directory links to the contexts of the
+docker command's configuration. The token is in no command line, error or record. A
+registry that asks for no token is pulled as before, with no token.
+
+Each later join finds the image by its digest and writes no `image` step. The
 agent's container, After's container, the setup container, and the container the wall
 reads the image's files from, are created with `--pull=never`, so the engine pulls the image in the
 `image` step alone. Without

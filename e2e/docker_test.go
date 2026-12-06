@@ -225,6 +225,7 @@ func conform(t *testing.T, image, rt string, docker bool) {
 		t.Run("the wall finds an image held by its digest with its registry gone, and Pull fails", func(t *testing.T) { heldWithoutRegistry(t, command, helper, image) })
 		t.Run("Pull fetches an image by reference and its first container finds it", func(t *testing.T) { pullThenPrepare(t, command, helper, image) })
 		t.Run("Pull refuses an image its registry does not have", func(t *testing.T) { pullMissing(t, command, helper, image) })
+		t.Run("Pull hands the engine the token it gets, and a fresh one after a 401", func(t *testing.T) { pullWithToken(t, command, helper, image) })
 		t.Run("under an engine proxy a missing machine's image fails the run", func(t *testing.T) { neverPullsMissing(t, command, helper, image) })
 	}
 }
@@ -362,14 +363,14 @@ func heldWithoutRegistry(t *testing.T, command, helper, base string) {
 	w := &wall.Docker{Command: command, Helper: helper, RelayArgs: e2e.RelayArgs, NestArgs: e2e.NestArgs}
 	heldReq := wall.Request{RunID: fmt.Sprintf("walltest-held-%d-%d", os.Getpid(), time.Now().UnixNano()), Image: held, RelayImage: base, Pull: true}
 	var refused *accesskey.Refusal
-	if err := w.Pull(context.Background(), heldReq, nil, nil); err == nil {
+	if err := w.Pull(context.Background(), heldReq, nil, nil, nil); err == nil {
 		t.Errorf("%s, held, was pulled with no registry to reach", held)
 	} else if errors.As(err, &refused) || !strings.Contains(err.Error(), " pull") {
 		t.Errorf("the pull of %s, held, failed other than in docker pull: %v", held, err)
 	}
 	req := wall.Request{RunID: fmt.Sprintf("walltest-held-%d-%d", os.Getpid(), time.Now().UnixNano()), Image: notHeld, RelayImage: base, Pull: true}
 	unheldWrapIsRefused(t, w, req)
-	if err := w.Pull(context.Background(), req, nil, nil); err == nil {
+	if err := w.Pull(context.Background(), req, nil, nil, nil); err == nil {
 		t.Errorf("%s, the same content by a name the engine does not hold, was pulled with no registry to fetch it from", notHeld)
 	} else if !strings.Contains(err.Error(), " pull") {
 		t.Errorf("the pull of %s failed other than in docker pull: %v", notHeld, err)
@@ -433,7 +434,7 @@ func pullThenPrepare(t *testing.T, command, helper, base string) {
 	req := wall.Request{RunID: fmt.Sprintf("walltest-pull-%d-%d", os.Getpid(), time.Now().UnixNano()), Image: ref, RelayImage: base, Pull: true}
 	unheldWrapIsRefused(t, w, req)
 	ca := []byte("-----BEGIN CERTIFICATE-----\nMIIBwalltestRUN\n-----END CERTIFICATE-----\n")
-	if err := w.Pull(context.Background(), req, ca, []string{"auth.registry.example"}); err != nil {
+	if err := w.Pull(context.Background(), req, ca, []string{"auth.registry.example"}, nil); err != nil {
 		t.Fatalf("the pull of %s: %v", ref, err)
 	}
 	if left, err := os.ReadDir(certs); err != nil || len(left) != 0 {
@@ -509,7 +510,7 @@ func pullMissing(t *testing.T, command, helper, base string) {
 	w := &wall.Docker{Command: command, Helper: helper, RelayArgs: e2e.RelayArgs, NestArgs: e2e.NestArgs}
 	pull := func(ref string) error {
 		req := wall.Request{RunID: fmt.Sprintf("walltest-missing-%d-%d", os.Getpid(), time.Now().UnixNano()), Image: ref, RelayImage: base, Pull: true}
-		return w.Pull(context.Background(), req, nil, nil)
+		return w.Pull(context.Background(), req, nil, nil, nil)
 	}
 	for _, ref := range []string{host + "/walltest-missing/app" + zero, host + "/walltest-missing/none" + zero, deleted} {
 		err := pull(ref)

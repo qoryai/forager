@@ -131,8 +131,13 @@ type Puller interface {
 	// Pull fetches req.Image; a request without Pull fetches nothing. With ca, the run's
 	// certificate as PEM, the engine trusts ca for the registry host of req.Image and for
 	// each of hosts during the pull alone: Pull removes the files that make the engine
-	// trust it before it returns, also when the pull fails or ctx ends.
-	Pull(ctx context.Context, req Request, ca []byte, hosts []string) error
+	// trust it before it returns, also when the pull fails or ctx ends. With token, Pull
+	// calls it right before each pull and gives the engine what it returns as the bearer
+	// token of the image's registry, so the engine asks no token realm; a pull the
+	// registry answers 401 gets a fresh token and runs once more. An empty token, or a
+	// nil token, is a pull with none. The token is a secret: it is in no command line,
+	// no error and no file that Pull leaves.
+	Pull(ctx context.Context, req Request, ca []byte, hosts []string, token func(context.Context) (string, error)) error
 }
 
 // Enclosure is one run's wall, built. The session prepares it as the run opens and
