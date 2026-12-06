@@ -246,6 +246,12 @@ func TestAFetchThatFailsEndsItsStep(t *testing.T) {
 			"the image " + pinned + " runs as root; a run's image runs as the wall's user: image_user_root: " + pinned},
 		{"an image its registry does not have", refusals.New(refusals.ImageMissing, []string{pinned}, "the image %s is not in its registry", pinned), false, "failed",
 			"the image " + pinned + " is not in its registry: image_missing: " + pinned},
+		{"a pull its registry denies", refusals.New(refusals.ImageAccessDenied, []string{pinned}, "Give the run a credential that may pull %s: its registry denied the engine's pull (x)", pinned), false, "failed",
+			"Give the run a credential that may pull " + pinned + ": its registry denied the engine's pull (x): image_access_denied: " + pinned},
+		{"a pull its registry rate limits", refusals.New(refusals.ImageRateLimited, []string{pinned}, "Run again once the rate limit of the registry of %s resets: the engine's pull got 429 (x)", pinned), false, "failed",
+			"Run again once the rate limit of the registry of " + pinned + " resets: the engine's pull got 429 (x): image_rate_limited: " + pinned},
+		{"a pull that does not reach its registry", refusals.New(refusals.ImageRegistryUnreachable, []string{pinned}, "Check that the engine reaches the registry of %s: the engine's pull failed (x)", pinned), false, "failed",
+			"Check that the engine reaches the registry of " + pinned + ": the engine's pull failed (x): image_registry_unreachable: " + pinned},
 		{"a pull whose context ends", context.Canceled, true, "cancelled", "context canceled"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -271,16 +277,14 @@ func TestAFetchThatFailsEndsItsStep(t *testing.T) {
 				t.Fatal(err)
 			}
 			err = r.FetchImage(ctx)
-			var ref *session.Refusal
+			var ref, wanted *session.Refusal
 			switch {
 			case err == nil:
 				t.Fatal("the fetch returned no error")
 			case strings.Contains(err.Error(), enginePassword):
 				t.Errorf("the error contains the password: %v", err)
-			case c.name == "an image whose user is root" && (!errors.As(err, &ref) || ref.Code != refusals.ImageUserRoot):
-				t.Errorf("the refusal: %v", err)
-			case c.name == "an image its registry does not have" && (!errors.As(err, &ref) || ref.Code != refusals.ImageMissing):
-				t.Errorf("the refusal: %v", err)
+			case errors.As(c.err, &wanted) && (!errors.As(err, &ref) || ref.Code != wanted.Code || !slices.Equal(ref.Names, wanted.Names)):
+				t.Errorf("the refusal: %v, want %s", err, wanted.Code)
 			}
 			if conn, err := net.Dial("tcp", addr); err == nil {
 				conn.Close()
@@ -594,5 +598,54 @@ func TestTheEnginesPullGetsAFreshTokenEachTime(t *testing.T) {
 				noSecretIn(t, registryToken, closed.Dir, g, reports())
 			})
 		}
+	}
+}
+
+// TestThePullsTokenIsChecked pins the token the engine's pull asks for: a token shorter
+// than 16 characters, or not of a bearer token's shape, is an error that names the
+// realm, before the run's masker gets it; and a realm that fails at the pull names the
+// pull, not the check, in its refusal.
+func TestThePullsTokenIsChecked(t *testing.T) {
+	notBearer := "Check the token realm at auth.registry.example: its token for the pull of the image " + pinned + " is not a bearer token of 16 characters or more."
+	for _, c := range []struct {
+		name string
+		reg  *scripted
+		want string
+		code string
+	}{
+		{name: "a short token", reg: &scripted{status: 401, withToken: 200, challenge: bearer, laterToken: "unauthorized"}, want: notBearer},
+		{name: "a token with a space", reg: &scripted{status: 401, withToken: 200, challenge: bearer, laterToken: "manifest unknown to registry"}, want: notBearer},
+		{name: "a realm that returns 401 at the pull", reg: &scripted{status: 401, withToken: 200, challenge: bearer, laterStatus: 401}, code: refusals.ImageAccessDenied,
+			want: "Give the run a credential for auth.registry.example that may pull " + pinned + ": the token realm returned 401 to the pull of the image"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			registry := startRegistry(c.reg)
+			defer registry.Close()
+			defer session.SetManifestRoots(session.SetManifestRoots(registry.ca))
+			sp, g := specGateway(t, "FAKE_EXIT=0")
+			g.OnConnect(func(string) string { return registry.addr() })
+			byReference(g)
+			w := &pullingWall{}
+			w.during = func(ctx context.Context) error {
+				_, err := w.tokens[0](ctx)
+				return err
+			}
+			sp.Wall, sp.Image, sp.ImagesAllow = w, "example.com/agent:1", []string{"registry.example/"}
+			sp.EngineProxy = &session.EngineProxy{Addr: freeLoopback(t), Password: enginePassword}
+			ctx := context.Background()
+			r, err := session.Open(ctx, opened(sp))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer r.Close(ctx, session.Outcome{State: event.StateFailed, ExitCode: -1})
+			err = r.FetchImage(ctx)
+			var ref *session.Refusal
+			switch {
+			case c.code == "" && (err == nil || errors.As(err, &ref) || err.Error() != c.want):
+				t.Errorf("the fetch: %v\nwant %s", err, c.want)
+			case c.code != "" && (!errors.As(err, &ref) || ref.Code != c.code || ref.Detail != c.want):
+				t.Errorf("the fetch: %v\nwant %s with the detail %s", err, c.code, c.want)
+			}
+		})
 	}
 }

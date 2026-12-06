@@ -125,6 +125,10 @@ type scripted struct {
 	// numbered has the realm give registryToken with the number of its answer after it,
 	// so each token differs, and the manifest take each as registryToken.
 	numbered bool
+	// laterStatus, when set, is the realm's answer after its first; laterToken, when
+	// set, the token of each such answer.
+	laterStatus int
+	laterToken  string
 	// heads are the HEADs, each with its Authorization; realm the realm's queries, each
 	// with its Authorization.
 	heads, realm []string
@@ -135,6 +139,14 @@ func (s *scripted) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer s.mu.Unlock()
 	if r.URL.Path == "/token" {
 		s.realm = append(s.realm, r.URL.RawQuery+" "+r.Header.Get("Authorization"))
+		if len(s.realm) > 1 && s.laterStatus != 0 {
+			w.WriteHeader(s.laterStatus)
+			return
+		}
+		if len(s.realm) > 1 && s.laterToken != "" {
+			json.NewEncoder(w).Encode(map[string]string{"token": s.laterToken})
+			return
+		}
 		if s.realmStatus != 0 {
 			if s.retryAfter != "" {
 				w.Header().Set("Retry-After", s.retryAfter)

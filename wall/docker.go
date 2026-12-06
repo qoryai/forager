@@ -212,7 +212,7 @@ func (d *Docker) Files() []string {
 		if abs, err := filepath.Abs(conf); err == nil {
 			out = append(out, abs)
 		}
-	} else if home, err := os.UserHomeDir(); err == nil {
+	} else if home, err := homeDir(); err == nil {
 		out = append(out, filepath.Join(home, ".docker"))
 	}
 	return out
@@ -620,23 +620,84 @@ func (e *dockerEnclosure) pull(ctx context.Context) error {
 	return nil
 }
 
-// fetch runs docker pull of the run's image, [dockerEnclosure.pullImage]. A pull whose output shows that the image's
-// registry has no manifest of the reference, or no repository of its name, [imageMissing],
-// is image_missing, with the reference as its name; when the engine pulls from the
-// image's registry alone, any other failure, such as a denied pull, an unreachable
-// registry or a timeout, is the pull's error. On the containerd image store of Docker
-// Engine 29 (containerd 2.x), a 404 from a mirror is image_missing when the upstream
-// cannot be reached or its authorization fails; a 403 or another error status from the
-// upstream is a failure with no code. The classic image store, and containerd 1.7 in
-// Docker 26 and 27, return the upstream's error.
+// fetch runs docker pull of the run's image, [dockerEnclosure.pullImage]. A pull whose
+// output shows that the image's registry has no manifest of the reference, or no
+// repository of its name, [imageMissing], is image_missing, with the reference as its
+// name. Any other failure whose output the engine wrote, "Error response from daemon",
+// is read for its kind, as the session's check of the manifest reads its answers
+// ([pullFailure]): a denied pull, after the second pull with a fresh token, is
+// image_access_denied, a rate limit image_rate_limited, and a registry the engine does
+// not reach, by DNS, connection, TLS or time, image_registry_unreachable, each a
+// refusal whose name is the reference and whose detail starts with what to fix. A pull
+// whose context ended, and any other failure, such as a missing layer or platform or a
+// proxy that refused the engine, is the pull's error. On the containerd image store of
+// Docker Engine 29 (containerd 2.x), a 404 from a mirror is image_missing when the
+// upstream cannot be reached or its authorization fails. The classic image store, and
+// containerd 1.7 in Docker 26 and 27, return the upstream's error.
 func (e *dockerEnclosure) fetch(ctx context.Context) error {
 	out, err := e.pullImage(ctx)
-	if err != nil && imageMissing(out) {
-		image := accesskey.ShownName(policy.ImageWithoutUserInfo(e.req.Image), false)
+	if err == nil {
+		return nil
+	}
+	image := accesskey.ShownName(policy.ImageWithoutUserInfo(e.req.Image), false)
+	if imageMissing(out) {
 		return refusal.New(refusal.ImageMissing, []string{image}, "the image %s is not in its registry", image)
+	}
+	if ctx.Err() != nil {
+		return err
+	}
+	said := accesskey.ShownValue(e.withoutLogins(lastLine(out)), false)
+	switch pullFailure(out) {
+	case refusal.ImageAccessDenied:
+		return refusal.New(refusal.ImageAccessDenied, []string{image}, "Give the run a credential that may pull %s: its registry denied the engine's pull (%s)", image, said)
+	case refusal.ImageRateLimited:
+		return refusal.New(refusal.ImageRateLimited, []string{image}, "Run again once the rate limit of the registry of %s resets, or give the run a credential with a higher limit: the engine's pull got 429 (%s)", image, said)
+	case refusal.ImageRegistryUnreachable:
+		return refusal.New(refusal.ImageRegistryUnreachable, []string{image}, "Check that the engine reaches the registry of %s: the engine's pull failed (%s)", image, said)
 	}
 	return err
 }
+
+// lastLine is the last line of out that is not empty, trimmed.
+func lastLine(out []byte) string {
+	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	return strings.TrimSpace(lines[len(lines)-1])
+}
+
+// pullFailure is the image code of a failed docker pull's output, empty for none. Only
+// a line the engine wrote, "Error response from daemon", has one, so a failure to
+// reach the engine itself has none. In this order: a rate limit, 429, "toomanyrequests",
+// "too many requests" or "rate limit", is image_rate_limited; a 401, [unauthorized], or
+// a denial, such as "pull access denied", "denied: " or "403 Forbidden", but not a
+// file's "permission denied", is image_access_denied; and a request that did not
+// reach the registry, [unreachedPull], is image_registry_unreachable, unless the
+// engine's proxy refused it, "proxyconnect", whose fix is at the proxy.
+func pullFailure(out []byte) string {
+	switch {
+	case !bytes.Contains(out, []byte("Error response from daemon")):
+		return ""
+	case rateLimitedPull.Match(out):
+		return refusal.ImageRateLimited
+	case unauthorized(out) || deniedPull.Match(out):
+		return refusal.ImageAccessDenied
+	case unreachedPull.Match(out) && !bytes.Contains(out, []byte("proxyconnect")):
+		return refusal.ImageRegistryUnreachable
+	}
+	return ""
+}
+
+// What docker pull prints, Docker Engine 26 to 29, for a rate limit, a denial and a
+// registry it does not reach. The containerd image store prints the status of a
+// request with no body, "429 Too Many Requests" or "403 Forbidden", and the registry's
+// message of one with a body; the classic store prints the error code first, such as
+// "toomanyrequests: " or "denied: ". A request that did not reach the registry shows
+// Go's error of the dial, the name lookup, the TLS handshake or the time out.
+var (
+	rateLimitedPull = regexp.MustCompile(`(?i)\b429\b|\btoomanyrequests\b|\btoo many requests\b|\brate limit\b`)
+	deniedPull      = regexp.MustCompile(`(?i)\baccess denied\b|access to the resource is denied|\bdenied: |\bforbidden\b`)
+	unreachedPull   = regexp.MustCompile(`(?i)\bdial tcp\b|connection refused|connection reset|no such host|server misbehaving|network is unreachable|i/o timeout|` +
+		`\btls: |\bx509: |TLS handshake timeout|Client\.Timeout exceeded|request canceled while waiting for connection`)
+)
 
 // What docker pull prints, Docker Engine 26 to 29, when the image's registry has no
 // manifest of it. With the classic image store (moby's distribution/errors.go), the line
@@ -675,8 +736,8 @@ func imageMissing(out []byte) bool {
 // the image's /etc/passwd from, in deferred calls that also run on a panic. A host that
 // cannot be a directory name, such as a *. pattern, gets no certificate. The engine
 // reads a host's directory at each pull, so the run's certificate is trusted for the
-// pull alone. With token, docker pull gets the bearer token in a configuration of its
-// own, [dockerEnclosure.pullImage].
+// pull alone. With token, docker pull gets the bearer token in a config.json made for
+// that pull, [dockerEnclosure.pullImage].
 func (d *Docker) Pull(ctx context.Context, req Request, ca []byte, hosts []string, token func(context.Context) (string, error)) (err error) {
 	sys, user, err := d.checked(req)
 	if err != nil || !req.Pull {

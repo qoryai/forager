@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"os/user"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -93,6 +94,7 @@ func TestDockerHandsThePullTheTokenItGets(t *testing.T) {
 	}{
 		{name: "a pull that passes", image: byReference, key: "registry.example", calls: 1},
 		{name: "Docker Hub", image: hub, key: "https://index.docker.io/v1/", calls: 1},
+		{name: "a reference with user information", image: "user:secret@" + byReference, key: "registry.example", calls: 1},
 		{name: "a 401, then a pull that passes", image: byReference, outs: []string{headUnauthorized}, key: "registry.example", calls: 2},
 		{name: "a 401 on the classic store, then a pull that passes", image: byReference, outs: []string{classicUnauthorized}, key: "registry.example", calls: 2},
 		{name: "a 401 twice", image: byReference, outs: []string{headUnauthorized, headUnauthorized + "Bearer tok-2\n"}, key: "registry.example", calls: 2, fails: true},
@@ -108,6 +110,11 @@ func TestDockerHandsThePullTheTokenItGets(t *testing.T) {
 			}
 			if err != nil && strings.Contains(err.Error(), "tok-") {
 				t.Errorf("the error shows the token: %v", err)
+			}
+			var refused *accesskey.Refusal
+			var hidden *hiddenError
+			if err != nil && !errors.As(err, &refused) && (!errors.As(err, &hidden) || hidden.Unwrap() == nil) {
+				t.Errorf("the error with the token hidden wraps nothing: %v", err)
 			}
 			if src.calls != c.calls || len(rec.pulled) != c.calls || strings.Count(strings.Join(rec.lines, "\n"), "docker pull "+c.image) != c.calls {
 				t.Fatalf("%d tokens and %d pulls with a configuration, want %d:\n%s", src.calls, len(rec.pulled), c.calls, strings.Join(rec.lines, "\n"))
@@ -176,7 +183,7 @@ func jsonEqual(a, b any) bool {
 }
 
 // TestDockerKeepsTheEngineForAPullWithAToken pins the engine a pull with a token
-// reaches: with no recorded selection, Forager's own engine variables, DOCKER_HOST
+// reaches: with no recorded selection, the engine variables of Forager's environment, DOCKER_HOST
 // among them; the configuration's contexts, linked; and its currentContext when no
 // variable names the engine, none when DOCKER_CONTEXT does. With a recorded selection,
 // the selection, its DOCKER_CONFIG replaced. The TLS files stay the configuration's:
@@ -186,7 +193,7 @@ func TestDockerKeepsTheEngineForAPullWithAToken(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(conf, "contexts"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(conf, "config.json"), []byte(`{"currentContext":"remote","auths":{"registry.example":{"auth":"dXNlcjpwYXNz"}}}`), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(conf, "config.json"), []byte(`{"currentContext":"remote","HttpHeaders":{"X-Engine-Gate":"walltest"},"auths":{"registry.example":{"auth":"dXNlcjpwYXNz"}}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	noEngineVariables(t)
@@ -208,9 +215,17 @@ func TestDockerKeepsTheEngineForAPullWithAToken(t *testing.T) {
 		return rec.pulled[0]
 	}
 	p := pull(nil)
-	if p.contexts != filepath.Join(conf, "contexts") || !strings.Contains(p.config, `"currentContext":"remote"`) || strings.Contains(p.config, "dXNlcjpwYXNz") {
+	if p.contexts != filepath.Join(conf, "contexts") || !strings.Contains(p.config, `"currentContext":"remote"`) || strings.Contains(p.config, "dXNlcjpwYXNz") ||
+		!strings.Contains(p.config, `"HttpHeaders":{"X-Engine-Gate":"walltest"}`) {
 		t.Errorf("no variable names the engine: contexts %q, config.json %s", p.contexts, p.config)
 	}
+	// A relative DOCKER_CONFIG links the contexts by their absolute path.
+	t.Chdir(filepath.Dir(conf))
+	t.Setenv("DOCKER_CONFIG", filepath.Base(conf))
+	if p = pull(nil); p.contexts != filepath.Join(conf, "contexts") || !slices.Contains(p.env, "DOCKER_CERT_PATH="+conf) {
+		t.Errorf("a relative DOCKER_CONFIG: contexts %q, the selection %q", p.contexts, p.env)
+	}
+	t.Setenv("DOCKER_CONFIG", conf)
 	t.Setenv("DOCKER_HOST", "tcp://192.0.2.20:2376")
 	p = pull(nil)
 	if !slices.Contains(p.env, "DOCKER_HOST=tcp://192.0.2.20:2376") || strings.Contains(p.config, "currentContext") || slices.Contains(p.env, "DOCKER_CONFIG="+conf) {
@@ -223,6 +238,32 @@ func TestDockerKeepsTheEngineForAPullWithAToken(t *testing.T) {
 	p = pull([]string{"DOCKER_CONFIG=" + conf, "DOCKER_CONTEXT=remote", "DOCKER_TLS_VERIFY=1"})
 	if want := []string{"DOCKER_CONTEXT=remote", "DOCKER_TLS_VERIFY=1", "DOCKER_CERT_PATH=" + conf, "DOCKER_CONFIG=" + p.dir, "DOCKER_AUTH_CONFIG="}; !slices.Equal(p.env, want) || strings.Contains(p.config, "currentContext") || p.contexts != filepath.Join(conf, "contexts") {
 		t.Errorf("a recorded selection: %q, want %q; config.json %s, contexts %q", p.env, want, p.config, p.contexts)
+	}
+}
+
+// TestDockerFindsTheConfigurationWithNoHome pins a pull with a token where HOME is
+// unset: the docker command's configuration is in .docker of the home of the user's
+// entry in the system's user database, as the command finds it, and the pull's TLS
+// files stay there.
+func TestDockerFindsTheConfigurationWithNoHome(t *testing.T) {
+	u, err := user.Current()
+	if err != nil || u.HomeDir == "" {
+		t.Skipf("this user has no home in the user database: %v", err)
+	}
+	noEngineVariables(t)
+	t.Setenv("HOME", "")
+	os.Unsetenv("HOME")
+	rec := &recorder{t: t, gateway: "172.30.0.1", uid: 1000, user: `"1000:1000"`}
+	d := &Docker{Helper: "/h", RelayArgs: []string{"relay"}, sys: rec}
+	src := &tokens{values: []string{"tok-1"}}
+	if err := d.Pull(context.Background(), Request{RunID: runID, Image: byReference, RelayImage: "example.com/agent:1", Pull: true}, nil, nil, src.get); err != nil {
+		t.Fatal(err)
+	}
+	if want := "DOCKER_CERT_PATH=" + filepath.Join(u.HomeDir, ".docker"); len(rec.pulled) != 1 || !slices.Contains(rec.pulled[0].env, want) {
+		t.Errorf("the pulls %+v, want one with %s", rec.pulled, want)
+	}
+	if got := d.Files(); !slices.Contains(got, filepath.Join(u.HomeDir, ".docker")) {
+		t.Errorf("the adapter's files %q leave out %s", got, filepath.Join(u.HomeDir, ".docker"))
 	}
 }
 
@@ -248,8 +289,9 @@ func TestDockerRemovesThePullsTokenOnAPanic(t *testing.T) {
 
 // TestDockerKnowsAnUnauthorizedPull pins the lines that make a pull with a token get a
 // fresh one: Docker Engine 29's for a 401 to a HEAD, and to a GET with the error body of
-// registry:2 and Zot, the classic store's UNAUTHORIZED; and not the lines of a missing
-// image, a denied pull, an unreachable registry or a rate limit.
+// registry:2 and Zot or with "not authorized", the classic store's UNAUTHORIZED; and not
+// the lines of a missing image, a denied pull, an unreachable registry, a rate limit or
+// a proxy's 407.
 func TestDockerKnowsAnUnauthorizedPull(t *testing.T) {
 	for _, c := range []struct {
 		out  string
@@ -259,12 +301,15 @@ func TestDockerKnowsAnUnauthorizedPull(t *testing.T) {
 		{"Error response from daemon: error from registry: authentication required\n", true},
 		{"Error response from daemon: error from registry: authentication required - [map[Action:pull Class: Name:agents/app Type:repository]]\n", true},
 		{classicUnauthorized, true},
+		{"Error response from daemon: error from registry: access to the requested resource is not authorized\n", true},
 		{`Error response from daemon: failed to resolve reference "` + byReference + `": ` + byReference + ": not found\n", false},
 		{"Error response from daemon: error from registry: requested access to the resource is denied\n", false},
 		{`Error response from daemon: Get "https://registry.example/v2/": dial tcp 192.0.2.10:443: connect: connection refused` + "\n", false},
 		{"Error response from daemon: error from registry: toomanyrequests: rate limit exceeded\n", false},
+		{`Error response from daemon: Get "https://registry.example/v2/": Proxy Authentication Required` + "\n", false},
+		{"Error response from daemon: 407 Proxy Authentication Required\n", false},
 	} {
-		if got := unauthorizedPull.MatchString(c.out); got != c.want {
+		if got := unauthorized([]byte(c.out)); got != c.want {
 			t.Errorf("%q: %v, want %v", c.out, got, c.want)
 		}
 	}

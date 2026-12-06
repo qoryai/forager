@@ -125,18 +125,20 @@ type Request struct {
 // Puller is a wall that fetches a run's image by reference, for a [Request] with Pull,
 // before the enclosure starts the first container of it: the engine pulls it, also when
 // it holds it by that digest, and an image whose user is root is refused, image_user_root.
-// An image its registry does not have is refused too, image_missing. The session runs
-// Pull as the run's image step.
+// An image its registry does not have is refused too, image_missing; a pull its
+// registry denies is image_access_denied, a rate limit image_rate_limited, and a
+// registry the engine does not reach image_registry_unreachable. The session runs Pull
+// as the run's image step.
 type Puller interface {
 	// Pull fetches req.Image; a request without Pull fetches nothing. With ca, the run's
 	// certificate as PEM, the engine trusts ca for the registry host of req.Image and for
 	// each of hosts during the pull alone: Pull removes the files that make the engine
 	// trust it before it returns, also when the pull fails or ctx ends. With token, Pull
 	// calls it right before each pull and gives the engine what it returns as the bearer
-	// token of the image's registry, so the engine asks no token realm; a pull the
-	// registry answers 401 gets a fresh token and runs once more. An empty token, or a
-	// nil token, is a pull with none. The token is a secret: it is in no command line,
-	// no error and no file that Pull leaves.
+	// token of the image's registry, so the engine asks no token realm; a pull whose
+	// output says unauthorized, not authorized or authentication required gets a fresh
+	// token and runs once more. An empty token, or a nil token, is a pull with none. The
+	// token is a secret: it is in no command line, no error and no file that Pull leaves.
 	Pull(ctx context.Context, req Request, ca []byte, hosts []string, token func(context.Context) (string, error)) error
 }
 

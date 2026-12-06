@@ -7496,8 +7496,11 @@ credential; on its containerd image store this is unverified. For a registry tha
 asks for a token, the session gets a fresh one through the run's proxy right before each
 pull, from the realm of the registry's challenge with its `service` and the scope
 `repository:<repository>:pull`, and the Docker wall hands it to the engine as the
-registry's bearer token, so the engine asks no token realm. A pull the registry answers
-`401` gets a fresh token and runs once more. Without
+registry's bearer token, so the engine asks no token realm. A pull whose output says
+`unauthorized`, `not authorized` or `authentication required` gets a fresh token and
+runs once more. A pull that fails is refused with the image code the check would give:
+`image_access_denied` for a denied pull, `image_rate_limited` for a rate limit, and
+`image_registry_unreachable` for a registry the engine does not reach. Without
 `EngineProxy` the engine pulls over the machine's network. The password and the token
 are in no event, no record and no error line. With `EngineProxy` the Docker wall starts no pull outside
 the run's image step, also none of an image the machine defines: the session sets

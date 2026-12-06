@@ -1058,7 +1058,11 @@ does not reach, by DNS, connection, TLS or time, is `image_registry_unreachable`
 contract's §Images, An image pulled through the gateway, lists the cases.
 Then the wall pulls the image, also when the engine holds it by that digest, and the
 engine fetches the layers it lacks: through the run's proxy with an engine proxy,
-otherwise over the machine's network with the engine's credentials. The wall refuses
+otherwise over the machine's network with the engine's credentials. A pull that fails
+gets the same codes from what the engine prints: a denied pull is
+`image_access_denied`, a rate limit `image_rate_limited`, and a registry the engine does
+not reach `image_registry_unreachable`. Any other failure of the pull, such as a
+missing layer, has no code. The wall refuses
 with `image_user_root` an image whose user is root: no user, `root`, uid 0, or a name the image's `/etc/passwd` maps to
 uid 0. An image whose user is a name its `/etc/passwd` does not map, or that has no
 `/etc/passwd`, is refused the same way, since its user cannot be checked: give the user
@@ -1133,8 +1137,11 @@ registry's challenge, with the challenge's `service` and the scope
 engine sends the token to the registry and asks no token endpoint. So the token
 endpoint needs no `certs.d` file. This matters because Docker Engine's containerd image
 store fetches a token with a client that trusts only the system's authorities. A pull
-the registry answers `401`, such as for a token that expired, gets a fresh token and
-runs once more. The wall removes the directory after the pull, also when it fails. The
+whose output says `unauthorized`, `not authorized` or `authentication required`, such
+as for a token that expired, gets a fresh token and runs once more. The engine cannot
+renew a token it was given, so a pull that takes longer than two lifetimes of the
+registry's token fails: a registry whose tokens last less than the pull takes can fail
+a long pull. The wall removes the directory after the pull, also when it fails. The
 engine stays the one the wall selected: the directory links to the contexts of the
 docker command's configuration, and the pull reads its TLS files where it read them
 before. The token is in no command line, error or record. A

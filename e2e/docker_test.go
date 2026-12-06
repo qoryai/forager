@@ -288,8 +288,9 @@ func neverPullsMissing(t *testing.T, command, helper, base string) {
 // test's under two names, removes it from the engine and pulls it by the first name's
 // digest, the way a workflow pulls a private image before a run, and then removes the
 // registry. The wall's enclosure, prepared and wrapped with no Pull, starts the image
-// by the name it was pulled by with no registry to ask. Its Pull fails in docker pull,
-// since the engine reaches for the registry on both image stores; that shows contact
+// by the name it was pulled by with no registry to ask. Its Pull fails in docker pull
+// with image_registry_unreachable, since the engine reaches for the registry on both
+// image stores; that shows contact
 // alone, not a request for the manifest, which the session's check makes before a run
 // (e2e.go, byReference). The same content by the other name, which the engine does not
 // hold by that name, is refused at the wrap that would start its first container, and
@@ -365,8 +366,8 @@ func heldWithoutRegistry(t *testing.T, command, helper, base string) {
 	var refused *accesskey.Refusal
 	if err := w.Pull(context.Background(), heldReq, nil, nil, nil); err == nil {
 		t.Errorf("%s, held, was pulled with no registry to reach", held)
-	} else if errors.As(err, &refused) || !strings.Contains(err.Error(), " pull") {
-		t.Errorf("the pull of %s, held, failed other than in docker pull: %v", held, err)
+	} else if !errors.As(err, &refused) || refused.Code != refusal.ImageRegistryUnreachable || !strings.Contains(err.Error(), " pull") {
+		t.Errorf("the pull of %s, held, with no registry to reach: %v, want image_registry_unreachable from docker pull", held, err)
 	}
 	req := wall.Request{RunID: fmt.Sprintf("walltest-held-%d-%d", os.Getpid(), time.Now().UnixNano()), Image: notHeld, RelayImage: base, Pull: true}
 	unheldWrapIsRefused(t, w, req)
@@ -455,8 +456,8 @@ func pullThenPrepare(t *testing.T, command, helper, base string) {
 // that allows deletes, removes it from the engine, and deletes its manifest from the
 // registry. Pull refuses with image_missing a digest the repository does not have, a
 // repository the registry does not have and the deleted digest, each with the
-// reference as its name; a registry address with no listener is the pull's error, with
-// no code.
+// reference as its name; a registry address with no listener is
+// image_registry_unreachable.
 func pullMissing(t *testing.T, command, helper, base string) {
 	name := fmt.Sprintf("qory-walltest-missing-registry-%d", os.Getpid())
 	if out, err := exec.Command(command, "run", "--detach", "--rm", "--name", name, "--publish", "127.0.0.1::5000",
@@ -521,8 +522,8 @@ func pullMissing(t *testing.T, command, helper, base string) {
 	}
 	unreachable := "localhost:1/walltest-missing/app" + zero
 	var r *accesskey.Refusal
-	if err := pull(unreachable); err == nil || errors.As(err, &r) {
-		t.Errorf("the pull of %s, a registry address with no listener: %v, want the pull's error", unreachable, err)
+	if err := pull(unreachable); !errors.As(err, &r) || r.Code != refusal.ImageRegistryUnreachable || !slices.Equal(r.Names, []string{unreachable}) {
+		t.Errorf("the pull of %s, a registry address with no listener: %v, want image_registry_unreachable", unreachable, err)
 	}
 }
 

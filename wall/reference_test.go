@@ -188,8 +188,12 @@ func TestDockerLeavesNothingWhenTheFetchFails(t *testing.T) {
 
 // TestDockerRefusesAnImageItsRegistryDoesNotHave pins what docker pull prints when it
 // fails: an image whose registry has no manifest of the digest, or no repository of the
-// name, is image_missing, with the reference as its name; a denied pull, an unreachable
-// registry, a timeout, a missing layer and a missing platform are the pull's error.
+// name, is image_missing, with the reference as its name; a denied pull is
+// image_access_denied, a rate limit image_rate_limited, and an unreachable registry or
+// a timeout image_registry_unreachable, each with the reference as its name and the
+// engine's line in its detail; a missing layer, a missing platform, a proxy that
+// refuses the engine, a proxy's 407 and an engine the command does not reach are the
+// pull's error.
 // Docker Engine 29.8.2's lines, containerd image store, are recorded against registry:2
 // and Zot on a test machine: a digest or a tag the repository does not have, a
 // repository the registry does not have and a deleted digest print the same line, the
@@ -206,25 +210,43 @@ func TestDockerRefusesAnImageItsRegistryDoesNotHave(t *testing.T) {
 		return `Error response from daemon: failed to resolve reference "` + byReference + `": ` + tail + "\n"
 	}
 	head := `Head "https://registry.example/v2/agents/app/manifests/sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef": `
+	status := "unexpected status from HEAD request to https://registry.example/v2/agents/app/manifests/sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef: "
+	const (
+		missing     = refusal.ImageMissing
+		denied      = refusal.ImageAccessDenied
+		limited     = refusal.ImageRateLimited
+		unreachable = refusal.ImageRegistryUnreachable
+	)
 	for _, c := range []struct {
-		name, out string
-		missing   bool
+		name, out, code string
 	}{
-		{"29, a digest, repository or deleted digest the registry lacks", resolve(byReference + ": not found"), true},
-		{"29, not found with another reference", resolve(name + "@sha256:" + strings.Repeat("f", 64) + ": not found"), false},
-		{"29, no login", resolve("pull access denied, repository does not exist or may require authorization: authorization failed: no basic auth credentials"), false},
-		{"29, a token's 401", "Error response from daemon: pull access denied for " + name + ", repository does not exist or may require 'docker login'\n", false},
-		{"29, DENIED", "Error response from daemon: error from registry: requested access to the resource is denied\n", false},
-		{"29, unreachable", resolve("failed to do request: " + head + "dial tcp 192.0.2.10:443: connect: connection refused"), false},
-		{"29, a timeout", resolve("failed to do request: " + head + "dial tcp 192.0.2.10:443: i/o timeout"), false},
-		{"29, a missing layer", "Error response from daemon: failed to copy: httpReadSeeker: failed open: content at https://registry.example/v2/agents/app/blobs/sha256:89abcdef0123456789abcdef0123456789abcdef0123456789abcdef01234567 not found: not found\n", false},
-		{"29, no manifest for the platform", "Error response from daemon: no matching manifest for linux/arm64/v8 in the manifest list entries: no match for platform in manifest: not found\n", false},
-		{"26, MANIFEST_UNKNOWN", "Error response from daemon: manifest for " + byReference + " not found: manifest unknown: manifest unknown\n", true},
-		{"26, NAME_UNKNOWN", "Error response from daemon: repository " + name + " not found: name unknown: repository name not known to registry\n", true},
-		{"26, DENIED", "Error response from daemon: pull access denied for " + name + ", repository does not exist or may require 'docker login': denied: requested access to the resource is denied\n", false},
-		{"26, UNAUTHORIZED", "Error response from daemon: unauthorized: authentication required\n", false},
-		{"26, unreachable", `Error response from daemon: Get "https://registry.example/v2/": dial tcp 192.0.2.10:443: connect: connection refused` + "\n", false},
-		{"26, a timeout", `Error response from daemon: Get "https://registry.example/v2/": net/http: request canceled while waiting for connection (Client.Timeout exceeded while awaiting headers)` + "\n", false},
+		{"29, a digest, repository or deleted digest the registry lacks", resolve(byReference + ": not found"), missing},
+		{"29, not found with another reference", resolve(name + "@sha256:" + strings.Repeat("f", 64) + ": not found"), ""},
+		{"29, no login", resolve("pull access denied, repository does not exist or may require authorization: authorization failed: no basic auth credentials"), denied},
+		{"29, a token's 401", "Error response from daemon: pull access denied for " + name + ", repository does not exist or may require 'docker login'\n", denied},
+		{"29, a 401 to the HEAD", "Error response from daemon: unknown: " + strings.TrimPrefix(resolve(status+"401 Unauthorized"), "Error response from daemon: "), denied},
+		{"29, a 401 with the registry's message", "Error response from daemon: error from registry: authentication required\n", denied},
+		{"29, DENIED", "Error response from daemon: error from registry: requested access to the resource is denied\n", denied},
+		{"29, a 403 to the HEAD", resolve(status + "403 Forbidden"), denied},
+		{"29, a 429 to the HEAD", resolve(status + "429 Too Many Requests"), limited},
+		{"29, a rate limit with the registry's message", "Error response from daemon: error from registry: You have reached your pull rate limit.\n", limited},
+		{"29, unreachable", resolve("failed to do request: " + head + "dial tcp 192.0.2.10:443: connect: connection refused"), unreachable},
+		{"29, a timeout", resolve("failed to do request: " + head + "dial tcp 192.0.2.10:443: i/o timeout"), unreachable},
+		{"29, a host that does not resolve", resolve("failed to do request: " + head + "dial tcp: lookup registry.example on 127.0.0.53:53: no such host"), unreachable},
+		{"29, a certificate the engine does not trust", resolve("failed to do request: " + head + "tls: failed to verify certificate: x509: certificate signed by unknown authority"), unreachable},
+		{"29, a proxy that refuses the engine", resolve("failed to do request: " + head + "proxyconnect tcp: dial tcp 127.0.0.1:3129: connect: connection refused"), ""},
+		{"29, a proxy's 407", resolve("failed to do request: " + head + "Proxy Authentication Required"), ""},
+		{"29, a missing layer", "Error response from daemon: failed to copy: httpReadSeeker: failed open: content at https://registry.example/v2/agents/app/blobs/sha256:89abcdef0123456789abcdef0123456789abcdef0123456789abcdef01234567 not found: not found\n", ""},
+		{"29, no manifest for the platform", "Error response from daemon: no matching manifest for linux/arm64/v8 in the manifest list entries: no match for platform in manifest: not found\n", ""},
+		{"29, a file the engine may not write", "Error response from daemon: failed to register layer: open /var/lib/docker/tmp/x: permission denied\n", ""},
+		{"no engine", "permission denied while trying to connect to the docker API at unix:///var/run/docker.sock\n", ""},
+		{"26, MANIFEST_UNKNOWN", "Error response from daemon: manifest for " + byReference + " not found: manifest unknown: manifest unknown\n", missing},
+		{"26, NAME_UNKNOWN", "Error response from daemon: repository " + name + " not found: name unknown: repository name not known to registry\n", missing},
+		{"26, DENIED", "Error response from daemon: pull access denied for " + name + ", repository does not exist or may require 'docker login': denied: requested access to the resource is denied\n", denied},
+		{"26, UNAUTHORIZED", "Error response from daemon: unauthorized: authentication required\n", denied},
+		{"26, TOOMANYREQUESTS", "Error response from daemon: toomanyrequests: You have reached your pull rate limit.\n", limited},
+		{"26, unreachable", `Error response from daemon: Get "https://registry.example/v2/": dial tcp 192.0.2.10:443: connect: connection refused` + "\n", unreachable},
+		{"26, a timeout", `Error response from daemon: Get "https://registry.example/v2/": net/http: request canceled while waiting for connection (Client.Timeout exceeded while awaiting headers)` + "\n", unreachable},
 	} {
 		for _, held := range []bool{false, true} {
 			rec := &recorder{t: t, gateway: "172.30.0.1", uid: 1000, user: `"1000:1000"`, fail: "docker pull", failOut: c.out}
@@ -234,16 +256,35 @@ func TestDockerRefusesAnImageItsRegistryDoesNotHave(t *testing.T) {
 			d := &Docker{Helper: "/h", RelayArgs: []string{"relay"}, sys: rec}
 			err := d.Pull(context.Background(), Request{RunID: runID, Image: byReference, RelayImage: "example.com/agent:1", Pull: true}, nil, nil, nil)
 			var r *accesskey.Refusal
+			line := strings.TrimSpace(c.out)
 			switch {
 			case len(rec.lines) != 1 || at(rec.lines, "docker pull "+byReference) != 0:
 				t.Errorf("%s, held %v: not the pull alone:\n%s", c.name, held, strings.Join(rec.lines, "\n"))
-			case c.missing && (!errors.As(err, &r) || r.Code != refusal.ImageMissing || !slices.Equal(r.Names, []string{byReference}) ||
+			case c.code == missing && (!errors.As(err, &r) || r.Code != missing || !slices.Equal(r.Names, []string{byReference}) ||
 				r.Detail != "the image "+byReference+" is not in its registry"):
 				t.Errorf("%s, held %v: %v, want image_missing", c.name, held, err)
-			case !c.missing && (err == nil || errors.As(err, &r) || !strings.Contains(err.Error(), "docker pull")):
+			case c.code != "" && c.code != missing && (!errors.As(err, &r) || r.Code != c.code || !slices.Equal(r.Names, []string{byReference}) ||
+				!strings.Contains(r.Detail, byReference) || !strings.HasSuffix(r.Detail, "("+line+")")):
+				t.Errorf("%s, held %v: %v, want %s with the engine's line", c.name, held, err, c.code)
+			case c.code == "" && (err == nil || errors.As(err, &r) || !strings.Contains(err.Error(), "docker pull")):
 				t.Errorf("%s, held %v: %v, want the pull's error", c.name, held, err)
 			}
 		}
+	}
+}
+
+// TestDockerKeepsTheErrorOfAPullWhoseContextEnded pins that a pull whose context ended
+// is the pull's error, with no image code, whatever the engine printed.
+func TestDockerKeepsTheErrorOfAPullWhoseContextEnded(t *testing.T) {
+	rec := &recorder{t: t, gateway: "172.30.0.1", uid: 1000, user: `"1000:1000"`, fail: "docker pull",
+		failOut: `Error response from daemon: Get "https://registry.example/v2/": dial tcp 192.0.2.10:443: i/o timeout` + "\n"}
+	ctx, cancel := context.WithCancel(context.Background())
+	rec.onPull = cancel
+	d := &Docker{Helper: "/h", RelayArgs: []string{"relay"}, sys: rec}
+	err := d.Pull(ctx, Request{RunID: runID, Image: byReference, RelayImage: "example.com/agent:1", Pull: true}, nil, nil, nil)
+	var r *accesskey.Refusal
+	if err == nil || errors.As(err, &r) {
+		t.Errorf("a pull whose context ended: %v, want the pull's error", err)
 	}
 }
 
@@ -837,7 +878,10 @@ func TestTheWallPrintsAnImageWithoutUserInformation(t *testing.T) {
 
 	denied := &recorder{t: t, gateway: "172.30.0.1", uid: 1000, user: `"1000:1000"`, fail: "docker pull",
 		failOut: `Error response from daemon: failed to resolve reference "` + login + byReference + `": unauthorized for ` + login + "registry.example\n"}
-	noLogin("a pull that fails", pull(denied), "docker pull "+byReference+": exit status 1: Error response from daemon: failed to resolve reference \""+byReference+"\": unauthorized for registry.example")
+	noLogin("a denied pull", pull(denied), "its registry denied the engine's pull (Error response from daemon: failed to resolve reference \""+byReference+"\": unauthorized for registry.example)")
+	failing := &recorder{t: t, gateway: "172.30.0.1", uid: 1000, user: `"1000:1000"`, fail: "docker pull",
+		failOut: `Error response from daemon: failed to resolve reference "` + login + byReference + `": told to fail for ` + login + "registry.example\n"}
+	noLogin("a pull that fails", pull(failing), "docker pull "+byReference+": exit status 1: Error response from daemon: failed to resolve reference \""+byReference+"\": told to fail for registry.example")
 
 	root := &recorder{t: t, gateway: "172.30.0.1", uid: 1000, user: `"root"`}
 	err = pull(root)

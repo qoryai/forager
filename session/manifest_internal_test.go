@@ -186,12 +186,12 @@ func TestAFailureAfterTheCallersEndHasNoCode(t *testing.T) {
 	cause := &net.OpError{Op: "dial", Net: "tcp", Err: os.NewSyscallError("connect", syscall.ECONNREFUSED)}
 	c := manifestCheck{host: "registry.example", image: "registry.example/agents/app:1"}
 	var ref *accesskey.Refusal
-	if err := c.failed(context.Background(), c.host, cause); !errors.As(err, &ref) || ref.Code != refusal.ImageRegistryUnreachable {
+	if err := c.failed(context.Background(), c.host, cause, checkAct); !errors.As(err, &ref) || ref.Code != refusal.ImageRegistryUnreachable {
 		t.Errorf("with no end: %v, want image_registry_unreachable", err)
 	}
 	c.ended = func() error { return context.Canceled }
 	want := "Check that registry.example answers through the run's proxy: the check of the image registry.example/agents/app:1 at its registry failed (dial tcp: connect: connection refused)."
-	if err := c.failed(context.Background(), c.host, cause); errors.As(err, &ref) || err.Error() != want {
+	if err := c.failed(context.Background(), c.host, cause, checkAct); errors.As(err, &ref) || err.Error() != want {
 		t.Errorf("after the caller's end: %v\nwant %s with no code", err, want)
 	}
 }

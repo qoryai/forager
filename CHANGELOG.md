@@ -2741,10 +2741,20 @@ release may change what an existing document does, and says so under Upgrading.
   the run's proxy right before each pull, with the `service` of the registry's
   challenge and the scope of a pull of the image's repository. The wall gives it to
   `docker pull` as the registry's `registrytoken`, so the engine asks no token
-  endpoint. A pull the registry answers `401` gets a fresh token and runs once more.
+  endpoint. A pull whose output says `unauthorized`, `not authorized` or
+  `authentication required` gets a fresh token and runs once more.
   The token is in a `config.json` of mode 0600 in a private directory that the wall
   removes after the pull, and in no command line, error or record. A registry that asks
   for no token, and a pull without an engine proxy, work as before.
+- The Docker wall's pull of a run's image now ends a failure the registry caused with
+  the image code the session's check of the manifest uses, as a refusal with the image
+  as its name and the engine's line in its detail: a denied pull, after the second pull
+  with a fresh token, is `image_access_denied`; a rate limit is `image_rate_limited`;
+  and a registry the engine does not reach, by DNS, connection, TLS or time, is
+  `image_registry_unreachable`. A run whose image step fails so then closes with that
+  code. Before, these were errors with no code, and a run that had not joined closed as
+  `no_session`. A missing layer or platform, a proxy that refuses the engine, and a pull
+  whose context ended stay errors with no code.
 - Behind the Docker wall, `whoami`, `git`, `ssh` and Node's `os.userInfo()` now work in
   an image whose `/etc/passwd` has no line for the wall's uid: the agent's, setup, step
   and After containers get a read-only copy of `/etc/passwd` and `/etc/group` with a
@@ -4988,10 +4998,6 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Upgrading
 
-- A wall outside Forager that is a `wall.Puller`: `Pull` takes a fifth argument,
-  `token`, which gets the bearer token of the image's registry. Call it right before
-  each pull and give the token to the engine, or ignore it to pull as before. A nil
-  `token` or an empty token means none.
 - In an image with nested Docker, `dockerd` runs with `/usr/local/sbin`,
   `/usr/local/bin`, `/usr/sbin`, `/usr/bin`, `/sbin` and `/bin` as its whole `PATH`, so
   these directories contain the programs it starts, `containerd`, `runc` and `iptables`
