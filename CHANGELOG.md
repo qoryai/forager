@@ -2915,6 +2915,13 @@ release may change what an existing document does, and says so under Upgrading.
   `session.WhyBuild`, and `AgentEnv` and `SetupEnv` of the build join's spec leave
   them out. `LaunchFixed`, `Env` and the names Forager, the wall and nested Docker set
   still reach it.
+- `session.Run.Inside(spec)` returns how a path on this machine is written for the
+  containers of a session of `spec`: below `/workspace` for a path in the bind that
+  holds the workspace, in a run whose image is a reference by its policy or after
+  `SwitchImage`, and as it is otherwise. qory passes `inputs.json`'s `qory.outbox` and
+  `qory.start_commits[].path` through it when it writes a session's inputs. It holds
+  for the next `Join` with the same `spec`, and returns the errors `AgentEnv` returns
+  for `spec` before it resolves the variables.
 - `session.Run.SwitchImage(ctx, ref)` switches the run's image once, after its build
   join, to ref, the image the build made, pinned by digest, and returns the image the
   gateway decided. The session then starts the run's wall again for that image and

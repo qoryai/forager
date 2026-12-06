@@ -754,6 +754,70 @@ func (r *Run) SetupEnv(spec SessionSpec) ([]string, error) {
 	return r.containerEnv(spec, variables.Setup, "SetupEnv", "the setup's environment")
 }
 
+// Inside returns how a path on this machine is written for the containers of a
+// session of spec. In a run whose image is a reference, by its policy or after
+// [Run.SwitchImage], the function writes each path in the bind that holds the
+// workspace below /workspace, at whole components, as Join writes it. It leaves every
+// other path as it is, also a path in the installed runtime's folder, which Join
+// writes at /qory/runtime/<runtime>. In any other run it returns its argument. Spell
+// each path as SessionSpec.Dir spells the workspace: the function matches text, so a
+// path through a link, such as /private/var for /var, stays a path on this machine,
+// as in Join. The function holds for the next Join with the same spec.
+// qory passes inputs.json's qory.outbox and each qory.start_commits[].path through
+// it when it writes a session's inputs, after the switch. The errors are the ones
+// AgentEnv returns for spec before it resolves the variables: the run is closed,
+// another call of the run is running, the build join's and the session's checks, and
+// the checks of the places of a run whose image is a reference. Inside writes nothing
+// and sends no request.
+func (r *Run) Inside(spec SessionSpec) (func(string) string, error) {
+	if !r.joining.TryLock() {
+		return nil, errors.New("call Inside after the run's other call returns: another call of the run is running")
+	}
+	defer r.joining.Unlock()
+	_, _, inside, err := r.checkPlaces(spec, "Inside", "the session's paths")
+	if err != nil {
+		return nil, err
+	}
+	return inside, nil
+}
+
+// checkPlaces makes the checks Join makes of spec before it resolves the variables,
+// for [Run.Inside] and [Run.containerEnv], and returns the session's spec, its
+// runtime, and how a path on this machine is written inside. call and what are as
+// containerEnv's. The caller holds r.joining.
+func (r *Run) checkPlaces(spec SessionSpec, call, what string) (runSpec, runtimes.Runtime, func(string) string, error) {
+	if r.closed {
+		return runSpec{}, nil, nil, fmt.Errorf("open a new run for %s: the run is closed", what)
+	}
+	if err := r.checkBuild(spec, call); err != nil {
+		return runSpec{}, nil, nil, err
+	}
+	s, rt, err := r.checkSession(spec)
+	if err != nil {
+		return runSpec{}, nil, nil, err
+	}
+	if !r.byReference {
+		return s, rt, func(p string) string { return p }, nil
+	}
+	// As in Join: a run whose policy names its image by its reference sees its
+	// workspace at /workspace, and the harness's values are written as the enclosure
+	// sees them. The places get the join's checks, for the session the next join
+	// numbers, or for the build join's directory.
+	sessionDir := filepath.Join(r.dir, SessionsDir, strconv.Itoa(r.numbered+1))
+	if spec.Build {
+		sessionDir = filepath.Join(r.dir, SessionsDir, BuildDir)
+	}
+	plan, err := checkMounts(s, r.dir, sessionDir)
+	if err != nil {
+		return runSpec{}, nil, nil, err
+	}
+	_, inside, err := plan.atWorkspace()
+	if err != nil {
+		return runSpec{}, nil, nil, err
+	}
+	return s, rt, inside, nil
+}
+
 // containerEnv is [Run.AgentEnv] for kind [variables.Agent] and [Run.SetupEnv] for
 // [variables.Setup]; call and what are the call's name and what it returns, as its
 // errors show them.
@@ -762,13 +826,7 @@ func (r *Run) containerEnv(spec SessionSpec, kind variables.Kind, call, what str
 		return nil, fmt.Errorf("call %s after the run's other call returns: another call of the run is running", call)
 	}
 	defer r.joining.Unlock()
-	if r.closed {
-		return nil, fmt.Errorf("open a new run for %s: the run is closed", what)
-	}
-	if err := r.checkBuild(spec, call); err != nil {
-		return nil, err
-	}
-	s, rt, err := r.checkSession(spec)
+	s, rt, inside, err := r.checkPlaces(spec, call, what)
 	if err != nil {
 		return nil, err
 	}
@@ -781,25 +839,7 @@ func (r *Run) containerEnv(spec SessionSpec, kind variables.Kind, call, what str
 	if s.Wall == nil {
 		s.Env = withoutNames(s.Env, r.reserved)
 	}
-	// As in Join: a run whose policy names its image by its reference sees its
-	// workspace at /workspace, and the harness's values are written as the enclosure
-	// sees them. The places get the join's checks, for the session the next join
-	// numbers, or for the build join's directory.
-	if r.byReference {
-		sessionDir := filepath.Join(r.dir, SessionsDir, strconv.Itoa(r.numbered+1))
-		if spec.Build {
-			sessionDir = filepath.Join(r.dir, SessionsDir, BuildDir)
-		}
-		plan, err := checkMounts(s, r.dir, sessionDir)
-		if err != nil {
-			return nil, err
-		}
-		_, inside, err := plan.atWorkspace()
-		if err != nil {
-			return nil, err
-		}
-		s.LaunchFixed, s.LaunchDefaults = insideValues(s.LaunchFixed, inside), insideValues(s.LaunchDefaults, inside)
-	}
+	s.LaunchFixed, s.LaunchDefaults = insideValues(s.LaunchFixed, inside), insideValues(s.LaunchDefaults, inside)
 	model := s.ModelProviderCredentialName
 	if model == "" {
 		model = r.answer.DefaultModelProviderCredentialName

@@ -281,7 +281,7 @@ res, err := run.Join(ctx, agentSpec)     // session 1, in the switched image
    none of the machine's allowed prefixes.
 3. **Before the switch.** In a run that had its build join, `Join`, `RunStep`, `Setup`
    and `FetchImage` return "Call SwitchImage before …" and write nothing, and so does a
-   second build join ("Open a new run to build again"). `AgentEnv` and `SetupEnv` return
+   second build join ("Open a new run to build again"). `AgentEnv`, `SetupEnv` and `Inside` return
    the same errors as `Join` for their spec. `SwitchImage` refuses a run with no build
    join, a setup container that still runs, and a call while the build session runs. When the wall did not start again in the switched
    image, call `SwitchImage` again with the same ref: until then, joins and steps return
@@ -1902,7 +1902,7 @@ the gateway passed it:
 - `dev.qory.run.built`'s `image`, `environment_image`, `base` and `commit`.
 - `dev.qory.run.exited`'s `reason`, and `dev.qory.run.refused`'s `names`.
 - The errors the run's other methods return, such as `HostProxy`, `StackProxy`,
-  `EngineProxy`, `AgentEnv`, `SetupEnv` and `Built`, apart from the engine proxy's
+  `EngineProxy`, `AgentEnv`, `SetupEnv`, `Inside` and `Built`, apart from the engine proxy's
   password.
 - A value split across two calls of `Step.Log`.
 - The files the run writes for the runtime to read, such as the setup script in the
@@ -2082,7 +2082,7 @@ credential the join request asks the gateway for, for this session.
   setup container remains. The host steps still write the workspace, so it keeps the
   checks of a writable place, and a settings file in it is refused as in a writable one. A writable
   mount that holds `Dir` is `mount_mode_conflict`; a read-only one is the one
-  bind. `Join`, `AgentEnv` and `SetupEnv` return an error before the join request,
+  bind. `Join`, `AgentEnv`, `SetupEnv` and `Inside` return an error before the join request,
   and write nothing, in a run with no `Wall`: `Open the run with a wall to mount the workspace
   read-only: a run with no wall starts the agent on this machine.` They do the same
   beside `Setup`, which runs in the agent's container: `Run the setup with Run.Setup, or
@@ -2224,6 +2224,18 @@ credential the join request asks the gateway for, for this session.
     `SetupSpec.Env`; `Setup` accepts `QORY_RUN_SYSTEM` and `QORY_RUN_REPOSITORIES`. For
     a forge token or a model key passed by a name without `AGENT_`, it reports the fix
     through `OpenSpec.Report` once per run, on the first call that returns no error.
+  - `(*session.Run).Inside(spec)` returns how a path on this machine is written for
+    the containers of a session of `spec`. In a run whose image is a reference, by its
+    policy or after `SwitchImage`, the function writes a path in the bind that holds
+    the workspace below `/workspace`, as `Join` writes it. It leaves every other path
+    as it is, also a path in the installed runtime's folder, which `Join` writes at
+    `/qory/runtime/<runtime>`. In any other run it returns the path as it is. Spell
+    each path as `Dir` spells the workspace: the function matches text, so a path
+    through a link, such as `/private/var` for `/var`, stays a path on this machine, as
+    in `Join`. The function holds for the next `Join` with the same `spec`. qory passes `inputs.json`'s `qory.outbox` and each
+    `qory.start_commits[].path` through it when it writes a session's inputs, after
+    the switch. The errors are the ones `AgentEnv` returns for `spec` before it
+    resolves the variables. `Inside` writes nothing and sends no request.
 - `Inactivity` is how long the runtime may run with no progress, counted from its
   start. Zero means no limit. Each of these is progress:
   - a transcript of the session grows: the main one, or a subagent's, which the session
