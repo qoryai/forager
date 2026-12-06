@@ -95,7 +95,7 @@ type Attach struct {
 	// reach the program's environment leaves these names out of the copy. Empty when
 	// the run has no default model provider credential.
 	ModelVariables []string
-	// DeniedVariables are the runtime's denies, the names of forge_tokens and
+	// DeniedVariables are the runtime's denies, the names, forge_tokens and
 	// model_keys of denied-variables.json and, behind a wall, the runtime's model
 	// overrides: names the session leaves out of the values of the server, the run, the
 	// machine and the harness's defaults, with or without a default model provider

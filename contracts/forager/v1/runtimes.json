@@ -38,9 +38,7 @@
         "CLAUDE_CODE_REMOTE",
         "CLAUDE_CODE_API_BASE_URL",
         "CLAUDE_CODE_REMOTE_SETTINGS_PATH",
-        "BUN_OPTIONS",
-        "IS_SANDBOX",
-        "CLAUDE_CODE_BUBBLEWRAP"
+        "BUN_OPTIONS"
       ],
       "credential_files": [
         "~/.claude/.credentials.json"

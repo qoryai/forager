@@ -1644,11 +1644,16 @@ release may change what an existing document does, and says so under Upgrading.
   lets Claude Code started as root run in its `bypassPermissions` mode, which asks
   before no tool call. A value of the server's, the run's, the machine's or the
   harness's, and one passed as `AGENT_IS_SANDBOX` or `AGENT_CLAUDE_CODE_BUBBLEWRAP`, is
-  left out, recorded as `denied`, and the run starts. The Claude Code descriptor denies
-  both as well, so the copy of the env of `--settings` leaves them out in any case, and
-  a walled run has them unset. A credential placeholder of either name is
+  left out, recorded as `denied`, and the run starts. The image's `ENV` is not
+  changed. A credential placeholder of either name is
   `run_configuration_invalid`, and `Setup` refuses the variable. `Join` still passes a
   value from `SessionSpec.Env`, as it does for `PATH`.
+- Claude Code's copy of the `env` of a `--settings` file leaves out every name of
+  `names` in `denied-variables.json`, in any letter case, such as `IS_SANDBOX`,
+  `CLAUDE_CODE_BUBBLEWRAP`, `PATH`, `HOME` and `NODE_OPTIONS`. Before, it kept them, so
+  a harness could set them for Claude Code. The `patterns` of the list, `*_PROXY` and
+  `QORY_*`, are not matched there. Move a value a harness needs out of the env of its
+  `--settings` file.
 - The Claude Code descriptor denies 10 more variables, so no value of the server's, the
   run's or the machine's reaches Claude Code, and a walled run has them unset.
   `CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD`, `ANTHROPIC_GOOGLE_CLOUD_BASE_URL`,

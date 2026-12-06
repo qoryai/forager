@@ -471,16 +471,17 @@ func modelOf(rt runtimes.Runtime) (runtimes.ModelPlaces, bool) {
 	return runtimes.ModelPlaces{}, false
 }
 
-// deniedVariables are rt's denies, the forge tokens' and model keys' names of
+// deniedVariables are rt's denies, the names, forge tokens' and model keys' names of
 // denied-variables.json and, when walled, rt's model overrides, each once: the names a
 // runtime leaves out of a file it copies whose values reach the program's environment.
+// The patterns of denied-variables.json are not among them.
 func deniedVariables(rt runtimes.Runtime, walled bool) ([]string, error) {
 	out := slices.Clone(secretsOf(rt).Denies)
 	builtin, err := variables.Builtin()
 	if err != nil {
 		return nil, err
 	}
-	for _, name := range builtin.Credentials() {
+	for _, name := range slices.Concat(builtin.Names, builtin.Credentials()) {
 		if !slices.Contains(out, name) {
 			out = append(out, name)
 		}
