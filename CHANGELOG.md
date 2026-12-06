@@ -2750,11 +2750,13 @@ release may change what an existing document does, and says so under Upgrading.
   the image code the session's check of the manifest uses, as a refusal with the image
   as its name and the engine's line in its detail: a denied pull, after the second pull
   with a fresh token, is `image_access_denied`; a rate limit is `image_rate_limited`;
-  and a registry the engine does not reach, by DNS, connection, TLS or time, is
-  `image_registry_unreachable`. A run whose image step fails so then closes with that
-  code. Before, these were errors with no code, and a run that had not joined closed as
-  `no_session`. A missing layer or platform, a proxy that refuses the engine, and a pull
-  whose context ended stay errors with no code.
+  and a registry the engine does not reach, by DNS, connection, TLS or time, or a 502 of
+  the run's proxy, is `image_registry_unreachable`. A run whose image step fails so then
+  closes with that code. Before, these were errors with no code, and a run that had not
+  joined closed as `no_session`. A missing layer or platform, a proxy that refuses the
+  engine, a host the run's proxy denies, and a pull whose context ended stay errors with
+  no code. Without an engine proxy, the text names the engine's login on the machine as
+  the fix, not the run's credential.
 - Behind the Docker wall, `whoami`, `git`, `ssh` and Node's `os.userInfo()` now work in
   an image whose `/etc/passwd` has no line for the wall's uid: the agent's, setup, step
   and After containers get a read-only copy of `/etc/passwd` and `/etc/group` with a

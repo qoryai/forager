@@ -1061,8 +1061,11 @@ engine fetches the layers it lacks: through the run's proxy with an engine proxy
 otherwise over the machine's network with the engine's credentials. A pull that fails
 gets the same codes from what the engine prints: a denied pull is
 `image_access_denied`, a rate limit `image_rate_limited`, and a registry the engine does
-not reach `image_registry_unreachable`. Any other failure of the pull, such as a
-missing layer, has no code. The wall refuses
+not reach, or a 502 from the run's proxy, `image_registry_unreachable`. Any other
+failure of the pull, such as a missing layer or a host the run's proxy denies, has no
+code. With an engine proxy the refusal names the run's credential as the fix, and for a
+rate limit also `gateway.run_limits`; without one it names the engine's login on the
+machine. The wall refuses
 with `image_user_root` an image whose user is root: no user, `root`, uid 0, or a name the image's `/etc/passwd` maps to
 uid 0. An image whose user is a name its `/etc/passwd` does not map, or that has no
 `/etc/passwd`, is refused the same way, since its user cannot be checked: give the user

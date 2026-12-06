@@ -647,11 +647,21 @@ func (e *dockerEnclosure) fetch(ctx context.Context) error {
 		return err
 	}
 	said := accesskey.ShownValue(e.withoutLogins(lastLine(out)), false)
+	// With NeverPull the engine pulls through the run's proxy, with the run's
+	// credentials; without it, over the machine's network with the engine's.
+	proxied := e.req.NeverPull
 	switch pullFailure(out) {
 	case refusal.ImageAccessDenied:
-		return refusal.New(refusal.ImageAccessDenied, []string{image}, "Give the run a credential that may pull %s: its registry denied the engine's pull (%s)", image, said)
+		if proxied {
+			return refusal.New(refusal.ImageAccessDenied, []string{image}, "Give the run a credential that may pull %s: its registry denied the engine's pull (%s)", image, said)
+		}
+		return refusal.New(refusal.ImageAccessDenied, []string{image}, "Give the engine on the machine a login that may pull %s: its registry denied the engine's pull (%s)", image, said)
 	case refusal.ImageRateLimited:
-		return refusal.New(refusal.ImageRateLimited, []string{image}, "Run again once the rate limit of the registry of %s resets, or give the run a credential with a higher limit: the engine's pull got 429 (%s)", image, said)
+		if proxied {
+			// The run's proxy returns 429 too, at gateway.run_limits on a host it terminates.
+			return refusal.New(refusal.ImageRateLimited, []string{image}, "Run again once the rate limit of the registry of %s resets, give the run a credential with a higher limit, or raise gateway.run_limits of the gateway: the engine's pull got 429 (%s)", image, said)
+		}
+		return refusal.New(refusal.ImageRateLimited, []string{image}, "Run again once the rate limit of the registry of %s resets, or give the engine on the machine a login with a higher limit: the engine's pull got 429 (%s)", image, said)
 	case refusal.ImageRegistryUnreachable:
 		return refusal.New(refusal.ImageRegistryUnreachable, []string{image}, "Check that the engine reaches the registry of %s: the engine's pull failed (%s)", image, said)
 	}
@@ -666,21 +676,27 @@ func lastLine(out []byte) string {
 
 // pullFailure is the image code of a failed docker pull's output, empty for none. Only
 // a line the engine wrote, "Error response from daemon", has one, so a failure to
-// reach the engine itself has none. In this order: a rate limit, 429, "toomanyrequests",
+// reach the engine itself has none. Quoted text and URLs, such as a request's URL or
+// the image's reference, are removed first, so a repository path such as
+// "team/build-429" decides nothing. In this order: a rate limit, "toomanyrequests",
 // "too many requests" or "rate limit", is image_rate_limited; a 401, [unauthorized], or
-// a denial, such as "pull access denied", "denied: " or "403 Forbidden", but not a
-// file's "permission denied", is image_access_denied; and a request that did not
-// reach the registry, [unreachedPull], is image_registry_unreachable, unless the
-// engine's proxy refused it, "proxyconnect", whose fix is at the proxy.
+// a denial of the registry, such as "pull access denied", "denied: " or "403
+// Forbidden", but not a file's "permission denied", is image_access_denied; and a
+// request that did not reach the registry, [unreachedPull], is
+// image_registry_unreachable, unless the engine's proxy refused it, "proxyconnect",
+// whose fix is at the proxy. A bare "Forbidden", the status the run's proxy gives a
+// host its policy denies, has no code: its fix is the policy, not a credential.
 func pullFailure(out []byte) string {
-	switch {
-	case !bytes.Contains(out, []byte("Error response from daemon")):
+	if !bytes.Contains(out, []byte("Error response from daemon")) {
 		return ""
-	case rateLimitedPull.Match(out):
+	}
+	said := quotedOrURL.ReplaceAll(out, nil)
+	switch {
+	case rateLimitedPull.Match(said):
 		return refusal.ImageRateLimited
-	case unauthorized(out) || deniedPull.Match(out):
+	case unauthorized(said) || deniedPull.Match(said):
 		return refusal.ImageAccessDenied
-	case unreachedPull.Match(out) && !bytes.Contains(out, []byte("proxyconnect")):
+	case unreachedPull.Match(said) && !bytes.Contains(said, []byte("proxyconnect")):
 		return refusal.ImageRegistryUnreachable
 	}
 	return ""
@@ -691,12 +707,16 @@ func pullFailure(out []byte) string {
 // request with no body, "429 Too Many Requests" or "403 Forbidden", and the registry's
 // message of one with a body; the classic store prints the error code first, such as
 // "toomanyrequests: " or "denied: ". A request that did not reach the registry shows
-// Go's error of the dial, the name lookup, the TLS handshake or the time out.
+// Go's error of the dial, the name lookup, the TLS handshake or the time out. Behind
+// the engine proxy, the run's proxy answers the engine's CONNECT itself, and Go keeps
+// only the status text: "Too Many Requests" at gateway.run_limits, "Forbidden" for a
+// host its policy denies, and "Bad Gateway" when its own connection to the host fails.
 var (
-	rateLimitedPull = regexp.MustCompile(`(?i)\b429\b|\btoomanyrequests\b|\btoo many requests\b|\brate limit\b`)
-	deniedPull      = regexp.MustCompile(`(?i)\baccess denied\b|access to the resource is denied|\bdenied: |\bforbidden\b`)
+	quotedOrURL     = regexp.MustCompile(`"[^"\n]*"|https?://[^\s"]*`)
+	rateLimitedPull = regexp.MustCompile(`(?i)\btoomanyrequests\b|\btoo many requests\b|\brate limit\b`)
+	deniedPull      = regexp.MustCompile(`(?i)\baccess denied\b|access to the resource is denied|\bdenied: |\b403 Forbidden\b`)
 	unreachedPull   = regexp.MustCompile(`(?i)\bdial tcp\b|connection refused|connection reset|no such host|server misbehaving|network is unreachable|i/o timeout|` +
-		`\btls: |\bx509: |TLS handshake timeout|Client\.Timeout exceeded|request canceled while waiting for connection`)
+		`\btls: |\bx509: |TLS handshake timeout|Client\.Timeout exceeded|request canceled while waiting for connection|\bBad Gateway\b|context deadline exceeded`)
 )
 
 // What docker pull prints, Docker Engine 26 to 29, when the image's registry has no

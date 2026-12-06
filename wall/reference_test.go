@@ -189,11 +189,13 @@ func TestDockerLeavesNothingWhenTheFetchFails(t *testing.T) {
 // TestDockerRefusesAnImageItsRegistryDoesNotHave pins what docker pull prints when it
 // fails: an image whose registry has no manifest of the digest, or no repository of the
 // name, is image_missing, with the reference as its name; a denied pull is
-// image_access_denied, a rate limit image_rate_limited, and an unreachable registry or
-// a timeout image_registry_unreachable, each with the reference as its name and the
-// engine's line in its detail; a missing layer, a missing platform, a proxy that
-// refuses the engine, a proxy's 407 and an engine the command does not reach are the
-// pull's error.
+// image_access_denied, a rate limit image_rate_limited, and an unreachable registry, a
+// 502 of the run's proxy or a timeout image_registry_unreachable, each with the
+// reference as its name and the engine's line in its detail; a missing layer, a missing
+// platform, a proxy that refuses the engine, a host the run's proxy denies, a proxy's
+// 407 and an engine the command does not reach are the pull's error. A word in a
+// request's URL or the image's reference, such as a repository build-429, decides
+// nothing.
 // Docker Engine 29.8.2's lines, containerd image store, are recorded against registry:2
 // and Zot on a test machine: a digest or a tag the repository does not have, a
 // repository the registry does not have and a deleted digest print the same line, the
@@ -247,6 +249,15 @@ func TestDockerRefusesAnImageItsRegistryDoesNotHave(t *testing.T) {
 		{"26, TOOMANYREQUESTS", "Error response from daemon: toomanyrequests: You have reached your pull rate limit.\n", limited},
 		{"26, unreachable", `Error response from daemon: Get "https://registry.example/v2/": dial tcp 192.0.2.10:443: connect: connection refused` + "\n", unreachable},
 		{"26, a timeout", `Error response from daemon: Get "https://registry.example/v2/": net/http: request canceled while waiting for connection (Client.Timeout exceeded while awaiting headers)` + "\n", unreachable},
+		{"the engine's deadline", `Error response from daemon: Get "https://registry.example/v2/": context deadline exceeded` + "\n", unreachable},
+		{"the run's proxy denies a layer's host", `Error response from daemon: Get "https://layers.example/agents/app/sha256:89abcdef": Forbidden` + "\n", ""},
+		{"the run's proxy does not reach the host", `Error response from daemon: Get "https://registry.example/v2/": Bad Gateway` + "\n", unreachable},
+		{"the run's proxy at its limit", `Error response from daemon: Get "https://registry.example/v2/": Too Many Requests` + "\n", limited},
+		{"a repository path with 429", `Error response from daemon: failed to resolve reference "registry.example/team/build-429@sha256:0123": failed to do request: ` +
+			`Head "https://registry.example/v2/team/build-429/manifests/sha256:0123": dial tcp 192.0.2.10:443: connect: connection refused` + "\n", unreachable},
+		{"a repository path with forbidden", `Error response from daemon: failed to resolve reference "registry.example/forbidden/app@sha256:0123": failed to do request: ` +
+			`Head "https://registry.example/v2/forbidden/app/manifests/sha256:0123": dial tcp 192.0.2.10:443: connect: connection refused` + "\n", unreachable},
+		{"a missing layer in a repository path with forbidden", "Error response from daemon: failed to copy: httpReadSeeker: failed open: content at https://registry.example/v2/forbidden/app/blobs/sha256:89abcdef not found: not found\n", ""},
 	} {
 		for _, held := range []bool{false, true} {
 			rec := &recorder{t: t, gateway: "172.30.0.1", uid: 1000, user: `"1000:1000"`, fail: "docker pull", failOut: c.out}
@@ -268,6 +279,46 @@ func TestDockerRefusesAnImageItsRegistryDoesNotHave(t *testing.T) {
 				t.Errorf("%s, held %v: %v, want %s with the engine's line", c.name, held, err, c.code)
 			case c.code == "" && (err == nil || errors.As(err, &r) || !strings.Contains(err.Error(), "docker pull")):
 				t.Errorf("%s, held %v: %v, want the pull's error", c.name, held, err)
+			}
+		}
+	}
+}
+
+// TestDockerNamesTheFixOfAFailedPull pins the fix a pull's refusal names. With
+// NeverPull, a pull through the run's proxy, the run's credentials are the fix, and a
+// rate limit also names gateway.run_limits, since the run's proxy returns 429 too.
+// Without it the engine pulls with its own login on the machine, so no text names the
+// run's credentials.
+func TestDockerNamesTheFixOfAFailedPull(t *testing.T) {
+	denied := "Error response from daemon: error from registry: requested access to the resource is denied\n"
+	limited := "Error response from daemon: toomanyrequests: You have reached your pull rate limit.\n"
+	for _, c := range []struct {
+		out       string
+		neverPull bool
+		want      []string
+		not       []string
+	}{
+		{denied, true, []string{"Give the run a credential that may pull " + byReference}, []string{"gateway.run_limits", "engine on the machine"}},
+		{limited, true, []string{"give the run a credential with a higher limit", "raise gateway.run_limits of the gateway"}, []string{"engine on the machine"}},
+		{denied, false, []string{"Give the engine on the machine a login that may pull " + byReference}, []string{"credential", "gateway.run_limits"}},
+		{limited, false, []string{"give the engine on the machine a login with a higher limit"}, []string{"credential", "gateway.run_limits"}},
+	} {
+		rec := &recorder{t: t, gateway: "172.30.0.1", uid: 1000, user: `"1000:1000"`, fail: "docker pull", failOut: c.out}
+		d := &Docker{Helper: "/h", RelayArgs: []string{"relay"}, sys: rec}
+		err := d.Pull(context.Background(), Request{RunID: runID, Image: byReference, RelayImage: "example.com/agent:1", Pull: true, NeverPull: c.neverPull}, nil, nil, nil)
+		var r *accesskey.Refusal
+		if !errors.As(err, &r) {
+			t.Errorf("%q, NeverPull %v: %v, want a refusal", c.out, c.neverPull, err)
+			continue
+		}
+		for _, w := range c.want {
+			if !strings.Contains(r.Detail, w) {
+				t.Errorf("NeverPull %v: %q lacks %q", c.neverPull, r.Detail, w)
+			}
+		}
+		for _, n := range c.not {
+			if strings.Contains(r.Detail, n) {
+				t.Errorf("NeverPull %v: %q names %q", c.neverPull, r.Detail, n)
 			}
 		}
 	}

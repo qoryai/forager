@@ -2823,7 +2823,7 @@ with `exit_code` `-1` and no `reason`, or the refusal's code as `reason` when th
 or the check of the image refused with one, such as `image_user_root`, an image whose
 user is root, `image_missing`, an image its registry does not have, or
 `image_access_denied`, `image_rate_limited` and `image_registry_unreachable`, the check
-of an image that its registry refused, rate-limited or did not reach (§Images, An image
+or the engine's pull of an image that its registry refused, rate-limited or did not reach (§Images, An image
 pulled through the gateway). A failure
 with no `reason` has the error's text as a `dev.qory.run.log` of the session, with
 `stream: stderr` and its `session`, before its `dev.qory.session.exited`, so the
@@ -3162,9 +3162,9 @@ of Forager's endings:
 | the run was closed `failed` with no join and no reason, after its host work failed, such as a fetch or a compose; `exit_code` is `-1` | `failed` | `no_session` |
 | the run was closed with no join, after the fetch of the run's image found that its registry, or the registry's mirror, does not have it; `exit_code` is `-1` | `failed` | `image_missing` |
 | the run was closed with no join, after the fetch of the run's image found that its user is root; `exit_code` is `-1` | `failed` | `image_user_root` |
-| the run was closed with no join, after the check of the run's image got 401 or 403 from its registry, its token realm or the run's proxy; `exit_code` is `-1` | `failed` | `image_access_denied` |
-| the run was closed with no join, after the check of the run's image got 429 from its registry, its token realm or the run's proxy; `exit_code` is `-1` | `failed` | `image_rate_limited` |
-| the run was closed with no join, after the check of the run's image did not reach its registry or token realm; `exit_code` is `-1` | `failed` | `image_registry_unreachable` |
+| the run was closed with no join, after the check or the engine's pull of the run's image got 401 or 403 from its registry, its token realm or the run's proxy; `exit_code` is `-1` | `failed` | `image_access_denied` |
+| the run was closed with no join, after the check or the engine's pull of the run's image got 429 from its registry, its token realm or the run's proxy; `exit_code` is `-1` | `failed` | `image_rate_limited` |
+| the run was closed with no join, after the check or the engine's pull of the run's image did not reach its registry or token realm; `exit_code` is `-1` | `failed` | `image_registry_unreachable` |
 | the run was closed with no join, by qory, because the run's workflow is not in the harness; `exit_code` is `-1` | `failed` | `workflow_not_in_harness` |
 | the run was closed with no join, by qory, because the run is a read run and has no wall; `exit_code` is `-1` | `failed` | `read_needs_wall` |
 | the run was closed with no join, by qory, because the run is a read run and its setup is set to run inside the agent's container; `exit_code` is `-1` | `failed` | `read_needs_setup_outside` |
@@ -7500,7 +7500,9 @@ registry's bearer token, so the engine asks no token realm. A pull whose output 
 `unauthorized`, `not authorized` or `authentication required` gets a fresh token and
 runs once more. A pull that fails is refused with the image code the check would give:
 `image_access_denied` for a denied pull, `image_rate_limited` for a rate limit, and
-`image_registry_unreachable` for a registry the engine does not reach. Without
+`image_registry_unreachable` for a registry the engine does not reach, also when the
+run's proxy answers 502. A host the run's proxy denies, such as a layer host the policy
+does not allow, is a failure with no code. Without
 `EngineProxy` the engine pulls over the machine's network. The password and the token
 are in no event, no record and no error line. With `EngineProxy` the Docker wall starts no pull outside
 the run's image step, also none of an image the machine defines: the session sets
