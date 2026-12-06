@@ -252,6 +252,7 @@ func TestDockerRefusesAnImageItsRegistryDoesNotHave(t *testing.T) {
 		{"the engine's deadline", `Error response from daemon: Get "https://registry.example/v2/": context deadline exceeded` + "\n", unreachable},
 		{"the run's proxy denies a layer's host", `Error response from daemon: Get "https://layers.example/agents/app/sha256:89abcdef": Forbidden` + "\n", ""},
 		{"the run's proxy does not reach the host", `Error response from daemon: Get "https://registry.example/v2/": Bad Gateway` + "\n", unreachable},
+		{"29, a registry's 502 to the HEAD", resolve(status + "502 Bad Gateway"), ""},
 		{"the run's proxy at its limit", `Error response from daemon: Get "https://registry.example/v2/": Too Many Requests` + "\n", limited},
 		{"a repository path with 429", `Error response from daemon: failed to resolve reference "registry.example/team/build-429@sha256:0123": failed to do request: ` +
 			`Head "https://registry.example/v2/team/build-429/manifests/sha256:0123": dial tcp 192.0.2.10:443: connect: connection refused` + "\n", unreachable},

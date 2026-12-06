@@ -711,12 +711,13 @@ func pullFailure(out []byte) string {
 // the engine proxy, the run's proxy answers the engine's CONNECT itself, and Go keeps
 // only the status text: "Too Many Requests" at gateway.run_limits, "Forbidden" for a
 // host its policy denies, and "Bad Gateway" when its own connection to the host fails.
+// A registry's own "502 Bad Gateway" has no code, as for the check.
 var (
 	quotedOrURL     = regexp.MustCompile(`"[^"\n]*"|https?://[^\s"]*`)
 	rateLimitedPull = regexp.MustCompile(`(?i)\btoomanyrequests\b|\btoo many requests\b|\brate limit\b`)
 	deniedPull      = regexp.MustCompile(`(?i)\baccess denied\b|access to the resource is denied|\bdenied: |\b403 Forbidden\b`)
 	unreachedPull   = regexp.MustCompile(`(?i)\bdial tcp\b|connection refused|connection reset|no such host|server misbehaving|network is unreachable|i/o timeout|` +
-		`\btls: |\bx509: |TLS handshake timeout|Client\.Timeout exceeded|request canceled while waiting for connection|\bBad Gateway\b|context deadline exceeded`)
+		`\btls: |\bx509: |TLS handshake timeout|Client\.Timeout exceeded|request canceled while waiting for connection|(?m):\s*Bad Gateway\s*$|context deadline exceeded`)
 )
 
 // What docker pull prints, Docker Engine 26 to 29, when the image's registry has no
