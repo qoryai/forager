@@ -77,9 +77,10 @@ func (e *dockerEnclosure) tokenPull(ctx context.Context) (out []byte, sent bool,
 // it up by, [authKey]. The engine then sends the token as the pull's Bearer and asks
 // no token realm. A context of the command's own configuration still selects the
 // engine: dir/contexts links to the configuration's contexts. When no variable names
-// the engine, config.json also holds the configuration's currentContext. The variables
-// are the engine's selection, or Forager's own engine variables when none is recorded,
-// with DOCKER_CONFIG set to dir. DOCKER_AUTH_CONFIG is set empty, since the command
+// the engine, config.json also holds the configuration's currentContext. The TLS files
+// stay the configuration's: DOCKER_CERT_PATH, when unset, is set to its directory. The
+// variables are the engine's selection, or Forager's own engine variables when none is
+// recorded, with DOCKER_CONFIG set to dir. DOCKER_AUTH_CONFIG is set empty, since the command
 // would read credentials from it first.
 func (e *dockerEnclosure) tokenEnv(dir, token string) ([]string, error) {
 	selection := e.env
@@ -91,7 +92,7 @@ func (e *dockerEnclosure) tokenEnv(dir, token string) ([]string, error) {
 		}
 	}
 	var env []string
-	conf, named := "", false
+	conf, named, certs := "", false, false
 	for _, kv := range selection {
 		name, value, _ := strings.Cut(kv, "=")
 		switch name {
@@ -100,6 +101,8 @@ func (e *dockerEnclosure) tokenEnv(dir, token string) ([]string, error) {
 			continue
 		case "DOCKER_HOST", "DOCKER_CONTEXT":
 			named = named || value != ""
+		case "DOCKER_CERT_PATH":
+			certs = value != ""
 		}
 		env = append(env, kv)
 	}
@@ -107,6 +110,11 @@ func (e *dockerEnclosure) tokenEnv(dir, token string) ([]string, error) {
 		if home, err := os.UserHomeDir(); err == nil {
 			conf = filepath.Join(home, ".docker")
 		}
+	}
+	// The docker command reads its TLS files from the configuration's directory when
+	// DOCKER_CERT_PATH is unset.
+	if conf != "" && !certs {
+		env = append(env, "DOCKER_CERT_PATH="+conf)
 	}
 	config := map[string]any{"auths": map[string]any{authKey(registryHost(e.req.Image)): map[string]string{"registrytoken": token}}}
 	if conf != "" {

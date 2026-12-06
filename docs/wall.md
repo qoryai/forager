@@ -1136,7 +1136,8 @@ store fetches a token with a client that trusts only the system's authorities. A
 the registry answers `401`, such as for a token that expired, gets a fresh token and
 runs once more. The wall removes the directory after the pull, also when it fails. The
 engine stays the one the wall selected: the directory links to the contexts of the
-docker command's configuration. The token is in no command line, error or record. A
+docker command's configuration, and the pull reads its TLS files where it read them
+before. The token is in no command line, error or record. A
 registry that asks for no token is pulled as before, with no token.
 
 Each later join finds the image by its digest and writes no `image` step. The

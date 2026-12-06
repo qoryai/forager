@@ -179,7 +179,8 @@ func jsonEqual(a, b any) bool {
 // reaches: with no recorded selection, Forager's own engine variables, DOCKER_HOST
 // among them; the configuration's contexts, linked; and its currentContext when no
 // variable names the engine, none when DOCKER_CONTEXT does. With a recorded selection,
-// the selection, its DOCKER_CONFIG replaced.
+// the selection, its DOCKER_CONFIG replaced. The TLS files stay the configuration's:
+// DOCKER_CERT_PATH is its directory when the selection sets none.
 func TestDockerKeepsTheEngineForAPullWithAToken(t *testing.T) {
 	conf := t.TempDir()
 	if err := os.Mkdir(filepath.Join(conf, "contexts"), 0o700); err != nil {
@@ -215,8 +216,12 @@ func TestDockerKeepsTheEngineForAPullWithAToken(t *testing.T) {
 	if !slices.Contains(p.env, "DOCKER_HOST=tcp://192.0.2.20:2376") || strings.Contains(p.config, "currentContext") || slices.Contains(p.env, "DOCKER_CONFIG="+conf) {
 		t.Errorf("DOCKER_HOST: the selection %q, config.json %s", p.env, p.config)
 	}
-	p = pull([]string{"DOCKER_CONFIG=" + conf, "DOCKER_CONTEXT=remote"})
-	if want := []string{"DOCKER_CONTEXT=remote", "DOCKER_CONFIG=" + p.dir, "DOCKER_AUTH_CONFIG="}; !slices.Equal(p.env, want) || strings.Contains(p.config, "currentContext") || p.contexts != filepath.Join(conf, "contexts") {
+	p = pull([]string{"DOCKER_CONFIG=" + conf, "DOCKER_CERT_PATH=/etc/engine-tls", "DOCKER_HOST=tcp://192.0.2.20:2376"})
+	if want := []string{"DOCKER_CERT_PATH=/etc/engine-tls", "DOCKER_HOST=tcp://192.0.2.20:2376", "DOCKER_CONFIG=" + p.dir, "DOCKER_AUTH_CONFIG="}; !slices.Equal(p.env, want) {
+		t.Errorf("a selection with DOCKER_CERT_PATH: %q, want %q", p.env, want)
+	}
+	p = pull([]string{"DOCKER_CONFIG=" + conf, "DOCKER_CONTEXT=remote", "DOCKER_TLS_VERIFY=1"})
+	if want := []string{"DOCKER_CONTEXT=remote", "DOCKER_TLS_VERIFY=1", "DOCKER_CERT_PATH=" + conf, "DOCKER_CONFIG=" + p.dir, "DOCKER_AUTH_CONFIG="}; !slices.Equal(p.env, want) || strings.Contains(p.config, "currentContext") || p.contexts != filepath.Join(conf, "contexts") {
 		t.Errorf("a recorded selection: %q, want %q; config.json %s, contexts %q", p.env, want, p.config, p.contexts)
 	}
 }
