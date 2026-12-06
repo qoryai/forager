@@ -246,12 +246,12 @@ func TestAFetchThatFailsEndsItsStep(t *testing.T) {
 			"the image " + pinned + " runs as root; a run's image runs as the wall's user: image_user_root: " + pinned},
 		{"an image its registry does not have", refusals.New(refusals.ImageMissing, []string{pinned}, "the image %s is not in its registry", pinned), false, "failed",
 			"the image " + pinned + " is not in its registry: image_missing: " + pinned},
-		{"a pull its registry denies", refusals.New(refusals.ImageAccessDenied, []string{pinned}, "Give the run a credential that may pull %s: its registry denied the engine's pull (x)", pinned), false, "failed",
-			"Give the run a credential that may pull " + pinned + ": its registry denied the engine's pull (x): image_access_denied: " + pinned},
-		{"a pull its registry rate limits", refusals.New(refusals.ImageRateLimited, []string{pinned}, "Run again once the rate limit of the registry of %s resets: the engine's pull got 429 (x)", pinned), false, "failed",
-			"Run again once the rate limit of the registry of " + pinned + " resets: the engine's pull got 429 (x): image_rate_limited: " + pinned},
-		{"a pull that does not reach its registry", refusals.New(refusals.ImageRegistryUnreachable, []string{pinned}, "Check that the engine reaches the registry of %s: the engine's pull failed (x)", pinned), false, "failed",
-			"Check that the engine reaches the registry of " + pinned + ": the engine's pull failed (x): image_registry_unreachable: " + pinned},
+		{"a pull its registry denies", refusals.New(refusals.ImageAccessDenied, []string{pinned}, "Give the run a credential that may pull %s: its registry denied Docker's pull (x)", pinned), false, "failed",
+			"Give the run a credential that may pull " + pinned + ": its registry denied Docker's pull (x): image_access_denied: " + pinned},
+		{"a pull its registry rate limits", refusals.New(refusals.ImageRateLimited, []string{pinned}, "Run again once the rate limit of the registry of %s resets: Docker's pull got 429 (x)", pinned), false, "failed",
+			"Run again once the rate limit of the registry of " + pinned + " resets: Docker's pull got 429 (x): image_rate_limited: " + pinned},
+		{"a pull that does not reach its registry", refusals.New(refusals.ImageRegistryUnreachable, []string{pinned}, "Check that Docker on the machine reaches the registry of %s: Docker's pull failed (x)", pinned), false, "failed",
+			"Check that Docker on the machine reaches the registry of " + pinned + ": Docker's pull failed (x): image_registry_unreachable: " + pinned},
 		{"a pull whose context ends", context.Canceled, true, "cancelled", "context canceled"},
 	} {
 		t.Run(c.name, func(t *testing.T) {

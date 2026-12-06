@@ -653,17 +653,17 @@ func (e *dockerEnclosure) fetch(ctx context.Context) error {
 	switch pullFailure(out) {
 	case refusal.ImageAccessDenied:
 		if proxied {
-			return refusal.New(refusal.ImageAccessDenied, []string{image}, "Give the run a credential that may pull %s: its registry denied the engine's pull (%s)", image, said)
+			return refusal.New(refusal.ImageAccessDenied, []string{image}, "Give the run a credential that may pull %s: its registry denied Docker's pull (%s)", image, said)
 		}
-		return refusal.New(refusal.ImageAccessDenied, []string{image}, "Give the engine on the machine a login that may pull %s: its registry denied the engine's pull (%s)", image, said)
+		return refusal.New(refusal.ImageAccessDenied, []string{image}, "Give Docker on the machine a login that may pull %s: its registry denied Docker's pull (%s)", image, said)
 	case refusal.ImageRateLimited:
 		if proxied {
 			// The run's proxy returns 429 too, at gateway.run_limits on a host it terminates.
-			return refusal.New(refusal.ImageRateLimited, []string{image}, "Run again once the rate limit of the registry of %s resets, give the run a credential with a higher limit, or raise gateway.run_limits of the gateway: the engine's pull got 429 (%s)", image, said)
+			return refusal.New(refusal.ImageRateLimited, []string{image}, "Run again once the rate limit of the registry of %s resets, give the run a credential with a higher limit, or raise gateway.run_limits of the gateway: Docker's pull got 429 (%s)", image, said)
 		}
-		return refusal.New(refusal.ImageRateLimited, []string{image}, "Run again once the rate limit of the registry of %s resets, or give the engine on the machine a login with a higher limit: the engine's pull got 429 (%s)", image, said)
+		return refusal.New(refusal.ImageRateLimited, []string{image}, "Run again once the rate limit of the registry of %s resets, or give Docker on the machine a login with a higher limit: Docker's pull got 429 (%s)", image, said)
 	case refusal.ImageRegistryUnreachable:
-		return refusal.New(refusal.ImageRegistryUnreachable, []string{image}, "Check that the engine reaches the registry of %s: the engine's pull failed (%s)", image, said)
+		return refusal.New(refusal.ImageRegistryUnreachable, []string{image}, "Check that Docker on the machine reaches the registry of %s: Docker's pull failed (%s)", image, said)
 	}
 	return err
 }

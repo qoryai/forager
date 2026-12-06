@@ -299,10 +299,10 @@ func TestDockerNamesTheFixOfAFailedPull(t *testing.T) {
 		want      []string
 		not       []string
 	}{
-		{denied, true, []string{"Give the run a credential that may pull " + byReference}, []string{"gateway.run_limits", "engine on the machine"}},
-		{limited, true, []string{"give the run a credential with a higher limit", "raise gateway.run_limits of the gateway"}, []string{"engine on the machine"}},
-		{denied, false, []string{"Give the engine on the machine a login that may pull " + byReference}, []string{"credential", "gateway.run_limits"}},
-		{limited, false, []string{"give the engine on the machine a login with a higher limit"}, []string{"credential", "gateway.run_limits"}},
+		{denied, true, []string{"Give the run a credential that may pull " + byReference}, []string{"gateway.run_limits", "Docker on the machine"}},
+		{limited, true, []string{"give the run a credential with a higher limit", "raise gateway.run_limits of the gateway"}, []string{"Docker on the machine"}},
+		{denied, false, []string{"Give Docker on the machine a login that may pull " + byReference}, []string{"credential", "gateway.run_limits"}},
+		{limited, false, []string{"give Docker on the machine a login with a higher limit"}, []string{"credential", "gateway.run_limits"}},
 	} {
 		rec := &recorder{t: t, gateway: "172.30.0.1", uid: 1000, user: `"1000:1000"`, fail: "docker pull", failOut: c.out}
 		d := &Docker{Helper: "/h", RelayArgs: []string{"relay"}, sys: rec}
@@ -930,7 +930,7 @@ func TestTheWallPrintsAnImageWithoutUserInformation(t *testing.T) {
 
 	denied := &recorder{t: t, gateway: "172.30.0.1", uid: 1000, user: `"1000:1000"`, fail: "docker pull",
 		failOut: `Error response from daemon: failed to resolve reference "` + login + byReference + `": unauthorized for ` + login + "registry.example\n"}
-	noLogin("a denied pull", pull(denied), "its registry denied the engine's pull (Error response from daemon: failed to resolve reference \""+byReference+"\": unauthorized for registry.example)")
+	noLogin("a denied pull", pull(denied), "its registry denied Docker's pull (Error response from daemon: failed to resolve reference \""+byReference+"\": unauthorized for registry.example)")
 	failing := &recorder{t: t, gateway: "172.30.0.1", uid: 1000, user: `"1000:1000"`, fail: "docker pull",
 		failOut: `Error response from daemon: failed to resolve reference "` + login + byReference + `": told to fail for ` + login + "registry.example\n"}
 	noLogin("a pull that fails", pull(failing), "docker pull "+byReference+": exit status 1: Error response from daemon: failed to resolve reference \""+byReference+"\": told to fail for registry.example")
