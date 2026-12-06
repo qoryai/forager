@@ -2015,13 +2015,14 @@ value is left out, recorded as `denied`, and the next source's value of the name
 applies. Where the endpoint rule applies, the runtime's `denies` leave out no value of
 the variable of the runtime's model `endpoint`: the endpoint rule applies to it, and in
 a run with a default model provider credential the variable is a fixed name (The model
-endpoint, below). Each built-in entry undermines the wall, the proxy or Forager. An
-entry is a name or a pattern, `^[A-Za-z0-9_*]{1,128}$` with at least one character other
-than `*`. It matches a whole name: `*` matches any run of characters, the empty run
-included, anywhere in the entry. Matching ignores case, because programs read
-`http_proxy` and `HTTP_PROXY` alike. `denied-variables.json`, `{"version": 1, "names":
-[...], "patterns": [...], "forge_tokens": [...], "model_keys": [...]}`, is the built-in
-list for every source the deny list covers, the harness's computed values included.
+endpoint, below). Each built-in entry undermines the wall, the proxy, Forager or a
+refusal of the runtime. An entry is a name or a pattern, `^[A-Za-z0-9_*]{1,128}$` with
+at least one character other than `*`. It matches a whole name: `*` matches any run of
+characters, the empty run included, anywhere in the entry. Matching ignores case,
+because programs read `http_proxy` and `HTTP_PROXY` alike. `denied-variables.json`,
+`{"version": 1, "names": [...], "patterns": [...], "forge_tokens": [...], "model_keys":
+[...]}`, is the built-in list for every source the deny list covers, the harness's
+computed values included.
 `forge_tokens` and `model_keys` are names too, of the variables a code forge's token and
 a runtime's model key are read from: the deny list covers them as it covers `names`, a
 credential's `placeholders` may contain them, and `Setup` refuses one with the fix of
@@ -2054,6 +2055,7 @@ run's bundle, and the runtime's `denies` and `overrides`, which `runtimes.json` 
 | `PATH` | the enclosure resolves the launch's program through it, and which program runs is the node's choice (§Images) |
 | `NODE_OPTIONS`, `BUN_OPTIONS`, `LD_PRELOAD`, `BASH_ENV` | they load code into node, into Bun, as in a runtime built with Bun such as Claude Code's native binary, into any dynamically linked program, or into bash before the launch's program starts |
 | `HOME` | the image sets it to a writable place (§Images), and the agent and its tools read their configuration under it |
+| `IS_SANDBOX`, `CLAUDE_CODE_BUBBLEWRAP` | either one lets Claude Code started as root run in its `bypassPermissions` mode, which asks before no tool call; whether a session may do that is the node's choice, not the run's. Claude Code's copy of the env of a harness's `--settings` file leaves them out too; the image's `ENV` is not changed |
 | `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`, and every variable a runtime descriptor reads a model key from | a model key passed in is the agent's to read and send anywhere; the gateway holds it and the session sets the variable to its placeholder (§Credentials) |
 | `GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN`, `GITHUB_ENTERPRISE_TOKEN`, `GITLAB_TOKEN`, `GL_TOKEN`, `BITBUCKET_TOKEN` | a forge token passed in is the agent's; a credential's placeholder takes the variable instead |
 | the session's runtime's `denies` | they move the runtime's model credential or run its commands (§The descriptor) |
@@ -2079,11 +2081,12 @@ these names with `model.keys`, and a walled run does not unset them. Claude Code
 applies the `env` object of a settings file. The session copies the `env` of the
 `--settings` file into the run's `settings.json` without these names: in every run the
 runtime's `denies`, the names of `forge_tokens` and `model_keys` of
-`denied-variables.json` and, behind a wall, the runtime's model `overrides`, matched
-regardless of case, the names of the descriptor's `fixed`, matched regardless of case
-too, and in a run with a default model provider credential the endpoint variable and the
-variables of `model.keys`, the default model provider credential's included, matched by
-exact name. It keeps every other member, and then sets the descriptor's `fixed`
+`denied-variables.json`, for Claude Code `IS_SANDBOX` and `CLAUDE_CODE_BUBBLEWRAP`, and,
+behind a wall, the runtime's model `overrides`, matched regardless of case, the names of
+the descriptor's `fixed`, matched regardless of case too, and in a run with a default
+model provider credential the endpoint variable and the variables of `model.keys`, the
+default model provider credential's included, matched by exact name. It keeps every
+other member, a harness's `PATH` among them, and then sets the descriptor's `fixed`
 variables in it. For a name of `forge_tokens` or `model_keys` the copy leaves out, other
 than a placeholder of the run and a variable the default model provider credential sets
 or leaves out, the run reports `Remove <NAME> from the env of --settings: the gateway

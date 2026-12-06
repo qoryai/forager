@@ -222,9 +222,10 @@ Claude Code also applies the `env` object of a settings file. The session copies
 `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN` and
 `ANTHROPIC_BASE_URL`, and without the variables Claude Code's descriptor lists in
 `denies` and, behind a wall, in its model `overrides`, as the session leaves those out
-of Claude Code's process environment. It keeps the other members. It also leaves out the
-file's top-level `apiKeyHelper`, `awsAuthRefresh`, `awsCredentialExport`,
-`gcpAuthRefresh` and `modelOverrides`: Claude Code ranks `apiKeyHelper` above
+of Claude Code's process environment. It leaves out `IS_SANDBOX` and
+`CLAUDE_CODE_BUBBLEWRAP` too, in any letter case; the image's `ENV` is not changed. It
+keeps the other members. It also leaves out the file's top-level `apiKeyHelper`,
+`awsAuthRefresh`, `awsCredentialExport`, `gcpAuthRefresh` and `modelOverrides`: Claude Code ranks `apiKeyHelper` above
 `CLAUDE_CODE_OAUTH_TOKEN`, and the others set cloud credentials or a provider's model
 ids. In a run whose image is named by its reference, a path in it is written as the
 enclosure sees it. The session does not read Claude Code's other settings files, such as

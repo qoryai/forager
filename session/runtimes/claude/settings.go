@@ -34,13 +34,13 @@ const maxSettings = 1 << 20
 // [runtimes.Attach.Readable] passes it, its last part is no link, it is a regular file,
 // it is the file Readable judged and it holds at most 1 MiB. Of its "env" object, the
 // copy keeps no member whose name is in [runtimes.Attach.ModelVariables], nor one whose
-// name is in [runtimes.Attach.DeniedVariables] or [runtimes.Attach.Fixed], regardless
-// of case. The copy's "env" then sets each variable of Fixed, with or without a file;
-// an "env" that is no object is replaced. Claude Code applies the env of --settings
-// over the env of its user, project and local settings, so a workspace's
-// .claude/settings.json cannot change a fixed variable. In a run with a default model
-// provider credential, the copy keeps no top-level member whose name is in
-// [credentialSettings]. In a launch whose last argument is a bare --settings, that flag
+// name is in [runtimes.Attach.DeniedVariables], [runtimes.Attach.Fixed] or
+// [rootModeVariables], regardless of case. The copy's "env" then sets each variable of
+// Fixed, with or without a file; an "env" that is no object is replaced. Claude Code
+// applies the env of --settings over the env of its user, project and local settings,
+// so a workspace's .claude/settings.json cannot change a fixed variable. In a run with
+// a default model provider credential, the copy keeps no top-level member whose name is
+// in [credentialSettings]. In a launch whose last argument is a bare --settings, that flag
 // is given the path of the run's settings. A launch whose arguments pass --settings
 // more than once is refused before anything is read, walled or not: Claude Code reads
 // only the last one, so the run would start without Forager's hooks, with a file that
@@ -85,6 +85,9 @@ var errSettingsMoreThanOnce = errors.New("Pass one --settings file. This launch 
 // outranks an OAuth one, and the others set cloud credentials or model ids for a
 // provider switch.
 var credentialSettings = []string{"apiKeyHelper", "awsAuthRefresh", "awsCredentialExport", "gcpAuthRefresh", "modelOverrides"}
+
+// rootModeVariables each let Claude Code started as root use its bypassPermissions mode.
+var rootModeVariables = []string{"IS_SANDBOX", "CLAUDE_CODE_BUBBLEWRAP"}
 
 // settingsFlag is the flag whose file or document Claude Code reads its settings from.
 const settingsFlag = "--settings"
@@ -178,7 +181,7 @@ func settingsArgs(events []string, args []string, dir string, forwarder []string
 		// names it leaves out.
 		if env, ok := settings["env"].(map[string]any); ok {
 			for name := range env {
-				if slices.Contains(model, name) || slices.ContainsFunc(slices.Concat(denied, names(fixed)), func(d string) bool { return strings.EqualFold(d, name) }) {
+				if slices.Contains(model, name) || slices.ContainsFunc(slices.Concat(denied, names(fixed), rootModeVariables), func(d string) bool { return strings.EqualFold(d, name) }) {
 					delete(env, name)
 					*leftOut = append(*leftOut, name)
 				}
