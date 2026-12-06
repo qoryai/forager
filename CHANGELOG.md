@@ -1640,13 +1640,15 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Security
 
-- `denied-variables.json` lists `IS_SANDBOX`: with it set, Claude Code runs as root in
-  its `bypassPermissions` mode, which asks before no tool call. A value of the server's,
-  the run's, the machine's or the harness's, and one passed as `AGENT_IS_SANDBOX`, is
-  left out, recorded as `denied`, and the run starts. As for every name of the list, a
-  credential placeholder `IS_SANDBOX` is `run_configuration_invalid`, `Setup` refuses
-  it, and `Join` passes a value of `SessionSpec.Env`, what the run inherits, as it
-  passes one of `PATH`.
+- `denied-variables.json` lists `IS_SANDBOX` and `CLAUDE_CODE_BUBBLEWRAP`: either one
+  lets Claude Code started as root run in its `bypassPermissions` mode, which asks
+  before no tool call. A value of the server's, the run's, the machine's or the
+  harness's, and one passed as `AGENT_IS_SANDBOX` or `AGENT_CLAUDE_CODE_BUBBLEWRAP`, is
+  left out, recorded as `denied`, and the run starts. The Claude Code descriptor denies
+  both as well, so the copy of the env of `--settings` leaves them out in any case, and
+  a walled run has them unset. A credential placeholder of either name is
+  `run_configuration_invalid`, and `Setup` refuses the variable. `Join` still passes a
+  value from `SessionSpec.Env`, as it does for `PATH`.
 - The Claude Code descriptor denies 10 more variables, so no value of the server's, the
   run's or the machine's reaches Claude Code, and a walled run has them unset.
   `CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD`, `ANTHROPIC_GOOGLE_CLOUD_BASE_URL`,

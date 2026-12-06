@@ -1129,7 +1129,8 @@ func TestTheSettingsCopyKeepsNoCredentialHelper(t *testing.T) {
 
 // TestTheSettingsEnvSetsNoDeniedVariable pins that the run's settings.json keeps no
 // value of a variable Claude Code's descriptor denies, in any case, from the env object
-// of the --settings file, walled or not, and behind a wall none of a variable of its
+// of the --settings file, walled or not, IS_SANDBOX and CLAUDE_CODE_BUBBLEWRAP among
+// them, and behind a wall none of a variable of its
 // model overrides either, as the session leaves those names out of the process
 // environment. Without a wall an override's value is kept. The env also sets the
 // descriptor's fixed variables.
@@ -1139,6 +1140,10 @@ func TestTheSettingsEnvSetsNoDeniedVariable(t *testing.T) {
 		"anthropic_custom_headers": "X-Fake: 1",
 		"ANTHROPIC_MODEL":          "fake-model",
 		"QORY_TEST_KEPT":           "kept",
+		"IS_SANDBOX":               "1",
+		"is_sandbox":               "1",
+		"CLAUDE_CODE_BUBBLEWRAP":   "1",
+		"claude_code_bubblewrap":   "1",
 	}
 	for _, c := range []struct {
 		name   string

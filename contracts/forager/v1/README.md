@@ -2016,13 +2016,13 @@ applies. Where the endpoint rule applies, the runtime's `denies` leave out no va
 the variable of the runtime's model `endpoint`: the endpoint rule applies to it, and in
 a run with a default model provider credential the variable is a fixed name (The model
 endpoint, below). Each built-in entry undermines the wall, the proxy, Forager or a
-refusal of the runtime. An entry is a name or a pattern, `^[A-Za-z0-9_*]{1,128}$`
-with at least one character other than `*`. It matches a whole name: `*` matches any
-run of characters, the empty run
-included, anywhere in the entry. Matching ignores case, because programs read
-`http_proxy` and `HTTP_PROXY` alike. `denied-variables.json`, `{"version": 1, "names":
-[...], "patterns": [...], "forge_tokens": [...], "model_keys": [...]}`, is the built-in
-list for every source the deny list covers, the harness's computed values included.
+refusal of the runtime. An entry is a name or a pattern, `^[A-Za-z0-9_*]{1,128}$` with
+at least one character other than `*`. It matches a whole name: `*` matches any run of
+characters, the empty run included, anywhere in the entry. Matching ignores case,
+because programs read `http_proxy` and `HTTP_PROXY` alike. `denied-variables.json`,
+`{"version": 1, "names": [...], "patterns": [...], "forge_tokens": [...], "model_keys":
+[...]}`, is the built-in list for every source the deny list covers, the harness's
+computed values included.
 `forge_tokens` and `model_keys` are names too, of the variables a code forge's token and
 a runtime's model key are read from: the deny list covers them as it covers `names`, a
 credential's `placeholders` may contain them, and `Setup` refuses one with the fix of
@@ -2055,7 +2055,7 @@ run's bundle, and the runtime's `denies` and `overrides`, which `runtimes.json` 
 | `PATH` | the enclosure resolves the launch's program through it, and which program runs is the node's choice (§Images) |
 | `NODE_OPTIONS`, `BUN_OPTIONS`, `LD_PRELOAD`, `BASH_ENV` | they load code into node, into Bun, as in a runtime built with Bun such as Claude Code's native binary, into any dynamically linked program, or into bash before the launch's program starts |
 | `HOME` | the image sets it to a writable place (§Images), and the agent and its tools read their configuration under it |
-| `IS_SANDBOX` | with it set, Claude Code runs as root in its `bypassPermissions` mode, in which it asks before no tool call; whether a session may do that is the node's choice, not the run's |
+| `IS_SANDBOX`, `CLAUDE_CODE_BUBBLEWRAP` | either one lets Claude Code started as root run in its `bypassPermissions` mode, which asks before no tool call; whether a session may do that is the node's choice, not the run's. The Claude Code descriptor denies both too, so the copy of the env of `--settings` leaves them out |
 | `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`, and every variable a runtime descriptor reads a model key from | a model key passed in is the agent's to read and send anywhere; the gateway holds it and the session sets the variable to its placeholder (§Credentials) |
 | `GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN`, `GITHUB_ENTERPRISE_TOKEN`, `GITLAB_TOKEN`, `GL_TOKEN`, `BITBUCKET_TOKEN` | a forge token passed in is the agent's; a credential's placeholder takes the variable instead |
 | the session's runtime's `denies` | they move the runtime's model credential or run its commands (§The descriptor) |
