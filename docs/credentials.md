@@ -220,13 +220,12 @@ Behind a wall they are the names in `CAEnv` of `wall.Docker`. A nil list means
 Claude Code also applies the `env` object of a settings file. The session copies the
 `env` of the `--settings` file into the run's `settings.json` without
 `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN` and
-`ANTHROPIC_BASE_URL`, without the names, forge tokens and model keys of
-[`denied-variables.json`](../contracts/forager/v1/denied-variables.json), and without
-the variables Claude Code's descriptor lists in `denies` and, behind a wall, in its
-model `overrides`, in any letter case, as the session leaves those out of Claude Code's
-process environment. It keeps the other members. It also leaves out the
-file's top-level `apiKeyHelper`, `awsAuthRefresh`, `awsCredentialExport`,
-`gcpAuthRefresh` and `modelOverrides`: Claude Code ranks `apiKeyHelper` above
+`ANTHROPIC_BASE_URL`, and without the variables Claude Code's descriptor lists in
+`denies` and, behind a wall, in its model `overrides`, as the session leaves those out
+of Claude Code's process environment. It leaves out `IS_SANDBOX` and
+`CLAUDE_CODE_BUBBLEWRAP` too, in any letter case; the image's `ENV` is not changed. It
+keeps the other members. It also leaves out the file's top-level `apiKeyHelper`,
+`awsAuthRefresh`, `awsCredentialExport`, `gcpAuthRefresh` and `modelOverrides`: Claude Code ranks `apiKeyHelper` above
 `CLAUDE_CODE_OAUTH_TOKEN`, and the others set cloud credentials or a provider's model
 ids. In a run whose image is named by its reference, a path in it is written as the
 enclosure sees it. The session does not read Claude Code's other settings files, such as

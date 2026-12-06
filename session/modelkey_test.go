@@ -1128,18 +1128,19 @@ func TestTheSettingsCopyKeepsNoCredentialHelper(t *testing.T) {
 }
 
 // TestTheSettingsEnvSetsNoDeniedVariable pins that the run's settings.json keeps no
-// value of a variable Claude Code's descriptor denies, nor of a name of
-// denied-variables.json such as IS_SANDBOX and CLAUDE_CODE_BUBBLEWRAP, in any case,
-// from the env object of the --settings file, walled or not, and behind a wall none of
-// a variable of its model overrides either, as the session leaves those names out of
-// the process environment. Without a wall an override's value is kept. The env also
-// sets the descriptor's fixed variables.
+// value of a variable Claude Code's descriptor denies, nor of IS_SANDBOX or
+// CLAUDE_CODE_BUBBLEWRAP, in any case, from the env object of the --settings file,
+// walled or not, and behind a wall none of a variable of its model overrides either, as
+// the session leaves those names out of the process environment. Without a wall an
+// override's value is kept. A harness's PATH is kept. The env also sets the
+// descriptor's fixed variables.
 func TestTheSettingsEnvSetsNoDeniedVariable(t *testing.T) {
 	env := map[string]any{
 		"CLAUDE_CONFIG_DIR":        "/settings/config",
 		"anthropic_custom_headers": "X-Fake: 1",
 		"ANTHROPIC_MODEL":          "fake-model",
 		"QORY_TEST_KEPT":           "kept",
+		"PATH":                     "/harness/bin",
 		"IS_SANDBOX":               "1",
 		"is_sandbox":               "1",
 		"CLAUDE_CODE_BUBBLEWRAP":   "1",
@@ -1150,8 +1151,8 @@ func TestTheSettingsEnvSetsNoDeniedVariable(t *testing.T) {
 		walled bool
 		want   map[string]any
 	}{
-		{"walled", true, map[string]any{nonessential: "1", marketplace: "1", maxRetries: "15", autoUpdater: "1", "QORY_TEST_KEPT": "kept"}},
-		{"unwalled", false, map[string]any{"ANTHROPIC_MODEL": "fake-model", nonessential: "1", marketplace: "1", maxRetries: "15", autoUpdater: "1", "QORY_TEST_KEPT": "kept"}},
+		{"walled", true, map[string]any{nonessential: "1", marketplace: "1", maxRetries: "15", autoUpdater: "1", "PATH": "/harness/bin", "QORY_TEST_KEPT": "kept"}},
+		{"unwalled", false, map[string]any{"ANTHROPIC_MODEL": "fake-model", nonessential: "1", marketplace: "1", maxRetries: "15", autoUpdater: "1", "PATH": "/harness/bin", "QORY_TEST_KEPT": "kept"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			sp, g := specGateway(t)

@@ -2055,7 +2055,7 @@ run's bundle, and the runtime's `denies` and `overrides`, which `runtimes.json` 
 | `PATH` | the enclosure resolves the launch's program through it, and which program runs is the node's choice (§Images) |
 | `NODE_OPTIONS`, `BUN_OPTIONS`, `LD_PRELOAD`, `BASH_ENV` | they load code into node, into Bun, as in a runtime built with Bun such as Claude Code's native binary, into any dynamically linked program, or into bash before the launch's program starts |
 | `HOME` | the image sets it to a writable place (§Images), and the agent and its tools read their configuration under it |
-| `IS_SANDBOX`, `CLAUDE_CODE_BUBBLEWRAP` | either one lets Claude Code started as root run in its `bypassPermissions` mode, which asks before no tool call; whether a session may do that is the node's choice, not the run's. The copy of the env of `--settings` leaves them out too; the image's `ENV` is not changed |
+| `IS_SANDBOX`, `CLAUDE_CODE_BUBBLEWRAP` | either one lets Claude Code started as root run in its `bypassPermissions` mode, which asks before no tool call; whether a session may do that is the node's choice, not the run's. Claude Code's copy of the env of a harness's `--settings` file leaves them out too; the image's `ENV` is not changed |
 | `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`, and every variable a runtime descriptor reads a model key from | a model key passed in is the agent's to read and send anywhere; the gateway holds it and the session sets the variable to its placeholder (§Credentials) |
 | `GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN`, `GITHUB_ENTERPRISE_TOKEN`, `GITLAB_TOKEN`, `GL_TOKEN`, `BITBUCKET_TOKEN` | a forge token passed in is the agent's; a credential's placeholder takes the variable instead |
 | the session's runtime's `denies` | they move the runtime's model credential or run its commands (§The descriptor) |
@@ -2080,12 +2080,13 @@ from `wall.ca_env`. Behind a wall they are the names in `CAEnv` of `wall.Docker`
 these names with `model.keys`, and a walled run does not unset them. Claude Code also
 applies the `env` object of a settings file. The session copies the `env` of the
 `--settings` file into the run's `settings.json` without these names: in every run the
-runtime's `denies`, the names of `names`, `forge_tokens` and `model_keys` of
-`denied-variables.json`, not its `patterns`, and, behind a wall, the runtime's model
-`overrides`, matched regardless of case, the names of the descriptor's `fixed`, matched
-regardless of case too, and in a run with a default model provider credential the
-endpoint variable and the variables of `model.keys`, the default model provider
-credential's included, matched by exact name. It keeps every other member, and then sets the descriptor's `fixed`
+runtime's `denies`, the names of `forge_tokens` and `model_keys` of
+`denied-variables.json`, for Claude Code `IS_SANDBOX` and `CLAUDE_CODE_BUBBLEWRAP`, and,
+behind a wall, the runtime's model `overrides`, matched regardless of case, the names of
+the descriptor's `fixed`, matched regardless of case too, and in a run with a default
+model provider credential the endpoint variable and the variables of `model.keys`, the
+default model provider credential's included, matched by exact name. It keeps every
+other member, a harness's `PATH` among them, and then sets the descriptor's `fixed`
 variables in it. For a name of `forge_tokens` or `model_keys` the copy leaves out, other
 than a placeholder of the run and a variable the default model provider credential sets
 or leaves out, the run reports `Remove <NAME> from the env of --settings: the gateway
