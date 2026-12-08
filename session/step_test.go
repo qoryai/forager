@@ -249,6 +249,60 @@ func TestAMergeStepRunsBeforeTheFirstJoinAndBeforeThePush(t *testing.T) {
 	batchesValid(t, g)
 }
 
+// TestACommitStepRunsAfterTheSessionBeforeTheMergeAndThePush pins a host step of kind
+// commit, host work that records what a session left in the workspace and checks it:
+// StartStep accepts it after the session, and the commit, merge and push steps follow
+// in that order, each with the next step number. The host proxy opens while the commit
+// step is open, as during a fetch step. The record and the link have the same steps,
+// and every batch passes the link's schema.
+func TestACommitStepRunsAfterTheSessionBeforeTheMergeAndThePush(t *testing.T) {
+	sp, g := specGateway(t, "FAKE_EXIT=0")
+	ctx := context.Background()
+	r, err := session.Open(ctx, opened(sp))
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := r.Join(ctx, sp.SessionSpec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := r.StartStep(event.StepCommit, "commit the work of session 1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := r.HostProxy()
+	if err != nil {
+		t.Fatalf("HostProxy during a commit step: %v", err)
+	}
+	if err := h.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Log([]byte("[feature/example 3f2a1b4] Record the work of session 1\n")); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Exit(event.StateSucceeded, 0); err != nil {
+		t.Fatal(err)
+	}
+	hostStep(t, r, event.StepMerge, "merge main into feature/example", "Already up to date.\n")
+	hostStep(t, r, event.StepPush, "push work to github.com/example-org/app", "To https://github.com/example-org/app.git\n")
+	if _, err := r.Close(ctx, outcomeOf(res, nil)); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"step 1 join join session 1", "step 1 succeeded -1", "session 1 started", "session 1 exited",
+		"step 2 commit commit the work of session 1", "log <nil> 2 [feature/example 3f2a1b4] Record the work of session 1", "step 2 succeeded 0",
+		"step 3 merge merge main into feature/example", "log <nil> 3 Already up to date.", "step 3 succeeded 0",
+		"step 4 push push work to github.com/example-org/app", "log <nil> 4 To https://github.com/example-org/app.git", "step 4 succeeded 0",
+		"run exited",
+	}
+	for where, evs := range map[string][]map[string]any{"the record": events(t, &session.Result{Dir: r.Dir()}), "the link": g.Events()} {
+		if got := stepOrder(evs); !slices.Equal(got, want) {
+			t.Errorf("%s:\n%q\nwant\n%q", where, got, want)
+		}
+	}
+	batchesValid(t, g)
+}
+
 // bareSession is s as a session with no runtime that runs sh and exits 0, as the
 // caller's copy of the work out of the wall.
 func bareSession(s session.SessionSpec) session.SessionSpec {
@@ -622,10 +676,10 @@ func TestCloseEndsAnOpenHostStep(t *testing.T) {
 
 // TestAStepsErrorsStartWithTheFix pins what a host step refuses, each with an error
 // that starts with the fix and with nothing written: a kind other than fetch, compose,
-// build, push, machine, copy and merge, an empty name, a state outside the three, paused, a
-// state of a run, among them, an exit
-// code below -1, a second host step while one is open, a join while one is open, a line
-// or an exit after the step exited, and a step while a session runs.
+// build, push, machine, copy, merge and commit, an empty name, a state outside the three,
+// paused, a state of a run, among them, an exit code below -1, a second host step while
+// one is open, a join while one is open, a line or an exit after the step exited, and a
+// step while a session runs.
 func TestAStepsErrorsStartWithTheFix(t *testing.T) {
 	sp := spec(t, "FAKE_EXIT=0")
 	ctx := context.Background()
@@ -640,13 +694,13 @@ func TestAStepsErrorsStartWithTheFix(t *testing.T) {
 		}
 	}
 	_, err = r.StartStep(event.StepSetup, "make setup")
-	refused("a setup step", err, "Start a host step of kind fetch, compose, build, push, machine, copy or merge.\nThe kind \"setup\" is not one of them")
+	refused("a setup step", err, "Start a host step of kind fetch, compose, build, push, machine, copy, merge or commit.\nThe kind \"setup\" is not one of them")
 	_, err = r.StartStep(event.StepAfter, "after")
-	refused("an after step", err, "Start a host step of kind fetch, compose, build, push, machine, copy or merge.\nThe kind \"after\" is not one of them")
+	refused("an after step", err, "Start a host step of kind fetch, compose, build, push, machine, copy, merge or commit.\nThe kind \"after\" is not one of them")
 	_, err = r.StartStep(event.StepJoin, "join")
-	refused("a join step", err, "Start a host step of kind fetch, compose, build, push, machine, copy or merge.\nThe kind \"join\" is not one of them")
+	refused("a join step", err, "Start a host step of kind fetch, compose, build, push, machine, copy, merge or commit.\nThe kind \"join\" is not one of them")
 	_, err = r.StartStep("checkout", "checkout the work")
-	refused("an unknown kind", err, "Start a host step of kind fetch, compose, build, push, machine, copy or merge.\nThe kind \"checkout\" is not one of them")
+	refused("an unknown kind", err, "Start a host step of kind fetch, compose, build, push, machine, copy, merge or commit.\nThe kind \"checkout\" is not one of them")
 	_, err = r.StartStep(event.StepFetch, "")
 	refused("an empty name", err, "give the step a name")
 	s, err := r.StartStep(event.StepFetch, "fetch github.com/example-org/app")
