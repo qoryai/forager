@@ -2622,8 +2622,8 @@ keeps the runtime's `state` and `exit_code`. Its lines are `dev.qory.run.log` ev
 closed its events before it starts After's container.
 
 The caller writes the steps of its host work, `fetch`, `compose`, `build`, `push`,
-`machine`, `copy` and `merge`, before the first join, between joins, or after the last join and
-before the close (`(*session.Run).StartStep`), the image's, `image`
+`machine`, `copy` and `merge`, before the first join, between joins, or after the last
+join and before the close (`(*session.Run).StartStep`), the image's, `image`
 (`(*session.Run).FetchImage`, §Images), the setup's, `wall` and `setup`
 (`(*session.Run).Setup`, §The wall, Setup), and the removal of the setup container, `wall`
 (`(*session.Run).RemoveSetup`, §The wall, Setup). The `wall` steps of the setup lie
@@ -2633,15 +2633,15 @@ the close. The caller writes the lines of a `machine` step from a file the machi
 wrote. Its `duration_ms` is the time to write the lines; the start's times are in the
 lines. A `merge` step that stops on a conflict and leaves it for a session to resolve
 ends with `exit_code` `0`; a `merge` step that fails ends the run's host work as other
-host steps do. A run that builds its image writes one `build_join` step around its build join,
-before any other join: from before the build join's request until the build session
-has exited. Its name is `build join`, its lines are the build session's output, as
-`dev.qory.run.log` events with `step` and no `session`, and its `exit_code` is the
-build session's exit status, `-1` for none. It ends `succeeded` on `0`, `cancelled`
-when the run was closed, the time limit or the caller stopped the build session, and
-`failed` otherwise, also for a join the gateway or the session's checks refused, with
-the failure's line first. The build join writes no other step and no session event.
-Its `dev.qory.run.step_exited` ends the build join at the gateway (§The gateway's link,
+host steps do. A run that builds its image writes one `build_join` step around its build
+join, before any other join: from before the build join's request until the build
+session has exited. Its name is `build join`, its lines are the build session's output,
+as `dev.qory.run.log` events with `step` and no `session`, and its `exit_code` is the
+build session's exit status, `-1` for none. It ends `succeeded` on `0`, `cancelled` when
+the run was closed, the time limit or the caller stopped the build session, and `failed`
+otherwise, also for a join the gateway or the session's checks refused, with the
+failure's line first. The build join writes no other step and no session event. Its
+`dev.qory.run.step_exited` ends the build join at the gateway (§The gateway's link,
 The build join). Each other join writes its steps:
 
 1. **The join step**, `join`, with the name `join session <n>`, the number the gateway

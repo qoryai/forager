@@ -63,8 +63,8 @@ const (
 // session, the start of a wall or the start or the removal of a setup container, a build
 // of an image, host work that sends the run's commits, the start of the machine the run
 // runs on, host work that copies the session's work out of the wall, host work that
-// brings the change up to date with its base, such as a merge of the base into the
-// change's branch, or the abort of a merge left in conflict, the command
+// brings the change up to date with its base (for a repository, a merge of the base
+// into the change's branch, or the abort of a merge left in conflict), the command
 // SessionSpec.After runs inside the wall once the runtime exits, a command in a step
 // container of the wall, and the build join: the session that builds the run's image,
 // from its join until it exits, with no session number.

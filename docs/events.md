@@ -282,9 +282,9 @@ a time, apart from a join during a `copy` step:
   caller writes its lines from a file the machine wrote. Its `duration_ms` is the time
   to write the lines; the start's times are in the lines. `copy` is host work that
   copies the session's work out of the wall. `merge` is host work that brings the
-  change up to date with its base, such as a merge of the base into the change's
-  branch, or the abort of a merge left in conflict. A `merge` step that stops on a
-  conflict and leaves it for a session to resolve ends with `exit_code` `0`.
+  change up to date with its base: for a repository, a merge of the base into the
+  change's branch, or the abort of a merge left in conflict. A `merge` step that stops
+  on a conflict and leaves it for a session to resolve ends with `exit_code` `0`.
 - A run that builds its image writes one `build_join` step around its build join: from
   before the build join's request until the build session has exited. Its
   `dev.qory.run.step_exited` ends the build join at the gateway, and only then may the

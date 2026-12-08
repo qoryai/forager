@@ -296,18 +296,18 @@ func namedSchema(s map[string]*jsonschema.Schema, f string) string {
 // setup step after a run.started with machine and setup, a batch of a build step and
 // the run's run.built, a batch of a push step after a session.exited and before the
 // run.exited, a batch of a machine step right after the run.started, a batch of a
-// merge step right after the run.started, a batch of a session with no runtime, with bare, a join request with and without
-// model_provider_credential_name and a build join's, a join answer with and without
-// model_provider_credential_name and a build join's, a switch_image request and its
-// answer, a batch answer with stop and an empty one, a batch of
-// a session.exited and a run.exited paused with model_key_limit and one of a
-// session.exited alone, the same two with model_key_switch, and with
+// merge step right after the run.started, a batch of a session with no runtime, with
+// bare, a join request with and without model_provider_credential_name and a build
+// join's, a join answer with and without model_provider_credential_name and a build
+// join's, a switch_image request and its answer, a batch answer with stop and an empty
+// one, a batch of a session.exited and a run.exited paused with model_key_limit and one
+// of a session.exited alone, the same two with model_key_switch, and with
 // model_key_unauthorized and failed, a batch answer with each of those two stops, a
 // batch of two session.transcript chunks, a batch of a session.resume of each state,
-// restored, not_restored and not_asked, a batch of a run.exited with a member that
-// its schema does not define, and refusals from the gateway, two internal
-// ones among them, one whose message spans lines, two 410s with the state and the
-// reason of the run's end, and from apiary.
+// restored, not_restored and not_asked, a batch of a run.exited with a member that its
+// schema does not define, and refusals from the gateway, two internal ones among them,
+// one whose message spans lines, two 410s with the state and the reason of the run's
+// end, and from apiary.
 func TestLinkFixturesValidate(t *testing.T) {
 	s := compile(t, linkDiscovery, linkRunRequest, linkRunAnswer, linkReload, linkBatch, linkRefusal,
 		linkJoinReq, linkJoinAnswer, linkBatchAns, linkSwitchReq, linkSwitchAns)
