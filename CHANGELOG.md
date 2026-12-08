@@ -1043,6 +1043,15 @@ release may change what an existing document does, and says so under Upgrading.
   a `join`, `image`, `wall` or `setup` step inside an open `copy` step. It also requires
   `bare: true` on a session inside a `copy` step, and no session running when a `copy`
   step exits.
+- `merge`, a kind of `dev.qory.run.step_started`, `event.StepMerge`: host work that
+  brings the change up to date with its base. For a repository it merges the base into
+  the change's branch, and the abort of a merge left in conflict is a `merge` step too.
+  A merge that stops on a conflict and leaves it for a session to resolve ends with
+  `exit_code` `0`. `(*session.Run).StartStep` accepts it as it accepts `fetch`, and the
+  host proxy opens during it. `fixtures/link/link-batch-merge-step.json` is a batch with
+  a `merge` step right after `dev.qory.run.started`. A gateway built before this change
+  answers a batch that has a `merge` step with `400` and ends the run `failed` with
+  `batch_refused`, so update a separate gateway first. The contract stays at revision 1.
 - `step` in `dev.qory.run.log`: the number of the step whose line the chunk is,
   between that step's `dev.qory.run.step_started` and `dev.qory.run.step_exited`. The
   member is optional, and a line outside every step has none. A session's chunk has

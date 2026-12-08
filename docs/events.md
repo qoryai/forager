@@ -265,7 +265,7 @@ and the log lines of each step.
 - `dev.qory.run.step_started` has `step`, the step's number in the run from 1, `name`,
   a readable name such as `fetch github.com/example-org/app`, and `kind`: `fetch`,
   `compose`, `image`, `setup`, `join`, `build_join`, `wall`, `build`, `push`,
-  `machine`, `copy`, `after` or `container`.
+  `machine`, `copy`, `merge`, `after` or `container`.
 - `dev.qory.run.step_exited` has the same `step`, `state` (`succeeded`, `failed` or
   `cancelled`), `exit_code`, -1 when no process exit status exists, and `duration_ms`.
 - Each host line of a step is a `dev.qory.run.log` with the step's number in `step`,
@@ -274,14 +274,17 @@ and the log lines of each step.
 The steps come after `dev.qory.run.started`, numbered in the order they start, one at
 a time, apart from a join during a `copy` step:
 
-- The caller writes the `fetch`, `compose`, `build`, `push`, `machine` and `copy`
-  steps of its host work with `(*session.Run).StartStep`, before the first join,
+- The caller writes the `fetch`, `compose`, `build`, `push`, `machine`, `copy` and
+  `merge` steps of its host work with `(*session.Run).StartStep`, before the first join,
   between joins, or after the last join and before the close, and the `image` step of
   an image by reference with `(*session.Run).FetchImage`. `push` is host work that
   sends the run's commits. `machine` is the start of the machine the run runs on: the
   caller writes its lines from a file the machine wrote. Its `duration_ms` is the time
   to write the lines; the start's times are in the lines. `copy` is host work that
-  copies the session's work out of the wall.
+  copies the session's work out of the wall. `merge` is host work that brings the
+  change up to date with its base, such as a merge of the base into the change's
+  branch, or the abort of a merge left in conflict. A `merge` step that stops on a
+  conflict and leaves it for a session to resolve ends with `exit_code` `0`.
 - A run that builds its image writes one `build_join` step around its build join: from
   before the build join's request until the build session has exited. Its
   `dev.qory.run.step_exited` ends the build join at the gateway, and only then may the
