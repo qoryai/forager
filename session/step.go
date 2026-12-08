@@ -29,25 +29,27 @@ type Step struct {
 // with the run's next step number as step, name as name and kind as kind: event.StepFetch,
 // event.StepCompose, event.StepBuild, event.StepPush, event.StepMachine (the start of
 // the machine the run runs on), event.StepCopy (host work that copies the session's
-// work out of the wall), or event.StepMerge (host work that brings the change up to
-// date with its base: for a repository, a merge of the base into the change's branch,
-// or the abort of a merge left in conflict). Join numbers its steps from the same
-// counter. The run's masker replaces each forwarder's password, each value of
-// OpenSpec.Masker and each server's variable value of 8 characters or more, apart from
-// QORY_RUN_SYSTEM's and QORY_RUN_REPOSITORIES', in name, and a name that contains qak_,
-// qrk_, qecr_, qecn_, qecp_, qecg_, qeci_ or qecd_ in any case is a phrase in its
-// place, as accesskey.ShownValue gives it. Write the step's lines with [Step.Log], and
-// end it with [Step.Exit].
+// work out of the wall), event.StepMerge (host work that brings the change up to date
+// with its base: for a repository, a merge of the base into the change's branch, or the
+// abort of a merge left in conflict), or event.StepCommit (host work that records what
+// a session left in the workspace and checks it: for a repository, a commit of the
+// files the session left uncommitted; qory checks that commit). Join numbers its steps
+// from the same counter. The run's masker replaces each forwarder's password, each
+// value of OpenSpec.Masker and each server's variable value of 8 characters or more,
+// apart from QORY_RUN_SYSTEM's and QORY_RUN_REPOSITORIES', in name, and a name that
+// contains qak_, qrk_, qecr_, qecn_, qecp_, qecg_, qeci_ or qecd_ in any case is a
+// phrase in its place, as accesskey.ShownValue gives it. Write the step's lines with
+// [Step.Log], and end it with [Step.Exit].
 //
 // An error means nothing is written: the kind is not fetch, compose, build, push,
-// machine, copy or merge, the name is empty, a session of the run is running, another
-// host step is open, or the run is closed. A host step runs before the first join,
-// between joins, or after the last join and before the close. Join returns an error and
-// writes nothing while a host step is open, apart from one case: a session with no
-// runtime (SessionSpec.Runtime nil) joins during a copy step, and the join's steps
-// start and end inside the copy step, which stays open until the caller exits it after
-// Join returns. [Run.EngineProxy] and [Run.HostProxy] return an error during a copy
-// step, since that join closes them.
+// machine, copy, merge or commit, the name is empty, a session of the run is running,
+// another host step is open, or the run is closed. A host step runs before the first
+// join, between joins, or after the last join and before the close. Join returns an
+// error and writes nothing while a host step is open, apart from one case: a session
+// with no runtime (SessionSpec.Runtime nil) joins during a copy step, and the join's
+// steps start and end inside the copy step, which stays open until the caller exits it
+// after Join returns. [Run.EngineProxy] and [Run.HostProxy] return an error during a
+// copy step, since that join closes them.
 //
 // The name must contain no URL userinfo, token or other credential. The masker replaces
 // only the forwarders' passwords, OpenSpec.Masker's values, the server's variable
@@ -59,8 +61,8 @@ type Step struct {
 // [Step.Exit], as in Open's.
 func (r *Run) StartStep(kind, name string) (_ *Step, err error) {
 	defer func() { err = maskError(r.masker, err) }()
-	if kind != event.StepFetch && kind != event.StepCompose && kind != event.StepBuild && kind != event.StepPush && kind != event.StepMachine && kind != event.StepCopy && kind != event.StepMerge {
-		return nil, fmt.Errorf("Start a host step of kind fetch, compose, build, push, machine, copy or merge.\nThe kind %s is not one of them: Join writes the join, image, wall, setup and after steps.", accesskey.ShownValue(kind, true))
+	if kind != event.StepFetch && kind != event.StepCompose && kind != event.StepBuild && kind != event.StepPush && kind != event.StepMachine && kind != event.StepCopy && kind != event.StepMerge && kind != event.StepCommit {
+		return nil, fmt.Errorf("Start a host step of kind fetch, compose, build, push, machine, copy, merge or commit.\nThe kind %s is not one of them: Join writes the join, image, wall, setup and after steps.", accesskey.ShownValue(kind, true))
 	}
 	if name == "" {
 		return nil, fmt.Errorf("give the step a name, such as %q: a step's name is never empty", "fetch github.com/example-org/app")

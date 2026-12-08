@@ -189,7 +189,7 @@ func afterJoinFreshHome(t *testing.T, o Options, h hosts, outside string) {
 		}
 		// The sessions, and every host step: the session with no runtime joins outside
 		// every step.
-		hostKinds := []string{event.StepFetch, event.StepCompose, event.StepBuild, event.StepPush, event.StepMachine, event.StepCopy, event.StepMerge}
+		hostKinds := []string{event.StepFetch, event.StepCompose, event.StepBuild, event.StepPush, event.StepMachine, event.StepCopy, event.StepMerge, event.StepCommit}
 		var order []string
 		for _, e := range r.events {
 			d, _ := e["data"].(map[string]any)
