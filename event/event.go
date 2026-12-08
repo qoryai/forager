@@ -66,10 +66,10 @@ const (
 // brings the change up to date with its base (for a repository, a merge of the base
 // into the change's branch, or the abort of a merge left in conflict), host work that
 // records what a session left in the workspace and checks it (for a repository, a
-// commit of the files the session left uncommitted, which qory checks), the command
-// SessionSpec.After runs inside the wall once the runtime exits, a command in a step
-// container of the wall, and the build join: the session that builds the run's image,
-// from its join until it exits, with no session number.
+// commit of the files the session left uncommitted; qory checks that commit), the
+// command SessionSpec.After runs inside the wall once the runtime exits, a command in a
+// step container of the wall, and the build join: the session that builds the run's
+// image, from its join until it exits, with no session number.
 const (
 	StepFetch     = "fetch"
 	StepCompose   = "compose"

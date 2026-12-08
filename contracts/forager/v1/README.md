@@ -2597,7 +2597,7 @@ kernel killed a process of the step's container for lack of memory while the ste
 | `machine` | the start of the machine the run runs on |
 | `copy` | host work that copies the session's work out of the wall |
 | `merge` | host work that brings the change up to date with its base: for a repository, a merge of the base into the change's branch, or the abort of a merge left in conflict |
-| `commit` | host work, outside every session, that records what a session left in the workspace and checks it: for a repository, a commit of the files the session left uncommitted, which qory checks |
+| `commit` | host work, outside every session, that records what a session left in the workspace and checks it: for a repository, a commit of the files the session left uncommitted; qory checks that commit |
 | `after` | the command `SessionSpec.After` runs inside the wall once the runtime exits (§The wall, After) |
 | `container` | a command of the caller's in a step container, `Run.RunStep`: a new container of the run's image on the wall's inside network, with the unprivileged mark (§The gateway's link, The unprivileged mark), which gets no credential but one with `steps: "read"` on a `GET` or `HEAD` (§Credentials, Steps and package sources); a run whose image sets nested Docker, or a container runtime that `wall/step-runtimes.json` does not list, runs none |
 
@@ -2638,21 +2638,22 @@ host steps do. A `commit` step is host work, outside every session, that records
 session left in the workspace and checks it. For a repository, it commits the files the
 session left uncommitted, and qory checks that commit. A `commit` step with nothing to
 record ends with `exit_code` `0`. A commit that cannot be made fails as other host steps
-do. A check that refuses the work also fails the step, and the run ends with the check's
-reason. A fault that the harness reported in the session also fails the `commit` step,
-before anything is recorded. In a session that resolves a base conflict, the commit it
-records can close the merge (two parents) or keep it open; it is a `commit` step either
-way. After each session the order is `commit`, then `merge`, then `push`. When the
-`commit` step fails, no `merge` or `push` step follows it. A run that builds its image
-writes one `build_join` step around its build join, before any other join: from before
-the build join's request until the build session has exited. Its name is `build join`,
-its lines are the build session's output, as `dev.qory.run.log` events with `step` and
-no `session`, and its `exit_code` is the build session's exit status, `-1` for none. It
-ends `succeeded` on `0`, `cancelled` when the run was closed, the time limit or the
-caller stopped the build session, and `failed` otherwise, also for a join the gateway
-or the session's checks refused, with the failure's line first. The build join writes no
-other step and no session event. Its `dev.qory.run.step_exited` ends the build join at
-the gateway (§The gateway's link, The build join). Each other join writes its steps:
+do. A check that refuses the work also fails the step, and the run ends, and its
+`dev.qory.run.exited` has the check's `reason`. A fault that the harness reported in the
+session also fails the `commit` step, before anything is recorded. After a session that
+resolves a base conflict, the `commit` step's commit can close the merge (two parents)
+or leave it open. It is a `commit` step either way. After each session the order is
+`commit`, then `merge`, then `push`. When the `commit` step fails, no `merge` or `push`
+step follows it. A run that builds its image writes one `build_join` step around its
+build join, before any other join: from before the build join's request until the build
+session has exited. Its name is `build join`, its lines are the build session's output,
+as `dev.qory.run.log` events with `step` and no `session`, and its `exit_code` is the
+build session's exit status, `-1` for none. It ends `succeeded` on `0`, `cancelled` when
+the run was closed, the time limit or the caller stopped the build session, and `failed`
+otherwise, also for a join the gateway or the session's checks refused, with the
+failure's line first. The build join writes no other step and no session event. Its
+`dev.qory.run.step_exited` ends the build join at the gateway (§The gateway's link, The
+build join). Each other join writes its steps:
 
 1. **The join step**, `join`, with the name `join session <n>`, the number the gateway
    gives the next join. It spans the join request and the session's checks, and ends right

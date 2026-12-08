@@ -166,10 +166,9 @@ release may change what an existing document does, and says so under Upgrading.
 - Read `merge` as a step kind: a gateway built before this change answers a batch that
   has a `merge` step with `400` and ends the run `failed` with `batch_refused`, so
   update a separate gateway first.
-- Read `commit` as a step kind: a gateway built before this change answers a batch
-  that has a `commit` step with `400` and ends the run `failed` with `batch_refused`, so
-  update a separate gateway first. Copy the updated
-  `contracts/forager/v1/events/run.step_started.schema.json`.
+- Update a separate gateway before a run sends a `commit` step: an older gateway answers
+  that batch with `400` and ends the run `failed` with `batch_refused`. Then copy the
+  updated `contracts/forager/v1/events/run.step_started.schema.json`.
 - Remove a stray `{` or `}` from the paths of `egress.paths`, of a credential's `paths`,
   of an apply item's `paths` and of an API credential's `paths`: a `{` or `}` outside a
   segment written exactly `{}` fails validation from this change, where before it was a
@@ -1059,17 +1058,19 @@ release may change what an existing document does, and says so under Upgrading.
   a `merge` step right after `dev.qory.run.started`. The contract stays at revision 1.
 - `commit`, a kind of `dev.qory.run.step_started`, `event.StepCommit`: host work,
   outside every session, that records what a session left in the workspace and checks
-  it. For a repository it commits the files the session left uncommitted, and qory
+  it. For a repository, it commits the files the session left uncommitted, and qory
   checks that commit. A `commit` step with nothing to record ends with `exit_code` `0`.
   A commit that cannot be made fails as other host steps do. A check that refuses the
-  work also fails the step, and the run ends with the check's reason. In a session that
-  resolves a base conflict, the commit it records can close the merge (two parents) or
-  keep it open; it is a `commit` step either way. After each session the order is
-  `commit`, then `merge`, then `push`. `(*session.Run).StartStep` accepts it as it
-  accepts `fetch` and `merge`, and the host proxy opens during it.
-  `fixtures/link/link-batch-commit-step.json` is a batch with a `commit`, a `merge` and
-  a `push` step after a `dev.qory.session.exited`, before the `dev.qory.run.exited`.
-  The contract stays at revision 1.
+  work also fails the step, and the run ends, and its `dev.qory.run.exited` has the
+  check's `reason`. A fault that the harness reported in the session also fails the
+  `commit` step, before anything is recorded. When the `commit` step fails, no `merge`
+  or `push` step follows it. After a session that resolves a base conflict, the `commit`
+  step's commit can close the merge (two parents) or leave it open. It is a `commit`
+  step either way. After each session the order is `commit`, then `merge`, then `push`.
+  `(*session.Run).StartStep` accepts it as it accepts `fetch` and `merge`, and the host
+  proxy opens during it. `fixtures/link/link-batch-commit-step.json` is a batch with a
+  `commit`, a `merge` and a `push` step after a `dev.qory.session.exited`, before the
+  `dev.qory.run.exited`. The contract stays at revision 1.
 - `step` in `dev.qory.run.log`: the number of the step whose line the chunk is,
   between that step's `dev.qory.run.step_started` and `dev.qory.run.step_exited`. The
   member is optional, and a line outside every step has none. A session's chunk has
