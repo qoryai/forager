@@ -690,6 +690,74 @@ func TestEgressHostsAreListed(t *testing.T) {
 	}
 }
 
+// TestAgentVariablesAreListed pins that a descriptor's agent_variables decode and that
+// runtimes.json lists them in the descriptor's order, as [] for a descriptor with none
+// or with an empty list, and what the schema accepts: 0 to 32 variable names, each once.
+func TestAgentVariablesAreListed(t *testing.T) {
+	const head = "version: 1\nruntime: amp\ntitle: Amp\nsources: {output: {format: jsonl}}\n" +
+		"rules: [{source: output, match: {type: end}, type: dev.qory.runtime.ended, data: {reason: why}}]\n"
+	listed := func(doc string) string {
+		t.Helper()
+		rendered, err := descriptor.Runtimes(fstest.MapFS{"runtimes/amp/descriptor.yaml": {Data: []byte(doc)}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var file struct {
+			Runtimes []struct {
+				AgentVariables json.RawMessage `json:"agent_variables"`
+			} `json:"runtimes"`
+		}
+		if err := json.Unmarshal(rendered, &file); err != nil || len(file.Runtimes) != 1 {
+			t.Fatalf("runtimes.json: %v\n%s", err, rendered)
+		}
+		var compact bytes.Buffer
+		if err := json.Compact(&compact, file.Runtimes[0].AgentVariables); err != nil {
+			t.Fatal(err)
+		}
+		return compact.String()
+	}
+	if got, want := listed(head), `[]`; got != want {
+		t.Errorf("agent_variables of a descriptor with none = %s; want %s", got, want)
+	}
+	if got, want := listed(head+"agent_variables: []\n"), `[]`; got != want {
+		t.Errorf("agent_variables of an empty list = %s; want %s", got, want)
+	}
+	two := head + "agent_variables: [AMP_AGENT, AI_AGENT]\n"
+	if got, want := listed(two), `["AMP_AGENT","AI_AGENT"]`; got != want {
+		t.Errorf("agent_variables = %s; want %s", got, want)
+	}
+	d, err := descriptor.Parse("amp.yaml", []byte(two))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"AMP_AGENT", "AI_AGENT"}; !reflect.DeepEqual(d.AgentVariables, want) {
+		t.Errorf("AgentVariables = %v; want %v", d.AgentVariables, want)
+	}
+	names := func(n int) string {
+		l := make([]string, n)
+		for i := range l {
+			l[i] = fmt.Sprintf("AMP_MARK_%d", i)
+		}
+		return "[" + strings.Join(l, ", ") + "]"
+	}
+	if _, err := descriptor.Parse("amp.yaml", []byte(head+"agent_variables: "+names(32)+"\n")); err != nil {
+		t.Errorf("32 names: %v", err)
+	}
+	for name, list := range map[string]string{
+		"33 names":           names(33),
+		"a name twice":       "[AMP_AGENT, AMP_AGENT]",
+		"a name with a -":    "['AMP-AGENT']",
+		"a leading digit":    "['1AMP_AGENT']",
+		"an empty name":      "['']",
+		"a name and a value": "['AMP_AGENT=1']",
+		"a number":           "[1]",
+	} {
+		if _, err := descriptor.Parse("amp.yaml", []byte(head+"agent_variables: "+list+"\n")); err == nil {
+			t.Errorf("%s: passed; want a schema failure", name)
+		}
+	}
+}
+
 // TestInstallRequiredIsListed pins that a descriptor's install_required decodes, false
 // when absent, that runtimes.json lists it for every runtime, and that the schema
 // accepts only a boolean.
@@ -721,8 +789,9 @@ func TestInstallRequiredIsListed(t *testing.T) {
 
 // TestRuntimesJSONShape pins the members of runtimes.json a server reads: version and
 // runtimes; per runtime its name, title, reserves, denies, credential_files, declares,
-// one_of, fixed, egress_hosts and install_required, every one present, fixed an object
-// of strings and install_required a boolean; per declaration id, title, name, hosts,
+// one_of, fixed, egress_hosts, agent_variables and install_required, every one
+// present, fixed an object of strings and install_required a boolean; per declaration
+// id, title, name, hosts,
 // auth with its scheme, the header of a header scheme and the username of a basic scheme, and paths
 // when it has some; per group id, required and of; model when the descriptor has
 // one, with formats, model, endpoint with exactly one of its variable and its setting,
@@ -733,8 +802,10 @@ func TestInstallRequiredIsListed(t *testing.T) {
 // sets CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC and
 // CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL to 1, CLAUDE_CODE_MAX_RETRIES
 // to 15 and DISABLE_AUTOUPDATER to 1, and nothing else, its egress_hosts is
-// api.anthropic.com alone, and its install_required is true. The codex runtime's
-// install_required is false. Every built-in descriptor is one runtime, in name order.
+// api.anthropic.com alone, its agent_variables are AI_AGENT and CLAUDECODE, and its
+// install_required is true. The codex runtime's agent_variables are CODEX_CI and
+// CODEX_THREAD_ID, and its install_required is false. Every built-in descriptor is one
+// runtime, in name order.
 func TestRuntimesJSONShape(t *testing.T) {
 	b, err := fs.ReadFile(contracts.FS, descriptor.RuntimesFile)
 	if err != nil {
@@ -821,7 +892,7 @@ func TestRuntimesJSONShape(t *testing.T) {
 		t.Fatalf("%d runtimes for %d descriptors", len(runtimes), len(dirs))
 	}
 	for i, r := range runtimes {
-		rt := members("runtime", r, []string{"name", "title", "reserves", "denies", "credential_files", "declares", "one_of", "fixed", "egress_hosts", "install_required"}, "model", "config", "resume")
+		rt := members("runtime", r, []string{"name", "title", "reserves", "denies", "credential_files", "declares", "one_of", "fixed", "egress_hosts", "agent_variables", "install_required"}, "model", "config", "resume")
 		if rs, ok := rt["resume"]; ok {
 			resume := members("resume", rs, []string{"prefix", "path"})
 			prefix, _ := resume["prefix"].(string)
@@ -868,6 +939,13 @@ func TestRuntimesJSONShape(t *testing.T) {
 		hosts := strs("egress_hosts", rt["egress_hosts"])
 		if want := []string{"api.anthropic.com"}; rt["name"] == "claude" && !reflect.DeepEqual(hosts, want) {
 			t.Errorf("the claude runtime's egress_hosts is %v; want %v", hosts, want)
+		}
+		marks := strs("agent_variables", rt["agent_variables"])
+		if want := []string{"AI_AGENT", "CLAUDECODE"}; rt["name"] == "claude" && !reflect.DeepEqual(marks, want) {
+			t.Errorf("the claude runtime's agent_variables is %v; want %v", marks, want)
+		}
+		if want := []string{"CODEX_CI", "CODEX_THREAD_ID"}; rt["name"] == "codex" && !reflect.DeepEqual(marks, want) {
+			t.Errorf("the codex runtime's agent_variables is %v; want %v", marks, want)
 		}
 		declares, _ := rt["declares"].([]any)
 		for _, d := range declares {

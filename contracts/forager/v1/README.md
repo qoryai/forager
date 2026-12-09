@@ -7120,6 +7120,15 @@ literal. `runtimes.json` lists them for a server to allow for a run, and a machi
 policy can still block them. No Forager code applies this list to a run's policy.
 `secrets.declares[].hosts` is a different list: the hosts a secret's value is set on.
 
+**Agent variables**, optional: `agent_variables`, the variables the runtime sets in the
+processes it starts, such as the agent's shell commands, to mark them as run by an
+agent: 0 to 32 variable names, each once. The Codex descriptor lists `CODEX_CI` and
+`CODEX_THREAD_ID`, which Codex 0.167.2 sets in the agent's shell commands.
+`runtimes.json` lists them for a composer to remove from a run's checks. For example,
+qory hands the harness the union of every runtime's list, and the harness removes
+those variables from the commands that run a project's checks. No Forager code sets or
+removes them.
+
 **Install required**, optional: `install_required`, `true` when the session starts the
 runtime only from a folder the caller installed it in,
 `session.SessionSpec.RuntimeInstall` (§The runtime, The installed program). `Run.Join`
@@ -7221,8 +7230,10 @@ each for `anthropic-messages`; and its `overrides` are `ANTHROPIC_MODEL`,
 `CLAUDE_CODE_SUBAGENT_MODEL`, `CLAUDE_CODE_SUBAGENT_MODEL_FORCE`,
 `CLAUDE_CODE_WORKFLOW_SUBAGENT_MODEL`, `CLAUDE_CODE_AUTO_MODE_MODEL`,
 `CLAUDE_CODE_EFFORT_LEVEL`, `CLAUDE_CODE_SUBAGENT_EFFORT` and `CLAUDE_CODE_EXTRA_BODY`.
-Its `egress_hosts` lists `api.anthropic.com`, and its `install_required` is `true`.
-Its `fixed` sets three variables to `1` and `CLAUDE_CODE_MAX_RETRIES` to `15`. With
+Its `egress_hosts` lists `api.anthropic.com`, its `agent_variables` list `AI_AGENT` and
+`CLAUDECODE`, which Claude Code 2.1.316 and 2.1.337 set in the agent's shell commands,
+and its `install_required` is `true`. Its `fixed` sets three variables to `1` and
+`CLAUDE_CODE_MAX_RETRIES` to `15`. With
 `DISABLE_AUTOUPDATER`, Claude Code does not update itself, so the session runs the
 version the caller installed, from a folder that is read-only behind a wall. With
 `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`, Claude Code 2.1.316 sends no log lines to
@@ -7282,8 +7293,10 @@ directory, `preparation.sh`, which then starts the launch as the runtime prepare
 **`runtimes.json`** lists, for a server to vendor, every descriptor this contract ships,
 in name order: `version`, 1, and `runtimes`, each with its `name`, `title`, `reserves`,
 `denies`, `credential_files`, `fixed`, the descriptor's fixed variables by name,
-`egress_hosts`, the hosts the runtime needs to reach, `install_required`, `true` or
-`false`, `declares` with `id`, `title`, `name`, `hosts`, `auth`
+`egress_hosts`, the hosts the runtime needs to reach, `agent_variables`, the variables
+the runtime sets to mark the processes it starts as run by an agent,
+`install_required`, `true` or `false`, `declares` with `id`, `title`, `name`, `hosts`,
+`auth`
 (`scheme`, and `header` for the `header` scheme, `username` for the `basic` scheme and
 `oauth` when it is set), `paths` when the declaration has some, `one_of` with `id`,
 `required` and `of`, and `model`, the descriptor's model section in the same shape,

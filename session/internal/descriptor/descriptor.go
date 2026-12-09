@@ -24,10 +24,12 @@
 // a model key from. Its Fixed is the variables the session sets for the runtime in
 // every launch, over every other source, its [Config] how the session passes
 // settings to a runtime that reads them as TOML, its EgressHosts the hosts the runtime
-// needs to reach, and its InstallRequired whether a session of it needs the caller's
-// installed folder. [Runtimes] renders the secrets, the model section, the fixed
-// variables, the egress hosts, install_required and the resume's prefix and path, for
-// every descriptor the contract ships, as runtimes.json, the file a server vendors.
+// needs to reach, its AgentVariables the variables the runtime sets to mark the
+// processes it starts as run by an agent, and its InstallRequired whether a session of
+// it needs the caller's installed folder. [Runtimes] renders the secrets, the model
+// section, the fixed variables, the egress hosts, the agent variables, install_required
+// and the resume's prefix and path, for every descriptor the contract ships, as
+// runtimes.json, the file a server vendors.
 package descriptor
 
 import (
@@ -71,6 +73,11 @@ type Descriptor struct {
 	// server to allow for a run. No code of this module applies them to a run's policy.
 	// Nil when the descriptor has none.
 	EgressHosts []string `yaml:"egress_hosts" json:"egress_hosts,omitempty"`
+	// AgentVariables is the variables the runtime sets in the processes it starts, such
+	// as the agent's shell commands, to mark them as run by an agent, which [Runtimes]
+	// lists for a composer to remove from a run's checks. No code of this module sets or
+	// removes them. Nil when the descriptor has none.
+	AgentVariables []string `yaml:"agent_variables" json:"agent_variables,omitempty"`
 	// InstallRequired is true when the session starts the runtime only from a folder
 	// the caller installed it in: Join returns an error for a session of it without
 	// SessionSpec.RuntimeInstall. False starts it also as the caller names it, such as

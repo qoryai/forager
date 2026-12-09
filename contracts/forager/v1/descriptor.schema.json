@@ -287,6 +287,13 @@
       "uniqueItems": true,
       "items": {"$ref": "#/$defs/exact_host"}
     },
+    "agent_variables": {
+      "description": "The variables the runtime sets in the processes it starts, such as the agent's shell commands, to mark them as run by an agent: 0 to 32 names, each once, such as [CODEX_CI, CODEX_THREAD_ID]. runtimes.json lists them for every descriptor the contract ships, for a composer to remove them from the processes of a run's checks. No code of Forager sets or removes them.",
+      "type": "array",
+      "maxItems": 32,
+      "uniqueItems": true,
+      "items": {"$ref": "#/$defs/name"}
+    },
     "install_required": {
       "description": "True when the session starts the runtime only from a folder the caller installed it in, SessionSpec.RuntimeInstall: Join returns an error for a session of the runtime without one. Absent or false, a session may also start the runtime as the caller names it, such as from the run's image, with no installed folder. runtimes.json lists it for every descriptor the contract ships.",
       "type": "boolean"

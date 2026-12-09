@@ -1,0 +1,46 @@
+# Agent variables list at most 32 names.
+version: 1
+runtime: claude
+sources:
+  output:
+    format: jsonl
+agent_variables:
+  - AGENT_MARK_1
+  - AGENT_MARK_2
+  - AGENT_MARK_3
+  - AGENT_MARK_4
+  - AGENT_MARK_5
+  - AGENT_MARK_6
+  - AGENT_MARK_7
+  - AGENT_MARK_8
+  - AGENT_MARK_9
+  - AGENT_MARK_10
+  - AGENT_MARK_11
+  - AGENT_MARK_12
+  - AGENT_MARK_13
+  - AGENT_MARK_14
+  - AGENT_MARK_15
+  - AGENT_MARK_16
+  - AGENT_MARK_17
+  - AGENT_MARK_18
+  - AGENT_MARK_19
+  - AGENT_MARK_20
+  - AGENT_MARK_21
+  - AGENT_MARK_22
+  - AGENT_MARK_23
+  - AGENT_MARK_24
+  - AGENT_MARK_25
+  - AGENT_MARK_26
+  - AGENT_MARK_27
+  - AGENT_MARK_28
+  - AGENT_MARK_29
+  - AGENT_MARK_30
+  - AGENT_MARK_31
+  - AGENT_MARK_32
+  - AGENT_MARK_33
+rules:
+  - source: output
+    match: {type: result}
+    type: dev.qory.runtime.result
+    data:
+      session_id: session_id

@@ -437,11 +437,12 @@ const beyondLinkSchema = "-beyond-schema-"
 // something other than a variable's name, or keys that are empty, read from HOME, of a
 // format outside the list, without a variable or with oauth beside a header, a
 // descriptor that declares a secret read from LD_PRELOAD, a descriptor whose
-// egress_hosts are empty, list a host twice or list a wildcard or an IP literal, a link
-// run request without wall, whose run id is not lower-case or whose narrowing holds a
-// member it does not define, that has passes, a member only a join request has, whose
-// image has no reference, or whose start image is a reference or comes without
-// definitions, a link run answer without applied, with a proxy secret
+// egress_hosts are empty, list a host twice or list a wildcard or an IP literal, a
+// descriptor whose agent_variables list a name twice, a name with a - or 33 names, a
+// link run request without wall, whose run id is not lower-case or whose narrowing
+// holds a member it does not define, that has passes, a member only a join request
+// has, whose image has no reference, or whose start image is a reference or comes
+// without definitions, a link run answer without applied, with a proxy secret
 // or a stack proxy secret too short, whose image has no reference or whose
 // credential_hosts entry has a member it does not define, no hosts, no placeholders, a
 // format without an endpoint or an endpoint without a format, a link reload answer with

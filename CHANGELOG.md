@@ -928,6 +928,11 @@ release may change what an existing document does, and says so under Upgrading.
   `egress_hosts` for every runtime, `[]` when the descriptor has none, for a server to
   allow for a run, and a machine's policy can still block them. No Forager code applies
   the list to a run's policy. The Claude Code descriptor lists `api.anthropic.com`.
+- `agent_variables` in a runtime descriptor: the variables the runtime sets in the
+  processes it starts to mark them as run by an agent, 0 to 32 names. `runtimes.json`
+  lists them for every runtime, `[]` when the descriptor has none, for a composer to
+  remove from a run's checks. The Claude Code descriptor lists `AI_AGENT` and
+  `CLAUDECODE`, the Codex descriptor `CODEX_CI` and `CODEX_THREAD_ID`.
 - `install_required` in a runtime descriptor: `true` when the session starts the
   runtime only from a folder the caller installed it in, `SessionSpec.RuntimeInstall`.
   `Run.Join` returns an error for a session of such a runtime without one.
