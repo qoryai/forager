@@ -1126,6 +1126,7 @@ func TestAnAdaptersAnswerIgnoresAMemberItDoesNotDefine(t *testing.T) {
 		{"an index with a leading zero", `{"version":1,"token":"t","must_understand":["/apply/00/paths"],"apply":[` + item + `}]}`, "/must_understand/0 fails pattern"},
 		{"must_understand itself", `{"version":1,"token":"t","must_understand":["/must_understand"],"apply":[` + item + `}]}`, "/must_understand/0 fails pattern"},
 		{"a scheme outside the set", `{"version":1,"token":"t","apply":[{"hosts":["a.example"],"scheme":"digest"}]}`, "/apply/0/scheme fails enum"},
+		{"push_ref", `{"version":1,"token":"t","apply":[` + item + `,"push_ref":"refs/heads/qory/wi_01"}]}`, "/apply/0/push_ref fails the schema"},
 		{"a variant of token alone", `{"version":1,"TOKEN":"t","apply":[` + item + `}]}`, "gave no token"},
 		{"a member name twice", `{"version":1,"token":"t","fake-secret-0123":1,"fake-secret-0123":2,"apply":[` + item + `}]}`, oneObject},
 		{"invalid UTF-8", "{\"version\":1,\"token\":\"t\",\"fake-secret-0123\xff\":1,\"apply\":[" + item + "}]}", oneObject},

@@ -411,34 +411,34 @@ const beyondLinkSchema = "-beyond-schema-"
 // method twice, list get or FETCH, or are a string, an adapter's answer whose apply
 // item has such methods, an apply item whose push_refs are empty, 65, list a ref twice,
 // a tag or a branch's short name, an apply item with push_ref, an adapter's answer
-// whose apply item has such push_refs, a sealed plaintext whose expires_at is not a
-// time or whose apply has a token or a *. pattern host, a run.registered whose interval
-// is over 300 seconds or without its workspace, an event with an unpadded sequence, a
-// run.started without opened_by, with an unknown one, opened by a session, with a
-// runtime member, with a machine in upper case or with a setup other than outside and
-// inside, a session.started without its command, numbered 0, with preparation, whose
-// bare is false, whose setup_commands is empty, or whose harness is empty, has a member
-// it does not define or a commit of 39 characters, a session.exited without its
-// session, failed with exit status 0 and no reason, cancelled with stopped and an exit
-// status, cancelled with gateway_lost, or of a refused join with an exit status other
-// than -1, a run.log whose step is 0, a run.step_started with an unknown kind, without
-// its name or numbered 0, a run.built whose image has a tag, whose size is 0, whose
-// commit is in upper case or of 39 characters, whose environment_ref is empty or
-// missing, whose environment_image or base has a tag, whose environment_image is empty,
-// or with a member it does not define, a run.step_exited without its state, with a
-// state other than the three, paused among them, with an exit code below -1 or without
-// its duration, a run.exited with no_session and succeeded, a run.exited without state,
-// with a state other than the four, with a reason that is not a code, with gateway_lost
-// and a state other than failed, with quiet and no quiet_seconds or with quiet_seconds
-// and another reason, a run.refused with a code outside the list and no status, a
-// descriptor with an expression, a descriptor rule that maps a member of session, or
-// whose sum sets summary, has no over or fields or an over that is no dotted path, a
-// descriptor whose model section has a format outside the list, a place of two kinds or
-// of none, an empty list of values, no formats, a member it does not define, an
-// endpoint that is no variable, overrides that are empty, list a name twice or list
-// something other than a variable's name, or keys that are empty, read from HOME, of a
-// format outside the list, without a variable or with oauth beside a header, a
-// descriptor that declares a secret read from LD_PRELOAD, a descriptor whose
+// whose apply item has such push_refs or push_ref, a sealed plaintext whose expires_at
+// is not a time or whose apply has a token or a *. pattern host, a run.registered whose
+// interval is over 300 seconds or without its workspace, an event with an unpadded
+// sequence, a run.started without opened_by, with an unknown one, opened by a session,
+// with a runtime member, with a machine in upper case or with a setup other than
+// outside and inside, a session.started without its command, numbered 0, with
+// preparation, whose bare is false, whose setup_commands is empty, or whose harness is
+// empty, has a member it does not define or a commit of 39 characters, a session.exited
+// without its session, failed with exit status 0 and no reason, cancelled with stopped
+// and an exit status, cancelled with gateway_lost, or of a refused join with an exit
+// status other than -1, a run.log whose step is 0, a run.step_started with an unknown
+// kind, without its name or numbered 0, a run.built whose image has a tag, whose size
+// is 0, whose commit is in upper case or of 39 characters, whose environment_ref is
+// empty or missing, whose environment_image or base has a tag, whose environment_image
+// is empty, or with a member it does not define, a run.step_exited without its state,
+// with a state other than the three, paused among them, with an exit code below -1 or
+// without its duration, a run.exited with no_session and succeeded, a run.exited
+// without state, with a state other than the four, with a reason that is not a code,
+// with gateway_lost and a state other than failed, with quiet and no quiet_seconds or
+// with quiet_seconds and another reason, a run.refused with a code outside the list and
+// no status, a descriptor with an expression, a descriptor rule that maps a member of
+// session, or whose sum sets summary, has no over or fields or an over that is no
+// dotted path, a descriptor whose model section has a format outside the list, a place
+// of two kinds or of none, an empty list of values, no formats, a member it does not
+// define, an endpoint that is no variable, overrides that are empty, list a name twice
+// or list something other than a variable's name, or keys that are empty, read from
+// HOME, of a format outside the list, without a variable or with oauth beside a header,
+// a descriptor that declares a secret read from LD_PRELOAD, a descriptor whose
 // egress_hosts are empty, list a host twice or list a wildcard or an IP literal, a link
 // run request without wall, whose run id is not lower-case or whose narrowing holds a
 // member it does not define, that has passes, a member only a join request has, whose

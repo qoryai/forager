@@ -399,8 +399,9 @@ values. An entry is one of two kinds:
   ```
 
   git itself prints only `The requested URL returned error: 403`. An adapter's output
-  may have `push_refs` on an item in the same form. A credential defined with `env` or
-  `file` has no `push_refs`, so no push goes through it.
+  may have `push_refs` on an item in the same form. An item with `push_ref` fails
+  `credential.schema.json`, so the run does not start. A credential defined with `env`
+  or `file` has no `push_refs`, so no push goes through it.
 
 - The run needs no wall: the gateway sets these credentials with or without one.
   On an unwalled local run the agent can read the gateway's access key, which opens the
