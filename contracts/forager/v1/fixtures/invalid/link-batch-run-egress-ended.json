@@ -1,0 +1,18 @@
+[
+  {
+    "specversion": "1.0",
+    "id": "7e1c0000-0000-7000-8000-000000000551",
+    "source": "urn:qory:run:0198c4d5-1a2b-7c3d-8e4f-5a6b7c8d9e0f",
+    "type": "dev.qory.run.egress_ended",
+    "subject": "0198c4d5-1a2b-7c3d-8e4f-5a6b7c8d9e0f",
+    "time": "2026-11-13T10:00:20.150Z",
+    "dataschema": "https://qory.dev/contracts/forager/v1/events/run.egress_ended.schema.json",
+    "data": {
+      "request_id": "0123456789abcdef0123456789abc0c1",
+      "sent_bytes": 1830,
+      "received_bytes": 5214,
+      "duration_ms": 1050,
+      "state": "closed"
+    }
+  }
+]

@@ -753,9 +753,10 @@ func TestAReloadRecordsTheTunnelsItClosesAfterItsPolicyApplied(t *testing.T) {
 			if i < 1 || lines[i].Data["host"] != "127.0.0.1" || slices.ContainsFunc(lines[i+1:], denied) {
 				t.Fatalf("record %v", types(lines))
 			}
-			want := []string{event.PolicyApplied, event.RunEgress, event.RunLog, event.RunExited}
+			// The tunnel's end, cut, follows the record of its close.
+			want := []string{event.PolicyApplied, event.RunEgress, event.RunEgressEnded, event.RunLog, event.RunExited}
 			if !writes {
-				want = []string{event.RunHeartbeat, event.RunEgress, event.RunExited}
+				want = []string{event.RunHeartbeat, event.RunEgress, event.RunEgressEnded, event.RunExited}
 			}
 			if got := types(lines[i-1:]); !slices.Equal(got, want) {
 				t.Errorf("after the reload %v, want %v", got, want)
@@ -823,9 +824,10 @@ func TestANewConnectionAfterAReloadFollowsItsPolicyApplied(t *testing.T) {
 	if got, want := types(lines[i-1:]), []string{event.PolicyApplied, event.RunEgress, event.RunLog, event.RunExited}; !slices.Equal(got, want) {
 		t.Errorf("after the reload %v, want %v", got, want)
 	}
-	// The connection before the reload kept its place, before the reload's log.
+	// The connection before the reload kept its place, with its end, before the reload's
+	// log.
 	before := slices.IndexFunc(lines, func(l recorded) bool { return l.Type == event.RunEgress && l.Data["decision"] == "allowed" })
-	if want := []string{event.RunRegistered, event.RunStarted, event.PolicyApplied, event.RunEgress, event.RunLog}; before != 3 || !slices.Equal(types(lines[:5]), want) {
+	if want := []string{event.RunRegistered, event.RunStarted, event.PolicyApplied, event.RunEgress, event.RunEgressEnded, event.RunLog}; before != 3 || !slices.Equal(types(lines[:6]), want) {
 		t.Errorf("before the reload %v", types(lines))
 	}
 }
