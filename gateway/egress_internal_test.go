@@ -8,7 +8,9 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/qoryai/forager/contracts"
 	"github.com/qoryai/forager/event"
@@ -17,17 +19,24 @@ import (
 )
 
 // egressEmitted is an egressLog whose emits are kept as "egress <request id> <outcome>"
-// and "ended <request id> <state>".
-func egressEmitted() (*egressLog, *[]string) {
+// and "ended <request id> <state>", and a func that returns them.
+func egressEmitted() (*egressLog, func() []string) {
+	var mu sync.Mutex
 	var out []string
-	l := &egressLog{emit: func(typ string, data map[string]any) {
+	l := newEgressLog(func(typ string, data map[string]any) {
+		mu.Lock()
+		defer mu.Unlock()
 		if typ == event.RunEgress {
 			out = append(out, fmt.Sprint("egress ", data["request_id"], " ", data["outcome"]))
 			return
 		}
 		out = append(out, fmt.Sprint("ended ", data["request_id"], " ", data["state"]))
-	}}
-	return l, &out
+	}, nil)
+	return l, func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(out)
+	}
 }
 
 // flowDecision is a decision with the request id id and the outcome, with a flow.
@@ -62,11 +71,51 @@ func TestTheEgressLogEndsEachConnectedRecordOnce(t *testing.T) {
 		"ended 1 cut", "ended 5 cut",
 		"egress 7 connected", "ended 7 cut",
 	}
-	if !slices.Equal(*out, want) {
-		t.Errorf("the log numbered\n %q\nwant\n %q", *out, want)
+	if got := out(); !slices.Equal(got, want) {
+		t.Errorf("the log numbered\n %q\nwant\n %q", got, want)
 	}
 	var none *egressLog
 	none.cutOpen()
+}
+
+// TestAnEndDoesNotWaitForItsRecord pins the queue of egressLog: ended returns while the
+// end's record is still being numbered, and cutOpen waits for it, so the end comes
+// before the cuts.
+func TestAnEndDoesNotWaitForItsRecord(t *testing.T) {
+	var mu sync.Mutex
+	var out []string
+	release := make(chan struct{})
+	l := newEgressLog(func(typ string, data map[string]any) {
+		if typ == event.RunEgressEnded && data["state"] == proxy.FlowClosed {
+			<-release
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		out = append(out, fmt.Sprint(typ, " ", data["request_id"], " ", data["state"]))
+	}, nil)
+	ds := []proxy.Decision{flowDecision("1", proxy.Connected), flowDecision("2", proxy.Connected)}
+	for _, d := range ds {
+		l.observe(d, map[string]any{"request_id": d.RequestID})
+	}
+	l.ended(ds[0].Flow, proxy.FlowClosed)
+	cut := make(chan struct{})
+	go func() {
+		l.cutOpen()
+		close(cut)
+	}()
+	select {
+	case <-cut:
+		t.Fatal("cutOpen returned before the queued end was numbered")
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(release)
+	<-cut
+	want := []string{event.RunEgress + " 1 <nil>", event.RunEgress + " 2 <nil>", event.RunEgressEnded + " 1 closed", event.RunEgressEnded + " 2 cut"}
+	mu.Lock()
+	defer mu.Unlock()
+	if !slices.Equal(out, want) {
+		t.Errorf("the log numbered %q; want %q", out, want)
+	}
 }
 
 // TestTheRunsEndCutsAnOpenConnection pins linkRun.end on a run whose proxy hands over
@@ -88,7 +137,7 @@ func TestTheRunsEndCutsAnOpenConnection(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	lr := &linkRun{g: g, id: runID, st: st, ctx: ctx, cancel: cancel, opened: true, seen: map[string]bool{}, done: make(chan struct{})}
-	lr.egress = &egressLog{emit: func(typ string, data map[string]any) { lr.st.Emit(typ, data) }}
+	lr.egress = newEgressLog(func(typ string, data map[string]any) { lr.st.Emit(typ, data) }, nil)
 	id := strings.Repeat("ab", 16)
 	d := flowDecision(id, proxy.Connected)
 	lr.egress.observe(d, map[string]any{"host": "a.example", "port": 443, "method": "CONNECT", "decision": "allowed", "mode": "enforce", "rule": "a.example", "outcome": "connected", "request_id": id})
@@ -146,7 +195,7 @@ func TestASuspendCutsAnOpenConnection(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	lr := &linkRun{g: g, id: runID, st: st, ctx: ctx, cancel: cancel, opened: true, seen: map[string]bool{}, done: make(chan struct{})}
-	lr.egress = &egressLog{emit: func(typ string, data map[string]any) { lr.st.Emit(typ, data) }}
+	lr.egress = newEgressLog(func(typ string, data map[string]any) { lr.st.Emit(typ, data) }, nil)
 	id := strings.Repeat("cd", 16)
 	lr.egress.observe(flowDecision(id, proxy.Connected), map[string]any{"request_id": id})
 	lr.suspend()
