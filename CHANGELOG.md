@@ -1105,9 +1105,10 @@ release may change what an existing document does, and says so under Upgrading.
   `(*session.Step).ExitAt(state, exitCode, at)` ends a step at `at`; `duration_ms`
   counts from `started_at`. Before this change a `machine` step that the caller wrote
   after the fact had a `duration_ms` near 0. Only the run's first step may start before
-  the run opened. `StartStepAt` and `ExitAt` return an error and write nothing for an
-  `at` after this machine's clock, an end before the step's start, or a start before
-  the end of the step before it. `fixtures/link/link-batch-machine-step-started-at.json`
+  the run opened. `StartStepAt` and `ExitAt` return an error and write nothing for a
+  zero `at`, an `at` after this machine's clock, an end before the step's start, or a
+  start or an end before the end of a step that ended, such as a join's step inside a
+  `copy` step. `fixtures/link/link-batch-machine-step-started-at.json`
   is a batch with a `machine` step whose `started_at` is before the time of
   `dev.qory.run.started`. The contract stays at revision 1.
 - `step` in `dev.qory.run.log`: the number of the step whose line the chunk is,
