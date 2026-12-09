@@ -78,10 +78,11 @@ type Credential struct {
 	// to the key's hosts, so the session's value of it never passes. Empty for none.
 	AccountHeader string
 	Account       func(value []byte) (string, error)
-	// PushRef is the one ref a git push through the credential may create, update or
-	// delete, such as refs/heads/qory/wi_01: a push to its hosts whose ref commands
-	// name any other gets a 403 from the branch guard, and so does every push when it is empty.
-	PushRef string
+	// PushRefs are the refs a git push through the credential may create, update or
+	// delete, such as refs/heads/qory/wi_01: a push to its hosts with a ref command for
+	// any other ref gets a 403 from the branch guard, and so does every push when it is
+	// empty.
+	PushRefs []string
 	// StepRead makes the proxy set the credential on a request of an unprivileged
 	// connection too, but only on an exact GET or HEAD with no method-override header
 	// ([stepRead]). Every other request of such a connection to its hosts gets a 403

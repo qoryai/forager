@@ -17,7 +17,7 @@ import (
 // mode and allows the hosts of the push credentials' items alone, with no policy of the
 // run's and no model key, at the run's limits with counters apart from the run's proxy.
 // It ends TLS for those hosts with ca, the run's authority, sets each push credential on
-// the paths of its items, with the branch guard of each item's push_ref, and returns a
+// the paths of its items, with the branch guard of each item's push_refs, and returns a
 // 403 for every other path of those hosts. It reports the pushes it passes as the
 // run's proxy does ([proxy.Proxy.ObserveWrites]). Each decision is a
 // dev.qory.run.egress with channel push ([pushEgress]). When guarded is true it is

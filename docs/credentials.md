@@ -347,7 +347,7 @@ values. An entry is one of two kinds:
   as in [Paths and an account header](#paths-and-an-account-header).
 - A host credential is any other secret: `{name, apply, placeholders}`. Each of its 1
   to 16 `apply` items is one place and way the value is set: `{hosts, scheme, username,
-  header, paths, methods, push_ref}`.
+  header, paths, methods, push_refs}`.
 
 ```json
 {"version": 1,
@@ -381,24 +381,27 @@ values. An entry is one of two kinds:
   `X-HTTP-Method-Override`, `X-HTTP-Method` or `X-Method-Override` header gets no value
   from an item with `methods`. A host that reads the method from the body, such as a
   `_method` form field, can still get another method with the value. Two items of one
-  credential with the same scheme, username, header and `push_ref` may share paths
-  when their `methods` differ, such as `["GET", "HEAD"]` and `["POST"]`. An adapter's
-  output may have `methods` on an item in the same form.
-- `push_ref` is the one branch a git push through the item may change, such as
-  `refs/heads/qory/wi_01`. The proxy reads every push to a host of a credential before
-  it sends a byte: each ref the push creates, updates or deletes must be `push_ref`.
-  A push through an item with no `push_ref`, a push to another branch or a tag, a
+  credential with the same scheme, username, header and `push_refs`, as a set, may
+  share paths when their `methods` differ, such as `["GET", "HEAD"]` and `["POST"]`. An
+  adapter's output may have `methods` on an item in the same form.
+- `push_refs` are the 1 to 64 branches a git push through the item may change, none
+  twice, such as `["refs/heads/qory/wi_01", "refs/heads/feature/login"]`. The proxy
+  reads every push to a host of a credential before it sends a byte: each ref the push
+  creates, updates or deletes must be in `push_refs`. A push through an item with no
+  `push_refs`, a push with one ref outside the list, such as another branch or a tag, a
   signed push, and a push with push options (`git push -o`) get a `403`, and the
-  record has the request `denied` with the rule `wall:push-ref`. Through such an item a push to another branch fails with:
+  record has the request `denied` with the rule `wall:push-ref`. Through such an item a
+  push to another branch fails with:
 
   ```text
-  qory: push only refs/heads/qory/wi_01.
+  qory: push only the refs of the push credential.
   The push of "refs/heads/main" to git.example/example-org/app.git/git-receive-pack was not sent: it creates, updates or deletes that ref.
   ```
 
   git itself prints only `The requested URL returned error: 403`. An adapter's output
-  may have `push_ref` on an item in the same form. A credential defined with `env` or
-  `file` has no `push_ref`, so no push goes through it.
+  may have `push_refs` on an item in the same form. An item with `push_ref` fails
+  `credential.schema.json`, so the run does not start. A credential defined with `env`
+  or `file` has no `push_refs`, so no push goes through it.
 
 - The run needs no wall: the gateway sets these credentials with or without one.
   On an unwalled local run the agent can read the gateway's access key, which opens the
@@ -409,11 +412,10 @@ values. An entry is one of two kinds:
   with none of its `key_prefixes` stops the run with `run_configuration_invalid`.
 - The control plane may send a value with `expires_at`, when it stops working, and
   `apply`, where it is set. `apply` may narrow the entry's items, such as to fewer hosts,
-  paths or methods, with the same `push_ref`, and never widen them. Each item lies
-  within one item of the entry: an item with no `methods` lies only within an entry item
-  with no `methods`. A value that expired
-  before the run started, or an item outside its entry, stops the run with
-  `run_configuration_invalid`.
+  paths or methods, with the same `push_refs` in any order, and never widen them. Each
+  item lies within one item of the entry: an item with no `methods` lies only within an
+  entry item with no `methods`. A value that expired before the run started, or an item
+  outside its entry, stops the run with `run_configuration_invalid`.
 - The gateway fetches a value with `expires_at` again 5 minutes before it expires, and
   after a host answers `401` to a request with the value, at most every 30 seconds per
   credential. The renewed value takes the old value's place, and the gateway overwrites the
@@ -599,16 +601,17 @@ push proxy."
     "placeholders": ["GIT_TOKEN"]},
    {"name": "push-1", "purpose": "push",
     "apply": [{"hosts": ["git.example"], "scheme": "basic", "username": "x-access-token",
-               "paths": ["/example-org/app.git/*"], "push_ref": "refs/heads/qory/wi_01"}]}]}
+               "paths": ["/example-org/app.git/*"],
+               "push_refs": ["refs/heads/qory/wi_01", "refs/heads/feature/login"]}]}]}
 ```
 
 - Only the run's push proxy sets a push credential, on its items' hosts and paths, with
-  the branch guard of each item's `push_ref`. The run's proxy, which the sessions, the
+  the branch guard of each item's `push_refs`. The run's proxy, which the sessions, the
   setup step, After, the image step and `HostProxy` go through, never sets one, and the
   run answer lists no host or placeholder for it. A push through the run's proxy gets
-  the branch guard's `403`, `wall:push-ref`, when no work credential there has a
-  `push_ref`. The branch guard covers a git push to a host of a work credential; a write
-  through the forge's API, such as a REST or GraphQL call, depends on the work
+  the branch guard's `403`, `wall:push-ref`, when no work credential there has
+  `push_refs`. The branch guard covers a git push to a host of a work credential; a
+  write through the forge's API, such as a REST or GraphQL call, depends on the work
   credential's scope at the forge.
 - qory reaches the push proxy through `(*session.Run).PushProxy`
   ([the push proxy](go.md#the-push-proxy)). The push proxy allows the push credentials'
@@ -621,7 +624,7 @@ push proxy."
   `/example-org/app.git/info/refs` and a `POST` of
   `/example-org/app.git/git-receive-pack` pass, and `GET
   /example-org/other.git/info/refs` gets a `403`. The branch guard limits each git push
-  to the item's `push_ref`.
+  to the item's `push_refs`.
 - The paths of the push items pin the repository. An item with no paths covers every
   path on its hosts.
 - The push proxy stays open from the run's open until its close, through every join.

@@ -538,7 +538,7 @@ func (r *Run) renewed(name string, values sealed.Values, now time.Time) error {
 			return errors.New(why)
 		}
 	}
-	if !reflect.DeepEqual(methodsSorted(effectiveApply(r.stored[i], values)), methodsSorted(r.applyOf(name))) {
+	if !reflect.DeepEqual(listsSorted(effectiveApply(r.stored[i], values)), listsSorted(r.applyOf(name))) {
 		return errApplyMoved
 	}
 	return nil
@@ -551,13 +551,15 @@ func (r *Run) applyOf(name string) []credential.StoredApply {
 	return r.applies[name]
 }
 
-// methodsSorted is a copy of applies whose methods are sorted, so that a renewal may
-// list an item's methods in another order.
-func methodsSorted(applies []credential.StoredApply) []credential.StoredApply {
+// listsSorted is a copy of applies whose methods and push refs are sorted, so that a
+// renewal may list an item's methods and push refs in another order.
+func listsSorted(applies []credential.StoredApply) []credential.StoredApply {
 	out := slices.Clone(applies)
 	for i := range out {
 		out[i].Methods = slices.Clone(out[i].Methods)
 		slices.Sort(out[i].Methods)
+		out[i].PushRefs = slices.Clone(out[i].PushRefs)
+		slices.Sort(out[i].PushRefs)
 	}
 	return out
 }
@@ -568,13 +570,13 @@ func effectiveApply(c server.RunCredential, values sealed.Values) []credential.S
 	var out []credential.StoredApply
 	if apply, ok := values.Apply(c.Name); ok {
 		for _, a := range apply {
-			out = append(out, credential.StoredApply{Hosts: a.Hosts, Scheme: a.Scheme, Username: a.Username, Header: a.Header, Paths: a.Paths, Methods: a.Methods, PushRef: a.PushRef})
+			out = append(out, credential.StoredApply{Hosts: a.Hosts, Scheme: a.Scheme, Username: a.Username, Header: a.Header, Paths: a.Paths, Methods: a.Methods, PushRefs: a.PushRefs})
 		}
 		return out
 	}
 	for _, a := range c.Applies() {
 		out = append(out, credential.StoredApply{Hosts: slices.Clone(a.Hosts), Scheme: a.Scheme, Username: a.Username, Header: a.Header, Paths: slices.Clone(a.Paths),
-			Methods: slices.Clone(a.Methods), PushRef: a.PushRef})
+			Methods: slices.Clone(a.Methods), PushRefs: slices.Clone(a.PushRefs)})
 	}
 	return out
 }
@@ -582,7 +584,7 @@ func effectiveApply(c server.RunCredential, values sealed.Values) []credential.S
 // outside is what makes the answer's apply of c not within c's entry, as [within]
 // decides, and whether something does: of its first item outside, a host that no
 // entry item has, else of its first host that no entry item takes alone, the first of
-// scheme, username, header, push_ref, methods and paths that no entry item with the
+// scheme, username, header, push_refs, methods and paths that no entry item with the
 // host has; and when
 // each host is within an entry item but no one item takes them all, the item's span.
 func outside(c server.RunCredential, values sealed.Values) (string, bool) {
@@ -607,10 +609,10 @@ func outside(c server.RunCredential, values sealed.Values) (string, bool) {
 
 // differs is what no item of entry with the host h has of the answer's item a, and
 // whether there is something: the host, the scheme, the username, the header, the
-// push_ref, the methods or the paths, checked in that order.
+// push_refs, the methods or the paths, checked in that order.
 func differs(a sealed.Apply, h string, entry []server.Apply) (string, bool) {
 	shown := accesskey.ShownValue(h, false)
-	one := sealed.Apply{Hosts: []string{h}, Scheme: a.Scheme, Username: a.Username, Header: a.Header, Paths: a.Paths, Methods: a.Methods, PushRef: a.PushRef}
+	one := sealed.Apply{Hosts: []string{h}, Scheme: a.Scheme, Username: a.Username, Header: a.Header, Paths: a.Paths, Methods: a.Methods, PushRefs: a.PushRefs}
 	var with []server.Apply
 	for _, e := range entry {
 		if slices.Contains(e.Hosts, h) {
@@ -630,8 +632,8 @@ func differs(a sealed.Apply, h string, entry []server.Apply) (string, bool) {
 		return "sets " + shown + " with another username", true
 	case !same(func(e server.Apply) bool { return strings.EqualFold(e.Header, a.Header) }):
 		return "sets " + shown + " with another header", true
-	case !same(func(e server.Apply) bool { return e.PushRef == a.PushRef }):
-		return "sets " + shown + " with another push_ref", true
+	case !same(func(e server.Apply) bool { return credential.SameRefs(e.PushRefs, a.PushRefs) }):
+		return "sets " + shown + " with other push_refs", true
 	case !same(func(e server.Apply) bool { return methodsWithin(a.Methods, e.Methods) }):
 		return "sets " + shown + " on other methods", true
 	case !same(func(e server.Apply) bool { return within(one, e) }):
@@ -642,10 +644,11 @@ func differs(a sealed.Apply, h string, entry []server.Apply) (string, bool) {
 
 // within reports whether the answer's item a narrows the entry's item e, or is it: its
 // hosts among e's hosts, the same scheme, username and header, the header's case
-// ignored, the same push_ref, absent in both or equal, methods among e's methods
-// ([methodsWithin]), and paths that e's paths cover, every path when e has none.
+// ignored, the same push_refs, absent in both or the same set, methods among e's
+// methods ([methodsWithin]), and paths that e's paths cover, every path when e has
+// none.
 func within(a sealed.Apply, e server.Apply) bool {
-	if a.Scheme != e.Scheme || a.Username != e.Username || !strings.EqualFold(a.Header, e.Header) || a.PushRef != e.PushRef ||
+	if a.Scheme != e.Scheme || a.Username != e.Username || !strings.EqualFold(a.Header, e.Header) || !credential.SameRefs(a.PushRefs, e.PushRefs) ||
 		!methodsWithin(a.Methods, e.Methods) {
 		return false
 	}

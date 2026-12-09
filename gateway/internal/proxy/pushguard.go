@@ -16,8 +16,8 @@ import (
 )
 
 // PushRefRule is the rule a denial names of a git push the branch guard stops: a
-// push to a host of a credential whose ref commands name a ref other than the
-// credential's PushRef, a push through a credential with no PushRef, and a request
+// push to a host of a credential whose ref commands name a ref outside the
+// credential's PushRefs, a push through a credential with no PushRefs, and a request
 // that names receive-pack in any other form than git's push over HTTP. The proxy
 // answers each, in either mode, with a 403 before anything reaches the host.
 const PushRefRule = "wall:push-ref"
@@ -46,19 +46,19 @@ func pushLike(r *http.Request) bool {
 
 // guardPush is the branch guard for r, a request to host whose path clean the proxy
 // decided, with c the credential the proxy sets on it, nil for none: nil when r is no
-// push or a push that changes c.PushRef alone, whose body then goes on as it came,
-// and the [*pushRefusal] otherwise. A push is any request [pushLike] reports. Only POST
-// .../git-receive-pack with Content-Type application/x-git-receive-pack-request and no
-// content coding is read; any other form gets a 403, and so does a push through a
-// credential with no PushRef. The guard reads the request's shallow lines and its ref
-// commands up to their flush before anything is sent: each command must create,
-// update or delete PushRef. A signed push, a line of another form, and a section over
-// [MaxPushCommands] or slower than [PushCommandsWait] get one too, and so does a
-// capability outside [pushCapabilities], push-options among them: a push option asks
-// some hosts to act on a branch other than PushRef, such as a merge into main. After
-// the flush the body ends, or a pack follows: anything else gets one. A body of a
-// flush alone, git's probe before a large push, names no ref and goes on; a flush
-// followed by more bytes gets one.
+// push or a push that changes refs of c.PushRefs alone, whose body then goes on as it
+// came, and the [*pushRefusal] otherwise. A push is any request [pushLike] reports.
+// Only POST .../git-receive-pack with Content-Type
+// application/x-git-receive-pack-request and no content coding is read; any other form
+// gets a 403, and so does a push through a credential with no PushRefs. The guard reads
+// the request's shallow lines and its ref commands up to their flush before anything is
+// sent: each command must create, update or delete a ref of PushRefs. A signed push, a
+// line of another form, and a section over [MaxPushCommands] or slower than
+// [PushCommandsWait] get one too, and so does a capability outside [pushCapabilities],
+// push-options among them: a push option asks some hosts to act on a branch outside
+// PushRefs, such as a merge into main. After the flush the body ends, or a pack
+// follows: anything else gets one. A body of a flush alone, git's probe before a large
+// push, names no ref and goes on; a flush followed by more bytes gets one.
 func guardPush(w http.ResponseWriter, r *http.Request, host, clean string, c *Credential) error {
 	if !pushLike(r) {
 		return nil
@@ -67,7 +67,7 @@ func guardPush(w http.ResponseWriter, r *http.Request, host, clean string, c *Cr
 	if _, ok := pushPath(r); !ok || r.Method != http.MethodPost || !pushContentType(r.Header.Get("Content-Type")) || !identity(r.Header.Values("Content-Encoding")) {
 		return &pushRefusal{fmt.Sprintf("qory: push with git over HTTPS, through qory's push step.\nThe request to %s names receive-pack in a form git does not send, so it was not sent.\n", where)}
 	}
-	if c == nil || c.PushRef == "" {
+	if c == nil || len(c.PushRefs) == 0 {
 		return &pushRefusal{fmt.Sprintf("qory: push through qory's push step, with a credential that allows a push.\nThe run's credential for %s allows no push, so the push was not sent.\n", host)}
 	}
 	rc := http.NewResponseController(w)
@@ -76,7 +76,7 @@ func guardPush(w http.ResponseWriter, r *http.Request, host, clean string, c *Cr
 	if rc.SetReadDeadline(time.Now().Add(PushCommandsWait)) == nil {
 		defer rc.SetReadDeadline(time.Time{})
 	}
-	read, err := readCommands(r.Body, c.PushRef)
+	read, err := readCommands(r.Body, c.PushRefs)
 	var refused *pushRefusal
 	switch {
 	case errors.As(err, &refused):
@@ -115,12 +115,12 @@ func identity(values []string) bool {
 
 // readCommands reads body up to the flush that ends a push's commands, and the first
 // bytes after it, and returns every byte it read: nil error when each command names
-// ref, asks for no capability outside [pushCapabilities], and the flush is followed by
-// the body's end or, after one command or more, by a pack. A [*pushRefusal] has
-// @WHERE@ in place of the push's host and path; any other error is a body that ended,
-// failed or grew past [MaxPushCommands] before the flush.
-func readCommands(body io.Reader, ref string) ([]byte, error) {
-	s := &commandLines{ref: ref}
+// one of refs, asks for no capability outside [pushCapabilities], and the flush is
+// followed by the body's end or, after one command or more, by a pack. A
+// [*pushRefusal] has @WHERE@ in place of the push's host and path; any other error is
+// a body that ended, failed or grew past [MaxPushCommands] before the flush.
+func readCommands(body io.Reader, refs []string) ([]byte, error) {
+	s := &commandLines{refs: refs}
 	var rd pktReader
 	buf := make([]byte, 0, 4096)
 	piece := make([]byte, 4096)
@@ -206,10 +206,10 @@ var pushCapabilities = []string{"report-status", "report-status-v2", "side-band"
 
 // commandLines is a [pktSink] for the start of a push's request: shallow lines, then
 // ref commands, the first with its capabilities after a NUL, then a flush. Each
-// command must name ref, and each capability be one of [pushCapabilities]; done is
-// set at the flush.
+// command must name one of refs, and each capability be one of [pushCapabilities];
+// done is set at the flush.
 type commandLines struct {
-	ref      string
+	refs     []string
 	line     []byte
 	commands int
 	done     bool
@@ -256,8 +256,8 @@ func (s *commandLines) end() bool {
 		return false
 	}
 	s.commands++
-	if fields[2] != s.ref {
-		s.refused = &pushRefusal{fmt.Sprintf("qory: push only %s.\nThe push of %s to @WHERE@ was not sent: it creates, updates or deletes that ref.\n", s.ref, shownRef(fields[2]))}
+	if !slices.Contains(s.refs, fields[2]) {
+		s.refused = &pushRefusal{fmt.Sprintf("qory: push only the refs of the push credential.\nThe push of %s to @WHERE@ was not sent: it creates, updates or deletes that ref.\n", shownRef(fields[2]))}
 		return false
 	}
 	return true

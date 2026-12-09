@@ -106,7 +106,7 @@ func (r *Run) StackUses() []proxy.Credential {
 		}
 		for _, a := range r.applyOf(name) {
 			out = append(out, proxy.Credential{Name: name, Hosts: slices.Clone(a.Hosts), Scheme: a.Scheme, Username: a.Username, Header: a.Header,
-				Paths: slices.Clone(a.Paths), Methods: slices.Clone(a.Methods), PushRef: a.PushRef, Value: value, Stored: true, Rejected: r.renew.rejected(name)})
+				Paths: slices.Clone(a.Paths), Methods: slices.Clone(a.Methods), PushRefs: slices.Clone(a.PushRefs), Value: value, Stored: true, Rejected: r.renew.rejected(name)})
 		}
 	}
 	return out
