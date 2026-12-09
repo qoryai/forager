@@ -850,14 +850,14 @@ The proxy sets the credential whose paths match the request, and a request that 
 credential's paths match gets none. A credential without `paths` stays alone on its
 hosts. Two items of one credential with the same scheme, username, header and
 `push_refs`, as a set, that differ only in `methods`, as sets, are exempt from both
-rules, for work, harness and push credentials alike. The proxy sets the first of them whose methods and
-paths match a request: for a credential of the run configuration, which has one value,
-either one sets the same value the same way, and of an adapter's items with a `token`
-each, the first item's token is set. So an item with `["GET", "HEAD"]` and an item
-with `["POST"]` may share a path. An item without `methods` and an item with all seven
-differ too. Every answer from the host has the value of each of its credentials
-replaced (The answer, below). Two installation tokens on `github.com`, one for
-`/example-org/product.git/*` and one for `/operator-org/harness.git/*`, reach two
+rules, for work, harness and push credentials alike. The proxy sets the first of them
+whose methods and paths match a request: for a credential of the run configuration,
+which has one value, either one sets the same value the same way, and of an adapter's
+items with a `token` each, the first item's token is set. So an item with `["GET",
+"HEAD"]` and an item with `["POST"]` may share a path. An item without `methods` and an
+item with all seven differ too. Every answer from the host has the value of each of its
+credentials replaced (The answer, below). Two installation tokens on `github.com`, one
+for `/example-org/product.git/*` and one for `/operator-org/harness.git/*`, reach two
 organizations in one run.
 
 **Termination.** For the hosts the credentials are for, and the hosts with path rules,
@@ -6224,11 +6224,11 @@ separate gateway it opens them with `QORY-PUSH` and the run key, over TLS, bound
 gateway serves these connections through the run's push proxy: enforce mode, the hosts
 of the push credentials' items alone, with the run's certificate authority on each, and
 the push credentials alone set, on their items' paths, with the branch guard of each
-item's `push_refs` (§Credentials, Push credentials). Behind a wall or a separate gateway
-it is guarded as the run's proxy is. Each decision is one `dev.qory.run.egress` with
-`channel: push`. A host that no push credential is for gets a `403` whose first line is
-`qory: send only git's push through the push proxy.` and whose
-second ends `no push credential of the run is for this host`; a path that no item
+item's `push_refs` (§Credentials, Push credentials). Behind a wall or a separate
+gateway it is guarded as the run's proxy is. Each decision is one
+`dev.qory.run.egress` with `channel: push`. A host that no push credential is for gets
+a `403` whose first line is `qory: send only git's push through the push proxy.` and
+whose second ends `no push credential of the run is for this host`; a path that no item
 covers gets one with the same first line and a second that ends `no push credential of
 the run covers this path`. The push proxy stays open from the run's open until its
 close, and a reopened run on a separate gateway opens it again. `Run.PushProxy` returns
