@@ -3132,9 +3132,10 @@ When the run ends at the gateway, the gateway closes the run's proxy, then write
 with the bytes so far for each connection still open, then `dev.qory.run.exited`. When
 the session closes the run, the gateway does the same before the events of the batch
 that has the session's `dev.qory.run.exited` or `dev.qory.run.refused`; a connection
-recorded after that point gets its `cut` right after its record. When the gateway stops,
-what was open has no end in the record: read a connected `dev.qory.run.egress` with no
-end as unknown, never as zero.
+recorded after that point gets its `cut` right after its record. A gateway that stops
+and keeps its runs (§The gateway's link, A restart) writes `cut` the same way for each
+run. A lost gateway writes no end: read a connected `dev.qory.run.egress` with no end as
+unknown, never as zero.
 
 **How a run ends.** Every `dev.qory.run.exited` contains `state`, how the run ended:
 `succeeded`, the run ended well; `failed`, it ended badly; `cancelled`, it was stopped

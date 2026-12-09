@@ -424,6 +424,9 @@ func TestBatchesTheLinkRefuses(t *testing.T) {
 		"a target write": func(id string, _ *server.LinkRunAnswer) []map[string]any {
 			return []map[string]any{ev(id, event.RunTargetWrite, map[string]any{"system": "git.example", "path": "example-org/app", "state": event.WriteChanged})}
 		},
+		"an egress end": func(id string, _ *server.LinkRunAnswer) []map[string]any {
+			return []map[string]any{ev(id, event.RunEgressEnded, map[string]any{"request_id": strings.Repeat("ab", 16), "sent_bytes": 1, "received_bytes": 1, "duration_ms": 1, "state": "closed"})}
+		},
 		"a run.started the gateway opened": func(id string, _ *server.LinkRunAnswer) []map[string]any {
 			s := started(id, labels)
 			s["data"].(map[string]any)["opened_by"] = "gateway"

@@ -781,8 +781,9 @@ release may change what an existing document does, and says so under Upgrading.
   `duration_ms` and `state`, `closed` or `cut`: the end of a connection or a request
   whose `dev.qory.run.egress` is `connected`, one each, after it and before
   `dev.qory.run.exited`. The bytes are counted from the session's side. A connection
-  still open at the run's end is `cut`, with the bytes so far. A `CONNECT`'s
-  `dev.qory.run.egress` has a `request_id` too. A link batch with the type is refused.
+  still open at the run's end or at a restart is `cut`, with the bytes so far. A
+  `CONNECT`'s `dev.qory.run.egress` has a `request_id` too. A link batch with the type is
+  refused.
   `event.RunEgressEnded` is the type. README §The events, Ends of connections.
 - Several model keys per run. The API credentials with one `group` value are one key
   group, in the order of `credentials`. The keys of a group share the placeholder of the

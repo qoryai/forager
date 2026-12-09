@@ -1336,7 +1336,8 @@ func (lr *linkRun) end(e ending) {
 
 // suspend ends the run's gateway side at the stop of a gateway with Listen, without
 // ending the run, once: the run is not ended or suspended here, its timer stops, and in
-// the background it lets go of what it holds, as [linkRun.end] does, then its stream
+// the background it lets go of what it holds, as [linkRun.end] does, cuts each
+// connection still open, then its stream
 // is suspended under lr.batch, so no batch is numbered meanwhile ([stream.Run.Suspend]):
 // no session.exited, no run.exited, and its record's files kept. A run not yet armed is
 // left to [Gateway.settle] ([linkRun.answering]). It never blocks.
@@ -1355,6 +1356,9 @@ func (lr *linkRun) suspend() {
 	routine.Go(report, func() {
 		defer close(lr.done)
 		routine.Do(report, lr.release)
+		// The proxy closed every connection: each one still open ends cut in the record
+		// the reopen goes on with.
+		lr.egress.cutOpen()
 		lr.batch.Lock()
 		lr.result, lr.err = lr.st.Suspend(lr.g.base)
 		lr.batch.Unlock()

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://qory.dev/contracts/forager/v1/events/run.egress_ended.schema.json",
   "title": "dev.qory.run.egress_ended",
-  "description": "The end of one connection or request whose dev.qory.run.egress has the outcome connected: the bytes each way and how long it lasted. The gateway writes one for each such dev.qory.run.egress it writes, after it and before dev.qory.run.exited. The session's records of the route to host.qory.invalid get none. When the gateway stops, what was open gets none: read a connected dev.qory.run.egress with no end as unknown, never as zero.",
+  "description": "The end of one connection or request whose dev.qory.run.egress has the outcome connected: the bytes each way and how long it lasted. The gateway writes one for each such dev.qory.run.egress it writes, after it and before dev.qory.run.exited. The session's records of the route to host.qory.invalid get none. A lost gateway writes none: read a connected dev.qory.run.egress with no end as unknown, never as zero.",
   "type": "object",
   "additionalProperties": false,
   "required": ["request_id", "sent_bytes", "received_bytes", "duration_ms", "state"],

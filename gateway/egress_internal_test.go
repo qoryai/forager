@@ -129,6 +129,49 @@ func TestTheRunsEndCutsAnOpenConnection(t *testing.T) {
 	}
 }
 
+// TestASuspendCutsAnOpenConnection pins linkRun.suspend on a run with a connection
+// open: the suspend numbers its cut, after its egress, and no run.exited.
+func TestASuspendCutsAnOpenConnection(t *testing.T) {
+	dir := t.TempDir()
+	g := &Gateway{cfg: Config{Dir: dir}, report: func(string) {}, stream: stream.New(stream.Config{Dir: dir}), base: context.Background(), runs: map[string]*linkRun{}}
+	runID := event.NewRunID()
+	st, err := g.stream.Open(runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	started := event.Event{SpecVersion: "1.0", ID: event.NewID(), Source: event.Source(runID), Type: event.RunStarted, Subject: runID,
+		DataSchema: event.DataSchema(event.RunStarted), Data: map[string]any{"opened_by": "run", "forager_version": "test"}}
+	if _, err := st.Accept([]event.Event{started}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	lr := &linkRun{g: g, id: runID, st: st, ctx: ctx, cancel: cancel, opened: true, seen: map[string]bool{}, done: make(chan struct{})}
+	lr.egress = &egressLog{emit: func(typ string, data map[string]any) { lr.st.Emit(typ, data) }}
+	id := strings.Repeat("cd", 16)
+	lr.egress.observe(flowDecision(id, proxy.Connected), map[string]any{"request_id": id})
+	lr.suspend()
+	<-lr.done
+	b, err := os.ReadFile(filepath.Join(st.Dir(), "events.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, line := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+		var ev struct {
+			Type string         `json:"type"`
+			Data map[string]any `json:"data"`
+		}
+		if err := json.Unmarshal([]byte(line), &ev); err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, fmt.Sprint(ev.Type, " ", ev.Data["request_id"] == id, " ", ev.Data["state"]))
+	}
+	want := []string{event.RunStarted + " false <nil>", event.RunEgress + " true <nil>", event.RunEgressEnded + " true cut"}
+	if !slices.Equal(got, want) {
+		t.Errorf("the record %q; want %q", got, want)
+	}
+}
+
 // TestTheEndStatesAreTheContracts pins the proxy's end states to the state enum of
 // run.egress_ended.
 func TestTheEndStatesAreTheContracts(t *testing.T) {
