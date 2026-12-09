@@ -478,9 +478,11 @@ func TestCloseStopsTheRenewer(t *testing.T) {
 // TestTheStartsAnswerIsCheckedAgainstItsEntry pins the open of values with expires_at
 // and apply: a value that expired before the run started and an apply outside its
 // entry, methods outside one entry item's or no methods beside an entry item's among
-// them, are run_configuration_invalid with the contract's texts; an apply that narrows
-// the entry, its methods included, is where the proxy sets the value. Two entry items
-// of one credential on one host that differ only in methods open.
+// them, and push_refs that are not the entry item's set, are run_configuration_invalid
+// with the contract's texts; an apply that narrows the entry, its methods included, is
+// where the proxy sets the value, and so is one with the entry's push_refs in another
+// order. Two entry items of one credential on one host that differ only in methods
+// open.
 func TestTheStartsAnswerIsCheckedAgainstItsEntry(t *testing.T) {
 	narrow := []sealed.Apply{{Hosts: []string{"git.example"}, Scheme: "basic", Username: "x-access-token", Paths: []string{"/example-org/app.git/*"},
 		Methods: []string{"GET", "HEAD"}}}
@@ -497,8 +499,11 @@ func TestTheStartsAnswerIsCheckedAgainstItsEntry(t *testing.T) {
 	pathsDoc := strings.Replace(renewDoc, `"username":"x-access-token"}]}`, `"username":"x-access-token","paths":["/example-org/*"]}]}`, 1)
 	twoDoc := strings.Replace(renewDoc, `{"hosts":["git.example","api.git.example"],"scheme":"basic","username":"x-access-token"}`,
 		`{"hosts":["git.example"],"scheme":"basic","username":"x-access-token"},{"hosts":["api.git.example"],"scheme":"basic","username":"x-access-token"}`, 1)
-	// pushDoc has forge's item with the push_ref of the run's branch.
-	pushDoc := strings.Replace(renewDoc, `"username":"x-access-token"}]}`, `"username":"x-access-token","push_ref":"refs/heads/qory/wi_01"}]}`, 1)
+	// pushDoc has forge's item with the push_refs of two branches.
+	pushDoc := strings.Replace(renewDoc, `"username":"x-access-token"}]}`, `"username":"x-access-token","push_refs":["refs/heads/qory/wi_01","refs/heads/feature/login"]}]}`, 1)
+	refs := func(r ...string) answer {
+		return answer{value: "forge-0", expires: start.Add(time.Hour), apply: []sealed.Apply{{Hosts: []string{"git.example"}, Scheme: "basic", Username: "x-access-token", PushRefs: r}}}
+	}
 	item := func(hosts []string, scheme, username, header string, paths ...string) answer {
 		return answer{value: "forge-0", expires: start.Add(time.Hour), apply: []sealed.Apply{{Hosts: hosts, Scheme: scheme, Username: username, Header: header, Paths: paths}}}
 	}
@@ -521,12 +526,16 @@ func TestTheStartsAnswerIsCheckedAgainstItsEntry(t *testing.T) {
 			`Tell whoever runs the control plane: credential "forge" sets git.example on other paths`},
 		"every path": {pathsDoc, item(git, "basic", "x-access-token", ""),
 			`Tell whoever runs the control plane: credential "forge" sets git.example on other paths`},
-		"a push_ref the entry has not": {renewDoc, answer{value: "forge-0", expires: start.Add(time.Hour), apply: []sealed.Apply{{Hosts: git, Scheme: "basic", Username: "x-access-token", PushRef: "refs/heads/qory/wi_01"}}},
-			`Tell whoever runs the control plane: credential "forge" sets git.example with another push_ref`},
-		"no push_ref beside the entry's": {pushDoc, item(git, "basic", "x-access-token", ""),
-			`Tell whoever runs the control plane: credential "forge" sets git.example with another push_ref`},
-		"another push_ref": {pushDoc, answer{value: "forge-0", expires: start.Add(time.Hour), apply: []sealed.Apply{{Hosts: git, Scheme: "basic", Username: "x-access-token", PushRef: "refs/heads/main"}}},
-			`Tell whoever runs the control plane: credential "forge" sets git.example with another push_ref`},
+		"push_refs the entry has not": {renewDoc, refs("refs/heads/qory/wi_01"),
+			`Tell whoever runs the control plane: credential "forge" sets git.example with other push_refs`},
+		"no push_refs beside the entry's": {pushDoc, item(git, "basic", "x-access-token", ""),
+			`Tell whoever runs the control plane: credential "forge" sets git.example with other push_refs`},
+		"other push_refs": {pushDoc, refs("refs/heads/main"),
+			`Tell whoever runs the control plane: credential "forge" sets git.example with other push_refs`},
+		"one of the entry's push_refs": {pushDoc, refs("refs/heads/qory/wi_01"),
+			`Tell whoever runs the control plane: credential "forge" sets git.example with other push_refs`},
+		"the entry's push_refs and another": {pushDoc, refs("refs/heads/qory/wi_01", "refs/heads/feature/login", "refs/heads/main"),
+			`Tell whoever runs the control plane: credential "forge" sets git.example with other push_refs`},
 		"two items in one": {twoDoc, item([]string{"git.example", "api.git.example"}, "basic", "x-access-token", ""),
 			`Tell whoever runs the control plane: credential "forge" merges two apply items of its entry`},
 		"a method the entry has not": {methodsDoc, methods("GET", "POST"),
@@ -609,6 +618,51 @@ func TestTheStartsAnswerIsCheckedAgainstItsEntry(t *testing.T) {
 		if !slices.EqualFunc(got, c.want, slices.Equal[[]string]) {
 			t.Errorf("forge is set with the methods %q; want %q", got, c.want)
 		}
+	}
+	// An answer with the entry's push_refs in another order opens.
+	reordered := []string{"refs/heads/feature/login", "refs/heads/qory/wi_01"}
+	s = &controlPlane{answer: func(n string, call int) (answer, error) {
+		if n == "forge" {
+			return refs(reordered...), nil
+		}
+		return renewing(n, call)
+	}}
+	r = renewRun(t, pushDoc, s, &fakeClock{now: start}, &reports{}, nil)
+	for _, u := range r.Uses() {
+		if u.Name == "forge" && !slices.Equal(u.PushRefs, reordered) {
+			t.Errorf("forge is set with the push refs %q; want %q", u.PushRefs, reordered)
+		}
+	}
+}
+
+// TestARenewalTakesTheStartsPushRefsInAnyOrder pins the renewal of an item with
+// push_refs: an answer with the start's refs in another order is taken, and one with
+// another set is not, with the report of an apply that differs from the start.
+func TestARenewalTakesTheStartsPushRefsInAnyOrder(t *testing.T) {
+	doc := strings.Replace(renewDoc, `"username":"x-access-token"}]}`, `"username":"x-access-token","push_refs":["refs/heads/qory/wi_01","refs/heads/feature/login"]}]}`, 1)
+	hosts := []string{"git.example", "api.git.example"}
+	s := &controlPlane{answer: func(n string, call int) (answer, error) {
+		a, err := renewing(n, call)
+		switch {
+		case n != "forge" || call == 0:
+		case call == 1:
+			a.apply = []sealed.Apply{{Hosts: hosts, Scheme: "basic", Username: "x-access-token", PushRefs: []string{"refs/heads/feature/login", "refs/heads/qory/wi_01"}}}
+		default:
+			a.apply = []sealed.Apply{{Hosts: hosts, Scheme: "basic", Username: "x-access-token", PushRefs: []string{"refs/heads/qory/wi_01"}}}
+		}
+		return a, err
+	}}
+	clock := &fakeClock{now: start}
+	rep := &reports{}
+	r := renewRun(t, doc, s, clock, rep, nil)
+	clock.step(t, time.Hour-credential.RenewBefore)
+	if value(r, "forge") != "forge-1" {
+		t.Errorf("forge %s after a renewal with the start's push_refs in another order", value(r, "forge"))
+	}
+	clock.step(t, time.Hour)
+	want := "run " + runID + `: If this repeats, check the control plane: credential "forge" was not renewed: its apply differs from the start`
+	if value(r, "forge") != "forge-1" || !rep.reported(want) {
+		t.Errorf("after a renewal with other push_refs: forge %s, reports %q", value(r, "forge"), rep.lines())
 	}
 }
 

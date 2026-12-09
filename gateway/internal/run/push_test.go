@@ -18,10 +18,10 @@ import (
 
 // pushDoc is a run configuration of a write run: a read work credential, work-1, on the
 // repository's paths of git.example, and a push credential, push-1, whose one item is
-// for the same paths with the branch guard's ref.
+// for the same paths with the branch guard's two refs.
 const pushDoc = `{"version":1,"security_policy":{"version":1,"egress":{"mode":"enforce","allow":["git.example"]}},"credentials":[` +
 	`{"name":"work-1","apply":[{"hosts":["git.example"],"scheme":"basic","username":"x-access-token","paths":["/example-org/app.git/*"]}],"placeholders":["GIT_TOKEN"]},` +
-	`{"name":"push-1","purpose":"push","apply":[{"hosts":["git.example"],"scheme":"basic","username":"x-access-token","paths":["/example-org/app.git/*"],"push_ref":"refs/heads/qory/wi_01"}]}]}`
+	`{"name":"push-1","purpose":"push","apply":[{"hosts":["git.example"],"scheme":"basic","username":"x-access-token","paths":["/example-org/app.git/*"],"push_refs":["refs/heads/qory/wi_01","refs/heads/feature/login"]}]}]}`
 
 // pushValueOf is the value the push proxy sets for the credential name now, "(none)"
 // when it sets none.
@@ -40,7 +40,7 @@ func pushValueOf(r *run.Run, name string) string {
 // one secrets request opens both; the run's proxy, which the sessions, the setup step,
 // After, the image step and the host proxy go through, sets work-1 alone, though push-1
 // is for the same paths, and the run's placeholders are work-1's; the push proxy sets
-// push-1 alone, on its item, with the branch guard's ref; the run needs its authority.
+// push-1 alone, on its item, with the branch guard's refs; the run needs its authority.
 func TestAPushCredentialIsThePushProxysAlone(t *testing.T) {
 	s := &controlPlane{answer: harnessValue}
 	r := open(t, run.Config{RunID: runID, Wall: true, Server: true, Fetched: computed(t, pushDoc, digest('1')), Secrets: s.fetch})
@@ -59,7 +59,7 @@ func TestAPushCredentialIsThePushProxysAlone(t *testing.T) {
 	}
 	uses := r.PushUses()
 	if len(uses) != 1 || uses[0].Name != "push-1" || !slices.Equal(uses[0].Hosts, []string{"git.example"}) ||
-		!slices.Equal(uses[0].Paths, []string{"/example-org/app.git/*"}) || uses[0].PushRef != "refs/heads/qory/wi_01" || !uses[0].Stored {
+		!slices.Equal(uses[0].Paths, []string{"/example-org/app.git/*"}) || !slices.Equal(uses[0].PushRefs, []string{"refs/heads/qory/wi_01", "refs/heads/feature/login"}) || !uses[0].Stored {
 		t.Fatalf("the push proxy's credentials %+v; want push-1 on its item", uses)
 	}
 	if pushValueOf(r, "push-1") != "value-of-push-1" || !r.HasPush() || !r.NeedsCA() || len(r.StackUses()) != 0 {
@@ -70,7 +70,7 @@ func TestAPushCredentialIsThePushProxysAlone(t *testing.T) {
 // TestThePushProxysCredentialsKeepTheirMethods pins methods on a push item: the push
 // proxy's credential has the item's methods, and one without them has none.
 func TestThePushProxysCredentialsKeepTheirMethods(t *testing.T) {
-	doc := strings.Replace(pushDoc, `"push_ref":"refs/heads/qory/wi_01"}`, `"push_ref":"refs/heads/qory/wi_01","methods":["GET","POST"]}`, 1)
+	doc := strings.Replace(pushDoc, `"refs/heads/feature/login"]}`, `"refs/heads/feature/login"],"methods":["GET","POST"]}`, 1)
 	for _, c := range []struct {
 		doc  string
 		want []string
@@ -106,7 +106,8 @@ func TestARunWithoutAPushCredentialHasNoPush(t *testing.T) {
 // on one host with paths apart pass, and so does any host under observe; nothing is
 // fetched for a refused one. Items of one credential with the same scheme that differ
 // only in methods pass on one path, an item without methods and one with all seven
-// among them; the same methods in another order, a scheme that differs too, and two
+// among them, and so do items whose push_refs are the same set in another order; the
+// same methods in another order, a scheme or push_refs that differ too, and two
 // credentials are checked as before.
 func TestAPushCredentialThePushProxyCannotSetIsRefused(t *testing.T) {
 	entry := func(name, host, paths, more string) string {
@@ -154,6 +155,12 @@ func TestAPushCredentialThePushProxyCannotSetIsRefused(t *testing.T) {
 		{"two items of one on one host, one without methods and one with all seven", doc("enforce",
 			`{"name":"push-1","purpose":"push","apply":[{"hosts":["git.example"],"scheme":"bearer"},{"hosts":["git.example"],"scheme":"bearer","methods":["GET","HEAD","POST","PUT","PATCH","DELETE","OPTIONS"]}]}`),
 			"", nil},
+		{"two items of one on one path that differ only in methods, with push_refs in another order", doc("enforce",
+			`{"name":"push-1","purpose":"push","apply":[{"hosts":["git.example"],"scheme":"bearer","paths":["/example-org/*"],"methods":["GET","HEAD"],"push_refs":["refs/heads/a","refs/heads/b"]},{"hosts":["git.example"],"scheme":"bearer","paths":["/example-org/*"],"methods":["POST"],"push_refs":["refs/heads/b","refs/heads/a"]}]}`),
+			"", nil},
+		{"two items of one that differ in methods and in push_refs", doc("enforce",
+			`{"name":"push-1","purpose":"push","apply":[{"hosts":["git.example"],"scheme":"bearer","paths":["/example-org/*"],"methods":["GET"],"push_refs":["refs/heads/a"]},{"hosts":["git.example"],"scheme":"bearer","paths":["/example-org/*"],"methods":["POST"],"push_refs":["refs/heads/a","refs/heads/b"]}]}`),
+			"Change the paths of push credential items on one host so that they do not overlap.\nThe push credential \"push-1\" has apply items with overlapping paths on git.example.", []string{"push-1"}},
 		{"two items of one with the same methods in another order whose paths overlap", doc("enforce",
 			`{"name":"push-1","purpose":"push","apply":[{"hosts":["git.example"],"scheme":"bearer","paths":["/example-org/*"],"methods":["GET","HEAD"]},{"hosts":["git.example"],"scheme":"bearer","paths":["/example-org/a.git/*"],"methods":["HEAD","GET"]}]}`),
 			"Change the paths of push credential items on one host so that they do not overlap.\nThe push credential \"push-1\" has apply items with overlapping paths on git.example.", []string{"push-1"}},

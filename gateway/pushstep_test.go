@@ -213,6 +213,6 @@ func TestTheProxySetsACredentialAfterTheSessionExited(t *testing.T) {
 // of that branch through.
 func pushCredential(t *testing.T) gateway.Credential {
 	t.Helper()
-	answer := `echo '{"version":1,"token":"` + pushValue + `","apply":[{"hosts":["localhost"],"scheme":"basic","username":"x-access-token","push_ref":"` + pushRef + `"}]}'` + "\n"
+	answer := `echo '{"version":1,"token":"` + pushValue + `","apply":[{"hosts":["localhost"],"scheme":"basic","username":"x-access-token","push_refs":["` + pushRef + `"]}]}'` + "\n"
 	return gateway.Credential{Name: "forge", Adapter: []string{shell(t, t.TempDir(), "forge-adapter", answer)}, Hosts: []string{"localhost"}}
 }

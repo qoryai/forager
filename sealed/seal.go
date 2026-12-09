@@ -104,9 +104,9 @@ func plaintextSize(digest string, credentials []string, values []Value, metas []
 }
 
 // metaJSON is what the plaintext writes of a value after the value: expires_at, then
-// apply with each item's hosts, scheme, username, header, paths and push_ref, the last
-// four only when set. It holds no secret. It returns [ErrRequest] for an apply that
-// fails sealed-plaintext.schema.json, as [readMeta] reads it.
+// apply with each item's hosts, scheme, username, header, paths, methods and push_refs,
+// the last five only when set. It holds no secret. It returns [ErrRequest] for an
+// apply that fails sealed-plaintext.schema.json, as [readMeta] reads it.
 func metaJSON(v Value) ([]byte, error) {
 	var expires, apply []byte
 	if !v.ExpiresAt.IsZero() {
@@ -145,9 +145,8 @@ func metaJSON(v Value) ([]byte, error) {
 			if a.Methods != nil {
 				apply = list(append(apply, ','), "methods", a.Methods)
 			}
-			if a.PushRef != "" {
-				apply = append(apply, `,"push_ref":`...)
-				apply, _ = jsontext.AppendQuote(apply, a.PushRef)
+			if a.PushRefs != nil {
+				apply = list(append(apply, ','), "push_refs", a.PushRefs)
 			}
 			apply = append(apply, '}')
 		}

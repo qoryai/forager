@@ -143,13 +143,13 @@ type store struct {
 
 // Apply is one item of a value's apply, sealed-plaintext.schema.json: the hosts the
 // value is set on, how, on which paths, nil for every path, with which HTTP methods,
-// nil for every method, and the one ref a push through it may change, empty for none.
+// nil for every method, and the refs a push through it may change, nil for none.
 type Apply struct {
 	Hosts                    []string
 	Scheme, Username, Header string
 	Paths                    []string
 	Methods                  []string
-	PushRef                  string
+	PushRefs                 []string
 }
 
 // Value returns the value of a credential and whether the envelope had one. The bytes
@@ -185,7 +185,7 @@ func (v Values) Apply(credential string) ([]Apply, bool) {
 	}
 	out := make([]Apply, len(m.apply))
 	for i, a := range m.apply {
-		out[i] = Apply{Hosts: slices.Clone(a.Hosts), Scheme: a.Scheme, Username: a.Username, Header: a.Header, Paths: slices.Clone(a.Paths), Methods: slices.Clone(a.Methods), PushRef: a.PushRef}
+		out[i] = Apply{Hosts: slices.Clone(a.Hosts), Scheme: a.Scheme, Username: a.Username, Header: a.Header, Paths: slices.Clone(a.Paths), Methods: slices.Clone(a.Methods), PushRefs: slices.Clone(a.PushRefs)}
 	}
 	return out, true
 }

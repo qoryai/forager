@@ -17,15 +17,16 @@ import (
 	"github.com/qoryai/forager/policy"
 )
 
-// The ref the tests' push credential allows, and object ids of a push's commands.
+// The refs the tests' push credential allows, and object ids of a push's commands.
 const (
-	pushRef = "refs/heads/qory/wi_01"
-	zeroID  = "0000000000000000000000000000000000000000"
-	oldID   = "1111111111111111111111111111111111111111"
-	newID   = "2222222222222222222222222222222222222222"
-	longID  = "3333333333333333333333333333333333333333333333333333333333333333"
-	caps    = "\x00report-status side-band-64k agent=git/2.47.0"
-	pack    = "PACK\x00\x00\x00\x02\x00\x00\x00\x00 the pack's bytes"
+	pushRef  = "refs/heads/qory/wi_01"
+	otherRef = "refs/heads/feature/login"
+	zeroID   = "0000000000000000000000000000000000000000"
+	oldID    = "1111111111111111111111111111111111111111"
+	newID    = "2222222222222222222222222222222222222222"
+	longID   = "3333333333333333333333333333333333333333333333333333333333333333"
+	caps     = "\x00report-status side-band-64k agent=git/2.47.0"
+	pack     = "PACK\x00\x00\x00\x02\x00\x00\x00\x00 the pack's bytes"
 )
 
 // command is one ref command as git sends it, the first with its capabilities.
@@ -37,7 +38,7 @@ func command(old, new, ref string, first bool) string {
 	return pkt(line)
 }
 
-// guardedOrigin is a git host that a credential with PushRef is for, and one whose
+// guardedOrigin is a git host that a credential with PushRefs is for, and one whose
 // credential has none, behind a terminating proxy; it records each body it reads.
 type guardedOrigin struct {
 	client *http.Client
@@ -86,7 +87,7 @@ func newGuardedOrigin(t *testing.T) *guardedOrigin {
 	}
 	token := func() string { return "a-forge-token" }
 	p.Terminate(ca, []Credential{
-		{Name: "forge", Hosts: []string{"git.example"}, Scheme: "bearer", Token: token, Paths: []string{"/example-org/app.git/*"}, PushRef: pushRef},
+		{Name: "forge", Hosts: []string{"git.example"}, Scheme: "bearer", Token: token, Paths: []string{"/example-org/app.git/*"}, PushRefs: []string{pushRef, otherRef}},
 		{Name: "read", Hosts: []string{"read.example"}, Scheme: "bearer", Token: token},
 	}, nil, nil)
 	trusted := x509.NewCertPool()
@@ -121,14 +122,17 @@ func (o *guardedOrigin) push(t *testing.T, target string, body io.Reader, header
 
 const guardedPush = "https://git.example/example-org/app.git/git-receive-pack"
 
-// TestTheBranchGuardPassesAPushOfItsRef pins the pushes the guard lets through, the
-// body unchanged: an update, a create and a delete of PushRef, with shallow lines and
-// sha256 ids, git's probe of a flush alone, and the body sent in pieces.
-func TestTheBranchGuardPassesAPushOfItsRef(t *testing.T) {
+// TestTheBranchGuardPassesAPushOfItsRefs pins the pushes the guard lets through, the
+// body unchanged: an update, a create and a delete of a ref of PushRefs, of the second
+// ref, of both refs in one push, with shallow lines and sha256 ids, git's probe of a
+// flush alone, and the body sent in pieces.
+func TestTheBranchGuardPassesAPushOfItsRefs(t *testing.T) {
 	for name, body := range map[string]string{
 		"an update":                     command(oldID, newID, pushRef, true) + flush + pack,
 		"a create":                      command(zeroID, newID, pushRef, true) + flush + pack,
 		"a delete":                      command(oldID, zeroID, pushRef, true) + flush,
+		"the second ref":                command(oldID, newID, otherRef, true) + flush + pack,
+		"both refs":                     command(oldID, newID, otherRef, true) + command(zeroID, newID, pushRef, false) + flush + pack,
 		"after a shallow line":          pkt("shallow "+oldID) + command(oldID, newID, pushRef, true) + flush + pack,
 		"with sha256 object ids":        command(longID, longID, pushRef, true) + flush + pack,
 		"git's probe":                   flush,
@@ -166,8 +170,8 @@ func TestTheBranchGuardPassesAPushOfItsRef(t *testing.T) {
 
 // TestTheBranchGuardRefusesAnyOtherPush pins the guard's 403s, each before anything
 // reaches the host, recorded denied with wall:push-ref: a push to another branch, a
-// created or a deleted other ref, PushRef beside another, a credential with no
-// PushRef, a path no credential covers, a signed push, push options and any other
+// created or a deleted other ref, a ref of PushRefs beside another, a credential with
+// no PushRefs, a path no credential covers, a signed push, push options and any other
 // capability outside the list, capabilities with a control character, ref commands in
 // side-band or of another form, a body that goes on after the flush with anything but
 // a pack, git's probe followed by more bytes, a content coding, and a request that
@@ -180,7 +184,7 @@ func TestTheBranchGuardRefusesAnyOtherPush(t *testing.T) {
 		text   string
 	}
 	only := func(ref string) string {
-		return "qory: push only " + pushRef + ".\nThe push of " + ref + " to git.example/example-org/app.git/git-receive-pack was not sent"
+		return "qory: push only the refs of the push credential.\nThe push of " + ref + " to git.example/example-org/app.git/git-receive-pack was not sent"
 	}
 	unread := "qory: send the push's ref commands as git does"
 	capability := "qory: push with git over HTTPS, without --push-option.\nThe push to git.example/example-org/app.git/git-receive-pack has the capability "
@@ -192,7 +196,8 @@ func TestTheBranchGuardRefusesAnyOtherPush(t *testing.T) {
 		"a deleted ref":               {guardedPush, command(oldID, zeroID, "refs/heads/main", true) + flush, nil, only(`"refs/heads/main"`)},
 		"a tag":                       {guardedPush, command(zeroID, newID, "refs/tags/v1", true) + flush + pack, nil, only(`"refs/tags/v1"`)},
 		"its ref, then another":       {guardedPush, command(oldID, newID, pushRef, true) + command(oldID, newID, "refs/heads/main", false) + flush + pack, nil, only(`"refs/heads/main"`)},
-		"no push_ref":                 {"https://read.example/example-org/app.git/git-receive-pack", command(oldID, newID, pushRef, true) + flush + pack, nil, "qory: push through qory's push step, with a credential that allows a push.\nThe run's credential for read.example allows no push, so the push was not sent.\n"},
+		"its refs, then another":      {guardedPush, command(oldID, newID, otherRef, true) + command(oldID, newID, pushRef, false) + command(zeroID, newID, "refs/heads/qory/wi_02", false) + flush + pack, nil, only(`"refs/heads/qory/wi_02"`)},
+		"no push_refs":                {"https://read.example/example-org/app.git/git-receive-pack", command(oldID, newID, pushRef, true) + flush + pack, nil, "qory: push through qory's push step, with a credential that allows a push.\nThe run's credential for read.example allows no push, so the push was not sent.\n"},
 		"a path no credential covers": {"https://git.example/other-org/app.git/git-receive-pack", command(oldID, newID, pushRef, true) + flush + pack, nil, "qory: push through qory's push step, with a credential that allows a push.\nThe run's credential for git.example allows no push, so the push was not sent.\n"},
 		"push options":                {guardedPush, pkt(zeroID+" "+newID+" "+pushRef+"\x00report-status push-options") + flush + pkt("merge_request.create") + pkt("merge_request.target=main") + flush + pack, nil, capability + `"push-options", so it was not sent`},
 		"another capability":          {guardedPush, pkt(oldID+" "+newID+" "+pushRef+"\x00report-status x-unknown=1") + flush + pack, nil, capability + `"x-unknown=1", so it was not sent`},
@@ -261,22 +266,22 @@ func TestTheBranchGuardReadsCommandsInAnyPieces(t *testing.T) {
 	bad := command(oldID, newID, pushRef, true) + command(oldID, newID, "refs/heads/main", false) + flush + pack
 	big := strings.Repeat(pkt("shallow "+oldID), MaxPushCommands/40) + flush
 	for name, split := range splits {
-		read, err := readCommands(split(strings.NewReader(good)), pushRef)
+		read, err := readCommands(split(strings.NewReader(good)), []string{pushRef})
 		if err != nil || !strings.HasPrefix(good, string(read)) || !strings.Contains(string(read), flush) {
 			t.Errorf("%s: a good push read %q, %v; want its commands and flush", name, read, err)
 		}
 		var refused *pushRefusal
-		if _, err := readCommands(split(strings.NewReader(bad)), pushRef); !errors.As(err, &refused) || !strings.Contains(refused.text, `"refs/heads/main"`) {
+		if _, err := readCommands(split(strings.NewReader(bad)), []string{pushRef}); !errors.As(err, &refused) || !strings.Contains(refused.text, `"refs/heads/main"`) {
 			t.Errorf("%s: another ref gave %v; want its refusal", name, err)
 		}
-		if _, err := readCommands(split(strings.NewReader(big)), pushRef); err == nil || errors.As(err, &refused) {
+		if _, err := readCommands(split(strings.NewReader(big)), []string{pushRef}); err == nil || errors.As(err, &refused) {
 			t.Errorf("%s: a section over %d bytes gave %v; want the cap's error", name, MaxPushCommands, err)
 		}
-		if read, err := readCommands(split(strings.NewReader(flush)), pushRef); err != nil || string(read) != flush {
+		if read, err := readCommands(split(strings.NewReader(flush)), []string{pushRef}); err != nil || string(read) != flush {
 			t.Errorf("%s: git's probe read %q, %v; want the flush", name, read, err)
 		}
 		for _, more := range []string{flush + "x", command(oldID, newID, pushRef, true) + flush + "PAC", command(oldID, newID, pushRef, true) + flush + "0004"} {
-			if _, err := readCommands(split(strings.NewReader(more)), pushRef); !errors.As(err, &refused) || !strings.Contains(refused.text, "has other data after them") {
+			if _, err := readCommands(split(strings.NewReader(more)), []string{pushRef}); !errors.As(err, &refused) || !strings.Contains(refused.text, "has other data after them") {
 				t.Errorf("%s: %q gave %v; want the refusal of what follows the flush", name, more, err)
 			}
 		}

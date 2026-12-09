@@ -902,7 +902,7 @@ before the first one, with no container of the run that can write its binds runn
 - The push proxy allows the hosts of the push credentials' items alone, in enforce
   mode, reads each request with the run's certificate authority, and sets the push
   credentials alone, on their items' paths, with the branch guard of each item's
-  `push_ref`. The run's policy is not checked there. Each decision is a
+  `push_refs`. The run's policy is not checked there. Each decision is a
   `dev.qory.run.egress` with `channel: push`. A host no push credential is for gets a
   `403` with this body:
 

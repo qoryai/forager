@@ -409,9 +409,11 @@ const beyondLinkSchema = "-beyond-schema-"
 // or whose host credential has hosts and auth in place of apply, an apply item with a
 // token or a bearer item with a username, an apply item whose methods are empty, list
 // a method twice, list get or FETCH, or are a string, an adapter's answer whose apply
-// item has such methods, a sealed plaintext whose expires_at is not a time or whose
-// apply has a token or a *. pattern host, a run.registered whose interval
-// is over 300 seconds or without its workspace, an event with an unpadded sequence, a
+// item has such methods, an apply item whose push_refs are empty, 65, list a ref twice,
+// a tag or a branch's short name, an apply item with push_ref, a sealed plaintext
+// whose expires_at is not a time or whose apply has a token or a *. pattern host, a
+// run.registered whose interval is over 300 seconds or without its workspace, an
+// event with an unpadded sequence, a
 // run.started without opened_by, with an unknown one, opened by a session, with a
 // runtime member, with a machine in upper case or with a setup other than outside and
 // inside, a session.started without its command, numbered 0, with preparation, whose

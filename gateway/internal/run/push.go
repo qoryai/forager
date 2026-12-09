@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/qoryai/forager/accesskey"
+	"github.com/qoryai/forager/gateway/internal/credential"
 	"github.com/qoryai/forager/gateway/internal/proxy"
 	"github.com/qoryai/forager/policy"
 	"github.com/qoryai/forager/refusal"
@@ -122,7 +123,7 @@ func (r *Run) PushUses() []proxy.Credential {
 		}
 		for _, a := range r.applies[name] {
 			out = append(out, proxy.Credential{Name: name, Hosts: slices.Clone(a.Hosts), Scheme: a.Scheme, Username: a.Username, Header: a.Header,
-				Paths: slices.Clone(a.Paths), Methods: slices.Clone(a.Methods), PushRef: a.PushRef, Value: value, Stored: true, Rejected: r.renew.rejected(name)})
+				Paths: slices.Clone(a.Paths), Methods: slices.Clone(a.Methods), PushRefs: slices.Clone(a.PushRefs), Value: value, Stored: true, Rejected: r.renew.rejected(name)})
 		}
 	}
 	return out
@@ -152,14 +153,14 @@ func (c conflict) names() []string {
 }
 
 // firstConflict is the first conflict among items, in their order, and whether there is
-// one. Two items of one credential with the same scheme, username, header and push_ref
-// that differ only in methods ([policy.SameMethods]) are no conflict: whichever matches
-// a request, the proxy sets the same value the same way.
+// one. Two items of one credential with the same scheme, username, header and push_refs
+// ([credential.SameRefs]) that differ only in methods ([policy.SameMethods]) are no
+// conflict: whichever matches a request, the proxy sets the same value the same way.
 func firstConflict(items []applyItem) (conflict, bool) {
 	for i, u := range items {
 		for _, other := range items[:i] {
 			if other.name == u.name && other.Scheme == u.Scheme && other.Username == u.Username && strings.EqualFold(other.Header, u.Header) &&
-				other.PushRef == u.PushRef && !policy.SameMethods(other.Methods, u.Methods) {
+				credential.SameRefs(other.PushRefs, u.PushRefs) && !policy.SameMethods(other.Methods, u.Methods) {
 				continue
 			}
 			for _, host := range u.Hosts {
