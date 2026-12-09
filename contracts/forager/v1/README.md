@@ -2592,7 +2592,10 @@ time in UTC with milliseconds, when the step started before its
 then counts from `started_at`. The event's `time` is when it was written. A step with
 `started_at` starts at or after the end of the step before it, and at or after the time
 of `dev.qory.run.started`, apart from the run's first step, which may start before the
-run opened. `reason` is on an `after` or a `container` step alone: `timeout`, cancelled at
+run opened. `(*session.Run).StartStepAt` and `(*session.Step).ExitAt` write nothing for
+a zero time, a time after the machine's clock, an end before the step's start, or a
+start or an end before the end of a step that ended, such as a join's step inside a
+`copy` step. `reason` is on an `after` or a `container` step alone: `timeout`, cancelled at
 `SessionSpec.AfterTimeout` or the step's time limit, or `out_of_memory`, failed when the
 kernel killed a process of the step's container for lack of memory while the step ran.
 

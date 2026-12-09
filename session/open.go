@@ -159,11 +159,15 @@ type Run struct {
 	closed         bool
 	sessionApplied map[string]any
 	// steps is the number of the run's last step, host steps and Join's alike, and
-	// hostStep the host step open, nil for none. lastEnd is the end of the step that
-	// ended last, zero before one: [Run.StartStepAt] starts no step before it.
-	steps    int
-	hostStep *Step
-	lastEnd  time.Time
+	// hostStep the host step open, nil for none. lastEnd is the latest end of a step,
+	// zero before one, and lastEndStep that step's number: [Run.StartStepAt] starts no
+	// step and [Step.ExitAt] ends none before it. openedAt is the time of the run's
+	// dev.qory.run.started: no step but the first starts before it.
+	steps       int
+	hostStep    *Step
+	lastEnd     time.Time
+	lastEndStep int
+	openedAt    time.Time
 	// imageStep is the number of the step that fetched the run's image by reference, 0
 	// until one did.
 	imageStep int
@@ -640,7 +644,10 @@ func (r *Run) start(ctx context.Context) (err error) {
 	if about := server.ReportedAbout(spec.About); about != nil && r.remote == nil {
 		started["about"] = server.ShownAbout(about)
 	}
-	r.write(event.RunStarted, r.maskedStarted(started))
+	r.emitMu.Lock()
+	opened := r.record(event.RunStarted, r.maskedStarted(started))
+	r.emitMu.Unlock()
+	r.openedAt, _ = time.Parse(time.RFC3339Nano, opened.Time)
 	r.write(event.PolicyApplied, r.policyApplied(r.members))
 	// A reload fetches what the gateway put in force and records it, at the sequence
 	// where it takes effect; batches from then on contain its digest.
@@ -922,10 +929,14 @@ func (r *Run) end(e server.RunEnd) {
 	r.markClosed(errRunClosed)
 }
 
-// record numbers and writes an event to every sink; the caller holds r.emitMu, so the
-// order in the sinks is the order of the sequence whichever goroutine emits: the
-// socket, the heartbeat, a reload.
-func (r *Run) record(typ string, data any) { r.sinks.Write(r.emit.Make(typ, data)) }
+// record numbers and writes an event to every sink, and returns it; the caller holds
+// r.emitMu, so the order in the sinks is the order of the sequence whichever goroutine
+// emits: the socket, the heartbeat, a reload.
+func (r *Run) record(typ string, data any) *event.Event {
+	ev := r.emit.Make(typ, data)
+	r.sinks.Write(ev)
+	return ev
+}
 
 // write is record under r.emitMu.
 func (r *Run) write(typ string, data any) {

@@ -530,11 +530,14 @@ returns and before `Close`. Each error starts with the fix, and writes nothing:
 | `Log`, `Exit` | while a `Join` runs, such as the `Join` of a session with no runtime during a `copy` step | `write step 1's lines after Join returns: a session of the run is still running`, `exit step 1 after Join returns: a session of the run is still running` |
 | `Exit` | a state outside the three | `exit the step with succeeded, failed or cancelled, not "skipped"` |
 | `Log`, `Exit` | after the step exited | `start a new step for these lines: step 1 exited`, `start a new step: step 1 exited already` |
+| `StartStepAt` | a zero `at` | `give the step a start time: the time is zero` |
 | `StartStepAt` | an `at` after this machine's clock | `start the step at a time that has passed: 2026-12-09T10:00:00.000Z is after this machine's clock, 2026-12-09T09:00:00.000Z` |
-| `StartStepAt` | an `at` before the end of step 1 | `start the step at the end of step 1 or later: 2026-12-09T08:59:00.000Z is before that end, 2026-12-09T08:59:30.000Z` |
+| `StartStepAt` | an `at` before the end of step 1, the step that ended last | `start the step at the end of step 1 or later: 2026-12-09T08:59:00.000Z is before that end, 2026-12-09T08:59:30.000Z` |
 | `StartStepAt` | an `at` before the run's open, for any step but the first | `start the step at the run's open or later: 2026-12-09T08:59:40.000Z is before the open, 2026-12-09T09:00:00.000Z` |
+| `ExitAt` | a zero `at` | `give step 1 an end time: the time is zero` |
 | `ExitAt` | an `at` after this machine's clock | `exit step 1 at a time that has passed: 2026-12-09T10:00:00.000Z is after this machine's clock, 2026-12-09T09:00:00.000Z` |
 | `ExitAt` | an `at` before the step's start | `exit step 1 at its start or later: 2026-12-09T08:58:00.000Z is before its start, 2026-12-09T08:58:30.000Z` |
+| `ExitAt` | an `at` before the end of step 2, a join's step inside copy step 1 | `exit step 1 at the end of step 2 or later: 2026-12-09T09:01:00.000Z is before that end, 2026-12-09T09:01:30.000Z` |
 
 ```go
 step, err := run.StartStep(event.StepFetch, "fetch github.com/example-org/app")

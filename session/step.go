@@ -67,10 +67,10 @@ func (r *Run) StartStep(kind, name string) (*Step, error) {
 // as the start of the machine that the caller reads from a file the machine wrote. Its
 // dev.qory.run.step_started has at as started_at, and its duration_ms counts from at.
 //
-// An error means nothing is written: any error of StartStep, an at after this
-// machine's clock, an at before the end of the step before it, or, for any step but
-// the run's first, an at before the run's open. The run's first step may start before
-// the open.
+// An error means nothing is written: any error of StartStep, a zero at, an at after
+// this machine's clock, an at before the end of a step that ended, or, for any step but
+// the run's first, an at before the time of the run's dev.qory.run.started. The run's
+// first step may start before the open.
 func (r *Run) StartStepAt(kind, name string, at time.Time) (*Step, error) {
 	return r.startHostStep(kind, name, at, true)
 }
@@ -100,12 +100,14 @@ func (r *Run) startHostStep(kind, name string, at time.Time, given bool) (_ *Ste
 	}
 	now := time.Now()
 	switch {
+	case at.IsZero():
+		return nil, fmt.Errorf("give the step a start time: the time is zero")
 	case at.After(now):
 		return nil, fmt.Errorf("start the step at a time that has passed: %s is after this machine's clock, %s", shownTime(at), shownTime(now))
 	case r.steps > 0 && at.Before(r.lastEnd):
-		return nil, fmt.Errorf("start the step at the end of step %d or later: %s is before that end, %s", r.steps, shownTime(at), shownTime(r.lastEnd))
-	case r.steps > 0 && at.Before(r.startedAt):
-		return nil, fmt.Errorf("start the step at the run's open or later: %s is before the open, %s", shownTime(at), shownTime(r.startedAt))
+		return nil, fmt.Errorf("start the step at the end of step %d or later: %s is before that end, %s", r.lastEndStep, shownTime(at), shownTime(r.lastEnd))
+	case r.steps > 0 && at.Before(r.openedAt):
+		return nil, fmt.Errorf("start the step at the run's open or later: %s is before the open, %s", shownTime(at), shownTime(r.openedAt))
 	}
 	r.hostStep = r.startStepFrom(kind, name, at, true)
 	return r.hostStep, nil
@@ -156,8 +158,9 @@ func (s *Step) Exit(state string, exitCode int) error {
 // ExitAt is [Step.Exit] for a step that ended at at, before the call: duration_ms is
 // the time from the step's start to at.
 //
-// An error means nothing is written and the step stays open: any error of Exit, an at
-// after this machine's clock, or an at before the step's start.
+// An error means nothing is written and the step stays open: any error of Exit, a zero
+// at, an at after this machine's clock, an at before the step's start, or an at before
+// the end of a step that ended, such as a join's step inside a copy step.
 func (s *Step) ExitAt(state string, exitCode int, at time.Time) error {
 	return s.exit(state, exitCode, at, true)
 }
@@ -185,10 +188,14 @@ func (s *Step) exit(state string, exitCode int, at time.Time, given bool) (err e
 	end := time.Now()
 	if given {
 		switch {
+		case at.IsZero():
+			return fmt.Errorf("give step %d an end time: the time is zero", s.n)
 		case at.After(end):
 			return fmt.Errorf("exit step %d at a time that has passed: %s is after this machine's clock, %s", s.n, shownTime(at), shownTime(end))
 		case at.Before(s.start):
 			return fmt.Errorf("exit step %d at its start or later: %s is before its start, %s", s.n, shownTime(at), shownTime(s.start))
+		case at.Before(r.lastEnd):
+			return fmt.Errorf("exit step %d at the end of step %d or later: %s is before that end, %s", s.n, r.lastEndStep, shownTime(at), shownTime(r.lastEnd))
 		}
 		end = at
 	}
@@ -225,7 +232,7 @@ func (s *Step) endWith(state string, exitCode int, reason string) {
 }
 
 // endAt is endWith for a step that ended at end: duration_ms is the time from the
-// step's start to end, and end is the run's lastEnd.
+// step's start to end. The run's lastEnd moves to end when end is later.
 func (s *Step) endAt(state string, exitCode int, reason string, end time.Time) {
 	if s.exited {
 		return
@@ -234,7 +241,9 @@ func (s *Step) endAt(state string, exitCode int, reason string, end time.Time) {
 	if s.r.hostStep == s {
 		s.r.hostStep = nil
 	}
-	s.r.lastEnd = end
+	if end.After(s.r.lastEnd) {
+		s.r.lastEnd, s.r.lastEndStep = end, s.n
+	}
 	exited := map[string]any{"step": s.n, "state": state, "exit_code": exitCode, "duration_ms": end.Sub(s.start).Milliseconds()}
 	if reason != "" {
 		exited["reason"] = reason
