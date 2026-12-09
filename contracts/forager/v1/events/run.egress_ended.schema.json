@@ -11,6 +11,6 @@
     "sent_bytes": {"description": "The bytes the session sent toward the host: through a tunnel, every byte after the CONNECT; in a request, its body.", "type": "integer", "minimum": 0, "maximum": 9007199254740991},
     "received_bytes": {"description": "The bytes that came back to the session: through a tunnel, every byte relayed back; in a request, the answer's body as the session got it.", "type": "integer", "minimum": 0, "maximum": 9007199254740991},
     "duration_ms": {"description": "Milliseconds from the proxy's read of the CONNECT or the request to the end.", "type": "integer", "minimum": 0},
-    "state": {"description": "closed: the connection closed, or the answer to the session ended. cut: the transport or a copy failed, or the gateway closed the connection: at the run's end, when a new run configuration denied its host, or, on the stack proxy, at the run's first join. The counts are those until then.", "type": "string", "enum": ["closed", "cut"]}
+    "state": {"description": "closed: the connection closed, or the answer to the session ended. cut: the transport or a copy failed, or the gateway closed the connection: at the run's end, at a reload, at the gateway's stop, or, on the stack proxy, at the run's first join. The counts are those until then.", "type": "string", "enum": ["closed", "cut"]}
   }
 }

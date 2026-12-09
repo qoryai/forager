@@ -357,8 +357,8 @@ func (r *Run) Emit(typ string, data any) error {
 }
 
 // Hold is a group of the gateway's run.egress that waits for an event of the session's:
-// from [Run.Hold] on, every run.egress and run.target_write the gateway emits joins the
-// newest group, until [Run.Await] says which event releases it. A Hold belongs to its
+// from [Run.Hold] on, every run.egress, run.egress_ended and run.target_write the
+// gateway emits joins the newest group, until [Run.Await] says which event releases it. A Hold belongs to its
 // run.
 type Hold struct {
 	// match is the event that releases the group, nil until Await names it: until then

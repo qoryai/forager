@@ -3122,8 +3122,8 @@ to `host.qory.invalid` get none.
   the end.
 - `state`: `closed` when the connection closed or the answer to the session ended.
   `cut` when the transport or a copy failed, or the gateway closed the connection: at
-  the run's end, when a new run configuration denied its host, or, on the stack proxy,
-  at the run's first join. The counts are those until then.
+  the run's end, at a reload, at the gateway's stop, or, on the stack proxy, at the
+  run's first join. The counts are those until then.
 
 No count contains headers. A tunnel's counts contain its TLS bytes; a request on a host
 the proxy terminates counts its body alone.
@@ -3272,7 +3272,7 @@ the dial succeeded; `dial_failed`, allowed and the dial failed; `refused`, the p
 the wall's guard or one of the run's limits denied it, or a reload closed it; no address the guard refuses is
 dialled. An event that is one request, a plain one or one inside a terminated
 connection, contains the proxy's `request_id` for it, and `status`, the status the host
-or the tool returned, when one did. A `CONNECT` contains a `request_id` too.
+or the tool returned, when one did. The record of a `CONNECT` contains one too.
 
 The log is an event like the others. `bytes` is base64 of the chunk as the runtime
 wrote it, terminal escapes included. A chunk of a session contains the session's number
