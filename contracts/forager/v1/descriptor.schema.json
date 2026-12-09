@@ -324,7 +324,7 @@
       }
     },
     "calls": {
-      "description": "Where the runtime reports facts of a tool call that a rule's from_call copies, such as the tool's name, for a record that has its call's id and not those facts. The session keeps them by the call's id. A match of the first entry opens the call with the entry's fields; a match of a later entry adds its fields to an open call of that id; a match of the last entry ends the call once the session has mapped that record's events. Absent, no rule has from_call.",
+      "description": "Where the runtime reports fields of a tool call that a rule's from_call copies, such as the tool's name, for a record that has its call's id and not those fields. The session keeps them by the call's id. A match of the first entry opens the call with the entry's fields; a match of a later entry adds its fields to an open call of that id; a match of the last entry ends the call once the session has mapped that record's events. Absent, no rule has from_call.",
       "type": "array",
       "minItems": 1,
       "maxItems": 8,
@@ -335,10 +335,10 @@
         "properties": {
           "source": {"description": "output or hooks.", "type": "string", "enum": ["output", "hooks"]},
           "match": {"description": "As in rules.", "$ref": "#/$defs/match"},
-          "each": {"description": "As in rules: a dotted path to an array in the record, and each element that matches gives a call its facts.", "$ref": "#/$defs/path"},
+          "each": {"description": "As in rules: a dotted path to an array in the record, and each element that matches sets fields of a call.", "$ref": "#/$defs/path"},
           "tool_use_id": {"description": "The path of the call's id, a string that is not empty; in an entry with each, a path that starts with each. reads the element.", "$ref": "#/$defs/path"},
           "data": {
-            "description": "The call's facts: each key is a field of an event's data, each value a dotted path whose value is kept when it is a string, a number or a boolean. Another value, or a path that does not exist, gives the call no such fact.",
+            "description": "The call's fields: each key is a field of an event's data, each value a dotted path whose value is kept when it is a string, a number or a boolean. Another value, or a path that does not exist, sets no such field of the call.",
             "type": "object",
             "minProperties": 1,
             "propertyNames": {"$ref": "#/$defs/callField"},
@@ -451,7 +451,7 @@
             "items": {"enum": ["session_id"]}
           },
           "from_call": {
-            "description": "Fields of the event's data the session copies from the open call whose id is the event's tool_use_id, as calls gives them, for a record that does not contain them, such as [tool] for a line that has the call's id and not the tool's name. The rule sets tool_use_id in data, and each field is one that an entry of calls gives. The session writes no event of the rule when no call of that id is open, and leaves out a field the call does not have.",
+            "description": "Fields of the event's data the session copies from the open call whose id is the event's tool_use_id, as calls sets them, for a record that does not contain them, such as [tool] for a line that has the call's id and not the tool's name. The rule sets tool_use_id in data, and each field is one that an entry of calls sets. The session writes no event of the rule when no call of that id is open, and leaves out a field the call does not have.",
             "type": "array",
             "minItems": 1,
             "uniqueItems": true,
@@ -501,7 +501,7 @@
       "not": {"pattern": "^(session|line|truncated|summary)(\\.|$)"}
     },
     "callField": {
-      "description": "A field of an event's data that a call's facts set, one name without dots; never session, line, truncated, summary or tool_use_id.",
+      "description": "A field of an event's data that a call's fields set, one name without dots; never session, line, truncated, summary or tool_use_id.",
       "type": "string",
       "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
       "not": {"enum": ["session", "line", "truncated", "summary", "tool_use_id"]}

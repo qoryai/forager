@@ -80,7 +80,7 @@ type Descriptor struct {
 	// session starts the runtime again from it. Nil when the runtime has no resume.
 	Resume *Resume `yaml:"resume" json:"resume,omitempty"`
 	Parent *Parent `yaml:"parent" json:"parent,omitempty"`
-	// Calls is where the runtime reports facts of a tool call that a rule's FromCall
+	// Calls is where the runtime reports fields of a tool call that a rule's FromCall
 	// copies, in order: the first entry opens a call and the last ends it. Nil when the
 	// descriptor has none.
 	Calls []Call `yaml:"calls" json:"calls,omitempty"`
@@ -176,7 +176,7 @@ type Parent struct {
 
 // Call is one entry of a descriptor's calls: a record of Source that matches Match,
 // or with Each each element of the array that matches it, contains a tool call's id at
-// the path ToolUseID and facts of the call at the paths of Data, by field.
+// the path ToolUseID and fields of the call at the paths of Data.
 type Call struct {
 	Source    string            `yaml:"source" json:"source"`
 	Match     map[string]any    `yaml:"match" json:"match"`
@@ -369,7 +369,7 @@ type Rule struct {
 	// them, such as session_id. Only a rule of the output source has it.
 	FromStarted []string `yaml:"from_started" json:"from_started,omitempty"`
 	// FromCall lists the event's fields the session copies from the open call whose id
-	// is the event's tool_use_id, as the descriptor's calls give them, for a record that
+	// is the event's tool_use_id, as the descriptor's calls set them, for a record that
 	// does not contain them, such as the tool's name.
 	FromCall []string `yaml:"from_call" json:"from_call,omitempty"`
 	// Sum, when set, adds more fields, each a sum over the members of an object.
@@ -396,8 +396,8 @@ type Event struct {
 	FromCall    []string
 }
 
-// CallFields is what one record gives one tool call by one entry of calls: the call's
-// id; the facts the entry's data gives, each a string, a number or a bool; and whether
+// CallFields is what one record sets of one tool call by one entry of calls: the
+// call's id; the fields of the entry's data, each a string, a number or a bool; and whether
 // the entry is the first of calls, which opens the call, or the last, which ends it.
 type CallFields struct {
 	ToolUseID string
@@ -529,7 +529,7 @@ func member(node *yaml.Node, key string) *yaml.Node {
 // is of usage.input. A field also comes from one of data, sum, set, from_started and
 // from_call, and no field of one of them is the object of a field of another. A rule
 // with from_call has tool_use_id in data, and each of its fields is one that an entry
-// of calls gives.
+// of calls sets.
 func (d *Descriptor) checkRules() error {
 	for i, r := range d.Rules {
 		if err := d.checkFromCall(r); err != nil {
@@ -579,7 +579,7 @@ func (d *Descriptor) checkRules() error {
 }
 
 // checkFromCall checks a rule's from_call: the rule copies tool_use_id from the record,
-// the key of its call, and each field it lists is one that an entry of calls gives.
+// the key of its call, and each field it lists is one that an entry of calls sets.
 func (d *Descriptor) checkFromCall(r Rule) error {
 	if len(r.FromCall) == 0 {
 		return nil
@@ -589,7 +589,7 @@ func (d *Descriptor) checkFromCall(r Rule) error {
 	}
 	for _, f := range r.FromCall {
 		if !slices.ContainsFunc(d.Calls, func(c Call) bool { _, ok := c.Data[f]; return ok }) {
-			return fmt.Errorf("add %s to the data of an entry of calls, or remove it from from_call: no entry gives a call that field", accesskey.ShownName(f, false))
+			return fmt.Errorf("add %s to the data of an entry of calls, or remove it from from_call: no entry sets that field of a call", accesskey.ShownName(f, false))
 		}
 	}
 	return nil
@@ -899,9 +899,9 @@ func (d *Descriptor) Map(r Record) []Event {
 
 // CallFields applies the calls member to one record: for each entry of the record's
 // source, in order, the record when it matches an entry without each, or each element
-// of the entry's array that matches the entry, gives the call whose id is at the
-// entry's tool_use_id, a string that is not empty, the fields of the entry's data
-// whose value is a string, a number or a bool. A value of another kind, such as an
+// of the entry's array that matches the entry, sets the fields of the entry's data
+// whose value is a string, a number or a bool, for the call whose id is at the
+// entry's tool_use_id, a string that is not empty. A value of another kind, such as an
 // array of blocks, is left out.
 func (d *Descriptor) CallFields(r Record) []CallFields {
 	var out []CallFields
@@ -910,7 +910,7 @@ func (d *Descriptor) CallFields(r Record) []CallFields {
 		if c.Source != r.Source {
 			continue
 		}
-		give := func(element *any) {
+		one := func(element *any) {
 			if !matches(c.Match, r.Record, element) {
 				return
 			}
@@ -928,13 +928,13 @@ func (d *Descriptor) CallFields(r Record) []CallFields {
 			out = append(out, CallFields{ToolUseID: id, Fields: fields, Opens: k == 0, Ends: k == len(d.Calls)-1})
 		}
 		if c.Each == "" {
-			give(nil)
+			one(nil)
 			continue
 		}
 		list, _ := lookup(r.Record, c.Each)
 		elements, _ := list.([]any)
 		for i := range elements {
-			give(&elements[i])
+			one(&elements[i])
 		}
 	}
 	return out

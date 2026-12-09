@@ -2518,7 +2518,7 @@ Only a session on pipes has it. Claude Code's descriptor makes one for each elem
 user line's `tool_result_meta` whose `permission_decision.decision` is `reject`, a call
 that a PreToolUse hook, a deny rule, the permission mode or the allowed tools denied.
 The event comes right after the call's `dev.qory.runtime.tool_result`, and its `line`
-is that `tool_result` line. A Claude Code that prints no `tool_result_meta` gives no
+is that `tool_result` line. A Claude Code that prints no `tool_result_meta` produces no
 `dev.qory.runtime.tool_denied`.
 
 **The line of an event.** Every runtime event that the session maps from a record of
@@ -6792,7 +6792,7 @@ matches. One line's elements may so produce events of different rules, such as a
 thinking block's and then a text block's; an element no such rule matches produces
 nothing. After them, the first later rule with another `each` path that matches the
 record produces events in the same way, once for each path, in the order of the rules:
-Claude Code's user line gives `dev.qory.runtime.tool_result` from `message.content`
+Claude Code's user line produces `dev.qory.runtime.tool_result` from `message.content`
 and then `dev.qory.runtime.tool_denied` from `tool_result_meta`. A rule without `each`
 produces no event after a rule with `each`. A field of `data` with dots, such as `usage.input`, is a member of a nested
 object of the event's data.
@@ -6844,17 +6844,17 @@ session keeps, for each `dev.qory.runtime.tool_started` it wrote, the agent that
 the call, and sets the subagent's `parent_agent_id` to that agent when it is a subagent.
 The session uses an earlier record here and in Calls; it still computes no value.
 
-**Calls**, optional: where the runtime reports facts of a tool call that a rule copies
-with `from_call`, for a record that has the call's id and not those facts. Each entry
+**Calls**, optional: where the runtime reports fields of a tool call that a rule copies
+with `from_call`, for a record that has the call's id and not those fields. Each entry
 has `source`, `match` and `each` as in a rule, `tool_use_id`, the path of the call's
 id, and `data`, a map of fields to paths. A field has no dots and is none of
 `session`, `line`, `truncated`, `summary` and `tool_use_id`. The session keeps a value
 that is a string, a number or a boolean; another value, such as an array of blocks,
-gives the call no such field. A match of the first entry opens a call. A match of a
+sets no such field of the call. A match of the first entry opens a call. A match of a
 later entry adds its fields to an open call of that id. A match of the last entry ends
 the call, after the session has mapped that record's events. A rule's `from_call` lists
 fields the session copies from the open call whose id is the event's `tool_use_id`: the
-rule sets `tool_use_id` in `data`, and each field is one that an entry gives. The
+rule sets `tool_use_id` in `data`, and each field is one that an entry sets. The
 session writes no event of such a rule when no call of that id is open, and leaves out
 a field the call does not have. Claude Code's `calls` opens a call at an assistant
 message's `tool_use` block, with `tool` and `agent_type`, and ends it at a user

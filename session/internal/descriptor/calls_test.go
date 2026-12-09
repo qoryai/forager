@@ -42,11 +42,12 @@ rules:
 
 // TestARecordGivesTheEventsOfEachEachPath pins how one record meets rules of two each
 // paths. A user line with text blocks, a tool result and two rejected elements of meta
-// gives the events of message.content, each block by the first rule of that path from
+// produces the events of message.content, each block by the first rule of that path from
 // the first one that matched, and then those of meta, in the order of the paths' first
-// rules that match; the rule without each after them gives nothing. A line whose blocks
-// match no rule gives the events of meta alone. A line that matches no rule with each
-// gives the rule without each. A rule without each that matches first gives its event
+// rules that match; the rule without each after them produces nothing. A line whose
+// blocks match no rule produces the events of meta alone. A line that matches no rule
+// with each produces the event of the rule without each. A rule without each that
+// matches first produces its event
 // alone, though a rule with each matches the line too.
 func TestARecordGivesTheEventsOfEachEachPath(t *testing.T) {
 	d := parse(t, pathsDoc)
@@ -106,11 +107,11 @@ rules:
 `
 
 // TestCallFieldsReadsTheCalls pins CallFields: each block of an entry's array that
-// matches the entry gives the call of its id the entry's fields, with Opens for the
+// matches the entry sets the entry's fields of the call of its id, with Opens for the
 // first entry and Ends for the last. A field whose value is no string, number or bool,
 // or whose path does not exist, is left out; a block whose id is empty, null or no
-// string gives nothing; a record of another source, and a descriptor without calls,
-// give nothing. Map gives the rule's event with its from_call, and no field from it.
+// string sets nothing; a record of another source, and a descriptor without calls,
+// set nothing. Map produces the rule's event with its from_call, and no field from it.
 func TestCallFieldsReadsTheCalls(t *testing.T) {
 	d := parse(t, callsDoc)
 	got := d.CallFields(output(t, `{"type":"assistant","subagent_type":"Explore","message":{"content":[
@@ -143,10 +144,10 @@ func TestCallFieldsReadsTheCalls(t *testing.T) {
 	}
 	hooks := descriptor.Record{Source: descriptor.SourceHooks, Record: map[string]any{"type": "assistant", "message": map[string]any{"content": []any{map[string]any{"type": "tool_use", "id": "t1", "name": "Read"}}}}}
 	if got := d.CallFields(hooks); got != nil {
-		t.Errorf("a record of another source gave %+v", got)
+		t.Errorf("a record of another source set %+v", got)
 	}
 	if got := parse(t, eachDoc).CallFields(output(t, `{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Read"}]}}`)); got != nil {
-		t.Errorf("a descriptor without calls gave %+v", got)
+		t.Errorf("a descriptor without calls set %+v", got)
 	}
 	events := d.Map(output(t, `{"type":"user","session_id":"s1","meta":[{"id":"t1","decision":"reject"}]}`))
 	wantEvents := []descriptor.Event{{Type: "dev.qory.runtime.tool_denied", Data: map[string]any{"session_id": "s1", "tool_use_id": "t1"}, FromCall: []string{"tool", "agent_type", "message"}}}
@@ -156,7 +157,7 @@ func TestCallFieldsReadsTheCalls(t *testing.T) {
 }
 
 // TestAnEntryOfCallsWithoutEachReadsTheRecord pins an entry without each: a record that
-// matches it gives one call, and an entry that is first and last both opens and ends it.
+// matches it sets fields of one call, and an entry that is first and last both opens and ends it.
 func TestAnEntryOfCallsWithoutEachReadsTheRecord(t *testing.T) {
 	d := parse(t, `version: 1
 runtime: amp
@@ -182,7 +183,7 @@ rules:
 
 // TestFromCallIsChecked pins what the session refuses of calls and from_call: a rule
 // with from_call and no tool_use_id in data, a field of from_call that no entry of
-// calls gives, a field in both data and from_call, and, by the schema, a from_call or
+// calls sets, a field in both data and from_call, and, by the schema, a from_call or
 // a field of an entry's data that is tool_use_id, session or dotted, and an entry
 // without tool_use_id.
 func TestFromCallIsChecked(t *testing.T) {

@@ -951,12 +951,12 @@ release may change what an existing document does, and says so under Upgrading.
   `WebSearch`, `Skill`, `Agent` and `Task`.
 - A descriptor rule may have `each`, a path to an array: each element that a rule with
   that `each` matches then produces one event, of the first such rule it matches, and an
-  element that no such rule matches produces none. One record gives the events of each
+  element that no such rule matches produces none. One record produces the events of each
   `each` path that a rule matches, in the order of the rules.
 - In the runtime descriptor, `calls` and a rule's `from_call`. `calls` lists where the
-  runtime reports facts of a tool call, by the call's id: the first entry opens the
-  call, the last ends it, and the session keeps a fact that is a string, a number or a
-  boolean. `from_call` copies facts of the open call with the event's `tool_use_id`;
+  runtime reports fields of a tool call, by the call's id: the first entry opens the
+  call, the last ends it, and the session keeps a field that is a string, a number or a
+  boolean. `from_call` copies fields of the open call with the event's `tool_use_id`;
   the session writes no event of the rule when no such call is open. The Claude Code
   descriptor's `calls` reads `tool` and `agent_type` from the `tool_use` block and
   `message` from the `tool_result` block. `runtimes.Calls` is the optional interface of

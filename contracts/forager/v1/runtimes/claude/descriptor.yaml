@@ -187,10 +187,10 @@ parent:
   match: {agent_id: {present: true}}
   agent_id: agent_id
   tool_use_id: parent_tool_use_id
-# A tool call's facts that the denial rule copies: the tool_use block of an assistant
+# The fields of a tool call that the denial rule copies: the tool_use block of an assistant
 # message opens the call, with the tool's name and a subagent's type, and the
 # tool_result block of a user message ends it, with the text the model got back. A
-# result of blocks gives no message.
+# result of blocks sets no message.
 calls:
   - source: output
     match: {type: assistant, each.type: tool_use}

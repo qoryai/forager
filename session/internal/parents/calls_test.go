@@ -160,7 +160,7 @@ func TestADenialOfAnUnknownCallIsNotWritten(t *testing.T) {
 }
 
 // TestADenialWithResultBlocksHasNoMessage pins that a result of blocks, no string,
-// gives the call no message: the denial is written without one.
+// sets no message of the call: the denial is written without one.
 func TestADenialWithResultBlocksHasNoMessage(t *testing.T) {
 	s := newCallsSession(t)
 	s.use("", "t1", "Bash")

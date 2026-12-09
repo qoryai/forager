@@ -298,17 +298,17 @@ type Parents interface {
 	Link(Record) (agentID, toolUseID string, ok bool)
 }
 
-// CallFields is what one record gives one tool call by a descriptor's calls: the call's
-// id, its facts, and whether the record opens or ends the call.
+// CallFields is what one record sets of one tool call by a descriptor's calls: the
+// call's id, its fields, and whether the record opens or ends the call.
 type CallFields = descriptor.CallFields
 
-// Calls is implemented by a runtime that reports facts of a tool call, such as the
+// Calls is implemented by a runtime that reports fields of a tool call, such as the
 // tool's name, in records that the session keeps for a rule's from_call. It is optional
 // and checked by type assertion, so [Runtime] keeps its methods: the session writes no
 // event of a rule with from_call for a runtime without it.
 type Calls interface {
-	// CallFields returns what the record gives each tool call; nil for a record that
-	// gives none.
+	// CallFields returns what the record sets of each tool call; nil for a record that
+	// sets none.
 	CallFields(Record) []CallFields
 }
 

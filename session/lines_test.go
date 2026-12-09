@@ -36,9 +36,9 @@ func stdoutLines(t *testing.T, evs []map[string]any) []string {
 // counting the lines that are no JSON object and the empty ones; the same line of the
 // run.log chunks is the record's line; a hook's event has no line. It also pins the
 // rule order on a mixed user line: a main conversation's user line with a text block
-// and a tool result gives the tool result, and then, from its rejected
+// and a tool result produces the tool result, and then, from its rejected
 // tool_result_meta element, the one denial of the call, with the tool from the call's
-// tool_use block. The permission_denied line before it gives nothing.
+// tool_use block. The permission_denied line before it produces nothing.
 func TestAnOutputEventHasItsLineOnStandardOutput(t *testing.T) {
 	// The fake runtime prints its init line first, then these lines, then its result.
 	lines := strings.Join([]string{

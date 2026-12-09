@@ -20,12 +20,12 @@
 // agent_id. It writes no such event before that start, or when the start has no
 // such field: the event would lack a field its rule gives it.
 //
-// A runtime that implements [Caller] reports facts of a tool call, such as the tool's
+// A runtime that implements [Caller] reports fields of a tool call, such as the tool's
 // name, in some records, by the call's id: the first entry of its calls opens the call
-// and the last ends it. The mapper keeps the facts of each open call, and for an event
+// and the last ends it. The mapper keeps the fields of each open call, and for an event
 // whose rule lists fields in from_call, copies each the call has from the open call
 // with the event's tool_use_id. It writes no such event when no call of that id is
-// open. A record's facts count for the events of the same record, and a call the
+// open. A record's fields count for the events of the same record, and a call the
 // record ends is closed after them.
 package parents
 
@@ -63,8 +63,8 @@ type Linker interface {
 	Link(descriptor.Record) (agentID, toolUseID string, ok bool)
 }
 
-// Caller is implemented by a runtime whose records report facts of a tool call:
-// CallFields returns what one record gives each call.
+// Caller is implemented by a runtime whose records report fields of a tool call:
+// CallFields returns what one record sets of each call.
 type Caller interface {
 	CallFields(descriptor.Record) []descriptor.CallFields
 }
@@ -109,12 +109,12 @@ type Mapper struct {
 }
 
 // call is one tool call the mapper knows: the agent that made it, from its
-// tool_started, and its facts while it is open.
+// tool_started, and its fields while it is open.
 type call struct {
 	// agent is the subagent a tool_started reported for the call; empty for a call of
 	// the main agent, and before a tool_started.
 	agent string
-	// fields is the call's facts while it is open; nil when it is not.
+	// fields is the call's fields while it is open; nil when it is not.
 	fields map[string]any
 }
 
@@ -279,8 +279,8 @@ func (m *Mapper) fromStarted(e *descriptor.Event) bool {
 	return true
 }
 
-// called applies what one record gives tool calls: an entry that opens a call sets its
-// facts, and a later entry adds its facts to an open call. It returns the ids of the
+// called applies what one record sets of tool calls: an entry that opens a call sets
+// its fields, and a later entry adds its fields to an open call. It returns the ids of the
 // calls the record ends.
 func (m *Mapper) called(given []descriptor.CallFields) []string {
 	var ended []string
@@ -304,7 +304,7 @@ func (m *Mapper) called(given []descriptor.CallFields) []string {
 	return ended
 }
 
-// end closes the call: its facts go, and the call goes too when no tool_started
+// end closes the call: its fields go, and the call goes too when no tool_started
 // reported a subagent for it.
 func (m *Mapper) end(id string) {
 	c := m.calls[id]

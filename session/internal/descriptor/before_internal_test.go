@@ -12,8 +12,8 @@ import (
 	"github.com/qoryai/forager/contracts"
 )
 
-// mapBefore is Map as it was before a record could give the events of more than one
-// each path: the first rule that matches gives every event of the record.
+// mapBefore is Map as it was before a record could produce the events of more than
+// one each path: the first rule that matches produces every event of the record.
 func (d *Descriptor) mapBefore(r Record) []Event {
 	for i := range d.Rules {
 		rule := &d.Rules[i]
@@ -48,8 +48,8 @@ func (d *Descriptor) mapBefore(r Record) []Event {
 }
 
 // TestCodexGivesTheSameEventsAsBefore pins that a descriptor of another runtime, Codex,
-// gives the same events with Map as before a record could give the events of more than
-// one each path: for every record of every Codex fixture, the JSON of Map's events is
+// produces the same events with Map as before a record could produce the events of
+// more than one each path: for every record of every Codex fixture, the JSON of Map's events is
 // byte for byte that of mapBefore's.
 func TestCodexGivesTheSameEventsAsBefore(t *testing.T) {
 	const dir = "runtimes/codex"
