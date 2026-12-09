@@ -1,0 +1,133 @@
+[
+  {
+    "specversion": "1.0",
+    "id": "7e1c0000-0000-7000-8000-000000000541",
+    "source": "urn:qory:run:0198c4d5-1a2b-7c3d-8e4f-5a6b7c8d9e0f",
+    "type": "dev.qory.run.egress",
+    "subject": "0198c4d5-1a2b-7c3d-8e4f-5a6b7c8d9e0f",
+    "time": "2026-11-13T10:00:19.100Z",
+    "sequence": "0000000021",
+    "dataschema": "https://qory.dev/contracts/forager/v1/events/run.egress.schema.json",
+    "data": {
+      "host": "api.example",
+      "port": 443,
+      "method": "CONNECT",
+      "request_id": "0123456789abcdef0123456789abc0c1",
+      "decision": "allowed",
+      "outcome": "connected",
+      "mode": "enforce",
+      "rule": "api.example"
+    }
+  },
+  {
+    "specversion": "1.0",
+    "id": "7e1c0000-0000-7000-8000-000000000542",
+    "source": "urn:qory:run:0198c4d5-1a2b-7c3d-8e4f-5a6b7c8d9e0f",
+    "type": "dev.qory.run.egress",
+    "subject": "0198c4d5-1a2b-7c3d-8e4f-5a6b7c8d9e0f",
+    "time": "2026-11-13T10:00:19.400Z",
+    "sequence": "0000000022",
+    "dataschema": "https://qory.dev/contracts/forager/v1/events/run.egress.schema.json",
+    "data": {
+      "host": "registry.example",
+      "port": 443,
+      "method": "HTTPS",
+      "request_method": "GET",
+      "path": "/v2/example-org/app/blobs/sha256:0f1e",
+      "path_rule": "/v2/*",
+      "request_id": "0123456789abcdef0123456789abc0c2",
+      "status": 200,
+      "decision": "allowed",
+      "outcome": "connected",
+      "mode": "enforce",
+      "rule": "registry.example"
+    }
+  },
+  {
+    "specversion": "1.0",
+    "id": "7e1c0000-0000-7000-8000-000000000543",
+    "source": "urn:qory:run:0198c4d5-1a2b-7c3d-8e4f-5a6b7c8d9e0f",
+    "type": "dev.qory.run.egress_ended",
+    "subject": "0198c4d5-1a2b-7c3d-8e4f-5a6b7c8d9e0f",
+    "time": "2026-11-13T10:00:20.150Z",
+    "sequence": "0000000023",
+    "dataschema": "https://qory.dev/contracts/forager/v1/events/run.egress_ended.schema.json",
+    "data": {
+      "request_id": "0123456789abcdef0123456789abc0c1",
+      "sent_bytes": 1830,
+      "received_bytes": 5214,
+      "duration_ms": 1050,
+      "state": "closed"
+    }
+  },
+  {
+    "specversion": "1.0",
+    "id": "7e1c0000-0000-7000-8000-000000000544",
+    "source": "urn:qory:run:0198c4d5-1a2b-7c3d-8e4f-5a6b7c8d9e0f",
+    "type": "dev.qory.run.egress_ended",
+    "subject": "0198c4d5-1a2b-7c3d-8e4f-5a6b7c8d9e0f",
+    "time": "2026-11-13T10:00:27.900Z",
+    "sequence": "0000000024",
+    "dataschema": "https://qory.dev/contracts/forager/v1/events/run.egress_ended.schema.json",
+    "data": {
+      "request_id": "0123456789abcdef0123456789abc0c2",
+      "sent_bytes": 0,
+      "received_bytes": 52428800,
+      "duration_ms": 8520,
+      "state": "closed"
+    }
+  },
+  {
+    "specversion": "1.0",
+    "id": "7e1c0000-0000-7000-8000-000000000545",
+    "source": "urn:qory:run:0198c4d5-1a2b-7c3d-8e4f-5a6b7c8d9e0f",
+    "type": "dev.qory.run.egress",
+    "subject": "0198c4d5-1a2b-7c3d-8e4f-5a6b7c8d9e0f",
+    "time": "2026-11-13T10:00:28.000Z",
+    "sequence": "0000000025",
+    "dataschema": "https://qory.dev/contracts/forager/v1/events/run.egress.schema.json",
+    "data": {
+      "host": "stream.example",
+      "port": 443,
+      "method": "CONNECT",
+      "request_id": "0123456789abcdef0123456789abc0c3",
+      "decision": "allowed",
+      "outcome": "connected",
+      "mode": "enforce",
+      "rule": "stream.example"
+    }
+  },
+  {
+    "specversion": "1.0",
+    "id": "7e1c0000-0000-7000-8000-000000000546",
+    "source": "urn:qory:run:0198c4d5-1a2b-7c3d-8e4f-5a6b7c8d9e0f",
+    "type": "dev.qory.run.egress_ended",
+    "subject": "0198c4d5-1a2b-7c3d-8e4f-5a6b7c8d9e0f",
+    "time": "2026-11-13T10:00:30.050Z",
+    "sequence": "0000000026",
+    "dataschema": "https://qory.dev/contracts/forager/v1/events/run.egress_ended.schema.json",
+    "data": {
+      "request_id": "0123456789abcdef0123456789abc0c3",
+      "sent_bytes": 517,
+      "received_bytes": 2048,
+      "duration_ms": 2050,
+      "state": "cut"
+    }
+  },
+  {
+    "specversion": "1.0",
+    "id": "7e1c0000-0000-7000-8000-000000000547",
+    "source": "urn:qory:run:0198c4d5-1a2b-7c3d-8e4f-5a6b7c8d9e0f",
+    "type": "dev.qory.run.exited",
+    "subject": "0198c4d5-1a2b-7c3d-8e4f-5a6b7c8d9e0f",
+    "time": "2026-11-13T10:00:30.060Z",
+    "sequence": "0000000027",
+    "dataschema": "https://qory.dev/contracts/forager/v1/events/run.exited.schema.json",
+    "data": {
+      "state": "cancelled",
+      "exit_code": -1,
+      "reason": "stopped",
+      "duration_ms": 30060
+    }
+  }
+]

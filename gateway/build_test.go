@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptrace"
 	"os"
@@ -166,6 +167,8 @@ func (b *buildRun) token(t *testing.T, c *http.Client) bool {
 	if err != nil {
 		t.Fatalf("the token request: %v", err)
 	}
+	// Read to its end, so the connection is idle at once for the next request.
+	io.Copy(io.Discard, resp.Body)
 	resp.Body.Close()
 	return reused
 }
@@ -817,9 +820,9 @@ func TestTheRecordFollowsTheHostsTheBuildJoinTerminates(t *testing.T) {
 		t.Errorf("the policy_applied after the build join: %d %s", got.status, got.body)
 	}
 	b.token(t, b.p.client(t, b.e, link.RelayLine(b.key)))
-	eventually(t, "the token request's run.egress", func() bool {
+	eventually(t, "the token request's run.egress and its end", func() bool {
 		rec := b.p.r.record(b.id)
-		return len(rec) > 0 && rec[len(rec)-1].Type == event.RunEgress
+		return len(rec) > 0 && rec[len(rec)-1].Type == event.RunEgressEnded
 	})
 	rec := b.p.r.record(b.id)
 	var kinds []string

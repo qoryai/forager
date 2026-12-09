@@ -148,7 +148,8 @@ func gaps(seen []seenRequest) []time.Duration {
 // window of 5 seconds, which fit 3 tries whatever the time a try takes: a signed 503 or
 // 429 rate_limited, an unsigned 5xx and no answer are tried again, every try with the
 // same bytes, its time included, and an answer on a later try
-// opens the run, whose record has one run.registered, its first line; a refusal with
+// opens the run, whose record has one run.registered, its first line, with no
+// qory_version from a gateway with none; a refusal with
 // any other code, an unsigned answer other than a 5xx, a signed answer without a code
 // and a 410, signed or not, with a code or none, are asked once, the 410 a failure
 // without a code; and the last try's refusal is the session's, as before the tries.
@@ -224,6 +225,9 @@ func TestTheTriesOfQoryApiaryAsARunOpens(t *testing.T) {
 				}
 				if registered != 1 || rec[0].Type != event.RunRegistered || rec[0].Sequence != "0000000001" {
 					t.Errorf("the record %v", types(rec))
+				}
+				if v, ok := rec[0].Data["qory_version"]; ok {
+					t.Errorf("run.registered has qory_version %v from a gateway with none", v)
 				}
 			case c.uncoded != "":
 				var ref *accesskey.Refusal

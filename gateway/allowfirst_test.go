@@ -55,7 +55,7 @@ func TestARunReachesItsAllowFirstHost(t *testing.T) {
 	}
 	h.close()
 	lines := h.record(a.RunID)
-	if want := []string{event.RunStarted, event.PolicyApplied, event.RunEgress, event.RunEgress, event.RunExited}; !slices.Equal(types(lines), want) {
+	if want := []string{event.RunStarted, event.PolicyApplied, event.RunEgress, event.RunEgressEnded, event.RunEgress, event.RunExited}; !slices.Equal(types(lines), want) {
 		t.Fatalf("record %v", types(lines))
 	}
 	if got := fmt.Sprint(lines[1].Data["allow_first"]); got != "[127.0.0.1]" {
@@ -64,7 +64,7 @@ func TestARunReachesItsAllowFirstHost(t *testing.T) {
 	if d := lines[2].Data; d["host"] != "127.0.0.1" || d["decision"] != "allowed" || d["rule"] != "127.0.0.1" {
 		t.Errorf("the allow_first host's egress %v", d)
 	}
-	if d := lines[3].Data; d["host"] != "denied.example" || d["decision"] != "denied" {
+	if d := lines[4].Data; d["host"] != "denied.example" || d["decision"] != "denied" {
 		t.Errorf("another host's egress %v", d)
 	}
 }

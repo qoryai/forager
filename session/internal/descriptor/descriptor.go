@@ -33,6 +33,7 @@ package descriptor
 import (
 	"encoding/json"
 	jsonv2 "encoding/json/v2"
+	"errors"
 	"fmt"
 	"maps"
 	"math"
@@ -79,7 +80,11 @@ type Descriptor struct {
 	// session starts the runtime again from it. Nil when the runtime has no resume.
 	Resume *Resume `yaml:"resume" json:"resume,omitempty"`
 	Parent *Parent `yaml:"parent" json:"parent,omitempty"`
-	Rules  []Rule  `yaml:"rules" json:"rules"`
+	// Calls is where the runtime reports fields of a tool call that a rule's FromCall
+	// copies, in order: the first entry opens a call and the last ends it. Nil when the
+	// descriptor has none.
+	Calls []Call `yaml:"calls" json:"calls,omitempty"`
+	Rules []Rule `yaml:"rules" json:"rules"`
 }
 
 // Config is how the session passes settings to a runtime that reads them as TOML: Flag,
@@ -167,6 +172,17 @@ type Parent struct {
 	Match     map[string]any `yaml:"match" json:"match"`
 	AgentID   string         `yaml:"agent_id" json:"agent_id"`
 	ToolUseID string         `yaml:"tool_use_id" json:"tool_use_id"`
+}
+
+// Call is one entry of a descriptor's calls: a record of Source that matches Match,
+// or with Each each element of the array that matches it, contains a tool call's id at
+// the path ToolUseID and fields of the call at the paths of Data.
+type Call struct {
+	Source    string            `yaml:"source" json:"source"`
+	Match     map[string]any    `yaml:"match" json:"match"`
+	Each      string            `yaml:"each" json:"each,omitempty"`
+	ToolUseID string            `yaml:"tool_use_id" json:"tool_use_id"`
+	Data      map[string]string `yaml:"data" json:"data"`
 }
 
 // Model is the API formats the runtime sends its requests in, and where a composer
@@ -352,6 +368,10 @@ type Rule struct {
 	// dev.qory.runtime.started of the main agent, for a record that does not contain
 	// them, such as session_id. Only a rule of the output source has it.
 	FromStarted []string `yaml:"from_started" json:"from_started,omitempty"`
+	// FromCall lists the event's fields the session copies from the open call whose id
+	// is the event's tool_use_id, as the descriptor's calls set them, for a record that
+	// does not contain them, such as the tool's name.
+	FromCall []string `yaml:"from_call" json:"from_call,omitempty"`
 	// Sum, when set, adds more fields, each a sum over the members of an object.
 	Sum *Sum `yaml:"sum" json:"sum,omitempty"`
 }
@@ -366,12 +386,24 @@ type Sum struct {
 	Fields map[string]string `yaml:"fields" json:"fields"`
 }
 
-// Event is one event a rule produces: its type, its data, and FromStarted, the rule's
-// fields the session copies from its dev.qory.runtime.started.
+// Event is one event a rule produces: its type, its data, FromStarted, the rule's
+// fields the session copies from its dev.qory.runtime.started, and FromCall, those it
+// copies from the event's tool call.
 type Event struct {
 	Type        string
 	Data        map[string]any
 	FromStarted []string
+	FromCall    []string
+}
+
+// CallFields is what one record sets of one tool call by one entry of calls: the
+// call's id; the fields of the entry's data, each a string, a number or a bool; and whether
+// the entry is the first of calls, which opens the call, or the last, which ends it.
+type CallFields struct {
+	ToolUseID string
+	Fields    map[string]any
+	Opens     bool
+	Ends      bool
 }
 
 // Record is one unit of runtime output as a descriptor reads it.
@@ -494,10 +526,15 @@ func member(node *yaml.Node, key string) *yaml.Node {
 
 // checkRules checks what the schema cannot express of each rule's fields. Those of data
 // and of sum together are set once each, and none is the object of another, as usage
-// is of usage.input. A field also comes from one of data, sum, set and from_started,
-// and no field of one of them is the object of a field of another.
+// is of usage.input. A field also comes from one of data, sum, set, from_started and
+// from_call, and no field of one of them is the object of a field of another. A rule
+// with from_call has tool_use_id in data, and each of its fields is one that an entry
+// of calls sets.
 func (d *Descriptor) checkRules() error {
 	for i, r := range d.Rules {
+		if err := d.checkFromCall(r); err != nil {
+			return fmt.Errorf("rules[%d]: %w", i, err)
+		}
 		fields := slices.Collect(maps.Keys(r.Data))
 		var sum []string
 		if r.Sum != nil {
@@ -519,10 +556,11 @@ func (d *Descriptor) checkRules() error {
 			{"sum", sum},
 			{"set", slices.Sorted(maps.Keys(r.Set))},
 			{"from_started", r.FromStarted},
+			{"from_call", r.FromCall},
 		} {
 			for _, f := range m.fields {
 				if other, ok := seen[f]; ok {
-					return fmt.Errorf("rules[%d]: set the field %s in one of data, sum, set or from_started, not in %s and %s",
+					return fmt.Errorf("rules[%d]: set the field %s in one of data, sum, set, from_started or from_call, not in %s and %s",
 						i, accesskey.ShownName(f, false), other, m.member)
 				}
 				// In the order of the names, so that the error is the same on every parse.
@@ -535,6 +573,23 @@ func (d *Descriptor) checkRules() error {
 				}
 				seen[f] = m.member
 			}
+		}
+	}
+	return nil
+}
+
+// checkFromCall checks a rule's from_call: the rule copies tool_use_id from the record,
+// the key of its call, and each field it lists is one that an entry of calls sets.
+func (d *Descriptor) checkFromCall(r Rule) error {
+	if len(r.FromCall) == 0 {
+		return nil
+	}
+	if _, ok := r.Data["tool_use_id"]; !ok {
+		return errors.New("add tool_use_id to data: from_call copies the fields of the call with the event's tool_use_id")
+	}
+	for _, f := range r.FromCall {
+		if !slices.ContainsFunc(d.Calls, func(c Call) bool { _, ok := c.Data[f]; return ok }) {
+			return fmt.Errorf("add %s to the data of an entry of calls, or remove it from from_call: no entry sets that field of a call", accesskey.ShownName(f, false))
 		}
 	}
 	return nil
@@ -803,15 +858,21 @@ func (s *Secrets) check() error {
 // each element, in the array's order, produces the event of the first rule from this
 // one on with the same source and each that the element matches, so one record's
 // elements may produce events of different rules, and an element no such rule matches
-// produces none. A rule whose path is no array matches no record.
+// produces none. After the events of a rule with each, the first later rule with
+// another each path that matches the record produces events in the same way, once for
+// each path, in the order of the rules; a rule without each produces no more. A rule
+// whose path is no array matches no record.
 func (d *Descriptor) Map(r Record) []Event {
+	var events []Event
+	// done is the each paths whose rules have produced the record's events.
+	var done []string
 	for i := range d.Rules {
 		rule := &d.Rules[i]
-		if rule.Source != r.Source {
+		if rule.Source != r.Source || slices.Contains(done, rule.Each) {
 			continue
 		}
 		if rule.Each == "" {
-			if matches(rule.Match, r.Record, nil) {
+			if len(done) == 0 && matches(rule.Match, r.Record, nil) {
 				return []Event{rule.event(r.Record, nil)}
 			}
 			continue
@@ -821,7 +882,6 @@ func (d *Descriptor) Map(r Record) []Event {
 		if !slices.ContainsFunc(elements, func(e any) bool { return matches(rule.Match, r.Record, &e) }) {
 			continue
 		}
-		var events []Event
 		for k := range elements {
 			element := &elements[k]
 			for j := i; j < len(d.Rules); j++ {
@@ -832,9 +892,62 @@ func (d *Descriptor) Map(r Record) []Event {
 				}
 			}
 		}
-		return events
+		done = append(done, rule.Each)
 	}
-	return nil
+	return events
+}
+
+// CallFields applies the calls member to one record: for each entry of the record's
+// source, in order, the record when it matches an entry without each, or each element
+// of the entry's array that matches the entry, sets the fields of the entry's data
+// whose value is a string, a number or a bool, for the call whose id is at the
+// entry's tool_use_id, a string that is not empty. A value of another kind, such as an
+// array of blocks, is left out.
+func (d *Descriptor) CallFields(r Record) []CallFields {
+	var out []CallFields
+	for k := range d.Calls {
+		c := &d.Calls[k]
+		if c.Source != r.Source {
+			continue
+		}
+		one := func(element *any) {
+			if !matches(c.Match, r.Record, element) {
+				return
+			}
+			v, _ := read(r.Record, element, c.ToolUseID)
+			id, _ := v.(string)
+			if id == "" {
+				return
+			}
+			fields := map[string]any{}
+			for field, path := range c.Data {
+				if v, ok := read(r.Record, element, path); ok && scalar(v) {
+					fields[field] = v
+				}
+			}
+			out = append(out, CallFields{ToolUseID: id, Fields: fields, Opens: k == 0, Ends: k == len(d.Calls)-1})
+		}
+		if c.Each == "" {
+			one(nil)
+			continue
+		}
+		list, _ := lookup(r.Record, c.Each)
+		elements, _ := list.([]any)
+		for i := range elements {
+			one(&elements[i])
+		}
+	}
+	return out
+}
+
+// scalar reports whether v is a string, a number or a bool.
+func scalar(v any) bool {
+	switch v.(type) {
+	case string, bool:
+		return true
+	}
+	_, ok := number(v)
+	return ok
 }
 
 // Link applies the parent member to one record: when the record is of the member's
@@ -866,7 +979,7 @@ func (rule *Rule) event(record map[string]any, element *any) Event {
 	for field, v := range rule.Set {
 		data[field] = v
 	}
-	return Event{Type: rule.Type, Data: data, FromStarted: slices.Clone(rule.FromStarted)}
+	return Event{Type: rule.Type, Data: data, FromStarted: slices.Clone(rule.FromStarted), FromCall: slices.Clone(rule.FromCall)}
 }
 
 // data is the data of a rule's event: each field of Data whose path exists, with its

@@ -1,0 +1,75 @@
+[
+  {
+    "specversion": "1.0",
+    "id": "7e1c0000-0000-7000-8000-e00000000001",
+    "source": "urn:qory:run:0198e6f7-a8b9-7ca3-9d4e-5f6a7b8c9d0e",
+    "type": "dev.qory.run.started",
+    "subject": "0198e6f7-a8b9-7ca3-9d4e-5f6a7b8c9d0e",
+    "time": "2026-12-09T09:00:00.000Z",
+    "dataschema": "https://qory.dev/contracts/forager/v1/events/run.started.schema.json",
+    "data": {
+      "opened_by": "run",
+      "forager_version": "0.7.0",
+      "host": "build-host",
+      "machine": "example-pool"
+    }
+  },
+  {
+    "specversion": "1.0",
+    "id": "7e1c0000-0000-7000-8000-e00000000002",
+    "source": "urn:qory:run:0198e6f7-a8b9-7ca3-9d4e-5f6a7b8c9d0e",
+    "type": "dev.qory.run.step_started",
+    "subject": "0198e6f7-a8b9-7ca3-9d4e-5f6a7b8c9d0e",
+    "time": "2026-12-09T09:00:00.100Z",
+    "dataschema": "https://qory.dev/contracts/forager/v1/events/run.step_started.schema.json",
+    "data": {
+      "step": 1,
+      "name": "start machine",
+      "kind": "machine",
+      "started_at": "2026-12-09T08:58:41.600Z"
+    }
+  },
+  {
+    "specversion": "1.0",
+    "id": "7e1c0000-0000-7000-8000-e00000000003",
+    "source": "urn:qory:run:0198e6f7-a8b9-7ca3-9d4e-5f6a7b8c9d0e",
+    "type": "dev.qory.run.log",
+    "subject": "0198e6f7-a8b9-7ca3-9d4e-5f6a7b8c9d0e",
+    "time": "2026-12-09T09:00:00.110Z",
+    "dataschema": "https://qory.dev/contracts/forager/v1/events/run.log.schema.json",
+    "data": {
+      "stream": "stderr",
+      "bytes": "Ym9vdCAgMTQuOCBzCg==",
+      "step": 1
+    }
+  },
+  {
+    "specversion": "1.0",
+    "id": "7e1c0000-0000-7000-8000-e00000000004",
+    "source": "urn:qory:run:0198e6f7-a8b9-7ca3-9d4e-5f6a7b8c9d0e",
+    "type": "dev.qory.run.log",
+    "subject": "0198e6f7-a8b9-7ca3-9d4e-5f6a7b8c9d0e",
+    "time": "2026-12-09T09:00:00.120Z",
+    "dataschema": "https://qory.dev/contracts/forager/v1/events/run.log.schema.json",
+    "data": {
+      "stream": "stderr",
+      "bytes": "c3RhcnQgRG9ja2VyICAzLjIgcwo=",
+      "step": 1
+    }
+  },
+  {
+    "specversion": "1.0",
+    "id": "7e1c0000-0000-7000-8000-e00000000005",
+    "source": "urn:qory:run:0198e6f7-a8b9-7ca3-9d4e-5f6a7b8c9d0e",
+    "type": "dev.qory.run.step_exited",
+    "subject": "0198e6f7-a8b9-7ca3-9d4e-5f6a7b8c9d0e",
+    "time": "2026-12-09T09:00:00.130Z",
+    "dataschema": "https://qory.dev/contracts/forager/v1/events/run.step_exited.schema.json",
+    "data": {
+      "step": 1,
+      "state": "succeeded",
+      "exit_code": -1,
+      "duration_ms": 78000
+    }
+  }
+]

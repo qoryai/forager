@@ -1,0 +1,19 @@
+# A rule with from_call sets tool_use_id in data: the session finds the call by the
+# event's tool_use_id. Only the session's reader checks it.
+version: 1
+runtime: example
+sources:
+  output: {format: jsonl}
+calls:
+  - source: output
+    match: {type: assistant, each.type: tool_use}
+    each: message.content
+    tool_use_id: each.id
+    data: {tool: each.name}
+rules:
+  - source: output
+    match: {type: user, each.decision: reject}
+    each: meta
+    type: dev.qory.runtime.tool_denied
+    data: {session_id: session_id}
+    from_call: [tool]

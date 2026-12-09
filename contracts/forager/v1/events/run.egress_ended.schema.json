@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://qory.dev/contracts/forager/v1/events/run.egress_ended.schema.json",
+  "title": "dev.qory.run.egress_ended",
+  "description": "The end of one connection or request whose dev.qory.run.egress has the outcome connected: the bytes each way and how long it lasted. The gateway writes one for each such dev.qory.run.egress it writes, after it and before dev.qory.run.exited. The session's records of the route to host.qory.invalid get none. A lost gateway writes none: read a connected dev.qory.run.egress with no end as unknown, never as zero.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["request_id", "sent_bytes", "received_bytes", "duration_ms", "state"],
+  "properties": {
+    "request_id": {"description": "The request_id of the connection's or the request's dev.qory.run.egress.", "type": "string", "pattern": "^[0-9a-f]{32}$"},
+    "sent_bytes": {"description": "The bytes the session sent toward the host: through a tunnel, every byte after the CONNECT; in a request, its body.", "type": "integer", "minimum": 0, "maximum": 9007199254740991},
+    "received_bytes": {"description": "The bytes that came back to the session: through a tunnel, every byte relayed back; in a request, the answer's body as the session got it.", "type": "integer", "minimum": 0, "maximum": 9007199254740991},
+    "duration_ms": {"description": "Milliseconds from the proxy's read of the CONNECT or the request to the end.", "type": "integer", "minimum": 0},
+    "state": {"description": "closed: the connection closed, or the answer to the session ended. cut: the transport or a copy failed, or the gateway closed the connection: at the run's end, at a reload, at the gateway's stop, or, on the stack proxy, at the run's first join. The counts are those until then.", "type": "string", "enum": ["closed", "cut"]}
+  }
+}

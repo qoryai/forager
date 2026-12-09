@@ -86,6 +86,7 @@ A run behind a wall is recorded the same way. See [the wall](wall.md).
 | `dev.qory.run.log`            | One per chunk of a session's output, or of host work outside a session     |
 | `dev.qory.run.resized`        | The pseudo-terminal was resized                                            |
 | `dev.qory.run.egress`         | One per connection, or per request on a terminated host                    |
+| `dev.qory.run.egress_ended`   | A connection or request ended: bytes each way, time taken, closed or cut   |
 | `dev.qory.run.target_write`   | A git push began, then whether it changed, was refused or was cut          |
 | `dev.qory.run.heartbeat`      | Every interval while the run is open, 30 seconds by default                |
 | `dev.qory.session.transcript` | One per chunk of the transcript of a runtime with `resume`                 |
@@ -103,6 +104,10 @@ machine, such as `aws-ec2`, or `none` when no adapter made it. `setup` is `outsi
 when the run's setup commands run, or would run if it had any, in a container apart
 from the agent's, and `inside` when they run, or would run, in the agent's container
 before the runtime starts. A run that has nowhere to run setup commands has no `setup`.
+
+`dev.qory.run.started` contains `qory_version`, qory's version, when the caller sets
+`OpenSpec.QoryVersion`, and the gateway's `dev.qory.run.registered` contains it when
+the caller sets `gateway.Config.QoryVersion`. Each has `forager_version` as well.
 
 `dev.qory.run.started` shows what opened the run, in `opened_by`: `run`, Forager's open
 of the run at its gateway, before any session. Each session then has a
@@ -265,9 +270,15 @@ and the log lines of each step.
 - `dev.qory.run.step_started` has `step`, the step's number in the run from 1, `name`,
   a readable name such as `fetch github.com/example-org/app`, and `kind`: `fetch`,
   `compose`, `image`, `setup`, `join`, `build_join`, `wall`, `build`, `push`,
-  `machine`, `copy`, `merge`, `commit`, `after` or `container`.
+  `machine`, `copy`, `merge`, `commit`, `after` or `container`. It has `started_at`,
+  the step's start in RFC 3339 and UTC, only when the step started before the event was
+  written (`(*session.Run).StartStepAt`). The run's first step may start before the
+  run opened; any other step starts at or after the end of the step before it and the
+  run's open.
 - `dev.qory.run.step_exited` has the same `step`, `state` (`succeeded`, `failed` or
-  `cancelled`), `exit_code`, -1 when no process exit status exists, and `duration_ms`.
+  `cancelled`), `exit_code`, -1 when no process exit status exists, and `duration_ms`,
+  from `started_at`, or from the time of `dev.qory.run.step_started` without it, to the
+  step's end.
 - Each host line of a step is a `dev.qory.run.log` with the step's number in `step`,
   between the step's two events. A host line outside every step has no `step`.
 
@@ -279,8 +290,8 @@ a time, apart from a join during a `copy` step:
   join, between joins, or after the last join and before the close, and the `image` step
   of an image by reference with `(*session.Run).FetchImage`. `push` is host work that
   sends the run's commits. `machine` is the start of the machine the run runs on: the
-  caller writes its lines from a file the machine wrote. Its `duration_ms` is the time
-  to write the lines; the start's times are in the lines. `copy` is host work that
+  caller writes its lines from a file the machine wrote, and can give its start and end
+  with `(*session.Run).StartStepAt` and `(*session.Step).ExitAt`. `copy` is host work that
   copies the session's work out of the wall. `merge` is host work that brings the change
   up to date with its base: for a repository, a merge of the base into the change's
   branch. A `merge` step that stops on a conflict and leaves it for a session to resolve

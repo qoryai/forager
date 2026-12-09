@@ -1,0 +1,17 @@
+# A calls entry has the path of the call's id.
+version: 1
+runtime: example
+sources:
+  output: {format: jsonl}
+calls:
+  - source: output
+    match: {type: assistant, each.type: tool_use}
+    each: message.content
+    data: {tool: each.name}
+rules:
+  - source: output
+    match: {type: user, each.decision: reject}
+    each: meta
+    type: dev.qory.runtime.tool_denied
+    data: {session_id: session_id, tool_use_id: each.id}
+    from_call: [tool]

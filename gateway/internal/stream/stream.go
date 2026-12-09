@@ -209,8 +209,8 @@ type Run struct {
 	seen map[string]bool
 	// started says run.started is numbered; ended that the final event is.
 	started, ended bool
-	// held are the gateway's run.egress and run.target_write events made before
-	// run.started, in order.
+	// held are the gateway's run.egress, run.egress_ended and run.target_write events
+	// made before run.started, in order.
 	held []*event.Event
 	// release says run.started was just numbered and the held events follow it: after
 	// a run.policy_applied numbered next, else before whatever is.
@@ -357,8 +357,8 @@ func (r *Run) Emit(typ string, data any) error {
 }
 
 // Hold is a group of the gateway's run.egress that waits for an event of the session's:
-// from [Run.Hold] on, every run.egress and run.target_write the gateway emits joins the
-// newest group, until [Run.Await] says which event releases it. A Hold belongs to its
+// from [Run.Hold] on, every run.egress, run.egress_ended and run.target_write the
+// gateway emits joins the newest group, until [Run.Await] says which event releases it. A Hold belongs to its
 // run.
 type Hold struct {
 	// match is the event that releases the group, nil until Await names it: until then
@@ -415,10 +415,11 @@ func (r *Run) Await(h *Hold, match func(*event.Event) bool, typ string, first ..
 	return nil
 }
 
-// put numbers one of the events the gateway writes in its place: a run.egress or a
-// run.target_write joins the newest group that waits, or waits for run.started, so
-// a write's events keep their order with its request's run.egress; anything else is
-// numbered at once. Called with the lock held.
+// put numbers one of the events the gateway writes in its place: a run.egress, a
+// run.egress_ended or a run.target_write joins the newest group that waits, or waits
+// for run.started, so a connection's end and a write's events keep their order with
+// the request's run.egress; anything else is numbered at once. Called with the lock
+// held.
 func (r *Run) put(ev *event.Event) {
 	switch {
 	case proxied(ev) && len(r.waiting) > 0:
@@ -432,9 +433,9 @@ func (r *Run) put(ev *event.Event) {
 }
 
 // proxied reports whether ev is one the gateway writes for what the run's proxy saw:
-// a run.egress or a run.target_write.
+// a run.egress, a run.egress_ended or a run.target_write.
 func proxied(ev *event.Event) bool {
-	return ev.Type == event.RunEgress || ev.Type == event.RunTargetWrite
+	return ev.Type == event.RunEgress || ev.Type == event.RunEgressEnded || ev.Type == event.RunTargetWrite
 }
 
 // Release ends h with no event to wait for: what it holds joins the group made before

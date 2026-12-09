@@ -298,6 +298,20 @@ type Parents interface {
 	Link(Record) (agentID, toolUseID string, ok bool)
 }
 
+// CallFields is what one record sets of one tool call by a descriptor's calls: the
+// call's id, its fields, and whether the record opens or ends the call.
+type CallFields = descriptor.CallFields
+
+// Calls is implemented by a runtime that reports fields of a tool call, such as the
+// tool's name, in records that the session keeps for a rule's from_call. It is optional
+// and checked by type assertion, so [Runtime] keeps its methods: the session writes no
+// event of a rule with from_call for a runtime without it.
+type Calls interface {
+	// CallFields returns what the record sets of each tool call; nil for a record that
+	// sets none.
+	CallFields(Record) []CallFields
+}
+
 // Summaries is implemented by a runtime that has a tool's summary to copy from a tool's
 // input, a descriptor's tools.summary. It is optional and checked by type assertion, so
 // [Runtime] keeps its methods: the session sets no summary for a runtime without it.
@@ -476,6 +490,9 @@ func (r *described) Prepare(a Attach) (Launch, error) {
 
 // Map applies the descriptor's rules.
 func (r *described) Map(rec Record) []Event { return r.d.Map(rec) }
+
+// CallFields applies the descriptor's calls.
+func (r *described) CallFields(rec Record) []CallFields { return r.d.CallFields(rec) }
 
 // Summary applies the descriptor's tools.summary.
 func (r *described) Summary(tool string, input map[string]any) (string, bool) {

@@ -295,8 +295,9 @@ func namedSchema(s map[string]*jsonschema.Schema, f string) string {
 // the wall's refusal's code, and one of a run closed with no session, a batch of a
 // setup step after a run.started with machine and setup, a batch of a build step and
 // the run's run.built, a batch of a push step after a session.exited and before the
-// run.exited, a batch of a machine step right after the run.started, a batch of a
-// merge step right after the run.started, a batch of a commit, a merge and a push step
+// run.exited, a batch of a machine step right after the run.started, one whose
+// step_started has a started_at before the run.started's time, a batch of a merge step
+// right after the run.started, a batch of a commit, a merge and a push step
 // after a session.exited and before the run.exited, a batch of a session with no
 // runtime, with bare, a join request with and without model_provider_credential_name
 // and a build join's, a join answer with and without model_provider_credential_name
@@ -446,7 +447,7 @@ const beyondLinkSchema = "-beyond-schema-"
 // format without an endpoint or an endpoint without a format, a link reload answer with
 // the proxy secret, the stack proxy secret or the certificate authority or whose
 // applied holds variables, a link batch whose event carries a sequence, that holds a
-// run.registered, a run.egress or a run.target_write, a run.started opened by a gateway
+// run.registered, a run.egress, a run.egress_ended or a run.target_write, a run.started opened by a gateway
 // or a session, a run.exited with one of Forager's reasons other than timeout,
 // interrupted and no_session, its old names among them, or with timeout and a state
 // other than cancelled or an exit code other than 124, a session.exited cancelled with
@@ -483,7 +484,9 @@ const beyondLinkSchema = "-beyond-schema-"
 // sets session or a field to an object, whose from_started lists agent_id or is on a
 // hook rule or a rule of runtime.started, or with none of data, set and from_started,
 // and a run.target_write with a state outside the four, without its path, with an empty
-// system, with a ref or with a request id in upper case. For model keys of another
+// system, with a ref or with a request id in upper case, and a run.egress_ended with a
+// state outside the two, without its request id or its sent bytes, or with received
+// bytes of -1. For model keys of another
 // format: a run configuration whose API credential has account_header or account_claim
 // alone, both without oauth, with oauth false or beside a header scheme, an
 // account_claim that is no JSON pointer, / alone, with a control character or with an

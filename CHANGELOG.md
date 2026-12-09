@@ -169,6 +169,15 @@ release may change what an existing document does, and says so under Upgrading.
 - Update a separate gateway before a run sends a `commit` step: an older gateway answers
   that batch with `400` and ends the run `failed` with `batch_refused`. Then copy the
   updated `contracts/forager/v1/events/run.step_started.schema.json`.
+- Update a separate gateway before a run sends `started_at` on
+  `dev.qory.run.step_started`: an older gateway answers that batch with `400` and ends
+  the run `failed` with `batch_refused`. Then copy the updated
+  `contracts/forager/v1/events/run.step_started.schema.json`.
+- Update a separate gateway before a run sends `qory_version` on
+  `dev.qory.run.started`: an older gateway answers that batch with `400` and ends the
+  run `failed` with `batch_refused`. Then copy the updated
+  `contracts/forager/v1/events/run.started.schema.json` and
+  `contracts/forager/v1/events/run.registered.schema.json`.
 - Remove a stray `{` or `}` from the paths of `egress.paths`, of a credential's `paths`,
   of an apply item's `paths` and of an API credential's `paths`: a `{` or `}` outside a
   segment written exactly `{}` fails validation from this change, where before it was a
@@ -211,6 +220,8 @@ release may change what an existing document does, and says so under Upgrading.
   and ends the run `batch_refused`. A gateway with this change accepts the batches
   of older sessions. A control plane reads the three codes in `reason` of
   `dev.qory.run.exited` as it reads `image_missing`.
+- Accept `dev.qory.run.egress_ended` where you check event types against a list: the
+  gateway writes it in every run with a connection.
 - Remove `session`, `line`, `truncated` and `summary` from the `data` of a descriptor's
   rules: the descriptor schema refuses a rule that maps one, since the session sets them.
 - Read `runtime_version` of `dev.qory.session.started` as the version of the runtime the
@@ -775,6 +786,13 @@ release may change what an existing document does, and says so under Upgrading.
   it ends, before `dev.qory.run.exited`. `request_id` is that of the request's
   `dev.qory.run.egress`. A link batch with the type is refused, as one with
   `dev.qory.run.egress` is. README §The events, Writes to a target.
+- `dev.qory.run.egress_ended`, with `request_id`, `sent_bytes`, `received_bytes`,
+  `duration_ms` and `state`, `closed` or `cut`: the end of a connection or a request
+  whose `dev.qory.run.egress` is `connected`, one each, after it and before
+  `dev.qory.run.exited`. The bytes are counted from the session's side. A connection
+  still open at the run's end or at the gateway's stop is `cut`, with the bytes so far.
+  A `CONNECT`'s `dev.qory.run.egress` has a `request_id` too. A link batch with the type
+  is refused. `event.RunEgressEnded` is the type. README §The events, Ends of connections.
 - Several model keys per run. The API credentials with one `group` value are one key
   group, in the order of `credentials`. The keys of a group share the placeholder of the
   group's first key, and the proxy sets one of them, the group's active key. The proxy keeps a copy of each request body
@@ -929,10 +947,15 @@ release may change what an existing document does, and says so under Upgrading.
 - `dev.qory.runtime.tool_result`: what the runtime gave the model as a tool call's
   result, with `tool_use_id`, `content` as the runtime printed it, a string or an array
   of blocks, `is_error` and `agent_id`, from a session on pipes.
-- `dev.qory.runtime.tool_denied`: a tool call the runtime denied without a prompt, with
-  `tool`, `tool_use_id`, `message`, `agent_id` and `agent_type`, from a session on pipes.
-  No `tool_finished` or `tool_failed` follows it. Claude Code prints it as the line
-  `{"type":"system","subtype":"permission_denied",...}`.
+- `dev.qory.runtime.tool_denied`: a tool call the runtime denied, with `tool`,
+  `tool_use_id`, `message`, `agent_id` and `agent_type`, from a session on pipes. No
+  `tool_finished` or `tool_failed` follows it. The Claude Code descriptor makes one for
+  each denied call, whatever denied it: a PreToolUse hook, a deny rule, the permission
+  mode or the allowed tools. It reads the element of the user line's `tool_result_meta`
+  whose `permission_decision.decision` is `reject`, and takes `tool` and `message` from
+  the call. The event comes right after the call's
+  `dev.qory.runtime.tool_result`, and its `line` is that `tool_result` line. The system
+  line `permission_denied` maps to nothing.
 - `line` in every runtime event mapped from the runtime's standard output: the number of
   the stdout line the record was read from, from 1, counting every line, a JSON object
   or not. An event from a hook has none.
@@ -946,11 +969,25 @@ release may change what an existing document does, and says so under Upgrading.
   `WebSearch`, `Skill`, `Agent` and `Task`.
 - A descriptor rule may have `each`, a path to an array: each element that a rule with
   that `each` matches then produces one event, of the first such rule it matches, and an
-  element that no such rule matches produces none.
+  element that no such rule matches produces none. One record produces the events of each
+  `each` path that a rule matches, in the order of the rules.
+- In the runtime descriptor, `calls` and a rule's `from_call`. `calls` lists where the
+  runtime reports fields of a tool call, by the call's id: the first entry opens the
+  call, the last ends it, and the session keeps a field that is a string, a number or a
+  boolean. `from_call` copies fields of the open call with the event's `tool_use_id`;
+  the session writes no event of the rule when no such call is open. The Claude Code
+  descriptor's `calls` reads `tool` from the `tool_use` block and `message` from the
+  `tool_result` block. `runtimes.Calls` is the optional interface of
+  a runtime with `calls`.
 - `runtimes.Event`, the type and data of one event, and `runtimes.Parents`, the optional
   interface of a runtime that reports which tool call started a subagent: the session
   reads it to set `parent_agent_id`.
 - `stack_proxy_secret` in `link-run-answer.schema.json`, on the local link.
+- `qory_version` in `dev.qory.run.started` and in the gateway's
+  `dev.qory.run.registered`, optional, in the format of `forager_version`: qory's
+  version, so a reader shows which qory ran the run. `session.OpenSpec.QoryVersion` and
+  `gateway.Config.QoryVersion` set it, and empty leaves it out. The contract stays at
+  revision 1.
 - `machine` and `setup` in `dev.qory.run.started`, both optional, so a reader shows
   where the run and its setup ran. `machine` is the adapter that made the run's
   machine, such as `aws-ec2`, or `none`: 1 to 64 of `a-z`, `0-9` and `-`, the first a
@@ -1072,6 +1109,18 @@ release may change what an existing document does, and says so under Upgrading.
   proxy opens during it. `fixtures/link/link-batch-commit-step.json` is a batch with a
   `commit`, a `merge` and a `push` step after a `dev.qory.session.exited`, before the
   `dev.qory.run.exited`. The contract stays at revision 1.
+- `started_at` in `dev.qory.run.step_started`, optional: the step's start, RFC 3339 in
+  UTC with milliseconds, for a step that started before its event was written, such as
+  the start of the machine. `(*session.Run).StartStepAt(kind, name, at)` writes it, and
+  `(*session.Step).ExitAt(state, exitCode, at)` ends a step at `at`; `duration_ms`
+  counts from `started_at`. Before this change a `machine` step that the caller wrote
+  after the fact had a `duration_ms` near 0. Only the run's first step may start before
+  the run opened. `StartStepAt` and `ExitAt` return an error and write nothing for a
+  zero `at`, an `at` after this machine's clock, an end before the step's start, or a
+  start or an end before the end of a step that ended, such as a join's step inside a
+  `copy` step. `fixtures/link/link-batch-machine-step-started-at.json`
+  is a batch with a `machine` step whose `started_at` is before the time of
+  `dev.qory.run.started`. The contract stays at revision 1.
 - `step` in `dev.qory.run.log`: the number of the step whose line the chunk is,
   between that step's `dev.qory.run.step_started` and `dev.qory.run.step_exited`. The
   member is optional, and a line outside every step has none. A session's chunk has

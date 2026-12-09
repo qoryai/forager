@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/qoryai/forager/event"
 	"github.com/qoryai/forager/gateway/internal/proxy"
 	"github.com/qoryai/forager/gateway/internal/routine"
 	"github.com/qoryai/forager/gateway/internal/run"
@@ -50,10 +49,11 @@ func (lr *linkRun) openPush(guarded bool, ca *proxy.CA) error {
 			paths[h] = append(paths[h], u.Paths...)
 		}
 	}
-	px, err := proxy.New(policy.Enforce, hosts, nil, func(d proxy.Decision) { lr.st.Emit(event.RunEgress, pushEgress(d)) })
+	px, err := proxy.New(policy.Enforce, hosts, nil, func(d proxy.Decision) { lr.egress.observe(d, pushEgress(d)) })
 	if err != nil {
 		return err
 	}
+	px.ObserveEnds(lr.egress.ended)
 	px.ReportPanics(routine.ForRun(lr.g.report, lr.id))
 	if lr.g.cfg.upstreamRoots != nil {
 		px.TrustUpstream(lr.g.cfg.upstreamRoots)

@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/qoryai/forager/contracts"
 	"github.com/qoryai/forager/event"
@@ -293,6 +294,245 @@ func TestACommitStepRunsAfterTheSessionBeforeTheMergeAndThePush(t *testing.T) {
 		"step 2 commit commit the work of session 1", "log <nil> 2 [feature/example 3f2a1b4] Record the work of session 1", "step 2 succeeded 0",
 		"step 3 merge merge main into feature/example", "log <nil> 3 Already up to date.", "step 3 succeeded 0",
 		"step 4 push push work to github.com/example-org/app", "log <nil> 4 To https://github.com/example-org/app.git", "step 4 succeeded 0",
+		"run exited",
+	}
+	for where, evs := range map[string][]map[string]any{"the record": events(t, &session.Result{Dir: r.Dir()}), "the link": g.Events()} {
+		if got := stepOrder(evs); !slices.Equal(got, want) {
+			t.Errorf("%s:\n%q\nwant\n%q", where, got, want)
+		}
+	}
+	batchesValid(t, g)
+}
+
+// stepEvent is the data of the event of type typ, dev.qory.run.step_started or
+// dev.qory.run.step_exited, of step n in evs, nil for none.
+func stepEvent(evs []map[string]any, typ string, n int) map[string]any {
+	for _, e := range evs {
+		if d := data(e); e["type"] == typ && d["step"] == float64(n) {
+			return d
+		}
+	}
+	return nil
+}
+
+// TestAStepStartedAtAPastTimeHasStartedAtAndItsDuration pins StartStepAt and ExitAt: a
+// machine step that started 90 s before the run opened, the run's first step, is
+// accepted, its step_started has the start as started_at and its duration_ms is the
+// time from that start to ExitAt's end, 75000. A fetch step that StartStepAt starts at
+// the open and Exit ends counts from that start too. A step of StartStep and Exit has
+// no started_at and a duration_ms from StartStep. The record and the link have the
+// same steps, and every batch passes the link's schema.
+func TestAStepStartedAtAPastTimeHasStartedAtAndItsDuration(t *testing.T) {
+	sp, g := specGateway(t, "FAKE_EXIT=0")
+	ctx := context.Background()
+	before := time.Now()
+	r, err := session.Open(ctx, opened(sp))
+	if err != nil {
+		t.Fatal(err)
+	}
+	openedAt := time.Now()
+	machineStart := before.Add(-90 * time.Second)
+	s, err := r.StartStepAt(event.StepMachine, "start machine", machineStart)
+	if err != nil {
+		t.Fatalf("StartStepAt before the run opened, for the first step: %v", err)
+	}
+	if err := s.Log([]byte("boot  14.8 s\n")); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ExitAt(event.StateSucceeded, -1, machineStart.Add(75*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	fetch, err := r.StartStepAt(event.StepFetch, "fetch github.com/example-org/app", openedAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(50 * time.Millisecond)
+	if err := fetch.Exit(event.StateSucceeded, 0); err != nil {
+		t.Fatal(err)
+	}
+	fetched := time.Since(openedAt)
+	hostStep(t, r, event.StepCompose, "compose the harness", "qory run: composed 12 entries\n")
+	if _, err := r.Close(ctx, session.Outcome{State: "succeeded"}); err != nil {
+		t.Fatal(err)
+	}
+	for where, evs := range map[string][]map[string]any{"the record": events(t, &session.Result{Dir: r.Dir()}), "the link": g.Events()} {
+		if d := stepEvent(evs, event.StepStarted, 1); d["started_at"] != machineStart.UTC().Format(event.TimeLayout) {
+			t.Errorf("%s: step 1's step_started %v, want started_at %s", where, d, machineStart.UTC().Format(event.TimeLayout))
+		}
+		if d := stepEvent(evs, event.StepExited, 1); d["duration_ms"] != float64(75000) {
+			t.Errorf("%s: step 1's step_exited %v, want duration_ms 75000", where, d)
+		}
+		if d := stepEvent(evs, event.StepStarted, 2); d["started_at"] != openedAt.UTC().Format(event.TimeLayout) {
+			t.Errorf("%s: step 2's step_started %v, want started_at %s", where, d, openedAt.UTC().Format(event.TimeLayout))
+		}
+		if ms, _ := stepEvent(evs, event.StepExited, 2)["duration_ms"].(float64); ms < 50 || ms > float64(fetched.Milliseconds()) {
+			t.Errorf("%s: step 2's duration_ms %v, want 50 to %d", where, ms, fetched.Milliseconds())
+		}
+		if d := stepEvent(evs, event.StepStarted, 3); d == nil || d["started_at"] != nil {
+			t.Errorf("%s: StartStep's step_started %v, want no started_at", where, d)
+		}
+		if ms, _ := stepEvent(evs, event.StepExited, 3)["duration_ms"].(float64); ms > 5000 {
+			t.Errorf("%s: StartStep's duration_ms %v, want the time from StartStep", where, ms)
+		}
+		want := []string{
+			"step 1 machine start machine", "log <nil> 1 boot  14.8 s", "step 1 succeeded -1",
+			"step 2 fetch fetch github.com/example-org/app", "step 2 succeeded 0",
+			"step 3 compose compose the harness", "log <nil> 3 qory run: composed 12 entries", "step 3 succeeded 0",
+			"run exited",
+		}
+		if got := stepOrder(evs); !slices.Equal(got, want) {
+			t.Errorf("%s:\n%q\nwant\n%q", where, got, want)
+		}
+	}
+	batchesValid(t, g)
+}
+
+// TestAStepsTimesAreRefusedWithNothingWritten pins what StartStepAt and ExitAt refuse,
+// each with an error that starts with the fix and with nothing written: a zero start, a
+// start in the future, a zero end, an end in the future, an end before the step's
+// start, a start before the end of the step before it, and a start before the run's
+// open for a step other than the first. A step whose ExitAt was refused stays open,
+// Exit ends it, and the next step has the next number.
+func TestAStepsTimesAreRefusedWithNothingWritten(t *testing.T) {
+	sp := spec(t, "FAKE_EXIT=0")
+	ctx := context.Background()
+	before := time.Now()
+	r, err := session.Open(ctx, opened(sp))
+	if err != nil {
+		t.Fatal(err)
+	}
+	refused := func(what string, err error, fix string) {
+		t.Helper()
+		if err == nil || !strings.HasPrefix(err.Error(), fix) {
+			t.Errorf("%s: %v, want an error that starts %q", what, err, fix)
+		}
+	}
+	_, err = r.StartStepAt(event.StepMachine, "start machine", time.Time{})
+	refused("a zero start", err, "give the step a start time: the time is zero")
+	later := time.Now().Add(time.Hour)
+	_, err = r.StartStepAt(event.StepMachine, "start machine", later)
+	refused("a start in the future", err, "start the step at a time that has passed: "+later.UTC().Format(event.TimeLayout)+" is after this machine's clock")
+	start := before.Add(-60 * time.Second)
+	s, err := r.StartStepAt(event.StepMachine, "start machine", start)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refused("a zero end", s.ExitAt(event.StateSucceeded, -1, time.Time{}), "give step 1 an end time: the time is zero")
+	refused("an end in the future", s.ExitAt(event.StateSucceeded, -1, later), "exit step 1 at a time that has passed")
+	refused("an end before the start", s.ExitAt(event.StateSucceeded, -1, start.Add(-time.Second)), "exit step 1 at its start or later: "+start.Add(-time.Second).UTC().Format(event.TimeLayout)+" is before its start, "+start.UTC().Format(event.TimeLayout))
+	if err := s.ExitAt(event.StateSucceeded, -1, start.Add(10*time.Second)); err != nil {
+		t.Fatalf("ExitAt after two refused ones: %v", err)
+	}
+	_, err = r.StartStepAt(event.StepFetch, "fetch github.com/example-org/app", start.Add(5*time.Second))
+	refused("a start before the end of the step before it", err, "start the step at the end of step 1 or later: "+start.Add(5*time.Second).UTC().Format(event.TimeLayout)+" is before that end, "+start.Add(10*time.Second).UTC().Format(event.TimeLayout))
+	_, err = r.StartStepAt(event.StepFetch, "fetch github.com/example-org/app", start.Add(20*time.Second))
+	refused("a second step before the open", err, "start the step at the run's open or later: "+start.Add(20*time.Second).UTC().Format(event.TimeLayout)+" is before the open")
+	f, err := r.StartStep(event.StepFetch, "fetch github.com/example-org/app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	refused("an end before StartStep", f.ExitAt(event.StateSucceeded, 0, before), "exit step 2 at its start or later")
+	if err := f.Exit(event.StateSucceeded, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Close(ctx, session.Outcome{State: "failed", ExitCode: -1}); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"step 1 machine start machine", "step 1 succeeded -1",
+		"step 2 fetch fetch github.com/example-org/app", "step 2 succeeded 0",
+		"run exited",
+	}
+	evs := events(t, &session.Result{Dir: r.Dir()})
+	if got := stepOrder(evs); !slices.Equal(got, want) {
+		t.Errorf("the record:\n%q\nwant\n%q", got, want)
+	}
+	if d := stepEvent(evs, event.StepExited, 1); d["duration_ms"] != float64(10000) {
+		t.Errorf("step 1's step_exited %v, want duration_ms 10000", d)
+	}
+}
+
+// TestAStepStartsAtTheRunStartedTimeOrLater pins the open's bound on StartStepAt for a
+// step other than the first: the time of the run's dev.qory.run.started, as the record
+// has it. A start 1 ms before that time is refused, and a start at it is accepted.
+func TestAStepStartsAtTheRunStartedTimeOrLater(t *testing.T) {
+	sp := spec(t, "FAKE_EXIT=0")
+	ctx := context.Background()
+	r, err := session.Open(ctx, opened(sp))
+	if err != nil {
+		t.Fatal(err)
+	}
+	started := ofType(events(t, &session.Result{Dir: r.Dir()}), event.RunStarted)
+	if len(started) != 1 {
+		t.Fatalf("%d run.started in the record", len(started))
+	}
+	open, err := time.Parse(time.RFC3339Nano, started[0]["time"].(string))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := r.StartStepAt(event.StepMachine, "start machine", open.Add(-10*time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ExitAt(event.StateSucceeded, -1, open.Add(-5*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	early := open.Add(-time.Millisecond)
+	_, err = r.StartStepAt(event.StepFetch, "fetch github.com/example-org/app", early)
+	if want := "start the step at the run's open or later: " + early.UTC().Format(event.TimeLayout) + " is before the open, " + open.UTC().Format(event.TimeLayout); err == nil || err.Error() != want {
+		t.Errorf("a start 1 ms before run.started: %v, want %q", err, want)
+	}
+	f, err := r.StartStepAt(event.StepFetch, "fetch github.com/example-org/app", open)
+	if err != nil {
+		t.Fatalf("a start at run.started's time: %v", err)
+	}
+	if err := f.Exit(event.StateSucceeded, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Close(ctx, session.Outcome{State: "failed", ExitCode: -1}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestACopyStepEndsAfterTheStepsOfItsJoin pins ExitAt on a copy step that a bare join
+// ran inside: an end before the end of the join's last step is refused with nothing
+// written and names that step, and the copy step stays open. Once the copy step ends
+// later, a StartStepAt before its end is refused and names the copy step, the step
+// whose end it is.
+func TestACopyStepEndsAfterTheStepsOfItsJoin(t *testing.T) {
+	sp, g := specGateway(t, "FAKE_EXIT=0")
+	ctx := context.Background()
+	r, err := session.Open(ctx, opened(sp))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cp, err := r.StartStep(event.StepCopy, "copy work out")
+	if err != nil {
+		t.Fatal(err)
+	}
+	early := time.Now()
+	if _, err := r.Join(ctx, bareSession(sp.SessionSpec)); err != nil {
+		t.Fatal(err)
+	}
+	err = cp.ExitAt(event.StateSucceeded, 0, early)
+	if want := "exit step 1 at the end of step 2 or later: " + early.UTC().Format(event.TimeLayout) + " is before that end"; err == nil || !strings.HasPrefix(err.Error(), want) {
+		t.Errorf("an end before the join's step ended: %v, want an error that starts %q", err, want)
+	}
+	end := time.Now()
+	if err := cp.ExitAt(event.StateSucceeded, 0, end); err != nil {
+		t.Fatalf("ExitAt after the join's step: %v", err)
+	}
+	_, err = r.StartStepAt(event.StepPush, "push work to github.com/example-org/app", early)
+	if want := "start the step at the end of step 1 or later: " + early.UTC().Format(event.TimeLayout) + " is before that end, " + end.UTC().Format(event.TimeLayout); err == nil || err.Error() != want {
+		t.Errorf("a start before the copy step's end: %v, want %q", err, want)
+	}
+	if _, err := r.Close(ctx, session.Outcome{State: "succeeded"}); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"step 1 copy copy work out",
+		"step 2 join join session 1", "step 2 succeeded -1", "session 1 started", "session 1 exited",
+		"step 1 succeeded 0",
 		"run exited",
 	}
 	for where, evs := range map[string][]map[string]any{"the record": events(t, &session.Result{Dir: r.Dir()}), "the link": g.Events()} {

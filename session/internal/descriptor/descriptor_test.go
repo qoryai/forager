@@ -1368,7 +1368,7 @@ func TestARuleSetsAFieldInOneOfItsMembers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const fixtureWant = "set the field outcome in one of data, sum, set or from_started, not in sum and set"
+	const fixtureWant = "set the field outcome in one of data, sum, set, from_started or from_call, not in sum and set"
 	if _, err := descriptor.Parse("descriptor-beyond-schema-set-and-sum.yaml", b); err == nil || !strings.Contains(err.Error(), fixtureWant) {
 		t.Errorf("the fixture: %v; want %q", err, fixtureWant)
 	}
@@ -1377,8 +1377,8 @@ func TestARuleSetsAFieldInOneOfItsMembers(t *testing.T) {
 	for _, c := range []struct {
 		rule, want string
 	}{
-		{"    set: {outcome: done}\n    sum: {over: modelUsage, fields: {outcome: n}}\n", "set the field outcome in one of data, sum, set or from_started, not in sum and set"},
-		{"    from_started: [session_id]\n    sum: {over: modelUsage, fields: {session_id: n}}\n", "set the field session_id in one of data, sum, set or from_started, not in sum and from_started"},
+		{"    set: {outcome: done}\n    sum: {over: modelUsage, fields: {outcome: n}}\n", "set the field outcome in one of data, sum, set, from_started or from_call, not in sum and set"},
+		{"    from_started: [session_id]\n    sum: {over: modelUsage, fields: {session_id: n}}\n", "set the field session_id in one of data, sum, set, from_started or from_call, not in sum and from_started"},
 		{"    set: {usage: 1}\n    sum: {over: modelUsage, fields: {usage.input: inputTokens}}\n", "set usage.input in sum or usage in set, not both: one is a member of the other"},
 		{"    set: {usage: 1}\n    data: {usage.output: usage.output_tokens}\n", "set usage.output in data or usage in set, not both: one is a member of the other"},
 		{"    set: {usage: 1}\n    data: {usage.output: usage.output_tokens, usage.input: usage.input_tokens}\n", "set usage.input in data or usage in set, not both: one is a member of the other"},

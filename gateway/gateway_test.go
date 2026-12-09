@@ -392,11 +392,11 @@ func TestTheSharedProxyServesARunBySecret(t *testing.T) {
 	}
 	h.close()
 	lines := h.record(runID)
-	if want := []string{event.RunStarted, event.PolicyApplied, event.RunEgress, event.RunEgress, event.RunExited}; !slices.Equal(types(lines), want) {
+	if want := []string{event.RunStarted, event.PolicyApplied, event.RunEgress, event.RunEgressEnded, event.RunEgress, event.RunExited}; !slices.Equal(types(lines), want) {
 		t.Fatalf("record %v", types(lines))
 	}
-	if lines[2].Data["host"] != "127.0.0.1" || lines[2].Data["decision"] != "allowed" || lines[3].Data["host"] != "denied.example" || lines[3].Data["decision"] != "denied" {
-		t.Errorf("egress %v %v", lines[2].Data, lines[3].Data)
+	if lines[2].Data["host"] != "127.0.0.1" || lines[2].Data["decision"] != "allowed" || lines[4].Data["host"] != "denied.example" || lines[4].Data["decision"] != "denied" {
+		t.Errorf("egress %v %v", lines[2].Data, lines[4].Data)
 	}
 	// The run ended: its secret is refused now.
 	if _, err := c.Get(origin.URL); err == nil {
@@ -423,6 +423,9 @@ func TestBatchesTheLinkRefuses(t *testing.T) {
 		},
 		"a target write": func(id string, _ *server.LinkRunAnswer) []map[string]any {
 			return []map[string]any{ev(id, event.RunTargetWrite, map[string]any{"system": "git.example", "path": "example-org/app", "state": event.WriteChanged})}
+		},
+		"an egress end": func(id string, _ *server.LinkRunAnswer) []map[string]any {
+			return []map[string]any{ev(id, event.RunEgressEnded, map[string]any{"request_id": strings.Repeat("ab", 16), "sent_bytes": 1, "received_bytes": 1, "duration_ms": 1, "state": "closed"})}
 		},
 		"a run.started the gateway opened": func(id string, _ *server.LinkRunAnswer) []map[string]any {
 			s := started(id, labels)
