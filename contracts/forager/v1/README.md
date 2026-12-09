@@ -7123,6 +7123,15 @@ literal. `runtimes.json` lists them for a server to allow for a run, and a machi
 policy can still block them. No Forager code applies this list to a run's policy.
 `secrets.declares[].hosts` is a different list: the hosts a secret's value is set on.
 
+**Agent variables**, optional: `agent_variables`, the variables the runtime sets in the
+processes it starts, such as the agent's shell commands, to mark them as run by an
+agent: 0 to 32 variable names, each once. `runtimes.json` lists them so that a composer
+can remove them from commands that must run as they would outside an agent, such as a
+project's tests. No Forager code sets or removes these variables. The Codex descriptor
+lists the markers found in the code of Codex 0.167.2: `CODEX_CI`, `CODEX_SESSION_ID`,
+`CODEX_THREAD_ID` and `CODEX_VERSION`, which Codex sets in the agent's shell commands,
+and `CODEX_SANDBOX`, which Codex sets to `seatbelt` in a command it sandboxes on macOS.
+
 **Install required**, optional: `install_required`, `true` when the session starts the
 runtime only from a folder the caller installed it in,
 `session.SessionSpec.RuntimeInstall` (§The runtime, The installed program). `Run.Join`
@@ -7224,13 +7233,16 @@ each for `anthropic-messages`; and its `overrides` are `ANTHROPIC_MODEL`,
 `CLAUDE_CODE_SUBAGENT_MODEL`, `CLAUDE_CODE_SUBAGENT_MODEL_FORCE`,
 `CLAUDE_CODE_WORKFLOW_SUBAGENT_MODEL`, `CLAUDE_CODE_AUTO_MODE_MODEL`,
 `CLAUDE_CODE_EFFORT_LEVEL`, `CLAUDE_CODE_SUBAGENT_EFFORT` and `CLAUDE_CODE_EXTRA_BODY`.
-Its `egress_hosts` lists `api.anthropic.com`, and its `install_required` is `true`.
-Its `fixed` sets three variables to `1` and `CLAUDE_CODE_MAX_RETRIES` to `15`. With
-`DISABLE_AUTOUPDATER`, Claude Code does not update itself, so the session runs the
-version the caller installed, from a folder that is read-only behind a wall. With
+Its `egress_hosts` lists `api.anthropic.com`, its `agent_variables` list `AI_AGENT`,
+`CLAUDECODE`, `CLAUDE_CODE_CHILD_SESSION` and `CLAUDE_CODE_ENTRYPOINT`, the markers
+found in the code of Claude Code 2.1.316 and 2.1.337, which both versions set in the
+agent's shell commands, and its `install_required` is `true`. Its `fixed` sets three
+variables to `1` and `CLAUDE_CODE_MAX_RETRIES` to `15`. With `DISABLE_AUTOUPDATER`,
+Claude Code does not update itself, so the session runs the version the caller
+installed, from a folder that is read-only behind a wall. With
 `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`, Claude Code 2.1.316 sends no log lines to
-Datadog, does not call `/api/claude_cli/bootstrap`, and makes no other request that its environment-variable
-reference lists as nonessential. With
+Datadog, does not call `/api/claude_cli/bootstrap`, and makes no other request that its
+environment-variable reference lists as nonessential. With
 `CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL`, an interactive Claude Code
 2.1.316 does not auto-install the official plugin marketplace, so it makes neither
 request of the install: the fetch from `downloads.claude.ai` and the clone from
@@ -7285,16 +7297,16 @@ directory, `preparation.sh`, which then starts the launch as the runtime prepare
 **`runtimes.json`** lists, for a server to vendor, every descriptor this contract ships,
 in name order: `version`, 1, and `runtimes`, each with its `name`, `title`, `reserves`,
 `denies`, `credential_files`, `fixed`, the descriptor's fixed variables by name,
-`egress_hosts`, the hosts the runtime needs to reach, `install_required`, `true` or
-`false`, `declares` with `id`, `title`, `name`, `hosts`, `auth`
-(`scheme`, and `header` for the `header` scheme, `username` for the `basic` scheme and
-`oauth` when it is set), `paths` when the declaration has some, `one_of` with `id`,
-`required` and `of`, and `model`, the descriptor's model section in the same shape,
-`keys` with each key's `auth` in the same shape, when it has one, `config`, the
-descriptor's `config.flag` as `flag` and the keys of `config.fixed` as `fixed`, in the
-descriptor's order and without their values, `{"flag": "--config", "fixed":
-["model_provider", ...]}`, for a composer to refuse a run's arguments that set one of
-them, when it has one, and `resume`, the
+`egress_hosts`, the hosts the runtime needs to reach, `agent_variables`, the variables
+the runtime sets to mark the processes it starts as run by an agent, `install_required`,
+`true` or `false`, `declares` with `id`, `title`, `name`, `hosts`, `auth` (`scheme`, and
+`header` for the `header` scheme, `username` for the `basic` scheme and `oauth` when it
+is set), `paths` when the declaration has some, `one_of` with `id`, `required` and `of`,
+and `model`, the descriptor's model section in the same shape, `keys` with each key's
+`auth` in the same shape, when it has one, `config`, the descriptor's `config.flag` as
+`flag` and the keys of `config.fixed` as `fixed`, in the descriptor's order and without
+their values, `{"flag": "--config", "fixed": ["model_provider", ...]}`, for a composer
+to refuse a run's arguments that set one of them, when it has one, and `resume`, the
 descriptor's `resume.prefix` and `resume.path`, `{"prefix": "~/.claude/projects/",
 "path": "~/.claude/projects/{cwd_slug}/{session_id}.jsonl"}`, for a server to check a
 transcript's path against, when it has one. A `prefix` that starts with

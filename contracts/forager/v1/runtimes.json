@@ -128,6 +128,12 @@
       "egress_hosts": [
         "api.anthropic.com"
       ],
+      "agent_variables": [
+        "AI_AGENT",
+        "CLAUDECODE",
+        "CLAUDE_CODE_CHILD_SESSION",
+        "CLAUDE_CODE_ENTRYPOINT"
+      ],
       "install_required": true,
       "resume": {
         "prefix": "~/.claude/projects/",
@@ -241,6 +247,13 @@
       },
       "fixed": {},
       "egress_hosts": [],
+      "agent_variables": [
+        "CODEX_CI",
+        "CODEX_SANDBOX",
+        "CODEX_SESSION_ID",
+        "CODEX_THREAD_ID",
+        "CODEX_VERSION"
+      ],
       "install_required": false,
       "resume": {
         "prefix": "${CODEX_HOME}/sessions/",

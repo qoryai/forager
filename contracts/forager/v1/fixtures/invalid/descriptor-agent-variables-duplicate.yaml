@@ -1,0 +1,13 @@
+# Agent variables list each name once.
+version: 1
+runtime: claude
+sources:
+  output:
+    format: jsonl
+agent_variables: [AGENT_MARK, AGENT_MARK]
+rules:
+  - source: output
+    match: {type: result}
+    type: dev.qory.runtime.result
+    data:
+      session_id: session_id

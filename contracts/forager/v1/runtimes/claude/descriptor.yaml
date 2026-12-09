@@ -163,6 +163,22 @@ fixed:
 # The hosts Claude Code needs to reach, for a server to allow for a run. A machine's
 # policy can still block them.
 egress_hosts: [api.anthropic.com]
+# The variables Claude Code sets to mark the processes it starts as run by an agent,
+# for a composer to remove from commands that must run as they would outside an agent:
+# the markers found in the code of 2.1.316 and 2.1.337.
+agent_variables:
+  # A value with the version, such as claude-code_2-1-337_agent, in the Bash tool's
+  # commands; one that ends in _harness in MCP servers and plugin processes.
+  - AI_AGENT
+  # 1 in the Bash tool's commands, hooks, plugin processes and MCP servers.
+  - CLAUDECODE
+  # 1 in the Bash tool's commands, hooks and plugin processes. Claude Code reads it,
+  # with CLAUDECODE, to tell that it runs inside another Claude Code session.
+  - CLAUDE_CODE_CHILD_SESSION
+  # How Claude Code was started, such as cli or sdk-cli. Claude Code sets it in its
+  # process environment at start, so every process that inherits that environment has
+  # it, such as the Bash tool's commands, hooks and plugin processes.
+  - CLAUDE_CODE_ENTRYPOINT
 # The session starts Claude Code only from the folder of SessionSpec.RuntimeInstall,
 # and Join returns an error for a session of it without one.
 install_required: true
