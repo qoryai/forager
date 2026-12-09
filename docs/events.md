@@ -426,7 +426,7 @@ records come from outside. A **descriptor** maps those reports to events:
 | `dev.qory.runtime.tool_finished`     | A tool ran and returned               |
 | `dev.qory.runtime.tool_failed`       | A tool ran and failed                 |
 | `dev.qory.runtime.tool_result`       | The model got a tool's result         |
-| `dev.qory.runtime.tool_denied`       | The runtime denied a tool call        |
+| `dev.qory.runtime.tool_denied`       | The runtime denied a tool call. It comes right after the call's `tool_result`, with the same `line` |
 | `dev.qory.runtime.turn_finished`     | The runtime finished responding       |
 | `dev.qory.runtime.turn_failed`       | A turn ended on an API error          |
 | `dev.qory.runtime.subagent_started`  | A subagent was spawned                |

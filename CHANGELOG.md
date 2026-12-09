@@ -929,10 +929,15 @@ release may change what an existing document does, and says so under Upgrading.
 - `dev.qory.runtime.tool_result`: what the runtime gave the model as a tool call's
   result, with `tool_use_id`, `content` as the runtime printed it, a string or an array
   of blocks, `is_error` and `agent_id`, from a session on pipes.
-- `dev.qory.runtime.tool_denied`: a tool call the runtime denied without a prompt, with
-  `tool`, `tool_use_id`, `message`, `agent_id` and `agent_type`, from a session on pipes.
-  No `tool_finished` or `tool_failed` follows it. Claude Code prints it as the line
-  `{"type":"system","subtype":"permission_denied",...}`.
+- `dev.qory.runtime.tool_denied`: a tool call the runtime denied, with `tool`,
+  `tool_use_id`, `message`, `agent_id` and `agent_type`, from a session on pipes. No
+  `tool_finished` or `tool_failed` follows it. The Claude Code descriptor makes one for
+  each denied call, whatever denied it: a PreToolUse hook, a deny rule, the permission
+  mode or the allowed tools. It reads the element of the user line's `tool_result_meta`
+  whose `permission_decision.decision` is `reject`, and takes `tool`, `agent_type` and
+  `message` from the call. The event comes right after the call's
+  `dev.qory.runtime.tool_result`, and its `line` is that `tool_result` line. The system
+  line `permission_denied` maps to nothing.
 - `line` in every runtime event mapped from the runtime's standard output: the number of
   the stdout line the record was read from, from 1, counting every line, a JSON object
   or not. An event from a hook has none.
@@ -946,7 +951,16 @@ release may change what an existing document does, and says so under Upgrading.
   `WebSearch`, `Skill`, `Agent` and `Task`.
 - A descriptor rule may have `each`, a path to an array: each element that a rule with
   that `each` matches then produces one event, of the first such rule it matches, and an
-  element that no such rule matches produces none.
+  element that no such rule matches produces none. One record gives the events of each
+  `each` path that a rule matches, in the order of the rules.
+- In the runtime descriptor, `calls` and a rule's `from_call`. `calls` lists where the
+  runtime reports facts of a tool call, by the call's id: the first entry opens the
+  call, the last ends it, and the session keeps a fact that is a string, a number or a
+  boolean. `from_call` copies facts of the open call with the event's `tool_use_id`;
+  the session writes no event of the rule when no such call is open. The Claude Code
+  descriptor's `calls` reads `tool` and `agent_type` from the `tool_use` block and
+  `message` from the `tool_result` block. `runtimes.Calls` is the optional interface of
+  a runtime with `calls`.
 - `runtimes.Event`, the type and data of one event, and `runtimes.Parents`, the optional
   interface of a runtime that reports which tool call started a subagent: the session
   reads it to set `parent_agent_id`.

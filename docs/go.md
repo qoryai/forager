@@ -1678,6 +1678,9 @@ res, err := session.Resend(ctx, session.ResendSpec{
   it declares nothing,
 - which tool call started a subagent, through the optional `runtimes.Parents`, so the
   session sets `parent_agent_id`; a runtime without it sets no parent,
+- facts of a tool call that a rule's `from_call` copies, such as the tool's name,
+  through the optional `runtimes.Calls`, from a descriptor's `calls`; a runtime without
+  it writes no event of such a rule,
 - the input member that is a tool's summary, through the optional `runtimes.Summaries`,
   so the session sets `summary` on its tool events; a descriptor's runtime has it from
   `tools.summary`, and a runtime without it has no summary,

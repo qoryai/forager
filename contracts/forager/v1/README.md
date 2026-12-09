@@ -2327,7 +2327,7 @@ The runtime's, produced by a descriptor from what the runtime reports:
 | `dev.qory.runtime.tool_finished` | a tool ran and returned | the same, `response`, `duration_ms` |
 | `dev.qory.runtime.tool_failed` | a tool ran and failed | the same, `error`, `interrupted`, `duration_ms` |
 | `dev.qory.runtime.tool_result` | the runtime gave the model a tool's result, read from the runtime's standard output | `session_id`, `tool_use_id`, `content`, `is_error`, `agent_id`, `truncated` |
-| `dev.qory.runtime.tool_denied` | the runtime denied a tool call without a prompt, read from the runtime's standard output | `session_id`, `tool`, `tool_use_id`, `message`, `agent_id`, `agent_type` |
+| `dev.qory.runtime.tool_denied` | the runtime denied a tool call, read from the runtime's standard output | `session_id`, `tool`, `tool_use_id`, `message`, `agent_id`, `agent_type` |
 | `dev.qory.runtime.turn_finished` | the runtime finished responding | `session_id`, `message`, `background_tasks` |
 | `dev.qory.runtime.turn_failed` | a turn ended on an API error | `session_id`, `error`, `details`, `message` |
 | `dev.qory.runtime.subagent_started` | a subagent was spawned | `session_id`, `agent_id`, `agent_type`, `parent_agent_id` |
@@ -2509,12 +2509,17 @@ Only a session on pipes has it: Claude Code's descriptor maps each `tool_result`
 with `content` of a user message.
 
 **A denied tool.** `dev.qory.runtime.tool_denied` is a tool call that the runtime
-denied without a prompt, by a rule, a mode or a check of the call: `tool`,
-`tool_use_id`, `message`, the reason the runtime gave the model, and `agent_id` and
+denied, by a hook, a rule, a mode or a check of the call: `tool`, `tool_use_id`,
+`message`, the text the runtime gave the model as the call's result, and `agent_id` and
 `agent_type`. The tool did not run, so no `dev.qory.runtime.tool_finished` or
-`dev.qory.runtime.tool_failed` follows the call's `dev.qory.runtime.tool_started`; a
-reader takes the denial as the call's end. Only a session on pipes has it: Claude Code
-prints the line `{"type":"system","subtype":"permission_denied",...}`.
+`dev.qory.runtime.tool_failed` follows; a reader takes the denial as the call's end. A
+call that a Claude Code Read deny rule denies has no `dev.qory.runtime.tool_started`.
+Only a session on pipes has it. Claude Code's descriptor makes one for each element of a
+user line's `tool_result_meta` whose `permission_decision.decision` is `reject`, a call
+that a PreToolUse hook, a deny rule, the permission mode or the allowed tools denied.
+The event comes right after the call's `dev.qory.runtime.tool_result`, and its `line`
+is that `tool_result` line. A Claude Code that prints no `tool_result_meta` gives no
+`dev.qory.runtime.tool_denied`.
 
 **The line of an event.** Every runtime event that the session maps from a record of
 the output source contains `line`: the number of the line of the session's standard
@@ -6751,7 +6756,7 @@ exactly the recorded events and that each passes this contract's schema.
 
 ### The descriptor
 
-`descriptor.schema.json`. One YAML file per runtime. It has eleven parts, beside
+`descriptor.schema.json`. One YAML file per runtime. It has fourteen parts, beside
 `runtime`, the name, a lower-case letter and then up to 63 lower-case letters, digits
 and dashes, and an optional `title`, the name a person reads: `Claude Code`.
 
@@ -6785,7 +6790,11 @@ it is the first rule that matches, each element, in order, produces one event: t
 the first rule from this one on with the same `source` and `each` that the element
 matches. One line's elements may so produce events of different rules, such as a
 thinking block's and then a text block's; an element no such rule matches produces
-nothing. A field of `data` with dots, such as `usage.input`, is a member of a nested
+nothing. After them, the first later rule with another `each` path that matches the
+record produces events in the same way, once for each path, in the order of the rules:
+Claude Code's user line gives `dev.qory.runtime.tool_result` from `message.content`
+and then `dev.qory.runtime.tool_denied` from `tool_result_meta`. A rule without `each`
+produces no event after a rule with `each`. A field of `data` with dots, such as `usage.input`, is a member of a nested
 object of the event's data.
 
 A rule's `sum`, optional, adds more fields: `over` is a dotted path to an object, and
@@ -6813,10 +6822,11 @@ start contain no session id: Codex's `turn.completed` maps to
 `dev.qory.runtime.turn_finished` with `from_started: [session_id]`, and gets the
 thread id of `thread.started`. Only a rule of the `output` source that produces
 another type than `dev.qory.runtime.started` has `from_started`, and the session
-writes no event of such a rule before that start. A field in two of the three
-members, or in one of them and in `sum`, is refused, and so is a field of one of the
-four whose member another of them sets, such as `usage` in `set` beside `usage.input`
-in `sum`.
+writes no event of such a rule before that start. `from_call` lists fields the session
+copies from the event's tool call (Calls, below). A field in two of `data`, `set`,
+`from_started` and `from_call`, or in one of them and in `sum`, is refused, and so is a
+field of one of the five whose member another of them sets, such as `usage` in `set`
+beside `usage.input` in `sum`.
 
 **Tools**, optional: `summary`, a map of a tool's name, as the runtime reports it in
 `tool`, to one dotted path inside the tool's `input`, such as `Bash: command`. The session
@@ -6832,8 +6842,24 @@ A reader shows it beside the tool's name, as `Bash(make test)`.
 that matches contains a subagent's id and the id of the call that started it. The
 session keeps, for each `dev.qory.runtime.tool_started` it wrote, the agent that made
 the call, and sets the subagent's `parent_agent_id` to that agent when it is a subagent.
-This is the one place where the session uses an earlier record; it still computes no
-value.
+The session uses an earlier record here and in Calls; it still computes no value.
+
+**Calls**, optional: where the runtime reports facts of a tool call that a rule copies
+with `from_call`, for a record that has the call's id and not those facts. Each entry
+has `source`, `match` and `each` as in a rule, `tool_use_id`, the path of the call's
+id, and `data`, a map of fields to paths. A field has no dots and is none of
+`session`, `line`, `truncated`, `summary` and `tool_use_id`. The session keeps a value
+that is a string, a number or a boolean; another value, such as an array of blocks,
+gives the call no such field. A match of the first entry opens a call. A match of a
+later entry adds its fields to an open call of that id. A match of the last entry ends
+the call, after the session has mapped that record's events. A rule's `from_call` lists
+fields the session copies from the open call whose id is the event's `tool_use_id`: the
+rule sets `tool_use_id` in `data`, and each field is one that an entry gives. The
+session writes no event of such a rule when no call of that id is open, and leaves out
+a field the call does not have. Claude Code's `calls` opens a call at an assistant
+message's `tool_use` block, with `tool` and `agent_type`, and ends it at a user
+message's `tool_result` block, with `message`. Its denial rule has `from_call: [tool,
+agent_type, message]`.
 
 **Stop**, optional: `signal`, one of the six above, and `grace`, a duration. It is how a
 runtime that closes its session on one signal and drops it on another defines which.
@@ -7127,7 +7153,7 @@ accepted. The tests validate every record and every expected event against the s
 session starts the Claude Code the caller installed and reports that version (§The
 runtime, The installed program). Its rules were written against 2.1.273 as installed and
 its published hooks reference, and checked against 2.1.316 and that version's published
-reference. Its hooks are the canonical source in both modes; its standard output adds
+reference; its denial rule and `calls` were checked on recorded runs of 2.1.337. Its hooks are the canonical source in both modes; its standard output adds
 what only the output reports: the result line, the text and thinking blocks, each tool's
 result and each denied tool call (§The events). Its `tools.summary` lists
 `Bash: command`, `Read: file_path`, `Write: file_path`, `Edit: file_path`,
