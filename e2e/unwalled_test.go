@@ -368,11 +368,11 @@ func TestTheGatewaySetsTheCredentialOnAHostProxyRequest(t *testing.T) {
 }
 
 // forgeAdapter is an adapter that answers hostValue as a basic token for x-access-token
-// on 127.0.0.1, with a push_ref, so the branch guard lets a push of that branch through.
+// on 127.0.0.1, with push_refs, so the branch guard lets a push of that branch through.
 func forgeAdapter(t *testing.T) string {
 	t.Helper()
 	file := filepath.Join(t.TempDir(), "forge-adapter")
-	answer := `{"version":1,"token":"` + hostValue + `","apply":[{"hosts":["127.0.0.1"],"scheme":"basic","username":"x-access-token","push_ref":"refs/heads/qory/wi_01"}]}`
+	answer := `{"version":1,"token":"` + hostValue + `","apply":[{"hosts":["127.0.0.1"],"scheme":"basic","username":"x-access-token","push_refs":["refs/heads/qory/wi_01"]}]}`
 	if err := os.WriteFile(file, []byte("#!/bin/sh\necho '"+answer+"'\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}

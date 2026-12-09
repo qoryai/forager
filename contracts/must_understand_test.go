@@ -24,13 +24,14 @@ var understoodObjects = []struct{ schema, node string }{
 }
 
 // definedPointers lists the JSON Pointers that the schema node defines below the
-// pointer at: each member of properties but must_understand, and below a member whose
-// value is a list, its item at the index 0 and below it.
+// pointer at: each member of properties but must_understand and a member whose schema
+// is false, which the schema refuses, and below a member whose value is a list, its
+// item at the index 0 and below it.
 func definedPointers(node map[string]any, at string) []string {
 	var out []string
 	props, _ := node["properties"].(map[string]any)
 	for name, sub := range props {
-		if name == "must_understand" {
+		if name == "must_understand" || sub == false {
 			continue
 		}
 		p := at + "/" + name

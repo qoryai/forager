@@ -97,9 +97,9 @@ type Use struct {
 	Paths                    []string
 	// Methods are the HTTP methods the use is set on; nil means every method.
 	Methods []string
-	// PushRef is the one ref a git push through the use may create, update or delete;
-	// empty means every push gets a 403 (the proxy's branch guard).
-	PushRef string
+	// PushRefs are the refs a git push through the use may create, update or delete;
+	// nil means every push gets a 403 (the proxy's branch guard).
+	PushRefs []string
 	// Steps is the credential's steps, the same for every use of one credential: read
 	// when the proxy also sets it on a step's GET and HEAD, empty when no step gets it.
 	Steps string
@@ -159,13 +159,13 @@ type Stored struct {
 
 // StoredApply is one way a [Stored] value is set: the hosts, the scheme with its
 // username or header, the paths, nil for every path, the HTTP methods, nil for every
-// method, and the one ref a push through it may change, empty for none.
+// method, and the refs a push through it may change, nil for none.
 type StoredApply struct {
 	Hosts                    []string
 	Scheme, Username, Header string
 	Paths                    []string
 	Methods                  []string
-	PushRef                  string
+	PushRefs                 []string
 }
 
 // Token is the token as it is now, of a credential of the machine's; empty for a
@@ -364,7 +364,7 @@ func ResolveWith(ctx context.Context, defs []Definition, selected []policy.Selec
 		h.set(answer)
 		h.shape = answer.shape()
 		for i, a := range answer.Apply {
-			out.Uses = append(out.Uses, &Use{Name: def.Name, Argument: sel.Argument, Hosts: a.Hosts, Scheme: a.Scheme, Username: a.Username, Header: a.Header, Paths: a.Paths, Methods: a.Methods, PushRef: a.PushRef, Steps: def.Steps,
+			out.Uses = append(out.Uses, &Use{Name: def.Name, Argument: sel.Argument, Hosts: a.Hosts, Scheme: a.Scheme, Username: a.Username, Header: a.Header, Paths: a.Paths, Methods: a.Methods, PushRefs: a.PushRefs, Steps: def.Steps,
 				Format: def.Format, Endpoint: def.Endpoint, OAuth: def.OAuth, held: h, index: i})
 		}
 		for _, p := range slices.Concat(def.Placeholders, answer.Placeholders) {
@@ -392,7 +392,7 @@ func ResolveWith(ctx context.Context, defs []Definition, selected []policy.Selec
 			h.onRejected = s.Rejected
 		}
 		for _, a := range s.Apply {
-			out.Uses = append(out.Uses, &Use{Name: s.Name, Hosts: a.Hosts, Scheme: a.Scheme, Username: a.Username, Header: a.Header, Paths: a.Paths, Methods: a.Methods, PushRef: a.PushRef, Steps: s.Steps, Stored: true,
+			out.Uses = append(out.Uses, &Use{Name: s.Name, Hosts: a.Hosts, Scheme: a.Scheme, Username: a.Username, Header: a.Header, Paths: a.Paths, Methods: a.Methods, PushRefs: a.PushRefs, Steps: s.Steps, Stored: true,
 				Renewed: renewed, BuildOnly: s.BuildOnly, Format: s.Format, Endpoint: s.Endpoint, OAuth: s.OAuth, AccountHeader: s.AccountHeader, AccountClaim: s.AccountClaim, held: h})
 		}
 		for _, p := range s.Placeholders {
@@ -505,11 +505,11 @@ func keyGroups(stored []Stored) []KeyGroup {
 // overlaps a path of the other, so the proxy sets the use whose paths match a request:
 // a model key stored in the control plane with paths, such as /backend-api/codex/*,
 // beside a host credential with other paths of its host. Two uses of one credential
-// with the same scheme, username, header and push_ref that differ only in methods
-// ([policy.SameMethods]) are not checked against each other: the proxy sets the first
-// whose methods and paths match a request. For a credential with one value, such as
-// the server's, that is the same value set the same way; of an adapter's items with a
-// token each, the first item's token.
+// with the same scheme, username, header and push refs ([SameRefs]) that differ only
+// in methods ([policy.SameMethods]) are not checked against each other: the proxy sets
+// the first whose methods and paths match a request. For a credential with one value,
+// such as the server's, that is the same value set the same way; of an adapter's items
+// with a token each, the first item's token.
 // A build-only credential ([Use.BuildOnly]) may claim each of its hosts and its paths
 // together with one other credential that is not build-only, which the proxy sets once
 // the run switches its image; one other per host, so a registry on one host and a
@@ -583,10 +583,17 @@ func claimedTogether(u, other *Use, host string) error {
 }
 
 // onlyMethodsDiffer reports whether a and b are uses of one credential with the same
-// scheme, username, header and push_ref, and methods that are not the same set.
+// scheme, username, header and push refs ([SameRefs]), and methods that are not the
+// same set.
 func onlyMethodsDiffer(a, b *Use) bool {
 	return a.Name == b.Name && a.Scheme == b.Scheme && a.Username == b.Username && strings.EqualFold(a.Header, b.Header) &&
-		a.PushRef == b.PushRef && !policy.SameMethods(a.Methods, b.Methods)
+		SameRefs(a.PushRefs, b.PushRefs) && !policy.SameMethods(a.Methods, b.Methods)
+}
+
+// SameRefs reports whether a and b list the same push refs, in any order: an apply
+// item's push_refs. Nil lists none.
+func SameRefs(a, b []string) bool {
+	return slices.Equal(slices.Sorted(slices.Values(a)), slices.Sorted(slices.Values(b)))
 }
 
 // checkPaths returns an error for a path of a credential's that is not in the policy's path grammar,
@@ -973,7 +980,7 @@ type apply struct {
 	Token    string   `json:"token"`
 	Paths    []string `json:"paths"`
 	Methods  []string `json:"methods"`
-	PushRef  string   `json:"push_ref"`
+	PushRefs []string `json:"push_refs"`
 }
 
 func (a apply) check() error {
@@ -994,13 +1001,15 @@ func (a apply) check() error {
 }
 
 // shape is everything of an answer but its tokens, which is what a renewal must leave
-// as it was. The methods of an item count in any order.
+// as it was. The methods and the push refs of an item count in any order.
 func (a *answer) shape() string {
 	var b strings.Builder
 	for _, u := range a.Apply {
 		methods := slices.Clone(u.Methods)
 		slices.Sort(methods)
-		fmt.Fprintf(&b, "%q %s %s %s %q %q %q\n", u.Hosts, u.Scheme, u.Username, u.Header, u.Paths, methods, u.PushRef)
+		refs := slices.Clone(u.PushRefs)
+		slices.Sort(refs)
+		fmt.Fprintf(&b, "%q %s %s %s %q %q %q\n", u.Hosts, u.Scheme, u.Username, u.Header, u.Paths, methods, refs)
 	}
 	return b.String()
 }

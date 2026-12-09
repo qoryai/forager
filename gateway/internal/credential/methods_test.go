@@ -100,6 +100,21 @@ func TestAnAnswersShapeTakesMethodsInAnyOrder(t *testing.T) {
 	}
 }
 
+// TestAnAnswersShapeTakesPushRefsInAnyOrder pins push_refs in the shape a renewal is
+// held to: the same refs in another order are the same shape, and another set is
+// another one.
+func TestAnAnswersShapeTakesPushRefsInAnyOrder(t *testing.T) {
+	of := func(refs ...string) string {
+		return (&answer{Apply: []apply{{Hosts: []string{"a.example"}, Scheme: "bearer", PushRefs: refs}}}).shape()
+	}
+	if of("refs/heads/a", "refs/heads/b") != of("refs/heads/b", "refs/heads/a") {
+		t.Errorf("the shapes differ: %q and %q", of("refs/heads/a", "refs/heads/b"), of("refs/heads/b", "refs/heads/a"))
+	}
+	if of("refs/heads/a", "refs/heads/b") == of("refs/heads/a") {
+		t.Error("the shape with refs/heads/a alone is the shape with refs/heads/a and refs/heads/b")
+	}
+}
+
 // TestARenewalWithOtherMethodsIsNotTaken pins methods in an answer's shape: a renewal
 // whose item has no methods, after a start whose item had GET, is reported and not
 // taken, as one with other paths is.

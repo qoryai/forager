@@ -40,7 +40,7 @@ type plainApply struct {
 	Header   string   `json:"header"`
 	Paths    []string `json:"paths"`
 	Methods  []string `json:"methods"`
-	PushRef  string   `json:"push_ref"`
+	PushRefs []string `json:"push_refs"`
 }
 
 // meta is what a value has beside its bytes: when it expires, with hasExpires false

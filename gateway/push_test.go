@@ -50,7 +50,7 @@ func pushRunDoc(push bool) string {
 	d := `{"version":1,"security_policy":{"version":1,"egress":{"mode":"enforce","allow":["localhost"]}},"credentials":[` +
 		`{"name":"work-1","apply":[{"hosts":["localhost"],"scheme":"basic","username":"x-access-token","paths":["/example-org/app.git/*","/repos/example-org/app","/repos/example-org/app/*","/graphql"]}]}`
 	if push {
-		d += `,{"name":"push-1","purpose":"push","apply":[{"hosts":["localhost"],"scheme":"basic","username":"x-access-token","paths":["/example-org/app.git/*"],"push_ref":"` + pushWorkItem + `"}]}`
+		d += `,{"name":"push-1","purpose":"push","apply":[{"hosts":["localhost"],"scheme":"basic","username":"x-access-token","paths":["/example-org/app.git/*"],"push_refs":["` + pushWorkItem + `"]}]}`
 	}
 	return d + `]}`
 }
@@ -172,7 +172,7 @@ func sessionWrites(t *testing.T, c *http.Client, port string) sent {
 }
 
 // pushRefused is the first line of the branch guard's 403 for a push through a
-// credential with no push_ref.
+// credential with no push_refs.
 const pushRefused = "qory: push through qory's push step, with a credential that allows a push.\n"
 
 // pushSplit checks the credentials of a run of [pushRunDoc]. Without push, it pins the
@@ -225,7 +225,7 @@ func receivePacks(records []recorded) []string {
 // the sessions, the setup step, After, the image step and the host proxy send through the
 // run's proxy, the run answer's proxy_secret, gets the read work credential alone, never
 // push-1's value. A push of the work item's branch through it gets the branch guard's
-// 403, wall:push-ref, since work-1 has no push_ref, and reaches nothing; the REST write
+// 403, wall:push-ref, as work-1 has no push_refs, and reaches nothing; the REST write
 // and the GraphQL mutation reach the origin with work-1's value. A write run's answer has a
 // push_proxy_secret apart from proxy_secret; a write-no-push run's has none, and the run
 // has no push proxy and no push value: its secrets request is for work-1 alone, and its
@@ -299,8 +299,8 @@ func TestASessionsRequestsGetOnlyTheWorkCredential(t *testing.T) {
 // opens nothing.
 func TestThePushProxySetsThePushCredentialAlone(t *testing.T) {
 	// push-1's second item lists a path outside git's, as no item from Qory Apiary does.
-	doc := strings.Replace(pushRunDoc(true), `"push_ref":"`+pushWorkItem+`"}]`,
-		`"push_ref":"`+pushWorkItem+`"},{"hosts":["localhost"],"scheme":"basic","username":"x-access-token","paths":["/repos/example-org/app/issues/*"]}]`, 1)
+	doc := strings.Replace(pushRunDoc(true), `"push_refs":["`+pushWorkItem+`"]}]`,
+		`"push_refs":["`+pushWorkItem+`"]},{"hosts":["localhost"],"scheme":"basic","username":"x-access-token","paths":["/repos/example-org/app/issues/*"]}]`, 1)
 	o := newPushOrigin(t, doc)
 	h := o.h
 	a := h.open(server.LinkRunRequest{})
@@ -312,7 +312,7 @@ func TestThePushProxySetsThePushCredentialAlone(t *testing.T) {
 	if got := send(t, push, o.port, http.MethodPost, "/example-org/app.git/git-receive-pack", "application/x-git-receive-pack-request", receivePack(pushWorkItem)); got.status != http.StatusOK {
 		t.Errorf("the push of the work item's branch: %+v", got)
 	}
-	if got := send(t, push, o.port, http.MethodPost, "/example-org/app.git/git-receive-pack", "application/x-git-receive-pack-request", receivePack("refs/heads/main")); got.status != http.StatusForbidden || !strings.HasPrefix(got.body, "qory: push only "+pushWorkItem+".\n") {
+	if got := send(t, push, o.port, http.MethodPost, "/example-org/app.git/git-receive-pack", "application/x-git-receive-pack-request", receivePack("refs/heads/main")); got.status != http.StatusForbidden || !strings.HasPrefix(got.body, "qory: push only the refs of the push credential.\n") {
 		t.Errorf("the push of another branch: %+v", got)
 	}
 	refusedPaths := []struct{ method, path string }{
@@ -557,7 +557,7 @@ func renewsPush(t *testing.T, push bool) {
 // git's POST of the push gets the branch guard's 403 and reaches nothing; another POST
 // on the item's paths reaches the origin with no value.
 func TestThePushProxySetsAPushCredentialOnItsMethodsAlone(t *testing.T) {
-	doc := strings.Replace(pushRunDoc(true), `"push_ref":"`+pushWorkItem+`"}`, `"push_ref":"`+pushWorkItem+`","methods":["GET"]}`, 1)
+	doc := strings.Replace(pushRunDoc(true), `"push_refs":["`+pushWorkItem+`"]}`, `"push_refs":["`+pushWorkItem+`"],"methods":["GET"]}`, 1)
 	o := newPushOrigin(t, doc)
 	a := o.h.open(server.LinkRunRequest{})
 	push := o.client(t, a, a.PushProxySecret)

@@ -1577,7 +1577,7 @@ func ProxyUses(held *credential.Held) []proxy.Credential {
 		return 1
 	})
 	for _, u := range ordered {
-		c := proxy.Credential{Name: u.Name, Hosts: u.Hosts, Scheme: u.Scheme, Username: u.Username, Header: u.Header, Paths: u.Paths, Methods: u.Methods, PushRef: u.PushRef,
+		c := proxy.Credential{Name: u.Name, Hosts: u.Hosts, Scheme: u.Scheme, Username: u.Username, Header: u.Header, Paths: u.Paths, Methods: u.Methods, PushRefs: u.PushRefs,
 			StepRead: u.Steps == server.StepsRead}
 		if u.Format != "" {
 			c.Placeholder = link.GroupPlaceholder(keys, u.Name)
