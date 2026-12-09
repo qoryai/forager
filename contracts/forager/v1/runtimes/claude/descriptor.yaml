@@ -1,8 +1,8 @@
 # Claude Code, as the caller installed it: the session runs the program of
 # SessionSpec.RuntimeInstall and reports the version installed there, so this file pins
 # no version. The rules were written against 2.1.273 and its published hooks
-# reference and headless output, and the fixtures beside this file are what they were
-# checked on. For 2.1.316 the events, input fields and output members below were checked
+# reference and headless output, and the fixtures beside this file, apart from the
+# 2.1.337 ones named below, are what they were checked on. For 2.1.316 the events, input fields and output members below were checked
 # against the published hooks reference, the headless page and the changelog, and on runs
 # of that version against a local stand-in for the Messages API. No fixture beside this
 # file is a recording of 2.1.316.
@@ -187,10 +187,10 @@ parent:
   match: {agent_id: {present: true}}
   agent_id: agent_id
   tool_use_id: parent_tool_use_id
-# The fields of a tool call that the denial rule copies: the tool_use block of an assistant
-# message opens the call, with the tool's name and a subagent's type, and the
-# tool_result block of a user message ends it, with the text the model got back. A
-# result of blocks sets no message.
+# The fields of a tool call that the denial rule copies: the tool_use block of an
+# assistant message opens the call, with the tool's name, and the tool_result block of a
+# user message ends it, with the text the model got back. A result of blocks sets no
+# message.
 calls:
   - source: output
     match: {type: assistant, each.type: tool_use}
@@ -198,7 +198,6 @@ calls:
     tool_use_id: each.id
     data:
       tool: each.name
-      agent_type: subagent_type
   - source: output
     match: {type: user, each.type: tool_result}
     each: message.content
@@ -404,4 +403,5 @@ rules:
       session_id: session_id
       tool_use_id: each.id
       agent_id: agent_id
-    from_call: [tool, agent_type, message]
+      agent_type: subagent_type
+    from_call: [tool, message]

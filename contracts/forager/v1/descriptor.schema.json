@@ -336,7 +336,7 @@
           "source": {"description": "output or hooks.", "type": "string", "enum": ["output", "hooks"]},
           "match": {"description": "As in rules.", "$ref": "#/$defs/match"},
           "each": {"description": "As in rules: a dotted path to an array in the record, and each element that matches sets fields of a call.", "$ref": "#/$defs/path"},
-          "tool_use_id": {"description": "The path of the call's id, a string that is not empty; in an entry with each, a path that starts with each. reads the element.", "$ref": "#/$defs/path"},
+          "tool_use_id": {"description": "The path of the call's id, a string that is not empty. In an entry with each, a path that starts with `each.` reads the element.", "$ref": "#/$defs/path"},
           "data": {
             "description": "The call's fields: each key is a field of an event's data, each value a dotted path whose value is kept when it is a string, a number or a boolean. Another value, or a path that does not exist, sets no such field of the call.",
             "type": "object",

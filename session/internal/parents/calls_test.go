@@ -195,3 +195,24 @@ func TestACallSetsNoParent(t *testing.T) {
 		t.Errorf("parents %v, want %v", parents, want)
 	}
 }
+
+// TestAMainAgentCallLeavesTheMapAtItsResult pins that the mapper forgets a call of the
+// main agent at its tool_result line, with a tool_started of the main agent or none,
+// and keeps a call whose tool_started reported a subagent, for parent_agent_id.
+func TestAMainAgentCallLeavesTheMapAtItsResult(t *testing.T) {
+	s := newCallsSession(t)
+	s.use("", "t1", "Read")
+	s.record("hooks", `{"hook_event_name":"PreToolUse","session_id":"s1","tool_name":"Bash","tool_use_id":"t2","tool_input":{}}`)
+	s.use("", "t2", "Bash")
+	s.use("a1", "t3", "Agent")
+	s.record("hooks", `{"hook_event_name":"PreToolUse","session_id":"s1","tool_name":"Agent","tool_use_id":"t3","tool_input":{},"agent_id":"a1"}`)
+	if n := parents.KnownCalls(s.m); n != 3 {
+		t.Fatalf("%d calls before the results, want 3", n)
+	}
+	s.result("t1", `"ok"`, "accept")
+	s.result("t2", `"ok"`, "accept")
+	s.result("t3", `"ok"`, "accept")
+	if n := parents.KnownCalls(s.m); n != 1 {
+		t.Errorf("%d calls after the results, want 1, the subagent's", n)
+	}
+}

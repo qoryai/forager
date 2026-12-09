@@ -934,8 +934,8 @@ release may change what an existing document does, and says so under Upgrading.
   `tool_finished` or `tool_failed` follows it. The Claude Code descriptor makes one for
   each denied call, whatever denied it: a PreToolUse hook, a deny rule, the permission
   mode or the allowed tools. It reads the element of the user line's `tool_result_meta`
-  whose `permission_decision.decision` is `reject`, and takes `tool`, `agent_type` and
-  `message` from the call. The event comes right after the call's
+  whose `permission_decision.decision` is `reject`, and takes `tool` and `message` from
+  the call. The event comes right after the call's
   `dev.qory.runtime.tool_result`, and its `line` is that `tool_result` line. The system
   line `permission_denied` maps to nothing.
 - `line` in every runtime event mapped from the runtime's standard output: the number of
@@ -958,8 +958,8 @@ release may change what an existing document does, and says so under Upgrading.
   call, the last ends it, and the session keeps a field that is a string, a number or a
   boolean. `from_call` copies fields of the open call with the event's `tool_use_id`;
   the session writes no event of the rule when no such call is open. The Claude Code
-  descriptor's `calls` reads `tool` and `agent_type` from the `tool_use` block and
-  `message` from the `tool_result` block. `runtimes.Calls` is the optional interface of
+  descriptor's `calls` reads `tool` from the `tool_use` block and `message` from the
+  `tool_result` block. `runtimes.Calls` is the optional interface of
   a runtime with `calls`.
 - `runtimes.Event`, the type and data of one event, and `runtimes.Parents`, the optional
   interface of a runtime that reports which tool call started a subagent: the session

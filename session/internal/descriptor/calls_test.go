@@ -1,10 +1,12 @@
 package descriptor_test
 
 import (
+	"io/fs"
 	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/qoryai/forager/contracts"
 	"github.com/qoryai/forager/session/internal/descriptor"
 )
 
@@ -210,5 +212,26 @@ func TestFromCallIsChecked(t *testing.T) {
 	none := strings.Replace(callsDoc, callsDoc[strings.Index(callsDoc, "calls:"):strings.Index(callsDoc, "rules:")], "", 1)
 	if _, err := descriptor.Parse("amp.yaml", []byte(none)); err == nil || !strings.Contains(err.Error(), "add tool to the data of an entry of calls") {
 		t.Errorf("from_call without calls: %v", err)
+	}
+}
+
+// TestTheCallsFixturesAreRefused pins the contract's refused fixtures of calls and
+// from_call: each fails Parse, the schema ones by the schema and the beyond-schema ones
+// by the session's check of from_call.
+func TestTheCallsFixturesAreRefused(t *testing.T) {
+	for name, want := range map[string]string{
+		"descriptor-from-call-tool-use-id.yaml":                  "at '/rules/0/from_call/1': 'not' failed",
+		"descriptor-calls-data-dotted.yaml":                      "invalid propertyName 'tool.name'",
+		"descriptor-calls-no-tool-use-id.yaml":                   "missing property 'tool_use_id'",
+		"descriptor-beyond-schema-from-call-no-tool-use-id.yaml": "add tool_use_id to data",
+		"descriptor-beyond-schema-from-call-unset.yaml":          "add message to the data of an entry of calls",
+	} {
+		b, err := fs.ReadFile(contracts.FS, "fixtures/invalid/"+name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := descriptor.Parse(name, b); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v; want %q", name, err, want)
+		}
 	}
 }

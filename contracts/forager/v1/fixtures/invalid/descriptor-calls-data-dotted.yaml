@@ -1,0 +1,17 @@
+# A field of a calls entry's data has no dots.
+version: 1
+runtime: example
+sources:
+  output: {format: jsonl}
+calls:
+  - source: output
+    match: {type: assistant, each.type: tool_use}
+    each: message.content
+    tool_use_id: each.id
+    data: {tool.name: each.name}
+rules:
+  - source: output
+    match: {type: user, each.decision: reject}
+    each: meta
+    type: dev.qory.runtime.tool_denied
+    data: {tool: each.tool}
