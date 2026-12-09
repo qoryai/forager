@@ -39,6 +39,9 @@ type Config struct {
 	// Version is Forager's version, reported in each run's registration and in the user
 	// agent of every request to the Server; empty means "dev".
 	Version string
+	// QoryVersion is qory's version, the qory_version of each run's
+	// dev.qory.run.registered; empty leaves qory_version out.
+	QoryVersion string
 	// Discovered, when not nil, is called once the Server's signed configuration
 	// document is read, before Start returns, with what it lists of the access key: qory
 	// prints the node id. An error it returns is no gateway, and nothing more is sent.

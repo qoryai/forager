@@ -104,6 +104,10 @@ when the run's setup commands run, or would run if it had any, in a container ap
 from the agent's, and `inside` when they run, or would run, in the agent's container
 before the runtime starts. A run that has nowhere to run setup commands has no `setup`.
 
+`dev.qory.run.started` contains `qory_version`, qory's version, when the caller sets
+`OpenSpec.QoryVersion`, and the gateway's `dev.qory.run.registered` contains it when
+the caller sets `gateway.Config.QoryVersion`. Each has `forager_version` as well.
+
 `dev.qory.run.started` shows what opened the run, in `opened_by`: `run`, Forager's open
 of the run at its gateway, before any session. Each session then has a
 `dev.qory.session.started`, with its number from 1 in `session`, the runtime, the

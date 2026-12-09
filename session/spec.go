@@ -85,6 +85,9 @@ type OpenSpec struct {
 	RunsDir string
 	// ForagerVersion is reported in the events.
 	ForagerVersion string
+	// QoryVersion is qory's version, dev.qory.run.started's qory_version; empty leaves
+	// qory_version out.
+	QoryVersion string
 	// RunID is the run's id when a parent already made one; empty means a new one, or
 	// behind a RemoteGateway the one its run key names. It is a UUID in the canonical
 	// lower-case form, because it is the events' subject and names the run directory;

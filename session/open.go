@@ -614,6 +614,9 @@ func (r *Run) start(ctx context.Context) (err error) {
 	// host and the wall, and server.ShownLabels' and server.ShownAbout's for the labels
 	// and about. A run with a run key has no host: each session's line of Report has it.
 	started := map[string]any{"opened_by": event.OpenedByRun, "forager_version": spec.ForagerVersion}
+	if spec.QoryVersion != "" {
+		started["qory_version"] = spec.QoryVersion
+	}
 	if r.remote == nil {
 		started["host"] = accesskey.ShownName(hostname(), false)
 	}

@@ -1771,8 +1771,10 @@ Two packages add to the contract's runtimes what a descriptor cannot contain:
 ## The spec
 
 `session.OpenSpec` has the run's fields: `Gateway`, `Wall`, `CAEnv`, `Image`, `StartImage`, `Images`,
-`ImagesAllow`, `RunsDir`, `ForagerVersion`, `RunID`, `Labels`, `About`, `Machine`,
-`Setup`, `Report`, `HarnessHidden` and `Masker`. `Machine` is the adapter that made the run's machine, such as
+`ImagesAllow`, `RunsDir`, `ForagerVersion`, `QoryVersion`, `RunID`, `Labels`, `About`, `Machine`,
+`Setup`, `Report`, `HarnessHidden` and `Masker`. `QoryVersion` is qory's version:
+`dev.qory.run.started` has it as `qory_version`, and `gateway.Config.QoryVersion` is
+the same for the gateway's `dev.qory.run.registered`. An empty one is left out. `Machine` is the adapter that made the run's machine, such as
 `aws-ec2`, or `none` when no adapter made it. `Setup` is where the run's setup commands
 run, or would run if it had any: `outside`, in a container apart from the agent's, or
 `inside`, in the agent's container before the runtime starts.

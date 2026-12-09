@@ -519,6 +519,9 @@ func (g *Gateway) open(req *server.LinkRunRequest, how opening) (lr *linkRun, re
 				ws = conf.Workspaces[0]
 			}
 			registered = map[string]any{"workspace": ws, "node_id": conf.NodeID, "instance_id": g.client.InstanceID, "forager_version": reg.ForagerVersion, "events": reg.Events, "contract_version": reg.ContractVersion, "interval_seconds": reg.IntervalSeconds}
+			if g.cfg.QoryVersion != "" {
+				registered["qory_version"] = g.cfg.QoryVersion
+			}
 		}
 		// A signed 200 whose run configuration Forager refuses is a registration the
 		// server accepted: the record gets its run.registered, then the run is refused

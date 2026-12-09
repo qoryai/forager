@@ -44,7 +44,8 @@ func eventually(t *testing.T, what string, ok func() bool) {
 // TestARunWithAServer pins the server's path: the discovery at Start, the run's
 // registration with its labels and the interval, its run configuration's policy in the
 // answer, dev.qory.run.registered as the record's first event, never posted, with the
-// instance id the registration carried, and the run's stream delivered.
+// instance id the registration carried and Config.QoryVersion as qory_version, valid
+// under its schema, and the run's stream delivered.
 func TestARunWithAServer(t *testing.T) {
 	c := newControl(t)
 	c.serve(`{"version":1,"egress":{"mode":"enforce","allow":["api.example"]}}`, 'a')
@@ -60,7 +61,7 @@ func TestARunWithAServer(t *testing.T) {
 	}
 	c.intercept.Store(&f)
 	var found gateway.Discovery
-	h := start(t, gateway.Config{Server: c.server(), Version: "1.2.3", Discovered: func(d gateway.Discovery) error { found = d; return nil }})
+	h := start(t, gateway.Config{Server: c.server(), Version: "1.2.3", QoryVersion: "0.9.0", Discovered: func(d gateway.Discovery) error { found = d; return nil }})
 	if found.NodeID != testNode {
 		t.Errorf("discovered %+v", found)
 	}
@@ -106,9 +107,10 @@ func TestARunWithAServer(t *testing.T) {
 		t.Fatalf("record %v", types(lines))
 	}
 	if p := lines[0].Data; p["workspace"] != testWorkspace || p["node_id"] != testNode || p["instance_id"] != testInstance ||
-		p["forager_version"] != "1.2.3" || p["interval_seconds"] != 30.0 || p["contract_version"] != 1.0 || len(p) != 7 {
+		p["forager_version"] != "1.2.3" || p["qory_version"] != "0.9.0" || p["interval_seconds"] != 30.0 || p["contract_version"] != 1.0 || len(p) != 8 {
 		t.Errorf("run.registered %v", p)
 	}
+	validEvents(t, lines[:1])
 	c.mu.Lock()
 	got := slices.Clone(instances)
 	c.mu.Unlock()

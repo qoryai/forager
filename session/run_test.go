@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"testing"
 
 	"github.com/qoryai/forager/event"
 	"github.com/qoryai/forager/session"
@@ -81,4 +82,35 @@ func outcomeOf(res *session.Result, err error) session.Outcome {
 		return session.Outcome{State: res.State, Reason: res.Reason, ExitCode: res.ExitCode}
 	}
 	return session.Outcome{State: res.State, ExitCode: res.ExitCode}
+}
+
+// TestRunStartedHasQoryVersionWhenSet pins qory_version on dev.qory.run.started:
+// OpenSpec.QoryVersion when the caller sets it, and no member when it is empty, in the
+// record and on the link, where every batch passes the link's schema.
+func TestRunStartedHasQoryVersionWhenSet(t *testing.T) {
+	for _, version := range []string{"0.9.0", ""} {
+		sp, g := specGateway(t, "FAKE_EXIT=0")
+		sp.QoryVersion = version
+		ctx := context.Background()
+		r, err := session.Open(ctx, opened(sp))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.Close(ctx, session.Outcome{State: "failed", ExitCode: -1}); err != nil {
+			t.Fatal(err)
+		}
+		for where, evs := range map[string][]map[string]any{"the record": events(t, &session.Result{Dir: r.Dir()}), "the link": g.Events()} {
+			var started map[string]any
+			for _, e := range evs {
+				if e["type"] == event.RunStarted {
+					started = data(e)
+				}
+			}
+			got, ok := started["qory_version"]
+			if version == "" && ok || version != "" && got != version {
+				t.Errorf("QoryVersion %q: %s's run.started %v", version, where, started)
+			}
+		}
+		batchesValid(t, g)
+	}
 }

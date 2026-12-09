@@ -337,6 +337,9 @@ func (g *Gateway) attach(ctx context.Context, conf *server.Configuration, runID 
 	k := how.key
 	registered := map[string]any{"workspace": k.Workspace, "node_id": k.NodeID, "instance_id": k.InstanceID, "forager_version": g.cfg.Version,
 		"events": slices.Clone(conf.Events.Types), "contract_version": server.Revision, "interval_seconds": g.interval}
+	if g.cfg.QoryVersion != "" {
+		registered["qory_version"] = g.cfg.QoryVersion
+	}
 	var rc *server.RunConfiguration
 	var labels map[string]string
 	if ans != nil {

@@ -11,6 +11,7 @@
     "node_id": {"description": "The node that registered the run, nd_, or node pool, np_, followed by 16 lower-case Crockford base32 characters: discovery's node_id, or behind a separate gateway the run key's.", "type": "string", "pattern": "^n[dp]_[0-9a-hjkmnp-tv-z]{16}$"},
     "instance_id": {"description": "The registration's instance id, signed into it, exactly as its X-Qory-Instance-Id header carried it; behind a separate gateway the run key's, the starter's registration's.", "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"},
     "forager_version": {"description": "The registration's forager_version: the Forager module version, as Go stamps it.", "type": "string", "minLength": 1},
+    "qory_version": {"description": "The version of qory that runs the gateway, as the caller passes it (gateway.Config.QoryVersion). Absent when the caller passes none.", "type": "string", "minLength": 1},
     "events": {"description": "The registration's events: the event types the server receives, as its configuration lists them.", "type": "array", "items": {"type": "string", "minLength": 1}},
     "contract_version": {"description": "The registration's contract_version: the revision of this contract Forager implements, the same integer as the X-Qory-Contract-Version header.", "type": "integer", "minimum": 1},
     "interval_seconds": {"description": "The registration's interval_seconds: the heartbeat interval the run uses, in seconds.", "type": "integer", "minimum": 1, "maximum": 300},

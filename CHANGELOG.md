@@ -173,6 +173,11 @@ release may change what an existing document does, and says so under Upgrading.
   `dev.qory.run.step_started`: an older gateway answers that batch with `400` and ends
   the run `failed` with `batch_refused`. Then copy the updated
   `contracts/forager/v1/events/run.step_started.schema.json`.
+- Update a separate gateway before a run sends `qory_version` on
+  `dev.qory.run.started`: an older gateway answers that batch with `400` and ends the
+  run `failed` with `batch_refused`. Then copy the updated
+  `contracts/forager/v1/events/run.started.schema.json` and
+  `contracts/forager/v1/events/run.registered.schema.json`.
 - Remove a stray `{` or `}` from the paths of `egress.paths`, of a credential's `paths`,
   of an apply item's `paths` and of an API credential's `paths`: a `{` or `}` outside a
   segment written exactly `{}` fails validation from this change, where before it was a
@@ -969,6 +974,11 @@ release may change what an existing document does, and says so under Upgrading.
   interface of a runtime that reports which tool call started a subagent: the session
   reads it to set `parent_agent_id`.
 - `stack_proxy_secret` in `link-run-answer.schema.json`, on the local link.
+- `qory_version` in `dev.qory.run.started` and in the gateway's
+  `dev.qory.run.registered`, optional, in the format of `forager_version`: qory's
+  version, so a reader shows which qory ran the run. `session.OpenSpec.QoryVersion` and
+  `gateway.Config.QoryVersion` set it, and empty leaves it out. The contract stays at
+  revision 1.
 - `machine` and `setup` in `dev.qory.run.started`, both optional, so a reader shows
   where the run and its setup ran. `machine` is the adapter that made the run's
   machine, such as `aws-ec2`, or `none`: 1 to 64 of `a-z`, `0-9` and `-`, the first a

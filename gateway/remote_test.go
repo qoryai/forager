@@ -1092,7 +1092,8 @@ func TestTheRunRequestBehindTheGateway(t *testing.T) {
 // address; the attach under the gateway's key with the run key, its interval, the event
 // types and its version; the run answer valid under its schema, with no labels, proxy
 // secret or run secret, and the policy of the attach's answer; the record's first line
-// from the run key and the attach's answer; the run's events at the server, sent under
+// from the run key and the attach's answer, with Config.QoryVersion as qory_version;
+// the run's events at the server, sent under
 // the gateway's key; and a reload.
 func TestARunThroughTheGateway(t *testing.T) {
 	c := gatewayControl(t)
@@ -1101,7 +1102,7 @@ func TestARunThroughTheGateway(t *testing.T) {
 	c.attachLabels = map[string]string{"repository": "example-namespace/project"}
 	c.attachAbout = json.RawMessage(`{"title":"Fix the failing build"}`)
 	c.mu.Unlock()
-	r := startRemote(t, c, gateway.Config{Heartbeat: 5 * time.Second, Version: "v0.0.0-test"})
+	r := startRemote(t, c, gateway.Config{Heartbeat: 5 * time.Second, Version: "v0.0.0-test", QoryVersion: "0.9.0"})
 	runID := event.NewRunID()
 	key := runKeyFor(t, runID, nil)
 
@@ -1175,7 +1176,7 @@ func TestARunThroughTheGateway(t *testing.T) {
 	validEvents(t, rec)
 	first := rec[0].Data
 	if rec[0].Type != event.RunRegistered || first["workspace"] != testWorkspace || first["node_id"] != keyNode || first["instance_id"] != keyInstance ||
-		first["forager_version"] != "v0.0.0-test" || first["interval_seconds"] != float64(5) || fmt.Sprint(first["labels"]) != "map[repository:example-namespace/project]" ||
+		first["forager_version"] != "v0.0.0-test" || first["qory_version"] != "0.9.0" || first["interval_seconds"] != float64(5) || fmt.Sprint(first["labels"]) != "map[repository:example-namespace/project]" ||
 		fmt.Sprint(first["about"]) != "map[title:Fix the failing build]" {
 		t.Errorf("the record's first line %s %v", rec[0].Type, first)
 	}
@@ -1513,7 +1514,8 @@ func TestTheEndMember(t *testing.T) {
 // TestAGatewayRestartedReattaches pins a separate gateway that restarts on its
 // directory: a run it attached whose session never got its run answer, its record
 // containing its dev.qory.run.registered alone, is reclaimed, and the session's run
-// request attaches it again and opens it; a run that was live there is reopened by its
+// request attaches it again and opens it, its run.registered with no qory_version from
+// a gateway with none; a run that was live there is reopened by its
 // batch, a 202, which attaches it again, and its run request is a 409 run_attached.
 // Its attaches and its batches at the server carry the same X-Qory-Instance-Id, the
 // one its caller gives, before the restart and after.
@@ -1546,6 +1548,9 @@ func TestAGatewayRestartedReattaches(t *testing.T) {
 	rec := r.record(partial)
 	if len(rec) != 1 || rec[0].Type != event.RunRegistered || rec[0].Sequence != "0000000001" {
 		t.Errorf("the reclaimed run's record %v", types(rec))
+	}
+	if v, ok := rec[0].Data["qory_version"]; ok {
+		t.Errorf("run.registered has qory_version %v from a gateway with none", v)
 	}
 	l.r = r
 	if got := l.post(t, heartbeat(live)); got.status != http.StatusAccepted {
