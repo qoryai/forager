@@ -114,7 +114,7 @@ type Decision struct {
 	// Tool names the tool the proxy handed the request to, when the host is one a tool
 	// serves.
 	Tool string
-	// RequestID is the proxy's own id of a request or a CONNECT it read, the one a tool
+	// RequestID is the proxy's id of a request or a CONNECT it read, the one a tool
 	// is handed as [link.RequestIDHeader]; Status is the status the host or the tool
 	// answered it with, zero when nothing answered.
 	RequestID string
@@ -697,9 +697,13 @@ func (p *Proxy) SetPolicyOpening(mode policy.Mode, first, allow, deny, names []s
 // the policy in force. The reload closes a tunnel to a host that policy denies, a
 // terminated tunnel whose credentials after are other ones, or none, a tunnel the proxy
 // passes TLS through to a host after terminates, a tunnel to a host whose path rules
-// are other ones now, and a tunnel to a host r no longer opens.
+// are other ones now, and a tunnel to a host r no longer opens. The decision of a
+// tunnel the proxy does not terminate has the tunnel's request id.
 func (p *Proxy) outdated(t *tunnel, before, after *terminator, old, r *rules) (Decision, bool) {
 	d := p.decide(t.d.Method, t.d.Host, t.d.Port)
+	if !t.terminated {
+		d.RequestID = t.d.RequestID
+	}
 	switch {
 	case !d.Allowed:
 	case t.terminated && !slices.Equal(before.credentialNames(t.d.Host), after.credentialNames(t.d.Host)):

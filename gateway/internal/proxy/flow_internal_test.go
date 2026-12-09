@@ -310,6 +310,25 @@ func TestATunnelOpenAtCloseIsCut(t *testing.T) {
 	}
 }
 
+// TestATunnelAReloadClosesIsCut pins the end of a tunnel a reload closes: cut, with the
+// bytes so far, and the reload's refused record has the tunnel's request id.
+func TestATunnelAReloadClosesIsCut(t *testing.T) {
+	_, p, seen, ends := flowProxy(t)
+	openTunnel(t, p)
+	opened := seen.connected()
+	if len(opened) != 1 || opened[0].Method != http.MethodConnect {
+		t.Fatalf("the connected decisions %+v", opened)
+	}
+	refused := p.SetPolicy(policy.Enforce, nil, []string{"tunnel.example"}, nil, nil)
+	if len(refused) != 1 || refused[0].Outcome != Refused || refused[0].RequestID != opened[0].RequestID {
+		t.Errorf("the reload refused %+v; want the tunnel %s", refused, opened[0].RequestID)
+	}
+	got := ends.wait(t, 1)[0]
+	if got.id != opened[0].RequestID || got.sent != 300 || got.received != 700 || got.state != FlowCut {
+		t.Errorf("the end %+v; want %s, 300 sent, 700 received, cut", got, opened[0].RequestID)
+	}
+}
+
 // TestASwitchedRequestCountsBothWays pins a plain request to a tool that switches
 // protocols: the bytes after the switch count, each way.
 func TestASwitchedRequestCountsBothWays(t *testing.T) {

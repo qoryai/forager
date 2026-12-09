@@ -33,6 +33,9 @@ type Flow struct {
 	failed atomic.Bool
 	// connected is set once the flow's decision is handed over connected.
 	connected atomic.Bool
+	// took is the flow's time, once ended is set at its end.
+	took  atomic.Int64
+	ended atomic.Bool
 }
 
 // newFlow is the flow of the decision with the id requestID, read at start.
@@ -48,18 +51,27 @@ func (f *Flow) Sent() int64 { return f.sent.Load() }
 // relayed, or the body of the answer as the session got it.
 func (f *Flow) Received() int64 { return f.received.Load() }
 
-// Elapsed is the time since the proxy read the flow's CONNECT or request.
-func (f *Flow) Elapsed() time.Duration { return time.Since(f.start) }
+// Elapsed is the time from the proxy's read of the flow's CONNECT or request to its
+// end, or to now while it is open.
+func (f *Flow) Elapsed() time.Duration {
+	if f.ended.Load() {
+		return time.Duration(f.took.Load())
+	}
+	return time.Since(f.start)
+}
 
 // ObserveEnds hands the end of every flow whose decision was handed over [Connected]
 // to observe, once, after that decision, with its state, [FlowClosed] or [FlowCut], on
-// the goroutine that served the flow.
+// the goroutine that served the flow, before the answer's last bytes go out: observe
+// should not wait. The flow's counts and [Flow.Elapsed] no longer change.
 func (p *Proxy) ObserveEnds(observe func(*Flow, string)) { p.ends.Store(&observe) }
 
 // end hands over the end of f in state, when f's decision was handed over connected
 // and someone observes ends.
 func (p *Proxy) end(f *Flow, state string) {
 	if observe := p.ends.Load(); observe != nil && f != nil && f.connected.Load() {
+		f.took.Store(int64(time.Since(f.start)))
+		f.ended.Store(true)
 		(*observe)(f, state)
 	}
 }

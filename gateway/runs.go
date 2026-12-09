@@ -700,7 +700,7 @@ func (lr *linkRun) decide(ctx, steps context.Context, d decision, authority func
 		return nil, err
 	}
 	pol := r.Policy()
-	lr.egress = &egressLog{emit: func(typ string, data map[string]any) { lr.st.Emit(typ, data) }}
+	lr.egress = newEgressLog(func(typ string, data map[string]any) { lr.st.Emit(typ, data) }, routine.ForRun(g.report, lr.id))
 	if lr.px, err = proxy.New(pol.Policy.Egress.Mode, pol.Policy.Egress.Allow, pol.Policy.Egress.Deny, lr.observe); err != nil {
 		return nil, err
 	}
