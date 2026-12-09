@@ -130,7 +130,9 @@
       ],
       "agent_variables": [
         "AI_AGENT",
-        "CLAUDECODE"
+        "CLAUDECODE",
+        "CLAUDE_CODE_CHILD_SESSION",
+        "CLAUDE_CODE_ENTRYPOINT"
       ],
       "install_required": true,
       "resume": {
@@ -248,7 +250,9 @@
       "agent_variables": [
         "CODEX_CI",
         "CODEX_SANDBOX",
-        "CODEX_THREAD_ID"
+        "CODEX_SESSION_ID",
+        "CODEX_THREAD_ID",
+        "CODEX_VERSION"
       ],
       "install_required": false,
       "resume": {

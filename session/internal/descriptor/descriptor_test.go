@@ -803,10 +803,11 @@ func TestInstallRequiredIsListed(t *testing.T) {
 // CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC and
 // CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL to 1, CLAUDE_CODE_MAX_RETRIES to
 // 15 and DISABLE_AUTOUPDATER to 1, and nothing else, its egress_hosts is
-// api.anthropic.com alone, its agent_variables are AI_AGENT and CLAUDECODE, and its
-// install_required is true. The codex runtime's agent_variables are CODEX_CI,
-// CODEX_SANDBOX and CODEX_THREAD_ID, and its install_required is false. Every built-in
-// descriptor is one runtime, in name order.
+// api.anthropic.com alone, its agent_variables are AI_AGENT, CLAUDECODE,
+// CLAUDE_CODE_CHILD_SESSION and CLAUDE_CODE_ENTRYPOINT, and its install_required is
+// true. The codex runtime's agent_variables are CODEX_CI, CODEX_SANDBOX,
+// CODEX_SESSION_ID, CODEX_THREAD_ID and CODEX_VERSION, and its install_required is
+// false. Every built-in descriptor is one runtime, in name order.
 func TestRuntimesJSONShape(t *testing.T) {
 	b, err := fs.ReadFile(contracts.FS, descriptor.RuntimesFile)
 	if err != nil {
@@ -942,10 +943,10 @@ func TestRuntimesJSONShape(t *testing.T) {
 			t.Errorf("the claude runtime's egress_hosts is %v; want %v", hosts, want)
 		}
 		marks := strs("agent_variables", rt["agent_variables"])
-		if want := []string{"AI_AGENT", "CLAUDECODE"}; rt["name"] == "claude" && !reflect.DeepEqual(marks, want) {
+		if want := []string{"AI_AGENT", "CLAUDECODE", "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_ENTRYPOINT"}; rt["name"] == "claude" && !reflect.DeepEqual(marks, want) {
 			t.Errorf("the claude runtime's agent_variables is %v; want %v", marks, want)
 		}
-		if want := []string{"CODEX_CI", "CODEX_SANDBOX", "CODEX_THREAD_ID"}; rt["name"] == "codex" && !reflect.DeepEqual(marks, want) {
+		if want := []string{"CODEX_CI", "CODEX_SANDBOX", "CODEX_SESSION_ID", "CODEX_THREAD_ID", "CODEX_VERSION"}; rt["name"] == "codex" && !reflect.DeepEqual(marks, want) {
 			t.Errorf("the codex runtime's agent_variables is %v; want %v", marks, want)
 		}
 		declares, _ := rt["declares"].([]any)
