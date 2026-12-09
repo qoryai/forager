@@ -481,20 +481,19 @@ steps of that join start and end inside the `copy` step:
 
 - `(*session.Run).StartStep(kind, name)` writes `dev.qory.run.step_started` with the
   run's next step number, shared with each join's steps, and returns a `*session.Step`.
-  `kind` is `event.StepFetch`, `event.StepCompose`, `event.StepBuild`,
-  `event.StepPush` (host work that sends the run's commits), `event.StepMachine` (the
-  start of the machine the run runs on), `event.StepCopy` (host work that copies the
-  session's work out of the wall), `event.StepMerge` (host work that brings the change
-  up to date with its base: for a repository, a merge of the base into the change's
-  branch, or the abort of a merge left in conflict), or `event.StepCommit` (host work
-  that records what a session left in the workspace and checks it: for a repository, a
-  commit of the files the session left uncommitted; qory checks that commit). The
-  run's masker replaces each forwarder's password, each value of `OpenSpec.Masker` and
-  each server's variable value of 8 characters or more, apart from `QORY_RUN_SYSTEM`'s
-  and `QORY_RUN_REPOSITORIES`', in `name`, and a `name` that contains `qak_`, `qrk_`,
-  `qecr_`, `qecn_`, `qecp_`, `qecg_`, `qeci_` or `qecd_` is a phrase in its place. Pass
-  a `name` with no URL userinfo, token or other credential: `StartStep` writes any other
-  secret in `name` as given.
+  `kind` is `event.StepFetch`, `event.StepCompose`, `event.StepBuild`, `event.StepPush`
+  (host work that sends the run's commits), `event.StepMachine` (the start of the
+  machine the run runs on), `event.StepCopy` (host work that copies the session's work
+  out of the wall), `event.StepMerge` (host work that brings the change up to date with
+  its base: for a repository, a merge of the base into the change's branch), or
+  `event.StepCommit` (host work that records what a session left in the workspace and
+  checks it: for a repository, a commit of the files the session left uncommitted; qory
+  checks that commit). The run's masker replaces each forwarder's password, each value
+  of `OpenSpec.Masker` and each server's variable value of 8 characters or more, apart
+  from `QORY_RUN_SYSTEM`'s and `QORY_RUN_REPOSITORIES`', in `name`, and a `name` that
+  contains `qak_`, `qrk_`, `qecr_`, `qecn_`, `qecp_`, `qecg_`, `qeci_` or `qecd_` is a
+  phrase in its place. Pass a `name` with no URL userinfo, token or other credential:
+  `StartStep` writes any other secret in `name` as given.
 - `(*session.Step).Log(b)` writes the step's lines, such as what the fetch or the
   compose prints: each line is a `dev.qory.run.log` with `stream` `stderr`, the step's
   number as `step` and no `session`, cut at 4096 bytes as a session's lines on pipes
