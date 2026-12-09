@@ -247,6 +247,7 @@
       "egress_hosts": [],
       "agent_variables": [
         "CODEX_CI",
+        "CODEX_SANDBOX",
         "CODEX_THREAD_ID"
       ],
       "install_required": false,

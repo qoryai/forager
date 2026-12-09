@@ -75,8 +75,9 @@ type Descriptor struct {
 	EgressHosts []string `yaml:"egress_hosts" json:"egress_hosts,omitempty"`
 	// AgentVariables is the variables the runtime sets in the processes it starts, such
 	// as the agent's shell commands, to mark them as run by an agent, which [Runtimes]
-	// lists for a composer to remove from a run's checks. No code of this module sets or
-	// removes them. Nil when the descriptor has none.
+	// lists so that a composer can remove them from commands that must run as they would
+	// outside an agent. No code of this module sets or removes them. Empty when the
+	// descriptor has none.
 	AgentVariables []string `yaml:"agent_variables" json:"agent_variables,omitempty"`
 	// InstallRequired is true when the session starts the runtime only from a folder
 	// the caller installed it in: Join returns an error for a session of it without

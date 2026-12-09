@@ -90,10 +90,12 @@ config:
     otel.trace_exporter: none
     otel.metrics_exporter: none
     web_search: disabled
-# The variables Codex sets to mark the processes it starts as run by an agent, for a
-# composer to remove from a run's checks. 0.167.2 sets both in the shell commands the
-# agent runs: CODEX_CI to 1, CODEX_THREAD_ID to the thread's id.
-agent_variables: [CODEX_CI, CODEX_THREAD_ID]
+# Variables Codex sets to mark the processes it starts as run by an agent, for a
+# composer to remove from commands that must run as they would outside an agent. These
+# are the markers checked on 0.167.2, not a complete list. Codex sets CODEX_CI to 1 and
+# CODEX_THREAD_ID to the thread's id in the agent's shell commands, and CODEX_SANDBOX to
+# seatbelt when it sandboxes a command on macOS.
+agent_variables: [CODEX_CI, CODEX_SANDBOX, CODEX_THREAD_ID]
 # Codex writes the transcript of its session, the rollout, below CODEX_HOME, which a
 # composer sets through the launch's fixed variables: sessions/<yyyy>/<mm>/<dd>/
 # rollout-<time>-<thread id>.jsonl. codex exec resume <thread id> looks up the rollout by

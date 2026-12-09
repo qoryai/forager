@@ -692,7 +692,8 @@ func TestEgressHostsAreListed(t *testing.T) {
 
 // TestAgentVariablesAreListed pins that a descriptor's agent_variables decode and that
 // runtimes.json lists them in the descriptor's order, as [] for a descriptor with none
-// or with an empty list, and what the schema accepts: 0 to 32 variable names, each once.
+// or with an empty list, and what the schema accepts: 0 to 32 variable names, each
+// once.
 func TestAgentVariablesAreListed(t *testing.T) {
 	const head = "version: 1\nruntime: amp\ntitle: Amp\nsources: {output: {format: jsonl}}\n" +
 		"rules: [{source: output, match: {type: end}, type: dev.qory.runtime.ended, data: {reason: why}}]\n"
@@ -789,23 +790,23 @@ func TestInstallRequiredIsListed(t *testing.T) {
 
 // TestRuntimesJSONShape pins the members of runtimes.json a server reads: version and
 // runtimes; per runtime its name, title, reserves, denies, credential_files, declares,
-// one_of, fixed, egress_hosts, agent_variables and install_required, every one
-// present, fixed an object of strings and install_required a boolean; per declaration
-// id, title, name, hosts,
-// auth with its scheme, the header of a header scheme and the username of a basic scheme, and paths
-// when it has some; per group id, required and of; model when the descriptor has
-// one, with formats, model, endpoint with exactly one of its variable and its setting,
-// keys whose auth has no account_header or account_claim, and optionally effort, with run
-// and optionally agent, each place being exactly one of flag, setting and variable, and
-// optionally overrides; and resume when the descriptor has one, with its prefix and its
-// path alone. The claude runtime has a model with overrides, its resume's prefix and path, and its fixed
-// sets CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC and
-// CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL to 1, CLAUDE_CODE_MAX_RETRIES
-// to 15 and DISABLE_AUTOUPDATER to 1, and nothing else, its egress_hosts is
+// one_of, fixed, egress_hosts, agent_variables and install_required, every one present,
+// fixed an object of strings and install_required a boolean; per declaration id, title,
+// name, hosts, auth with its scheme, the header of a header scheme and the username of
+// a basic scheme, and paths when it has some; per group id, required and of; model when
+// the descriptor has one, with formats, model, endpoint with exactly one of its
+// variable and its setting, keys whose auth has no account_header or account_claim, and
+// optionally effort, with run and optionally agent, each place being exactly one of
+// flag, setting and variable, and optionally overrides; and resume when the descriptor
+// has one, with its prefix and its path alone. The claude runtime has a model with
+// overrides, its resume's prefix and path, and its fixed sets
+// CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC and
+// CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL to 1, CLAUDE_CODE_MAX_RETRIES to
+// 15 and DISABLE_AUTOUPDATER to 1, and nothing else, its egress_hosts is
 // api.anthropic.com alone, its agent_variables are AI_AGENT and CLAUDECODE, and its
-// install_required is true. The codex runtime's agent_variables are CODEX_CI and
-// CODEX_THREAD_ID, and its install_required is false. Every built-in descriptor is one
-// runtime, in name order.
+// install_required is true. The codex runtime's agent_variables are CODEX_CI,
+// CODEX_SANDBOX and CODEX_THREAD_ID, and its install_required is false. Every built-in
+// descriptor is one runtime, in name order.
 func TestRuntimesJSONShape(t *testing.T) {
 	b, err := fs.ReadFile(contracts.FS, descriptor.RuntimesFile)
 	if err != nil {
@@ -944,7 +945,7 @@ func TestRuntimesJSONShape(t *testing.T) {
 		if want := []string{"AI_AGENT", "CLAUDECODE"}; rt["name"] == "claude" && !reflect.DeepEqual(marks, want) {
 			t.Errorf("the claude runtime's agent_variables is %v; want %v", marks, want)
 		}
-		if want := []string{"CODEX_CI", "CODEX_THREAD_ID"}; rt["name"] == "codex" && !reflect.DeepEqual(marks, want) {
+		if want := []string{"CODEX_CI", "CODEX_SANDBOX", "CODEX_THREAD_ID"}; rt["name"] == "codex" && !reflect.DeepEqual(marks, want) {
 			t.Errorf("the codex runtime's agent_variables is %v; want %v", marks, want)
 		}
 		declares, _ := rt["declares"].([]any)

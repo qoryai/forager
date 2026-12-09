@@ -163,9 +163,10 @@ fixed:
 # The hosts Claude Code needs to reach, for a server to allow for a run. A machine's
 # policy can still block them.
 egress_hosts: [api.anthropic.com]
-# The variables Claude Code sets to mark the processes it starts as run by an agent,
-# for a composer to remove from a run's checks. 2.1.316 and 2.1.337 set both in the
-# shell commands the agent runs: CLAUDECODE to 1, AI_AGENT to a value with the version.
+# Variables Claude Code sets to mark the processes it starts as run by an agent, for a
+# composer to remove from commands that must run as they would outside an agent. These
+# are the markers checked on 2.1.316 and 2.1.337, not a complete list. Both set
+# CLAUDECODE to 1 and AI_AGENT to a value with the version in the Bash tool's commands.
 agent_variables: [AI_AGENT, CLAUDECODE]
 # The session starts Claude Code only from the folder of SessionSpec.RuntimeInstall,
 # and Join returns an error for a session of it without one.
