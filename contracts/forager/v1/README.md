@@ -2643,17 +2643,17 @@ do. A check that refuses the work also fails the step, and the run ends, and its
 session also fails the `commit` step, before anything is recorded. After a session that
 resolves a base conflict, the `commit` step's commit can close the merge (two parents)
 or leave it open. It is a `commit` step either way. After each session the order is
-`commit`, then `merge`, then `push`. When the `commit` step fails, no `merge` or `push`
-step follows it. A run that builds its image writes one `build_join` step around its
-build join, before any other join: from before the build join's request until the build
-session has exited. Its name is `build join`, its lines are the build session's output,
-as `dev.qory.run.log` events with `step` and no `session`, and its `exit_code` is the
-build session's exit status, `-1` for none. It ends `succeeded` on `0`, `cancelled` when
-the run was closed, the time limit or the caller stopped the build session, and `failed`
-otherwise, also for a join the gateway or the session's checks refused, with the
-failure's line first. The build join writes no other step and no session event. Its
-`dev.qory.run.step_exited` ends the build join at the gateway (§The gateway's link, The
-build join). Each other join writes its steps:
+`commit`, then `merge`, then `push`. No `push` follows a failed `commit` step. A `merge`
+step that aborts an open merge may. A run that builds its image writes one `build_join`
+step around its build join, before any other join: from before the build join's request
+until the build session has exited. Its name is `build join`, its lines are the build
+session's output, as `dev.qory.run.log` events with `step` and no `session`, and its
+`exit_code` is the build session's exit status, `-1` for none. It ends `succeeded` on
+`0`, `cancelled` when the run was closed, the time limit or the caller stopped the build
+session, and `failed` otherwise, also for a join the gateway or the session's checks
+refused, with the failure's line first. The build join writes no other step and no
+session event. Its `dev.qory.run.step_exited` ends the build join at the gateway (§The
+gateway's link, The build join). Each other join writes its steps:
 
 1. **The join step**, `join`, with the name `join session <n>`, the number the gateway
    gives the next join. It spans the join request and the session's checks, and ends right

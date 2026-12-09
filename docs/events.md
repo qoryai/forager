@@ -294,8 +294,8 @@ a time, apart from a join during a `copy` step:
   the session also fails the `commit` step, before anything is recorded. After a session
   that resolves a base conflict, the `commit` step's commit can close the merge (two
   parents) or leave it open. It is a `commit` step either way. After each session the
-  order is `commit`, then `merge`, then `push`. When the `commit` step fails, no `merge`
-  or `push` step follows it.
+  order is `commit`, then `merge`, then `push`. No `push` follows a failed `commit` step.
+  A `merge` step that aborts an open merge may.
 - A run that builds its image writes one `build_join` step around its build join: from
   before the build join's request until the build session has exited. Its
   `dev.qory.run.step_exited` ends the build join at the gateway, and only then may the

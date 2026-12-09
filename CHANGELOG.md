@@ -1063,10 +1063,11 @@ release may change what an existing document does, and says so under Upgrading.
   A commit that cannot be made fails as other host steps do. A check that refuses the
   work also fails the step, and the run ends, and its `dev.qory.run.exited` has the
   check's `reason`. A fault that the harness reported in the session also fails the
-  `commit` step, before anything is recorded. When the `commit` step fails, no `merge`
-  or `push` step follows it. After a session that resolves a base conflict, the `commit`
-  step's commit can close the merge (two parents) or leave it open. It is a `commit`
-  step either way. After each session the order is `commit`, then `merge`, then `push`.
+  `commit` step, before anything is recorded. No `push` follows a failed `commit` step.
+  A `merge` step that aborts an open merge may. After a session that resolves a base
+  conflict, the `commit` step's commit can close the merge (two parents) or leave it
+  open. It is a `commit` step either way. After each session the order is `commit`,
+  then `merge`, then `push`.
   `(*session.Run).StartStep` accepts it as it accepts `fetch` and `merge`, and the host
   proxy opens during it. `fixtures/link/link-batch-commit-step.json` is a batch with a
   `commit`, a `merge` and a `push` step after a `dev.qory.session.exited`, before the
