@@ -294,6 +294,10 @@ func Source(runID string) string {
 	return "urn:qory:run:" + runID
 }
 
+// TimeLayout is the layout of an event's time and of started_at on
+// dev.qory.run.step_started: RFC 3339 with milliseconds, for a time in UTC.
+const TimeLayout = "2006-01-02T15:04:05.000Z07:00"
+
 // Emitter makes the events of one run. It is safe for concurrent use; the sequence is
 // handed out under a lock in the order Make is called.
 type Emitter struct {
@@ -341,7 +345,7 @@ func (e *Emitter) Unnumbered(typ string, data any) *Event {
 		Source:      Source(e.runID),
 		Type:        typ,
 		Subject:     e.runID,
-		Time:        e.now().UTC().Format("2006-01-02T15:04:05.000Z07:00"),
+		Time:        e.now().UTC().Format(TimeLayout),
 		DataSchema:  DataSchema(typ),
 		Data:        data,
 	}

@@ -159,9 +159,11 @@ type Run struct {
 	closed         bool
 	sessionApplied map[string]any
 	// steps is the number of the run's last step, host steps and Join's alike, and
-	// hostStep the host step open, nil for none.
+	// hostStep the host step open, nil for none. lastEnd is the end of the step that
+	// ended last, zero before one: [Run.StartStepAt] starts no step before it.
 	steps    int
 	hostStep *Step
+	lastEnd  time.Time
 	// imageStep is the number of the step that fetched the run's image by reference, 0
 	// until one did.
 	imageStep int

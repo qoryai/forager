@@ -295,8 +295,9 @@ func namedSchema(s map[string]*jsonschema.Schema, f string) string {
 // the wall's refusal's code, and one of a run closed with no session, a batch of a
 // setup step after a run.started with machine and setup, a batch of a build step and
 // the run's run.built, a batch of a push step after a session.exited and before the
-// run.exited, a batch of a machine step right after the run.started, a batch of a
-// merge step right after the run.started, a batch of a commit, a merge and a push step
+// run.exited, a batch of a machine step right after the run.started, one whose
+// step_started has a started_at before the run.started's time, a batch of a merge step
+// right after the run.started, a batch of a commit, a merge and a push step
 // after a session.exited and before the run.exited, a batch of a session with no
 // runtime, with bare, a join request with and without model_provider_credential_name
 // and a build join's, a join answer with and without model_provider_credential_name

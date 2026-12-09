@@ -39,7 +39,7 @@ type Step struct {
 // apart from QORY_RUN_SYSTEM's and QORY_RUN_REPOSITORIES', in name, and a name that
 // contains qak_, qrk_, qecr_, qecn_, qecp_, qecg_, qeci_ or qecd_ in any case is a
 // phrase in its place, as accesskey.ShownValue gives it. Write the step's lines with
-// [Step.Log], and end it with [Step.Exit].
+// [Step.Log], and end it with [Step.Exit] or [Step.ExitAt].
 //
 // An error means nothing is written: the kind is not fetch, compose, build, push,
 // machine, copy, merge or commit, the name is empty, a session of the run is running,
@@ -59,7 +59,24 @@ type Step struct {
 // qecp_, qecg_, qeci_ or qecd_; any other secret in name is written as given. The run's
 // masker replaces the run's secrets in the errors of StartStep, [Step.Log] and
 // [Step.Exit], as in Open's.
-func (r *Run) StartStep(kind, name string) (_ *Step, err error) {
+func (r *Run) StartStep(kind, name string) (*Step, error) {
+	return r.startHostStep(kind, name, time.Time{}, false)
+}
+
+// StartStepAt is [Run.StartStep] for a step that started at at, before the call, such
+// as the start of the machine that the caller reads from a file the machine wrote. Its
+// dev.qory.run.step_started has at as started_at, and its duration_ms counts from at.
+//
+// An error means nothing is written: any error of StartStep, an at after this
+// machine's clock, an at before the end of the step before it, or, for any step but
+// the run's first, an at before the run's open. The run's first step may start before
+// the open.
+func (r *Run) StartStepAt(kind, name string, at time.Time) (*Step, error) {
+	return r.startHostStep(kind, name, at, true)
+}
+
+// startHostStep is StartStep, or with given true StartStepAt with at.
+func (r *Run) startHostStep(kind, name string, at time.Time, given bool) (_ *Step, err error) {
 	defer func() { err = maskError(r.masker, err) }()
 	if kind != event.StepFetch && kind != event.StepCompose && kind != event.StepBuild && kind != event.StepPush && kind != event.StepMachine && kind != event.StepCopy && kind != event.StepMerge && kind != event.StepCommit {
 		return nil, fmt.Errorf("Start a host step of kind fetch, compose, build, push, machine, copy, merge or commit.\nThe kind %s is not one of them: Join writes the join, image, wall, setup and after steps.", accesskey.ShownValue(kind, true))
@@ -77,7 +94,20 @@ func (r *Run) StartStep(kind, name string) (_ *Step, err error) {
 	if r.hostStep != nil {
 		return nil, fmt.Errorf("exit step %d before the next host step starts: one host step is open at a time", r.hostStep.n)
 	}
-	r.hostStep = r.startStep(kind, name)
+	if !given {
+		r.hostStep = r.startStep(kind, name)
+		return r.hostStep, nil
+	}
+	now := time.Now()
+	switch {
+	case at.After(now):
+		return nil, fmt.Errorf("start the step at a time that has passed: %s is after this machine's clock, %s", shownTime(at), shownTime(now))
+	case r.steps > 0 && at.Before(r.lastEnd):
+		return nil, fmt.Errorf("start the step at the end of step %d or later: %s is before that end, %s", r.steps, shownTime(at), shownTime(r.lastEnd))
+	case r.steps > 0 && at.Before(r.startedAt):
+		return nil, fmt.Errorf("start the step at the run's open or later: %s is before the open, %s", shownTime(at), shownTime(r.startedAt))
+	}
+	r.hostStep = r.startStepFrom(kind, name, at, true)
 	return r.hostStep, nil
 }
 
@@ -114,12 +144,26 @@ func (s *Step) Log(b []byte) (err error) {
 // Exit ends the step and writes its dev.qory.run.step_exited, with state, one of
 // event.StateSucceeded, event.StateFailed and event.StateCancelled, exitCode, the exit
 // status of the step's process or -1 when it has none, and duration_ms, the time from
-// [Run.StartStep] to Exit.
+// the step's start to Exit: from [Run.StartStep], or from the at of [Run.StartStepAt].
 //
 // An error means nothing is written: the state is not one of the three, exitCode is
 // below -1, the step exited already, a session of the run is running, or the run is
 // closed, whose [Run.Close] ended the step as cancelled.
-func (s *Step) Exit(state string, exitCode int) (err error) {
+func (s *Step) Exit(state string, exitCode int) error {
+	return s.exit(state, exitCode, time.Time{}, false)
+}
+
+// ExitAt is [Step.Exit] for a step that ended at at, before the call: duration_ms is
+// the time from the step's start to at.
+//
+// An error means nothing is written and the step stays open: any error of Exit, an at
+// after this machine's clock, or an at before the step's start.
+func (s *Step) ExitAt(state string, exitCode int, at time.Time) error {
+	return s.exit(state, exitCode, at, true)
+}
+
+// exit is Exit, or with given true ExitAt with at.
+func (s *Step) exit(state string, exitCode int, at time.Time, given bool) (err error) {
 	r := s.r
 	defer func() { err = maskError(r.masker, err) }()
 	if !event.IsStepState(state) {
@@ -138,16 +182,36 @@ func (s *Step) Exit(state string, exitCode int) (err error) {
 	if r.closed {
 		return fmt.Errorf("open a new run for the host work: the run is closed")
 	}
-	s.end(state, exitCode)
+	end := time.Now()
+	if given {
+		switch {
+		case at.After(end):
+			return fmt.Errorf("exit step %d at a time that has passed: %s is after this machine's clock, %s", s.n, shownTime(at), shownTime(end))
+		case at.Before(s.start):
+			return fmt.Errorf("exit step %d at its start or later: %s is before its start, %s", s.n, shownTime(at), shownTime(s.start))
+		}
+		end = at
+	}
+	s.endAt(state, exitCode, "", end)
 	return nil
 }
 
 // startStep writes the dev.qory.run.step_started of the run's next step, with name
 // as [Run.stepName] shows it, and returns the step.
 func (r *Run) startStep(kind, name string) *Step {
+	return r.startStepFrom(kind, name, time.Now(), false)
+}
+
+// startStepFrom is startStep for a step that started at start; with given true the
+// step_started has start as started_at.
+func (r *Run) startStepFrom(kind, name string, start time.Time, given bool) *Step {
 	r.steps++
-	s := &Step{r: r, n: r.steps, kind: kind, start: time.Now()}
-	r.post(event.StepStarted, map[string]any{"step": s.n, "name": r.stepName(name), "kind": kind})
+	s := &Step{r: r, n: r.steps, kind: kind, start: start}
+	started := map[string]any{"step": s.n, "name": r.stepName(name), "kind": kind}
+	if given {
+		started["started_at"] = shownTime(start)
+	}
+	r.post(event.StepStarted, started)
 	return s
 }
 
@@ -157,6 +221,12 @@ func (s *Step) end(state string, exitCode int) { s.endWith(state, exitCode, "") 
 
 // endWith is end with reason, the step_exited's reason, left out when empty.
 func (s *Step) endWith(state string, exitCode int, reason string) {
+	s.endAt(state, exitCode, reason, time.Now())
+}
+
+// endAt is endWith for a step that ended at end: duration_ms is the time from the
+// step's start to end, and end is the run's lastEnd.
+func (s *Step) endAt(state string, exitCode int, reason string, end time.Time) {
 	if s.exited {
 		return
 	}
@@ -164,12 +234,16 @@ func (s *Step) endWith(state string, exitCode int, reason string) {
 	if s.r.hostStep == s {
 		s.r.hostStep = nil
 	}
-	exited := map[string]any{"step": s.n, "state": state, "exit_code": exitCode, "duration_ms": time.Since(s.start).Milliseconds()}
+	s.r.lastEnd = end
+	exited := map[string]any{"step": s.n, "state": state, "exit_code": exitCode, "duration_ms": end.Sub(s.start).Milliseconds()}
 	if reason != "" {
 		exited["reason"] = reason
 	}
 	s.r.post(event.StepExited, exited)
 }
+
+// shownTime is t as an event has a time: RFC 3339 in UTC, with milliseconds.
+func shownTime(t time.Time) string { return t.UTC().Format(event.TimeLayout) }
 
 // stepName is name as a step's dev.qory.run.step_started has it: the run's masker replaces
 // the run's secrets in it, then a name that contains qak_, qrk_, qecr_, qecn_,

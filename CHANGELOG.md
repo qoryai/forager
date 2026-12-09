@@ -169,6 +169,10 @@ release may change what an existing document does, and says so under Upgrading.
 - Update a separate gateway before a run sends a `commit` step: an older gateway answers
   that batch with `400` and ends the run `failed` with `batch_refused`. Then copy the
   updated `contracts/forager/v1/events/run.step_started.schema.json`.
+- Update a separate gateway before a run sends `started_at` on
+  `dev.qory.run.step_started`: an older gateway answers that batch with `400` and ends
+  the run `failed` with `batch_refused`. Then copy the updated
+  `contracts/forager/v1/events/run.step_started.schema.json`.
 - Remove a stray `{` or `}` from the paths of `egress.paths`, of a credential's `paths`,
   of an apply item's `paths` and of an API credential's `paths`: a `{` or `}` outside a
   segment written exactly `{}` fails validation from this change, where before it was a
@@ -1085,6 +1089,17 @@ release may change what an existing document does, and says so under Upgrading.
   proxy opens during it. `fixtures/link/link-batch-commit-step.json` is a batch with a
   `commit`, a `merge` and a `push` step after a `dev.qory.session.exited`, before the
   `dev.qory.run.exited`. The contract stays at revision 1.
+- `started_at` in `dev.qory.run.step_started`, optional: the step's start, RFC 3339 in
+  UTC with milliseconds, for a step that started before its event was written, such as
+  the start of the machine. `(*session.Run).StartStepAt(kind, name, at)` writes it, and
+  `(*session.Step).ExitAt(state, exitCode, at)` ends a step at `at`; `duration_ms`
+  counts from `started_at`. Before this change a `machine` step that the caller wrote
+  after the fact had a `duration_ms` near 0. Only the run's first step may start before
+  the run opened. `StartStepAt` and `ExitAt` return an error and write nothing for an
+  `at` after this machine's clock, an end before the step's start, or a start before
+  the end of the step before it. `fixtures/link/link-batch-machine-step-started-at.json`
+  is a batch with a `machine` step whose `started_at` is before the time of
+  `dev.qory.run.started`. The contract stays at revision 1.
 - `step` in `dev.qory.run.log`: the number of the step whose line the chunk is,
   between that step's `dev.qory.run.step_started` and `dev.qory.run.step_exited`. The
   member is optional, and a line outside every step has none. A session's chunk has

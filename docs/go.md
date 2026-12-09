@@ -495,6 +495,10 @@ steps of that join start and end inside the `copy` step:
   `qecr_`, `qecn_`, `qecp_`, `qecg_`, `qeci_` or `qecd_` is a phrase in its place. Pass
   a `name` with no URL userinfo, token or other credential: `StartStep` writes any other
   secret in `name` as given.
+- `(*session.Run).StartStepAt(kind, name, at)` is `StartStep` for a step that started
+  at `at`, before the call, such as the start of the machine. Its
+  `dev.qory.run.step_started` has `at` as `started_at`, in RFC 3339 and UTC with
+  milliseconds. Only the run's first step may start before the run opened.
 - `(*session.Step).Log(b)` writes the step's lines, such as what the fetch or the
   compose prints: each line is a `dev.qory.run.log` with `stream` `stderr`, the step's
   number as `step` and no `session`, cut at 4096 bytes as a session's lines on pipes
@@ -508,7 +512,9 @@ steps of that join start and end inside the `copy` step:
 - `(*session.Step).Exit(state, exitCode)` writes `dev.qory.run.step_exited` with
   `state`, `succeeded`, `failed` or `cancelled`, `exitCode`, the exit status of the
   step's process or `-1` when it has none, and `duration_ms`, which Forager measures
-  from `StartStep`.
+  from `StartStep`, or from `StartStepAt`'s `at`.
+- `(*session.Step).ExitAt(state, exitCode, at)` is `Exit` for a step that ended at
+  `at`, before the call: `duration_ms` is the time from the step's start to `at`.
 - `Close` ends a step still open `cancelled` with `-1` before `dev.qory.run.exited`.
 
 Start a step before the first `Join`, between two `Join`s, or after the last `Join`
@@ -524,6 +530,11 @@ returns and before `Close`. Each error starts with the fix, and writes nothing:
 | `Log`, `Exit` | while a `Join` runs, such as the `Join` of a session with no runtime during a `copy` step | `write step 1's lines after Join returns: a session of the run is still running`, `exit step 1 after Join returns: a session of the run is still running` |
 | `Exit` | a state outside the three | `exit the step with succeeded, failed or cancelled, not "skipped"` |
 | `Log`, `Exit` | after the step exited | `start a new step for these lines: step 1 exited`, `start a new step: step 1 exited already` |
+| `StartStepAt` | an `at` after this machine's clock | `start the step at a time that has passed: 2026-12-09T10:00:00.000Z is after this machine's clock, 2026-12-09T09:00:00.000Z` |
+| `StartStepAt` | an `at` before the end of step 1 | `start the step at the end of step 1 or later: 2026-12-09T08:59:00.000Z is before that end, 2026-12-09T08:59:30.000Z` |
+| `StartStepAt` | an `at` before the run's open, for any step but the first | `start the step at the run's open or later: 2026-12-09T08:59:40.000Z is before the open, 2026-12-09T09:00:00.000Z` |
+| `ExitAt` | an `at` after this machine's clock | `exit step 1 at a time that has passed: 2026-12-09T10:00:00.000Z is after this machine's clock, 2026-12-09T09:00:00.000Z` |
+| `ExitAt` | an `at` before the step's start | `exit step 1 at its start or later: 2026-12-09T08:58:00.000Z is before its start, 2026-12-09T08:58:30.000Z` |
 
 ```go
 step, err := run.StartStep(event.StepFetch, "fetch github.com/example-org/app")
