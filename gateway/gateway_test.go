@@ -392,11 +392,11 @@ func TestTheSharedProxyServesARunBySecret(t *testing.T) {
 	}
 	h.close()
 	lines := h.record(runID)
-	if want := []string{event.RunStarted, event.PolicyApplied, event.RunEgress, event.RunEgress, event.RunExited}; !slices.Equal(types(lines), want) {
+	if want := []string{event.RunStarted, event.PolicyApplied, event.RunEgress, event.RunEgressEnded, event.RunEgress, event.RunExited}; !slices.Equal(types(lines), want) {
 		t.Fatalf("record %v", types(lines))
 	}
-	if lines[2].Data["host"] != "127.0.0.1" || lines[2].Data["decision"] != "allowed" || lines[3].Data["host"] != "denied.example" || lines[3].Data["decision"] != "denied" {
-		t.Errorf("egress %v %v", lines[2].Data, lines[3].Data)
+	if lines[2].Data["host"] != "127.0.0.1" || lines[2].Data["decision"] != "allowed" || lines[4].Data["host"] != "denied.example" || lines[4].Data["decision"] != "denied" {
+		t.Errorf("egress %v %v", lines[2].Data, lines[4].Data)
 	}
 	// The run ended: its secret is refused now.
 	if _, err := c.Get(origin.URL); err == nil {

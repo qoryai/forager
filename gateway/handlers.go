@@ -539,9 +539,10 @@ func (g *Gateway) batch(s *side, w http.ResponseWriter, r *http.Request) {
 	}
 	shownStarted(evs)
 	if closes(evs) {
-		// The session closes the run: each write still open ends cut before the
-		// session's final event, as at the gateway's end of the run.
+		// The session closes the run: each write and each connection still open ends
+		// cut before the session's final event, as at the gateway's end of the run.
 		lr.writes.cutOpen()
+		lr.egress.cutOpen()
 	}
 	if _, err := lr.st.Accept(evs); err != nil {
 		if end, ended := lr.gone(); ended {
@@ -810,7 +811,7 @@ func (lr *linkRun) check(body []byte, evs []event.Event) string {
 			}
 		}
 		switch ev.Type {
-		case event.RunRegistered, event.RunTargetWrite:
+		case event.RunRegistered, event.RunTargetWrite, event.RunEgressEnded:
 			return "an event of a type the gateway writes"
 		case event.RunEgress:
 			if why := sessionEgress(data); why != "" {

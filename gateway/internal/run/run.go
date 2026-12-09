@@ -1675,6 +1675,12 @@ func TargetWrite(w proxy.Write) map[string]any {
 	return data
 }
 
+// EgressEnded is the data of the dev.qory.run.egress_ended of the flow f, ended in
+// state now: its bytes so far and its time since the proxy read it.
+func EgressEnded(f *proxy.Flow, state string) map[string]any {
+	return map[string]any{"request_id": f.RequestID, "sent_bytes": f.Sent(), "received_bytes": f.Received(), "duration_ms": f.Elapsed().Milliseconds(), "state": state}
+}
+
 // defaultOf is the default model provider credential of held, empty when held is nil or
 // has none.
 func defaultOf(held *credential.Held) string {

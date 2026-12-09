@@ -817,9 +817,9 @@ func TestTheRecordFollowsTheHostsTheBuildJoinTerminates(t *testing.T) {
 		t.Errorf("the policy_applied after the build join: %d %s", got.status, got.body)
 	}
 	b.token(t, b.p.client(t, b.e, link.RelayLine(b.key)))
-	eventually(t, "the token request's run.egress", func() bool {
+	eventually(t, "the token request's run.egress and its end", func() bool {
 		rec := b.p.r.record(b.id)
-		return len(rec) > 0 && rec[len(rec)-1].Type == event.RunEgress
+		return len(rec) > 0 && rec[len(rec)-1].Type == event.RunEgressEnded
 	})
 	rec := b.p.r.record(b.id)
 	var kinds []string

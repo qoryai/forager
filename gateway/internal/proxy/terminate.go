@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/qoryai/forager/accesskey"
 	"github.com/qoryai/forager/gateway/internal/routine"
@@ -505,6 +506,7 @@ func (t *terminator) serve(ctx context.Context, client net.Conn, d Decision, aut
 			if d, ok := settle(resp.Request, resp, nil); ok {
 				t.p.observe(d)
 			}
+			countSwitch(resp)
 			// After the request's record, before the answer is changed or withheld.
 			writeOf(resp.Request).answer(resp)
 			name, ok := resp.Request.Context().Value(keyedKey{}).(string)
@@ -543,6 +545,7 @@ func (t *terminator) serve(ctx context.Context, client net.Conn, d Decision, aut
 		// of the requests in it, and a host the reload denies is refused here before the
 		// reload closes the connection. The host's decision takes no token and no
 		// connection, and is recorded only with the request.
+		start := time.Now()
 		rated := t.p.take(r.Context())
 		now := t.p.decide(d.Method, d.Host, d.Port)
 		req := d
@@ -666,6 +669,7 @@ func (t *terminator) serve(ctx context.Context, client net.Conn, d Decision, aut
 				return
 			}
 		}
+		req.Flow = newFlow(req.RequestID, start)
 		if tl != nil {
 			t.toTool(w, r, req, tl)
 			return
@@ -687,11 +691,14 @@ func (t *terminator) serve(ctx context.Context, client net.Conn, d Decision, aut
 				ctx = t.p.withResend(ctx, r, group, c, creds, clean, scan)
 			}
 		}
-		if mask == nil {
-			rp.ServeHTTP(w, r.WithContext(ctx))
-			return
-		}
-		serveMasked(rp, w, r.WithContext(ctx), mask)
+		// What the session got is counted, outside the masking.
+		t.p.serveFlow(req.Flow, w, r.WithContext(ctx), func(w http.ResponseWriter, r *http.Request) {
+			if mask == nil {
+				rp.ServeHTTP(w, r)
+				return
+			}
+			serveMasked(rp, w, r, mask)
+		})
 	})
 	ln := &once{conn: conn, done: make(chan struct{})}
 	srv := &http.Server{Handler: routine.Handler(t.p.reportPanic, handler), ReadHeaderTimeout: t.p.srv.ReadHeaderTimeout, ConnState: func(_ net.Conn, s http.ConnState) {
@@ -940,9 +947,13 @@ func (p *Proxy) TrustUpstream(roots *x509.CertPool) {
 	p.upstreamTLS = &tls.Config{RootCAs: roots}
 }
 
-// failed records a request whose host or tool was not reached, and answers it.
+// failed records a request whose host or tool was not reached, and answers it. A
+// request that failed after the dial ends cut.
 func (t *terminator) failed(w http.ResponseWriter, r *http.Request, err error) {
 	if d, ok := settle(r, nil, err); ok {
+		if d.Outcome == Connected && d.Flow != nil {
+			d.Flow.failed.Store(true)
+		}
 		t.p.observe(d)
 		if !d.Allowed {
 			deny(w, d)
@@ -1000,11 +1011,12 @@ func (t *terminator) toTool(w http.ResponseWriter, r *http.Request, d Decision, 
 			if d, ok := settle(resp.Request, resp, nil); ok {
 				t.p.observe(d)
 			}
+			countSwitch(resp)
 			return nil
 		},
 	}
 	ctx := context.WithValue(r.Context(), pendingKey{}, &pending{d: d})
-	rp.ServeHTTP(w, r.WithContext(ctx))
+	t.p.serveFlow(d.Flow, w, r.WithContext(ctx), rp.ServeHTTP)
 }
 
 // proxys reports whether a header's name is one of the proxy's to set: its prefix in

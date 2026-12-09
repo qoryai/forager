@@ -344,6 +344,32 @@ func TestTargetWritesKeepTheirPlaceWithEgress(t *testing.T) {
 	}
 }
 
+// TestEgressEndsKeepTheirPlaceWithEgress pins a run.egress_ended as a run.egress is
+// held: one before run.started waits for it, and one under a Hold waits with the
+// egress of the hold, so a connection's end follows its egress.
+func TestEgressEndsKeepTheirPlaceWithEgress(t *testing.T) {
+	s := New(Config{Dir: t.TempDir()})
+	runID := event.NewRunID()
+	r, _ := s.Open(runID)
+	r.Emit(event.RunEgress, egress("one.example"))
+	r.Emit(event.RunEgressEnded, map[string]any{"state": "closed"})
+	r.Accept([]event.Event{sessionEvent(runID, event.RunStarted, map[string]any{}), sessionEvent(runID, event.PolicyApplied, map[string]any{"digest": "a"})})
+	h := r.Hold()
+	// A reload closed a tunnel: its end, then the record of its close, put first.
+	r.Emit(event.RunEgressEnded, map[string]any{"state": "cut"})
+	r.Await(h, appliedDigest("b"), event.RunEgress, egress("two.example"))
+	r.Accept([]event.Event{
+		sessionEvent(runID, event.RunLog, map[string]any{}),
+		sessionEvent(runID, event.PolicyApplied, map[string]any{"digest": "b"}),
+	})
+	r.Close(context.Background())
+	rec := readRecord(t, r.Dir())
+	contiguous(t, runID, rec)
+	if got := strings.Join(types(rec), " "); got != "run.started run.policy_applied run.egress run.egress_ended run.log run.policy_applied run.egress run.egress_ended" {
+		t.Errorf("the record: %s", got)
+	}
+}
+
 // appliedDigest matches a run.policy_applied of that digest.
 func appliedDigest(digest string) func(*event.Event) bool {
 	return func(ev *event.Event) bool {

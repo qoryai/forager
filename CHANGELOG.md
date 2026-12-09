@@ -211,6 +211,8 @@ release may change what an existing document does, and says so under Upgrading.
   and ends the run `batch_refused`. A gateway with this change accepts the batches
   of older sessions. A control plane reads the three codes in `reason` of
   `dev.qory.run.exited` as it reads `image_missing`.
+- Accept `dev.qory.run.egress_ended` where you check event types against a list: the
+  gateway writes it in every run with a connection.
 - Remove `session`, `line`, `truncated` and `summary` from the `data` of a descriptor's
   rules: the descriptor schema refuses a rule that maps one, since the session sets them.
 - Read `runtime_version` of `dev.qory.session.started` as the version of the runtime the
@@ -775,6 +777,13 @@ release may change what an existing document does, and says so under Upgrading.
   it ends, before `dev.qory.run.exited`. `request_id` is that of the request's
   `dev.qory.run.egress`. A link batch with the type is refused, as one with
   `dev.qory.run.egress` is. README §The events, Writes to a target.
+- `dev.qory.run.egress_ended`, with `request_id`, `sent_bytes`, `received_bytes`,
+  `duration_ms` and `state`, `closed` or `cut`: the end of a connection or a request
+  whose `dev.qory.run.egress` is `connected`, one each, after it and before
+  `dev.qory.run.exited`. The bytes are counted from the session's side. A connection
+  still open at the run's end is `cut`, with the bytes so far. A `CONNECT`'s
+  `dev.qory.run.egress` has a `request_id` too. A link batch with the type is refused.
+  `event.RunEgressEnded` is the type. README §The events, Ends of connections.
 - Several model keys per run. The API credentials with one `group` value are one key
   group, in the order of `credentials`. The keys of a group share the placeholder of the
   group's first key, and the proxy sets one of them, the group's active key. The proxy keeps a copy of each request body

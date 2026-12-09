@@ -114,11 +114,14 @@ type Decision struct {
 	// Tool names the tool the proxy handed the request to, when the host is one a tool
 	// serves.
 	Tool string
-	// RequestID is the proxy's own id of a request it read, the one a tool is handed as
-	// [link.RequestIDHeader]; Status is the status the host or the tool answered it with,
-	// zero when nothing answered.
+	// RequestID is the proxy's own id of a request or a CONNECT it read, the one a tool
+	// is handed as [link.RequestIDHeader]; Status is the status the host or the tool
+	// answered it with, zero when nothing answered.
 	RequestID string
 	Status    int
+	// Flow counts the bytes of a connection or a request that may connect, and is nil
+	// for any other; one connected gets its end ([Proxy.ObserveEnds]).
+	Flow *Flow
 	// Channel is [ChannelRunAPI] for a decision of the run API's route, and empty for
 	// any other.
 	Channel string
@@ -209,6 +212,8 @@ type Proxy struct {
 	// writes, when set, gets each state of each git push the proxy reads
 	// ([Proxy.ObserveWrites]).
 	writes atomic.Pointer[func(Write)]
+	// ends, when set, gets the end of each flow ([Proxy.ObserveEnds]).
+	ends atomic.Pointer[func(*Flow, string)]
 }
 
 // tunnel is one open connection: the decision that opened it and the ends to close.
@@ -293,7 +298,13 @@ func newProxy(mode policy.Mode, allow, deny []string, observe func(Decision)) (*
 	if err := mode.Validate(); err != nil {
 		return nil, err
 	}
-	p := &Proxy{observe: observe, tunnels: map[*tunnel]struct{}{}, dialled: map[*namedConn]struct{}{}}
+	// A flow whose decision is handed over connected gets its end ([Proxy.ObserveEnds]).
+	p := &Proxy{observe: func(d Decision) {
+		if d.Outcome == Connected && d.Flow != nil {
+			d.Flow.connected.Store(true)
+		}
+		observe(d)
+	}, tunnels: map[*tunnel]struct{}{}, dialled: map[*namedConn]struct{}{}}
 	p.stopped, p.stop = context.WithCancel(context.Background())
 	p.rules.Store(&rules{mode: mode, allow: allow, deny: deny})
 	// The guard checks the address a name resolved to, at the moment of the connection,
@@ -994,6 +1005,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		p.serveRunAPI(w, r, a)
 		return
 	}
+	start := time.Now()
 	if r.URL.Host == "" || r.URL.Scheme == "" {
 		http.Error(w, "the proxy takes an absolute-form request target", http.StatusBadRequest)
 		return
@@ -1070,14 +1082,20 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer p.release()
+	f := newFlow(d.RequestID, start)
+	d.Flow = f
 	if tl != nil {
 		// A tool is reached on its socket whatever the scheme; the host is never dialled.
 		term.toTool(w, r, d, tl)
 		return
 	}
+	// Cut unless the answer to the session ends.
+	state := FlowCut
+	defer func() { p.end(f, state) }()
+	w = f.writer(w)
 	out := r.Clone(p.dialContext(r.Context(), d))
 	out.RequestURI = ""
-	out.Body = endAtEOF(out.Body)
+	out.Body = endAtEOF(f.body(out.Body))
 	// The host asked of upstream is the one decided on, in its form.
 	out.URL.Host = d.Host
 	if r.URL.Port() != "" {
@@ -1116,6 +1134,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if resp.StatusCode == http.StatusSwitchingProtocols {
 		w.Header().Set("Connection", "close")
 		http.Error(w, "upstream: "+errUnaskedSwitch.Error(), http.StatusBadGateway)
+		state = FlowClosed
 		return
 	}
 	for k, vs := range resp.Header {
@@ -1124,12 +1143,15 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	w.WriteHeader(resp.StatusCode)
-	io.Copy(w, resp.Body)
+	if _, err := io.Copy(w, resp.Body); err == nil {
+		state = FlowClosed
+	}
 }
 
 // connect opens a tunnel, or refuses it with a 403: a denial by the decision, before
 // anything is dialled, or the guard's at dial time.
 func (p *Proxy) connect(w http.ResponseWriter, r *http.Request) {
+	start := time.Now()
 	host, portText, err := net.SplitHostPort(r.Host)
 	if err != nil || host == "" {
 		http.Error(w, "CONNECT takes host:port", http.StatusBadRequest)
@@ -1150,6 +1172,7 @@ func (p *Proxy) connect(w http.ResponseWriter, r *http.Request) {
 	// by this terminator, and [Proxy.tracked] checks both against a reload since.
 	old, term := p.rules.Load(), p.term.Load()
 	d := p.decide(http.MethodConnect, host, port)
+	d.RequestID = newRequestID()
 	if rated != nil {
 		p.limited(w, d, RateLimit, rated)
 		return
@@ -1212,8 +1235,12 @@ func (p *Proxy) connect(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "upstream: "+accesskey.ShownError(err).Error(), http.StatusBadGateway)
 		return
 	}
-	d.Outcome = Connected
+	f := newFlow(d.RequestID, start)
+	d.Outcome, d.Flow = Connected, f
 	p.observe(d)
+	// Cut unless both ends close.
+	state := FlowCut
+	defer func() { p.end(f, state) }()
 	hj, ok := w.(http.Hijacker)
 	if !ok {
 		upstream.Close()
@@ -1243,7 +1270,10 @@ func (p *Proxy) connect(w http.ResponseWriter, r *http.Request) {
 		upstream.Close()
 		return
 	}
-	relay(p.reportPanic, client, upstream, buf.Reader.Buffered(), buf.Reader)
+	// A tunnel that Close or a reload closed is cut, whatever its copies returned.
+	if relay(p.reportPanic, client, upstream, buf.Reader.Buffered(), buf.Reader, f) && !t.closed.Load() && p.stopped.Err() == nil {
+		state = FlowClosed
+	}
 }
 
 // authorityOf is the authority of an absolute-form request target, as sent.
@@ -1267,27 +1297,34 @@ func sent(authority string) string {
 	return strings.TrimSuffix(strings.TrimPrefix(authority, "["), "]")
 }
 
-// relay copies both ways and closes both ends when either side closes. A panic of either
-// copy closes both ends too, and report gets it.
-func relay(report func(string), client, upstream net.Conn, buffered int, r io.Reader) {
+// relay copies both ways, counting the bytes of each in f, and closes both ends when
+// either side closes. A panic of either copy closes both ends too, and report gets it.
+// It reports whether both copies ended at their end of file, with no error and no panic.
+func relay(report func(string), client, upstream net.Conn, buffered int, r io.Reader, f *Flow) bool {
 	var wg sync.WaitGroup
+	var sent, received bool
+	toHost, toSession := counting{w: upstream, n: &f.sent}, counting{w: client, n: &f.received}
 	wg.Add(2)
 	routine.Go(report, func() {
 		defer wg.Done()
+		var first error
 		if buffered > 0 {
-			io.CopyN(upstream, r, int64(buffered))
+			_, first = io.CopyN(toHost, r, int64(buffered))
 		}
-		io.Copy(upstream, client)
+		_, err := io.Copy(toHost, client)
 		closeWrite(upstream)
+		sent = first == nil && err == nil
 	}, client, upstream)
 	routine.Go(report, func() {
 		defer wg.Done()
-		io.Copy(client, upstream)
+		_, err := io.Copy(toSession, upstream)
 		closeWrite(client)
+		received = err == nil
 	}, client, upstream)
 	wg.Wait()
 	client.Close()
 	upstream.Close()
+	return sent && received
 }
 
 func closeWrite(c net.Conn) {

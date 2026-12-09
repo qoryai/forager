@@ -636,6 +636,7 @@ func shownMethod(s string) string {
 // [runAPIOutside]. A 429 of the run's bucket, which spends no token, is recorded as
 // [limiter.recordable] allows.
 func (p *Proxy) serveRunAPI(w http.ResponseWriter, r *http.Request, a *RunAPI) {
+	start := time.Now()
 	t, inside := a.target(r)
 	d := Decision{Host: link.RunAPIHost, Port: 80, Method: "HTTP", Mode: p.rules.Load().mode, Rule: RunAPIRule, Outcome: Refused, Channel: ChannelRunAPI,
 		RequestMethod: shownMethod(r.Method), Path: runAPIOutside, RequestID: newRequestID()}
@@ -745,16 +746,26 @@ func (p *Proxy) serveRunAPI(w http.ResponseWriter, r *http.Request, a *RunAPI) {
 		return
 	}
 	d.Allowed = true
+	// The request was sent: its body counts as sent, and every byte written from here
+	// on as received. Cut unless the answer to the caller ends.
+	f := newFlow(d.RequestID, start)
+	f.sent.Add(int64(len(body)))
+	d.Flow = f
+	state := FlowCut
+	defer func() { p.end(f, state) }()
+	w = f.writer(w)
 	switch {
 	case errors.Is(err, server.ErrRunAPIUnverified):
 		d.Outcome, d.Status = Connected, http.StatusBadGateway
 		p.observe(d)
 		runAPIError(w, http.StatusBadGateway, "answer_unverified", runAPIUnverified)
+		state = FlowClosed
 		return
 	case errors.Is(err, server.ErrRunAPITooLarge):
 		d.Outcome, d.Status = Connected, http.StatusBadGateway
 		p.observe(d)
 		runAPIError(w, http.StatusBadGateway, "answer_too_large", runAPITooLarge)
+		state = FlowClosed
 		return
 	case err != nil:
 		d = failed(d, err)
@@ -769,6 +780,7 @@ func (p *Proxy) serveRunAPI(w http.ResponseWriter, r *http.Request, a *RunAPI) {
 		d.Status = http.StatusTooManyRequests
 		p.observe(d)
 		runAPIError(w, http.StatusTooManyRequests, "rate_limited", RunAPIAnswerFull)
+		state = FlowClosed
 		return
 	}
 	defer release()
@@ -780,12 +792,15 @@ func (p *Proxy) serveRunAPI(w http.ResponseWriter, r *http.Request, a *RunAPI) {
 	if ans.File != nil {
 		defer ans.File.Close()
 		p.streamRunAPI(w, rc, d, ans.File)
+		state = FlowClosed
 		return
 	}
 	p.observe(d)
 	w.Header().Set("Content-Length", strconv.Itoa(len(ans.Body)))
 	w.WriteHeader(ans.Status)
-	w.Write(ans.Body)
+	if _, err := w.Write(ans.Body); err == nil {
+		state = FlowClosed
+	}
 }
 
 // streamRunAPI passes a file to the caller as it reads it, chunked: the status and the

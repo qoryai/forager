@@ -56,6 +56,9 @@ const (
 	// RunTargetWrite is one state of one write the run sent through the gateway's
 	// proxy to a place in another system, such as a git push; the gateway writes it.
 	RunTargetWrite = "dev.qory.run.target_write"
+	// RunEgressEnded is the end of one connection or request whose dev.qory.run.egress
+	// is connected: the bytes each way and how long it lasted; the gateway writes it.
+	RunEgressEnded = "dev.qory.run.egress_ended"
 )
 
 // The kinds of a step, the kind of dev.qory.run.step_started: a fetch of a source, a

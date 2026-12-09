@@ -65,6 +65,9 @@ type linkRun struct {
 	reporter *keyReporter
 	// writes numbers the git pushes the run's proxy reads, nil until the proxy is made.
 	writes *writeLog
+	// egress numbers the records and the ends of the connections of the run's proxies,
+	// nil until the run's proxy is made.
+	egress *egressLog
 	// secret is the run's proxy secret, held so that no print of the run shows it.
 	secret secretValue
 	tools  *tool.Set
@@ -694,9 +697,11 @@ func (lr *linkRun) decide(ctx, steps context.Context, d decision, authority func
 		return nil, err
 	}
 	pol := r.Policy()
+	lr.egress = &egressLog{emit: func(typ string, data map[string]any) { lr.st.Emit(typ, data) }}
 	if lr.px, err = proxy.New(pol.Policy.Egress.Mode, pol.Policy.Egress.Allow, pol.Policy.Egress.Deny, lr.observe); err != nil {
 		return nil, err
 	}
+	lr.px.ObserveEnds(lr.egress.ended)
 	lr.px.ReportPanics(routine.ForRun(g.report, lr.id))
 	lr.px.AllowFirst(pol.Policy.Egress.AllowFirst)
 	lr.writes = &writeLog{emit: func(data map[string]any) { lr.st.Emit(event.RunTargetWrite, data) }}
@@ -1012,7 +1017,7 @@ func (lr *linkRun) release() {
 
 // observe numbers one decision of the run's proxy as dev.qory.run.egress; the stream
 // holds it until run.started is numbered.
-func (lr *linkRun) observe(d proxy.Decision) { lr.st.Emit(event.RunEgress, run.Egress(d)) }
+func (lr *linkRun) observe(d proxy.Decision) { lr.egress.observe(d, run.Egress(d)) }
 
 // logLine numbers one line of the gateway's in the run's record as a dev.qory.run.log of
 // stream stderr, with no session: a value of the run configuration's credentials that
@@ -1053,11 +1058,12 @@ func (lr *linkRun) openStack(guarded bool, ca *proxy.CA) error {
 	hidden := lr.r.HarnessHidden()
 	px, err := proxy.New(policy.Enforce, hosts, nil, func(d proxy.Decision) {
 		report(stackLine(d, yaml, lr.r.StackChecked))
-		lr.st.Emit(event.RunEgress, stackEgress(d, hidden))
+		lr.egress.observe(d, stackEgress(d, hidden))
 	})
 	if err != nil {
 		return err
 	}
+	px.ObserveEnds(lr.egress.ended)
 	px.ReportPanics(report)
 	if lr.g.cfg.upstreamRoots != nil {
 		px.TrustUpstream(lr.g.cfg.upstreamRoots)
@@ -1289,8 +1295,9 @@ func (lr *linkRun) end(e ending) {
 			return
 		}
 		// The proxy is closed, so no write starts any more: each one still open ends
-		// cut, before the run's dev.qory.run.exited.
+		// cut, before the run's dev.qory.run.exited, and so does each connection.
 		lr.writes.cutOpen()
+		lr.egress.cutOpen()
 		if e.state != "" && lr.st.Started() {
 			// A join still open with its session.started: its session's end comes first,
 			// with the run's state and reason, as each session.exited follows its
