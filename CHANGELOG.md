@@ -1087,12 +1087,12 @@ release may change what an existing document does, and says so under Upgrading.
   `bare: true` on a session inside a `copy` step, and no session running when a `copy`
   step exits.
 - `merge`, a kind of `dev.qory.run.step_started`, `event.StepMerge`: host work that
-  brings the change up to date with its base. For a repository it merges the base into
-  the change's branch, and the abort of a merge left in conflict is a `merge` step too.
-  A merge that stops on a conflict and leaves it for a session to resolve ends with
-  `exit_code` `0`. `(*session.Run).StartStep` accepts it as it accepts `fetch`, and the
-  host proxy opens during it. `fixtures/link/link-batch-merge-step.json` is a batch with
-  a `merge` step right after `dev.qory.run.started`. The contract stays at revision 1.
+  brings the change up to date with its base. For a repository, it merges the base into
+  the change's branch. A merge that stops on a conflict and leaves it for a session to
+  resolve ends with `exit_code` `0`. `(*session.Run).StartStep` accepts it as it accepts
+  `fetch`, and the host proxy opens during it.
+  `fixtures/link/link-batch-merge-step.json` is a batch with a `merge` step right after
+  `dev.qory.run.started`. The contract stays at revision 1.
 - `commit`, a kind of `dev.qory.run.step_started`, `event.StepCommit`: host work,
   outside every session, that records what a session left in the workspace and checks
   it. For a repository, it commits the files the session left uncommitted, and qory
@@ -1100,10 +1100,11 @@ release may change what an existing document does, and says so under Upgrading.
   A commit that cannot be made fails as other host steps do. A check that refuses the
   work also fails the step, and the run ends, and its `dev.qory.run.exited` has the
   check's `reason`. A fault that the harness reported in the session also fails the
-  `commit` step, before anything is recorded. When the `commit` step fails, no `merge`
-  or `push` step follows it. After a session that resolves a base conflict, the `commit`
-  step's commit can close the merge (two parents) or leave it open. It is a `commit`
-  step either way. After each session the order is `commit`, then `merge`, then `push`.
+  `commit` step, before anything is recorded. When the step fails with a merge left
+  open, it also undoes that merge. No `merge` or `push` step follows a failed `commit`
+  step. After a session that resolves a base conflict, the `commit` step's commit can
+  close the merge (two parents) or leave it open. It is a `commit` step either way.
+  After each session the order is `commit`, then `merge`, then `push`.
   `(*session.Run).StartStep` accepts it as it accepts `fetch` and `merge`, and the host
   proxy opens during it. `fixtures/link/link-batch-commit-step.json` is a batch with a
   `commit`, a `merge` and a `push` step after a `dev.qory.session.exited`, before the
