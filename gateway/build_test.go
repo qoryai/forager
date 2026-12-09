@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptrace"
 	"os"
@@ -166,6 +167,8 @@ func (b *buildRun) token(t *testing.T, c *http.Client) bool {
 	if err != nil {
 		t.Fatalf("the token request: %v", err)
 	}
+	// Read to its end, so the connection is idle at once for the next request.
+	io.Copy(io.Discard, resp.Body)
 	resp.Body.Close()
 	return reused
 }
