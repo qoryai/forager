@@ -323,8 +323,32 @@
         "tool_use_id": {"description": "The path of the id of the tool call that started the subagent.", "$ref": "#/$defs/path"}
       }
     },
+    "calls": {
+      "description": "Where the runtime reports facts of a tool call that a rule's from_call copies, such as the tool's name, for a record that has its call's id and not those facts. The session keeps them by the call's id. A match of the first entry opens the call with the entry's fields; a match of a later entry adds its fields to an open call of that id; a match of the last entry ends the call once the session has mapped that record's events. Absent, no rule has from_call.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 8,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["source", "match", "tool_use_id", "data"],
+        "properties": {
+          "source": {"description": "output or hooks.", "type": "string", "enum": ["output", "hooks"]},
+          "match": {"description": "As in rules.", "$ref": "#/$defs/match"},
+          "each": {"description": "As in rules: a dotted path to an array in the record, and each element that matches gives a call its facts.", "$ref": "#/$defs/path"},
+          "tool_use_id": {"description": "The path of the call's id, a string that is not empty; in an entry with each, a path that starts with each. reads the element.", "$ref": "#/$defs/path"},
+          "data": {
+            "description": "The call's facts: each key is a field of an event's data, each value a dotted path whose value is kept when it is a string, a number or a boolean. Another value, or a path that does not exist, gives the call no such fact.",
+            "type": "object",
+            "minProperties": 1,
+            "propertyNames": {"$ref": "#/$defs/callField"},
+            "additionalProperties": {"$ref": "#/$defs/path"}
+          }
+        }
+      }
+    },
     "rules": {
-      "description": "Evaluated in order against every record of the rule's source. The first rule that matches a record produces its events: one event for a rule without each; for a rule with each, one event per element that a rule with that each matches. A record that no rule matches produces nothing.",
+      "description": "Evaluated in order against every record of the rule's source. The first rule that matches a record produces its events: one event for a rule without each; for a rule with each, one event per element that a rule with that each matches. After a rule with each, the first later rule with another each path that matches the record produces events too, once for each path; a rule without each then produces none. A record that no rule matches produces nothing.",
       "type": "array",
       "minItems": 1,
       "items": {
@@ -356,7 +380,7 @@
             ]
           },
           "each": {
-            "description": "A dotted path to an array in the record. The rule matches a record when one element of the array matches it. When it is the first rule that matches, each element, in order, produces one event: that of the first rule from this one on with the same source and each that the element matches, so one record's elements may produce events of different rules. An element that no such rule matches produces nothing. A path in match or data that starts with each. reads the element; any other path reads the record.",
+            "description": "A dotted path to an array in the record. The rule matches a record when one element of the array matches it. When it is the first rule with this path that matches, each element, in order, produces one event: that of the first rule from this one on with the same source and each that the element matches, so one record's elements may produce events of different rules. An element that no such rule matches produces nothing. Rules with another each path may produce more events from the same record, after these. A path in match or data that starts with each. reads the element; any other path reads the record.",
             "$ref": "#/$defs/path"
           },
           "match": {"$ref": "#/$defs/match"},
@@ -404,7 +428,7 @@
             }
           },
           "set": {
-            "description": "Fields of the event's data with a value of the descriptor's, for a field the record has no member for, such as {source: startup}: each key is a field of the type's data, each value a string, a number or a boolean set there as it is. A field is in one of data, sum, set and from_started, and no field of one of them is a member of a field of another.",
+            "description": "Fields of the event's data with a value of the descriptor's, for a field the record has no member for, such as {source: startup}: each key is a field of the type's data, each value a string, a number or a boolean set there as it is. A field is in one of data, sum, set, from_started and from_call, and no field of one of them is a member of a field of another.",
             "type": "object",
             "minProperties": 1,
             "propertyNames": {
@@ -425,6 +449,13 @@
             "minItems": 1,
             "uniqueItems": true,
             "items": {"enum": ["session_id"]}
+          },
+          "from_call": {
+            "description": "Fields of the event's data the session copies from the open call whose id is the event's tool_use_id, as calls gives them, for a record that does not contain them, such as [tool] for a line that has the call's id and not the tool's name. The rule sets tool_use_id in data, and each field is one that an entry of calls gives. The session writes no event of the rule when no call of that id is open, and leaves out a field the call does not have.",
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {"$ref": "#/$defs/callField"}
           }
         }
       }
@@ -468,6 +499,12 @@
       "type": "string",
       "pattern": "^[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*$",
       "not": {"pattern": "^(session|line|truncated|summary)(\\.|$)"}
+    },
+    "callField": {
+      "description": "A field of an event's data that a call's facts set, one name without dots; never session, line, truncated, summary or tool_use_id.",
+      "type": "string",
+      "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+      "not": {"enum": ["session", "line", "truncated", "summary", "tool_use_id"]}
     },
     "place": {
       "description": "Where a value goes, exactly one of: flag, an argument the runtime is started with, which takes the value; setting, a dotted key in the JSON settings file the launch passes, or with config, a key=value pair of config.flag; variable, an environment variable.",

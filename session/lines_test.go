@@ -36,7 +36,9 @@ func stdoutLines(t *testing.T, evs []map[string]any) []string {
 // counting the lines that are no JSON object and the empty ones; the same line of the
 // run.log chunks is the record's line; a hook's event has no line. It also pins the
 // rule order on a mixed user line: a main conversation's user line with a text block
-// and a tool result gives the tool result alone.
+// and a tool result gives the tool result, and then, from its rejected
+// tool_result_meta element, the one denial of the call, with the tool from the call's
+// tool_use block. The permission_denied line before it gives nothing.
 func TestAnOutputEventHasItsLineOnStandardOutput(t *testing.T) {
 	// The fake runtime prints its init line first, then these lines, then its result.
 	lines := strings.Join([]string{
@@ -44,7 +46,7 @@ func TestAnOutputEventHasItsLineOnStandardOutput(t *testing.T) {
 		`{"type":"assistant","session_id":"fake","message":{"id":"msg_1","role":"assistant","content":[{"type":"text","text":"Hello,\nDana"},{"type":"tool_use","id":"toolu_D","name":"Bash","input":{"command":"ls"}}]}}`,
 		``,
 		`{"type":"system","subtype":"permission_denied","tool_name":"Bash","tool_use_id":"toolu_D","message":"Quoted text in this command can't be checked before it runs","session_id":"fake"}`,
-		`{"type":"user","session_id":"fake","message":{"role":"user","content":[{"type":"text","text":"Base directory for this skill"},{"type":"tool_result","tool_use_id":"toolu_D","content":"Quoted text in this command can't be checked before it runs","is_error":true}]}}`,
+		`{"type":"user","session_id":"fake","message":{"role":"user","content":[{"type":"text","text":"Base directory for this skill"},{"type":"tool_result","tool_use_id":"toolu_D","content":"Quoted text in this command can't be checked before it runs","is_error":true}]},"tool_result_meta":[{"id":"toolu_D","permission_decision":{"decision":"reject","source":"config"}}]}`,
 	}, "\n")
 	res, err := runWithSettingsEnv(t, spec(t, "FAKE_LINES="+lines))
 	if err != nil {
@@ -57,8 +59,8 @@ func TestAnOutputEventHasItsLineOnStandardOutput(t *testing.T) {
 		in   string
 	}{
 		"dev.qory.runtime.text":        {3, `"id":"msg_1"`},
-		"dev.qory.runtime.tool_denied": {5, `"permission_denied"`},
 		"dev.qory.runtime.tool_result": {6, `"tool_result"`},
+		"dev.qory.runtime.tool_denied": {6, `"tool_result_meta"`},
 		"dev.qory.runtime.result":      {7, `"type":"result"`},
 	}
 	for typ, w := range want {
@@ -78,6 +80,18 @@ func TestAnOutputEventHasItsLineOnStandardOutput(t *testing.T) {
 	}
 	if text := ofType(evs, "dev.qory.runtime.text"); len(text) == 1 && data(text[0])["text"] != "Hello,\nDana" {
 		t.Errorf("text %v", data(text[0]))
+	}
+	if d := ofType(evs, "dev.qory.runtime.tool_denied"); len(d) == 1 && (data(d[0])["tool"] != "Bash" || data(d[0])["message"] != "Quoted text in this command can't be checked before it runs") {
+		t.Errorf("tool_denied %v", data(d[0]))
+	}
+	var order []string
+	for _, e := range evs {
+		if typ, _ := e["type"].(string); typ == "dev.qory.runtime.tool_result" || typ == "dev.qory.runtime.tool_denied" {
+			order = append(order, typ)
+		}
+	}
+	if !slices.Equal(order, []string{"dev.qory.runtime.tool_result", "dev.qory.runtime.tool_denied"}) {
+		t.Errorf("order %v; want the tool_result, then the tool_denied", order)
 	}
 	for _, e := range ofType(evs, "dev.qory.runtime.ended") {
 		if _, ok := data(e)["line"]; ok {

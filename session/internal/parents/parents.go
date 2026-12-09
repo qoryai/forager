@@ -19,6 +19,14 @@
 // the last dev.qory.runtime.started of the main agent it mapped, the one without
 // agent_id. It writes no such event before that start, or when the start has no
 // such field: the event would lack a field its rule gives it.
+//
+// A runtime that implements [Caller] reports facts of a tool call, such as the tool's
+// name, in some records, by the call's id: the first entry of its calls opens the call
+// and the last ends it. The mapper keeps the facts of each open call, and for an event
+// whose rule lists fields in from_call, copies each the call has from the open call
+// with the event's tool_use_id. It writes no such event when no call of that id is
+// open. A record's facts count for the events of the same record, and a call the
+// record ends is closed after them.
 package parents
 
 import (
@@ -55,6 +63,12 @@ type Linker interface {
 	Link(descriptor.Record) (agentID, toolUseID string, ok bool)
 }
 
+// Caller is implemented by a runtime whose records report facts of a tool call:
+// CallFields returns what one record gives each call.
+type Caller interface {
+	CallFields(descriptor.Record) []descriptor.CallFields
+}
+
 // Clock starts a timer that calls f once d has passed; the returned stop prevents the
 // call when it has not happened yet.
 type Clock interface {
@@ -76,15 +90,15 @@ type Mapper struct {
 	mu     sync.Mutex
 	rt     Runtime
 	linker Linker
+	caller Caller
 	write  func(descriptor.Event)
 	clock  Clock
 	// output is true once a record of the output source was read: only then does the
 	// mapper keep events back.
 	output bool
 	closed bool
-	// calls is the agent of each tool call a tool_started reported, by the call's id;
-	// the empty string for a call of the main agent.
-	calls map[string]string
+	// calls is each tool call the mapper knows, by the call's id.
+	calls map[string]*call
 	// links is the id of the tool call that started each subagent, by the subagent's id.
 	links map[string]string
 	// queue is the hook events kept back, in their order.
@@ -92,6 +106,16 @@ type Mapper struct {
 	// started is the data of the last dev.qory.runtime.started of the main agent, nil
 	// before one.
 	started map[string]any
+}
+
+// call is one tool call the mapper knows: the agent that made it, from its
+// tool_started, and its facts while it is open.
+type call struct {
+	// agent is the subagent a tool_started reported for the call; empty for a call of
+	// the main agent, and before a tool_started.
+	agent string
+	// fields is the call's facts while it is open; nil when it is not.
+	fields map[string]any
 }
 
 // kept is one event the mapper keeps back. held is true for a subagent's start whose
@@ -106,9 +130,12 @@ type kept struct {
 // New is a mapper that maps records with rt and writes each event with write. When rt
 // is no [Linker], the mapper writes each event as it maps it and sets no parent.
 func New(rt Runtime, write func(descriptor.Event), clock Clock) *Mapper {
-	m := &Mapper{rt: rt, write: write, clock: clock, calls: map[string]string{}, links: map[string]string{}}
+	m := &Mapper{rt: rt, write: write, clock: clock, calls: map[string]*call{}, links: map[string]string{}}
 	if l, ok := rt.(Linker); ok {
 		m.linker = l
+	}
+	if c, ok := rt.(Caller); ok {
+		m.caller = c
 	}
 	return m
 }
@@ -128,9 +155,13 @@ func (m *Mapper) Handle(rec descriptor.Record) {
 			m.flush()
 		}
 	}
+	var ended []string
+	if m.caller != nil {
+		ended = m.called(m.caller.CallFields(rec))
+	}
 	for _, e := range m.rt.Map(rec) {
 		e.Data = lined(e.Data, rec)
-		if !m.fromStarted(&e) {
+		if !m.fromStarted(&e) || !m.fromCall(&e) {
 			continue
 		}
 		k := &kept{event: e}
@@ -141,8 +172,12 @@ func (m *Mapper) Handle(rec descriptor.Record) {
 			}
 		case toolStarted:
 			if id, _ := e.Data[fieldToolUseID].(string); id != "" {
-				agent, _ := e.Data[fieldAgentID].(string)
-				m.calls[id] = agent
+				c := m.calls[id]
+				if c == nil {
+					c = &call{}
+					m.calls[id] = c
+				}
+				c.agent, _ = e.Data[fieldAgentID].(string)
 			}
 		case subagentStarted:
 			k.agent, _ = e.Data[fieldAgentID].(string)
@@ -161,6 +196,9 @@ func (m *Mapper) Handle(rec descriptor.Record) {
 			continue
 		}
 		m.write(k.event)
+	}
+	for _, id := range ended {
+		m.end(id)
 	}
 }
 
@@ -199,11 +237,11 @@ func (m *Mapper) linked(agent, call string) {
 // parent sets the start's parent_agent_id to the agent of the call, when the call is
 // one a tool_started reported and its agent is a subagent other than this one.
 func (m *Mapper) parent(k *kept, call string) {
-	if p := m.calls[call]; p != "" && p != k.agent {
+	if c := m.calls[call]; c != nil && c.agent != "" && c.agent != k.agent {
 		if k.event.Data == nil {
 			k.event.Data = map[string]any{}
 		}
-		k.event.Data[fieldParent] = p
+		k.event.Data[fieldParent] = c.agent
 	}
 }
 
@@ -237,6 +275,63 @@ func (m *Mapper) fromStarted(e *descriptor.Event) bool {
 			return false
 		}
 		e.Data[f] = v
+	}
+	return true
+}
+
+// called applies what one record gives tool calls: an entry that opens a call sets its
+// facts, and a later entry adds its facts to an open call. It returns the ids of the
+// calls the record ends.
+func (m *Mapper) called(given []descriptor.CallFields) []string {
+	var ended []string
+	for _, g := range given {
+		c := m.calls[g.ToolUseID]
+		switch {
+		case g.Opens:
+			if c == nil {
+				c = &call{}
+				m.calls[g.ToolUseID] = c
+			}
+			c.fields = map[string]any{}
+			maps.Copy(c.fields, g.Fields)
+		case c != nil && c.fields != nil:
+			maps.Copy(c.fields, g.Fields)
+		}
+		if g.Ends {
+			ended = append(ended, g.ToolUseID)
+		}
+	}
+	return ended
+}
+
+// end closes the call: its facts go, and the call goes too when no tool_started
+// reported a subagent for it.
+func (m *Mapper) end(id string) {
+	c := m.calls[id]
+	if c == nil {
+		return
+	}
+	c.fields = nil
+	if c.agent == "" {
+		delete(m.calls, id)
+	}
+}
+
+// fromCall copies the fields of e.FromCall that the open call with e's tool_use_id has
+// into e's data, and reports false when no call of that id is open.
+func (m *Mapper) fromCall(e *descriptor.Event) bool {
+	if len(e.FromCall) == 0 {
+		return true
+	}
+	id, _ := e.Data[fieldToolUseID].(string)
+	c := m.calls[id]
+	if c == nil || c.fields == nil {
+		return false
+	}
+	for _, f := range e.FromCall {
+		if v, ok := c.fields[f]; ok {
+			e.Data[f] = v
+		}
 	}
 	return true
 }
