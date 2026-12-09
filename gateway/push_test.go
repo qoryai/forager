@@ -225,7 +225,7 @@ func receivePacks(records []recorded) []string {
 // the sessions, the setup step, After, the image step and the host proxy send through the
 // run's proxy, the run answer's proxy_secret, gets the read work credential alone, never
 // push-1's value. A push of the work item's branch through it gets the branch guard's
-// 403, wall:push-ref, since work-1 has no push_refs, and reaches nothing; the REST write
+// 403, wall:push-ref, as work-1 has no push_refs, and reaches nothing; the REST write
 // and the GraphQL mutation reach the origin with work-1's value. A write run's answer has a
 // push_proxy_secret apart from proxy_secret; a write-no-push run's has none, and the run
 // has no push proxy and no push value: its secrets request is for work-1 alone, and its

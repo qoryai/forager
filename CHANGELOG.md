@@ -15,8 +15,9 @@ release may change what an existing document does, and says so under Upgrading.
   commands names a listed ref; one other ref gets the whole push `403`, whose first line
   is now `qory: push only the refs of the push credential.` `push_ref` is gone: the run
   configuration and the sealed plaintext refuse it, and an adapter's answer that has it
-  allows no push. In Go, `server.Apply.PushRefs` and `sealed.Apply.PushRefs` replace
-  `PushRef`.
+  allows no push. A gateway built before this change refuses `push_refs` with
+  `run_configuration_invalid`. In Go, `server.Apply.PushRefs` and
+  `sealed.Apply.PushRefs` replace `PushRef`.
 - Expect `methods` on an `apply` item of an adapter's answer to take effect: the
   gateway sets the item's token only on the methods it lists. Before this change the
   gateway ignored `methods`. A list that is empty, has a method twice, or has a method

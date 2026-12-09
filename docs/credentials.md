@@ -381,9 +381,9 @@ values. An entry is one of two kinds:
   `X-HTTP-Method-Override`, `X-HTTP-Method` or `X-Method-Override` header gets no value
   from an item with `methods`. A host that reads the method from the body, such as a
   `_method` form field, can still get another method with the value. Two items of one
-  credential with the same scheme, username, header and `push_refs` may share paths
-  when their `methods` differ, such as `["GET", "HEAD"]` and `["POST"]`. An adapter's
-  output may have `methods` on an item in the same form.
+  credential with the same scheme, username, header and `push_refs`, as a set, may
+  share paths when their `methods` differ, such as `["GET", "HEAD"]` and `["POST"]`. An
+  adapter's output may have `methods` on an item in the same form.
 - `push_refs` are the 1 to 64 branches a git push through the item may change, none
   twice, such as `["refs/heads/qory/wi_01", "refs/heads/feature/login"]`. The proxy
   reads every push to a host of a credential before it sends a byte: each ref the push
@@ -609,8 +609,8 @@ push proxy."
   setup step, After, the image step and `HostProxy` go through, never sets one, and the
   run answer lists no host or placeholder for it. A push through the run's proxy gets
   the branch guard's `403`, `wall:push-ref`, when no work credential there has
-  `push_refs`. The branch guard covers a git push to a host of a work credential; a write
-  through the forge's API, such as a REST or GraphQL call, depends on the work
+  `push_refs`. The branch guard covers a git push to a host of a work credential; a
+  write through the forge's API, such as a REST or GraphQL call, depends on the work
   credential's scope at the forge.
 - qory reaches the push proxy through `(*session.Run).PushProxy`
   ([the push proxy](go.md#the-push-proxy)). The push proxy allows the push credentials'

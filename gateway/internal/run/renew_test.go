@@ -628,10 +628,18 @@ func TestTheStartsAnswerIsCheckedAgainstItsEntry(t *testing.T) {
 		return renewing(n, call)
 	}}
 	r = renewRun(t, pushDoc, s, &fakeClock{now: start}, &reports{}, nil)
+	found := false
 	for _, u := range r.Uses() {
-		if u.Name == "forge" && !slices.Equal(u.PushRefs, reordered) {
+		if u.Name != "forge" {
+			continue
+		}
+		found = true
+		if !slices.Equal(u.PushRefs, reordered) {
 			t.Errorf("forge is set with the push refs %q; want %q", u.PushRefs, reordered)
 		}
+	}
+	if !found {
+		t.Error("the run's proxy sets no forge after an answer with push_refs in another order")
 	}
 }
 
