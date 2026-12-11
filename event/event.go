@@ -123,10 +123,10 @@ const (
 // credential_check_invalid, run_ended_at_issuer, issuer_unreachable and
 // issuer_answer_invalid, which Forager never writes. The session writes timeout,
 // interrupted and run_closed, the close of a failed run with no join and no reason
-// writes no_session, the close after a join writes model_key_limit, and the session in
-// the session's record the code of the gateway's 410, batch_refused among them; the
-// resend of a record writes gateway_lost; the contract reserves model_key_switch and
-// model_key_unauthorized for the close; the gateway writes the others.
+// writes no_session, the close after a join writes model_key_limit, model_key_switch or
+// model_key_unauthorized, and the session in the session's record the code of the
+// gateway's 410, batch_refused among them; the resend of a record writes gateway_lost;
+// the gateway writes the others.
 const (
 	ReasonTimeout = "timeout"
 	// ReasonInterrupted is a session's run stopped from where it was started, cancelled:
@@ -152,10 +152,10 @@ const (
 	ReasonModelKeyLimit = "model_key_limit"
 	// ReasonModelKeySwitch is the contract's reason, with paused, of a session stopped
 	// after the gateway's answer to a batch had stop with it, and of the close of a run
-	// whose last session ended with it: the model provider returned 401 for the
-	// session's key, and another key of the key group is usable. The contract's README,
-	// §Credentials, Keys out after a 401, lists what the gateway and the session do with
-	// it.
+	// whose last session ended with it: the model provider returned 401 for a key of the
+	// key group, and a key of the group is usable or has its renewal pending. The
+	// contract's README, §Credentials, Keys out after a 401, lists what the gateway and
+	// the session do with it.
 	ReasonModelKeySwitch = "model_key_switch"
 	// ReasonModelKeyUnauthorized is the contract's reason, with failed, of a session
 	// stopped after the gateway's answer to a batch had stop with it, and of the close
@@ -209,9 +209,9 @@ const (
 	StateFailed    = "failed"
 	StateCancelled = "cancelled"
 	// StatePaused is a session the session stopped after the gateway's answer to a batch
-	// had stop with model_key_limit, and the close of a run whose last session ended
-	// that way. It goes with model_key_limit, and in the contract also with
-	// model_key_switch. A control plane can continue the run.
+	// had stop with model_key_limit or model_key_switch, and the close of a run whose
+	// last session ended that way. It goes with those two reasons alone. A control plane
+	// can continue the run.
 	StatePaused = "paused"
 )
 

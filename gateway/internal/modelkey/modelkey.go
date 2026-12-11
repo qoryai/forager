@@ -102,7 +102,7 @@ type Group struct {
 	// gateway's answer to each batch has stop.
 	passed bool
 	// rejected is true when a 401 is the cause of the pass ([Group.Reject],
-	// [Group.PassRejected]) since the last [Group.Resume].
+	// [Group.PassRejected], [Group.Pass]) since the last [Group.Resume].
 	rejected bool
 	// reason is the stop's reason, fixed by the first [Group.Stop] after the pass;
 	// empty before it.
@@ -402,12 +402,19 @@ func (g *Group) switched() (string, bool) { return g.Pick() }
 
 // Pass records that the proxy passed a limit refusal to the session: no key of the
 // group is left, the refused body had no copy, or the group's format is one whose
-// requests the proxy does not send again ([Resends]). A nil group records nothing.
+// requests the proxy does not send again ([Resends]). The proxy also calls it for a
+// request that found no key usable: when no key is in cooldown and a renewal is
+// pending at that first pass, a 401 is its cause, as after [Group.PassRejected]. A nil
+// group records nothing.
 func (g *Group) Pass() {
 	if g == nil {
 		return
 	}
-	g.setPassed(true, nil)
+	g.setPassed(true, func(was bool) {
+		if !was && g.renewalStops() {
+			g.rejected = true
+		}
+	})
 }
 
 // Passed reports whether the proxy passed a limit refusal to the session since the

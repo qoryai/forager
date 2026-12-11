@@ -2336,10 +2336,11 @@ credential the join request asks the gateway for, for this session.
     host work, such as a push, then close it `paused` with `model_key_limit` and
     `ExitCode`.
   - When the gateway's answer to a batch had `stop`, `model_key_switch`, `paused` and
-    `model_key_switch`: the model provider returned `401` for the session's key of the
-    format `openai-responses`, and another key of the run is usable. Close the run
-    after its host work `paused` with `model_key_switch` and `ExitCode`; a control plane
-    can continue it at once on another key.
+    `model_key_switch`: the model provider returned `401` for a key of the session's
+    key group, of any format, and a key of the group is usable or has its renewal
+    pending. Close the run after its host work `paused` with `model_key_switch` and
+    `ExitCode`; a control plane continues it on a usable key, or once the renewal
+    returns a value.
   - When the gateway's answer to a batch had `stop`, `model_key_unauthorized`, `failed`
     and `model_key_unauthorized`: every model key of the run is out, and a `401` of the
     model provider took at least one out. Close the run after its host work

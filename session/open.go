@@ -102,8 +102,8 @@ type Run struct {
 	unflushed bool
 	lastExit  int
 	// lastReason is the reason of the dev.qory.session.exited of the run's last
-	// session, empty for none: the close's model_key_limit follows only
-	// model_key_limit.
+	// session, empty for none: the close's model_key_limit, model_key_switch or
+	// model_key_unauthorized follows only a last session with the same reason.
 	lastReason string
 	// stops is the stop in the gateway's answer to a batch, for the session whose
 	// runtime runs.

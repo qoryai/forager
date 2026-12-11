@@ -103,7 +103,7 @@ func TestA401ByFormat(t *testing.T) {
 
 // TestEveryKey401PassesTheLast pins an anthropic-messages group whose keys all get a
 // 401: each key is tried once, the session gets the last 401, the stop is
-// model_key_unauthorized when no key renews, and model_key_limit while a key waits for
+// model_key_unauthorized when no key renews, and model_key_switch while a key waits for
 // its renewal; the next request gets the gateway's 429 and reaches no provider.
 func TestEveryKey401PassesTheLast(t *testing.T) {
 	for _, c := range []struct {
@@ -112,7 +112,7 @@ func TestEveryKey401PassesTheLast(t *testing.T) {
 		reason string
 	}{
 		{"no key renews", func(string) bool { return true }, "model_key_unauthorized"},
-		{"model-2 renews", func(n string) bool { return n != "model-2" }, "model_key_limit"},
+		{"model-2 renews", func(n string) bool { return n != "model-2" }, "model_key_switch"},
 	} {
 		t.Run(c.what, func(t *testing.T) {
 			f := newKeyFixtureWith(t, modelkey.FormatAnthropicMessages, "/v1/messages", func(name string) func() {
@@ -135,6 +135,44 @@ func TestEveryKey401PassesTheLast(t *testing.T) {
 			}
 			if status, _ := f.post(t, "{}"); status != http.StatusTooManyRequests || len(f.up.taken()) != 0 {
 				t.Errorf("after the stop: %d; want the gateway's 429 and no call", status)
+			}
+		})
+	}
+}
+
+// TestARequestWithNoKeyReadyAfterA401 pins the stop of a session whose first request
+// finds no key usable, such as a session that joins while a renewal is pending: the
+// request gets the gateway's 429 and reaches no provider. The stop is model_key_switch
+// when the keys are out of use after a 401 and one has its renewal pending, and
+// model_key_limit when a key is in cooldown after a limit refusal.
+func TestARequestWithNoKeyReadyAfterA401(t *testing.T) {
+	for _, c := range []struct {
+		what   string
+		set    func(g *modelkey.Group)
+		reason string
+	}{
+		{"a renewal pending", func(g *modelkey.Group) {
+			g.Reject("model", true)
+			g.Reject("model-2", false)
+			g.Reject("model-3", false)
+		}, "model_key_switch"},
+		{"a renewal pending and a key in cooldown", func(g *modelkey.Group) {
+			g.Reject("model", true)
+			g.Reject("model-2", false)
+			g.Refused("model-3", nil, "")
+		}, "model_key_limit"},
+	} {
+		t.Run(c.what, func(t *testing.T) {
+			f := newKeyFixtureWith(t, modelkey.FormatAnthropicMessages, "/v1/messages", nil)
+			c.set(f.g)
+			if _, ok := f.g.Stop(); ok {
+				t.Fatal("a stop before a request")
+			}
+			if status, _ := f.post(t, "{}"); status != http.StatusTooManyRequests || len(f.up.taken()) != 0 {
+				t.Errorf("the session got %d; want the gateway's 429 and no call", status)
+			}
+			if reason, ok := f.g.Stop(); !ok || reason != c.reason {
+				t.Errorf("the stop %q, %v; want %q", reason, ok, c.reason)
 			}
 		})
 	}

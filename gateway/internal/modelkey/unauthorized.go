@@ -36,8 +36,8 @@ func (g *Group) OnUnauthorized(f func([]Unauthorized)) {
 }
 
 // Reject records the model provider's 401 to a request with key name, at the clock's
-// time: the proxy sets the key no more. A key whose value renews, renews true, counts
-// as in cooldown until its renewal ends, [Group.Renewed] or [Group.Revoked]; another
+// time: the proxy sets the key no more. A key whose value renews, renews true, is out
+// of use until its renewal ends, [Group.Renewed] or [Group.Revoked]; another
 // key leaves the group at once. A key already out, or whose renewal is pending, keeps
 // its state and the time of its first 401. A name of no key of the group changes
 // nothing. For a format whose requests the proxy does not send again ([Resends]), a 401
@@ -189,14 +189,24 @@ func (g *Group) PassWith(reason string) {
 // Stop returns the reason of the stop in the gateway's answer to a batch, and false
 // while the proxy passed nothing since the last [Group.Resume]. The first call after a
 // pass fixes the reason until the next Resume, so each answer to the session has the
-// same one, and calls [Group.OnStop]'s hook with it:
+// same one, and calls [Group.OnStop]'s hook with it. The reason is read from the keys'
+// state at that call, for every format, by the first of these that applies:
 //   - model_key_unauthorized when every key is out and a 401 took at least one out
 //     ([Group.Revoked]): no key is left for the run;
-//   - model_key_switch when the proxy passed a 401 ([Group.PassRejected]), the
-//     group's format is one whose requests the proxy does not send again ([Resends]),
-//     and a key is usable: a continuation starts on it at once;
-//   - model_key_limit otherwise: a key is in cooldown or has its renewal pending, or is
-//     usable after a refusal the proxy could not send again.
+//   - model_key_switch when a 401 is the cause of the pass and a key is usable: a
+//     continuation starts on it. A 401 is the cause when the proxy passed one
+//     ([Group.PassRejected]), and when a request found no key usable and none in
+//     cooldown while a renewal was pending ([Group.Pass]), also when the renewal
+//     returns a value before this call;
+//   - model_key_limit when a key that is not out is in cooldown, after a limit
+//     refusal, at its Use up to percentage or from the run configuration, also when a
+//     401 took another key out of use;
+//   - model_key_switch when no key is usable and a key's renewal is pending
+//     ([Group.Pending]): a continuation starts once the renewal returns a value. The
+//     pass may be a 401 or a request that found no key usable ([Group.Pass]), so
+//     both give the same reason;
+//   - model_key_limit otherwise: a key is usable after a limit refusal the proxy could
+//     not send again.
 func (g *Group) Stop() (string, bool) {
 	if g == nil {
 		return "", false
@@ -225,18 +235,43 @@ func (g *Group) Stop() (string, bool) {
 	return reason, true
 }
 
+// renewalStops reports whether no key is usable, no key that is not out is in
+// cooldown, and a key's renewal is pending: a request that finds no key usable then
+// has a 401 as its cause. Called with g.mu held.
+func (g *Group) renewalStops() bool {
+	pending := false
+	for i := range g.keys {
+		if g.out[i] {
+			continue
+		}
+		if g.unauth[i].IsZero() {
+			// A key with no 401 is usable or in cooldown.
+			return false
+		}
+		pending = true
+	}
+	return pending
+}
+
 // stopReason is the reason [Group.Stop] fixes, at now. Called with g.mu held.
 func (g *Group) stopReason(now time.Time) string {
-	gone, revoked, usable := true, false, false
+	gone, revoked, usable, cooling, pending := true, false, false, false, false
 	for i := range g.keys {
+		refused := !g.unauth[i].IsZero()
 		gone = gone && g.out[i]
-		revoked = revoked || (g.out[i] && !g.unauth[i].IsZero())
+		revoked = revoked || (g.out[i] && refused)
 		usable = usable || g.usable(i, now)
+		cooling = cooling || (!g.out[i] && g.coolingUntil(i, now).After(now))
+		pending = pending || (!g.out[i] && refused)
 	}
 	switch {
 	case gone && revoked:
 		return event.ReasonModelKeyUnauthorized
-	case g.rejected && !Resends(g.format) && usable:
+	case g.rejected && usable:
+		return event.ReasonModelKeySwitch
+	case cooling:
+		return event.ReasonModelKeyLimit
+	case pending && !usable:
 		return event.ReasonModelKeySwitch
 	}
 	return event.ReasonModelKeyLimit

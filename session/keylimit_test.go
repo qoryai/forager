@@ -221,7 +221,7 @@ func TestAStopForAKeyOutAfterA401EndsTheSession(t *testing.T) {
 		reason, state, report string
 		exit                  int
 	}{
-		{"model_key_switch", "paused", "the runtime was stopped and the run pauses: the model provider returned 401 (unauthorized) for the session's model key, and the run continues with another key of the run", 0},
+		{"model_key_switch", "paused", "the runtime was stopped and the run pauses: the model provider returned 401 (unauthorized) for a model key of the run, and the run continues with a usable key, or once the key is renewed", 0},
 		{"model_key_switch", "paused", "", 3},
 		{"model_key_unauthorized", "failed", "Renew or replace the run's model keys: every model key of the run is out for the run, the model provider returned 401 (unauthorized) for at least one of them, and no key renewal returned a value the provider accepts. The runtime was stopped and the run fails", 0},
 		{"model_key_unauthorized", "failed", "", 3},
