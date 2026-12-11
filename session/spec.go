@@ -807,8 +807,9 @@ type Result struct {
 	// decides, with no reason. When the session was stopped from where it was started,
 	// Cancelled, they are cancelled and interrupted. After the gateway's answer to a
 	// batch had stop, up to the answer to the batch the session posts once the runtime
-	// exited, they are paused and model_key_limit: the run pauses, and the caller
-	// closes it paused with model_key_limit after its host work. In these three,
+	// exited, they are paused and the stop's reason, model_key_limit or
+	// model_key_switch, or failed and model_key_unauthorized: the caller closes the run
+	// with that state and reason after its host work. In these three,
 	// ExitCode and Signal are the runtime's, whatever they are. When the gateway closed the run, RunClosed, they are
 	// the state and the reason its 410 says, but batch_refused after a refused batch,
 	// and failed with ClosedReason for an end that has no state, run_closed among them.

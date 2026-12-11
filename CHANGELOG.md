@@ -1775,9 +1775,9 @@ release may change what an existing document does, and says so under Upgrading.
   usable key, and a run whose only key was a login waiting for its renewal ended
   `model_key_limit`. So a run with `anthropic-messages` keys, and a run with one key,
   can now end `model_key_switch`: continue it on a usable key, or once the renewal
-  returns a value. `model_key_limit` now comes only after a limit: a limit refusal the
-  proxy passed, or no key usable and one in cooldown, also when a `401` took another
-  key out of use. `model_key_unauthorized`, when every key is out, does not change, and
+  returns a value. `model_key_limit` comes after a limit refusal the proxy passed, and
+  when no key is usable and one is in cooldown, also when a `401` took another key out
+  of use. `model_key_unauthorized`, when every key is out, does not change, and
   `stop` has no new value or member.
 - Print an adapter's answer as one JSON object in UTF-8 with each member name once,
   and member names in the case `credential.schema.json` has them: the gateway reads

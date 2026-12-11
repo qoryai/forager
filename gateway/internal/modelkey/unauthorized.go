@@ -36,8 +36,8 @@ func (g *Group) OnUnauthorized(f func([]Unauthorized)) {
 }
 
 // Reject records the model provider's 401 to a request with key name, at the clock's
-// time: the proxy sets the key no more. A key whose value renews, renews true, counts
-// as in cooldown until its renewal ends, [Group.Renewed] or [Group.Revoked]; another
+// time: the proxy sets the key no more. A key whose value renews, renews true, is out
+// of use until its renewal ends, [Group.Renewed] or [Group.Revoked]; another
 // key leaves the group at once. A key already out, or whose renewal is pending, keeps
 // its state and the time of its first 401. A name of no key of the group changes
 // nothing. For a format whose requests the proxy does not send again ([Resends]), a 401
@@ -193,8 +193,11 @@ func (g *Group) PassWith(reason string) {
 // state at that call, for every format, by the first of these that applies:
 //   - model_key_unauthorized when every key is out and a 401 took at least one out
 //     ([Group.Revoked]): no key is left for the run;
-//   - model_key_switch when the proxy passed a 401 ([Group.PassRejected]) and a key
-//     is usable: a continuation starts on it;
+//   - model_key_switch when a 401 is the cause of the pass and a key is usable: a
+//     continuation starts on it. A 401 is the cause when the proxy passed one
+//     ([Group.PassRejected]), and when a request found no key usable and none in
+//     cooldown while a renewal was pending ([Group.Pass]), also when the renewal
+//     returns a value before this call;
 //   - model_key_limit when a key that is not out is in cooldown, after a limit
 //     refusal, at its Use up to percentage or from the run configuration, also when a
 //     401 took another key out of use;
@@ -204,8 +207,6 @@ func (g *Group) PassWith(reason string) {
 //     both give the same reason;
 //   - model_key_limit otherwise: a key is usable after a limit refusal the proxy could
 //     not send again.
-//
-// So model_key_limit is the reason only when a limit stopped the session.
 func (g *Group) Stop() (string, bool) {
 	if g == nil {
 		return "", false
@@ -234,6 +235,24 @@ func (g *Group) Stop() (string, bool) {
 	return reason, true
 }
 
+// renewalStops reports whether no key is usable, no key that is not out is in
+// cooldown, and a key's renewal is pending: a request that finds no key usable then
+// has a 401 as its cause. Called with g.mu held.
+func (g *Group) renewalStops() bool {
+	pending := false
+	for i := range g.keys {
+		if g.out[i] {
+			continue
+		}
+		if g.unauth[i].IsZero() {
+			// A key with no 401 is usable or in cooldown.
+			return false
+		}
+		pending = true
+	}
+	return pending
+}
+
 // stopReason is the reason [Group.Stop] fixes, at now. Called with g.mu held.
 func (g *Group) stopReason(now time.Time) string {
 	gone, revoked, usable, cooling, pending := true, false, false, false, false
@@ -255,9 +274,6 @@ func (g *Group) stopReason(now time.Time) string {
 	case pending && !usable:
 		return event.ReasonModelKeySwitch
 	}
-	// shortcut: for anthropic-messages, a request that finds no key usable between a 401
-	// and its pass, with the renewal's value before this call, reads as a limit; replace
-	// when Pass records that a 401 left no key usable.
 	return event.ReasonModelKeyLimit
 }
 

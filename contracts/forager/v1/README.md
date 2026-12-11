@@ -1472,8 +1472,9 @@ After a `401` on the model API's path:
    cooldown, also when a `401` took another key out of use; `model_key_switch` when no
    key is usable and a key's renewal is pending, also for a session that joins while the
    renewal is pending and gets the gateway's `429` for its first request; otherwise
-   `model_key_limit`. So `model_key_limit` is the reason only when a limit stopped the
-   session. A control plane continues a run that ended with `model_key_switch` on a
+   `model_key_limit`. A session whose `429` was the gateway's for a pending renewal,
+   with no key in cooldown, has `model_key_switch` also when the renewal returns a value
+   before the answer. A control plane continues a run that ended with `model_key_switch` on a
    usable key, or once the renewal returns a value; `stop` has no member for a key. The
    session writes `dev.qory.session.exited` `paused` with `model_key_switch`, or
    `failed` with `model_key_unauthorized`, and the close and the gateway accept each
@@ -3185,15 +3186,14 @@ The end member). The close writes `timeout`, `interrupted`, `no_session`,
 `model_key_limit`, `model_key_switch` and `model_key_unauthorized`, the resend of a record writes `gateway_lost` (§The server), and the
 gateway writes the others, on a session's run on its link. The close writes
 `model_key_limit` when its caller passes it: qory closes a run whose last session ended
-with `model_key_limit` after the run's host work, such as its `push` step, `paused`
-with the last session's `exit_code`. A control plane reads `paused` as a pause of the
-run, never as a person's cancel: the run's work is kept, and a continuation of the run
-can resume its runtime session (§The run API, The transcript of a paused run). qory
-closes a run whose last session ended with `model_key_switch` the same way, `paused`, and
-a control plane continues the run on a usable key, or once the renewal of a key
-returns a value; it closes a run
-whose last session ended with `model_key_unauthorized` `failed`, and the run has no
-continuation (§Credentials, Keys out after a 401).
+with `model_key_limit` after the run's host work, such as its `push` step, `paused` with
+the last session's `exit_code`. A control plane reads `paused` as a pause of the run,
+never as a person's cancel: the run's work is kept, and a continuation of the run can
+resume its runtime session (§The run API, The transcript of a paused run). qory closes a
+run whose last session ended with `model_key_switch` the same way, `paused`, and a
+control plane continues the run on a usable key, or once the renewal of a key returns a
+value; it closes a run whose last session ended with `model_key_unauthorized` `failed`,
+and the run has no continuation (§Credentials, Keys out after a 401).
 `(*session.Run).Close` returns an error for `model_key_limit` or `model_key_switch` with
 a state other than `paused`, for `model_key_unauthorized` with a state other than
 `failed`, for `paused` with no reason or another reason, for any of the three in a run
@@ -6405,73 +6405,72 @@ closed connection, so the caller gets a read error, never a clean end of body. T
 bytes of a file as unverified until the read ends cleanly.
 
 **The transcript of a paused run.** A run whose run configuration has `resume` continues
-the runtime session of a paused run, one that ended `paused` with `model_key_limit`
-or `model_key_switch` (§The events, How a run ends). The run answer contains the run configuration's
-`resume` (§The gateway's link, Opening a run). Before the runtime of the run's first
-session whose runtime has `resume` in its descriptor starts, the session reads the
-transcript over the gateway's link, `GET <run.url>/<run_id>/transcript` (§The gateway's
-link, The transcript request). The run API's route never serves `GET
+the runtime session of a paused run, one that ended `paused` with `model_key_limit` or
+`model_key_switch` (§The events, How a run ends). The run answer contains the run
+configuration's `resume` (§The gateway's link, Opening a run). Before the runtime of the
+run's first session whose runtime has `resume` in its descriptor starts, the session
+reads the transcript over the gateway's link, `GET <run.url>/<run_id>/transcript` (§The
+gateway's link, The transcript request). The run API's route never serves `GET
 /resume/transcript`: a request for it through `QORY_RUN_API`, from behind a wall or from
 any other program, gets `404` `not_found`, and nothing is sent. For the link's request
 the gateway sends Qory Apiary `GET <run.url>/<run_id>/resume/transcript` with this run's
-id, signed as every GET of the run API is. Qory Apiary returns the transcript of `resume.run_id`
-only when that run is the paused run this run continues: the same organisation, work
-item and stage, and the run that ended with `model_key_limit` or `model_key_switch`
-and queued this run.
-Otherwise, and when the run configuration has no `resume` or the transcript is gone, it
-returns `404` `not_found`, so a run configuration with another run's id reads no other
-run's conversation. The answer is a file, as a `200` of `GET
-/artifacts/<version_id>/files/<filename>` is (A file, above): streamed, its digest
-signed, with `Content-Type: application/x-ndjson`, at most 64 MiB. It contains the
-paused run's `dev.qory.session.transcript` chunks of `resume.path` joined in sequence
-order. The session writes the bytes at `resume.path`, under the runtime's home or at
-its absolute path, before the runtime starts, then starts the runtime with the descriptor's `resume.args` added, `{session_id}` replaced by
-`resume.session_id`: `claude --resume <session id>` for Claude Code (§The descriptor,
-Resume). Without a wall, the runtime's home is `HOME` of the launch's environment, or
-the home of the user the session runs as when that is empty, where the session reads
-the transcript too: it makes each missing directory, mode `0700`, and replaces the
-file, mode `0600`, through any symbolic link above it. A launch with no home for a
-`resume.prefix` under it, and a write that fails, are a failed resume, such as `Check
-that HOME of the runtime is writable: the write to <resume.path> failed: not a
-directory`. Behind a wall, the session writes them in the session's transcript directory,
-or in the writable mount whose place inside contains an absolute `resume.prefix` (§The
-events, A session's transcript), before the agent's container starts: it makes
-the slug directory, mode `0700`, and creates the file, mode `0600`, where none exists,
-with no symbolic link among its names. The resumed runtime appends to that file, under
-the paused run's slug, so the session sends it as the session's transcript, with
-`resume.path` as `path` and `resume.session_id` as `session_id`, from offset 0: the
-restored lines first, then the new ones, whatever the slug of the working directory, with
-a wall or without one, and with the same checks. For a descriptor with
-`resume.home_var`, `resume.path` is absolute, below the paused run's value of the
-variable, which may differ from this run's: the session writes the bytes at the same
-names below this run's resolved `resume.prefix`, as many names as the descriptor's
-`resume.path` has below `resume.prefix`, and sends the file under that path.
+id, signed as every GET of the run API is. Qory Apiary returns the transcript of
+`resume.run_id` only when that run is the paused run this run continues: the same
+organisation, work item and stage, and the run that ended with `model_key_limit` or
+`model_key_switch` and queued this run. Otherwise, and when the run configuration has no
+`resume` or the transcript is gone, it returns `404` `not_found`, so a run configuration
+with another run's id reads no other run's conversation. The answer is a file, as a
+`200` of `GET /artifacts/<version_id>/files/<filename>` is (A file, above): streamed,
+its digest signed, with `Content-Type: application/x-ndjson`, at most 64 MiB. It
+contains the paused run's `dev.qory.session.transcript` chunks of `resume.path` joined
+in sequence order. The session writes the bytes at `resume.path`, under the runtime's
+home or at its absolute path, before the runtime starts, then starts the runtime with
+the descriptor's `resume.args` added, `{session_id}` replaced by `resume.session_id`:
+`claude --resume <session id>` for Claude Code (§The descriptor, Resume). Without a
+wall, the runtime's home is `HOME` of the launch's environment, or the home of the user
+the session runs as when that is empty, where the session reads the transcript too: it
+makes each missing directory, mode `0700`, and replaces the file, mode `0600`, through
+any symbolic link above it. A launch with no home for a `resume.prefix` under it, and a
+write that fails, are a failed resume, such as `Check that HOME of the runtime is
+writable: the write to <resume.path> failed: not a directory`. Behind a wall, the
+session writes them in the session's transcript directory, or in the writable mount
+whose place inside contains an absolute `resume.prefix` (§The events, A session's
+transcript), before the agent's container starts: it makes the slug directory, mode
+`0700`, and creates the file, mode `0600`, where none exists, with no symbolic link
+among its names. The resumed runtime appends to that file, under the paused run's slug,
+so the session sends it as the session's transcript, with `resume.path` as `path` and
+`resume.session_id` as `session_id`, from offset 0: the restored lines first, then the
+new ones, whatever the slug of the working directory, with a wall or without one, and
+with the same checks. For a descriptor with `resume.home_var`, `resume.path` is
+absolute, below the paused run's value of the variable, which may differ from this
+run's: the session writes the bytes at the same names below this run's resolved
+`resume.prefix`, as many names as the descriptor's `resume.path` has below
+`resume.prefix`, and sends the file under that path.
 `/home/a/.codex/sessions/2026/11/13/rollout-<time>-<id>.jsonl` from a run with no wall
 is written at `/var/lib/qory-codex-home/sessions/2026/11/13/rollout-<time>-<id>.jsonl`
 behind a wall. A `resume.path` that is not absolute, has an empty, `.` or `..` name, or
 whose names above those are not the names of `resume.prefix` after `${<home_var>}/`,
-`sessions` for Codex, is a failed resume. When the runtime starts with the
-descriptor's `resume.args`, its first `dev.qory.runtime.started` has `source` `resume`
-where the descriptor's rule sets `startup`, when its `session_id` is
-`resume.session_id`: Codex prints the same `thread.started` for `codex exec` and `codex
-exec resume`, and its rule sets `startup`. A later `dev.qory.runtime.started`, and one
-with another `session_id` keeps `startup`. A hook input whose
-`resume.path_from` is the path of a file other than `<session id>.jsonl`, under any slug, writes
-one line, `Check that the runtime resumes
+`sessions` for Codex, is a failed resume. When the runtime starts with the descriptor's
+`resume.args`, its first `dev.qory.runtime.started` has `source` `resume` where the
+descriptor's rule sets `startup`, when its `session_id` is `resume.session_id`: Codex
+prints the same `thread.started` for `codex exec` and `codex exec resume`, and its rule
+sets `startup`. A later `dev.qory.runtime.started`, and one with another `session_id`
+keeps `startup`. A hook input whose `resume.path_from` is the path of a file other than
+`<session id>.jsonl`, under any slug, writes one line, `Check that the runtime resumes
 from <path>. The session reads the restored transcript there, and <path_from> of the
 hook input is "<path>"`, and the session goes on reading the restored file. A
-`resume.session_id` that is not a UUID in lower case, or a `resume.path` other than `resume.prefix`, a slug, `/`, `resume.session_id`
-and `.jsonl`, is a failed resume, and so is a walled session whose transcript directory
-the wall does not bind, or whose absolute `resume.prefix` lies inside a read-only mount
-(§The events, A session's transcript). With a wall or without one, a
-`resume.session_id` that starts with `-`, which the runtime would read as an option, is
-a failed resume, with the cause `its session id <id> starts with -, so the runtime
-would read it as an option`. When the read or the write
-fails, the session starts the runtime without a resume and writes two lines of the
-session to `dev.qory.run.log`, with `stream: stderr`: `This run starts without its
-earlier conversation, which could not be restored.`, then `<fix>: <cause>`, with a fix
-such as `Check that Qory Apiary has the transcript of run <run id>` for a read
-that failed.
+`resume.session_id` that is not a UUID in lower case, or a `resume.path` other than
+`resume.prefix`, a slug, `/`, `resume.session_id` and `.jsonl`, is a failed resume, and
+so is a walled session whose transcript directory the wall does not bind, or whose
+absolute `resume.prefix` lies inside a read-only mount (§The events, A session's
+transcript). With a wall or without one, a `resume.session_id` that starts with `-`,
+which the runtime would read as an option, is a failed resume, with the cause `its
+session id <id> starts with -, so the runtime would read it as an option`. When the read
+or the write fails, the session starts the runtime without a resume and writes two lines
+of the session to `dev.qory.run.log`, with `stream: stderr`: `This run starts without
+its earlier conversation, which could not be restored.`, then `<fix>: <cause>`, with a
+fix such as `Check that Qory Apiary has the transcript of run <run id>` for a read that
+failed.
 
 The session writes the outcome as `dev.qory.session.resume`, after its
 `dev.qory.session.started`, right before the launch starts, once every check of the

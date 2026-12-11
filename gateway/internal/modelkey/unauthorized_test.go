@@ -280,10 +280,10 @@ func TestAPassBetweenA401AndItsPassKeepsTheSwitch(t *testing.T) {
 
 // TestOneKeysStopsReason pins Stop's reason for a group of one anthropic-messages key:
 // model_key_switch after a passed 401 while the key's renewal is pending, also when the
-// renewal returns a value before the stop, and for a later session's request that
-// finds the renewal still pending; model_key_unauthorized once the renewal is refused or
-// for a key that does not renew; and model_key_limit after a limit refusal, also once
-// its cooldown has ended.
+// renewal returns a value before the stop, and for a later session's request that finds
+// the renewal still pending; model_key_unauthorized once the renewal is refused or for
+// a key that does not renew; and model_key_limit after a limit refusal, also once its
+// cooldown has ended.
 func TestOneKeysStopsReason(t *testing.T) {
 	for _, c := range []struct {
 		what string
@@ -304,6 +304,19 @@ func TestOneKeysStopsReason(t *testing.T) {
 			g.PassRejected()
 			g.Resume()
 			g.Pass()
+		}, "model_key_switch"},
+		{"a session that joins while the renewal is pending, renewed before the stop", func(g *modelkey.Group, _ *clock) {
+			g.Reject("model", true)
+			g.PassRejected()
+			g.Resume()
+			g.Pass()
+			g.Renewed("model")
+		}, "model_key_switch"},
+		{"a request between a 401 and its pass, renewed before the stop", func(g *modelkey.Group, _ *clock) {
+			g.Reject("model", true)
+			g.Pass()
+			g.PassRejected()
+			g.Renewed("model")
 		}, "model_key_switch"},
 		{"a 401, the renewal refused", func(g *modelkey.Group, _ *clock) {
 			g.Reject("model", true)
