@@ -1769,6 +1769,16 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Upgrading
 
+- Expect `model_key_switch`, `paused`, for every API format after a model provider's
+  `401` for a model key, when a key of the session's key group is usable or has its
+  renewal pending. Before this change the reason needed `openai-responses` and another
+  usable key, and a run whose only key was a login waiting for its renewal ended
+  `model_key_limit`. So a run with `anthropic-messages` keys, and a run with one key,
+  can now end `model_key_switch`: continue it on a usable key, or once the renewal
+  returns a value. `model_key_limit` now comes only after a limit: a limit refusal the
+  proxy passed, or no key usable and one in cooldown, also when a `401` took another
+  key out of use. `model_key_unauthorized`, when every key is out, does not change, and
+  `stop` has no new value or member.
 - Print an adapter's answer as one JSON object in UTF-8 with each member name once,
   and member names in the case `credential.schema.json` has them: the gateway reads
   the answer with `encoding/json/v2`, so `TOKEN` never sets `token`. An answer with a
@@ -1935,8 +1945,9 @@ release may change what an existing document does, and says so under Upgrading.
   each such `401`, with the key's name and no value. Then `anthropic-messages` sends the
   request again with the next usable key, and `openai-responses` passes the `401` to the
   session. The answer to the session's next batch has `stop` with
-  `model_key_unauthorized` when a `401` took out the last key, `model_key_switch` for
-  `openai-responses` with another key usable, and `model_key_limit` otherwise. The
+  `model_key_unauthorized` when a `401` took out the last key, `model_key_switch` when
+  a key is usable or has its renewal pending, and `model_key_limit` when no key is
+  usable and one is in cooldown. The
   gateway accepts a session's `dev.qory.run.exited` `paused` with `model_key_switch` and
   `failed` with `model_key_unauthorized` after a last session with that reason. Each
   model keys report lists the keys out after a `401` in `unauthorized`. A separate

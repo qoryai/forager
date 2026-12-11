@@ -147,9 +147,12 @@ the proxy sends the request again with the next usable key, and the session goes
 Otherwise the gateway's answer to the session's next batch has `stop`, and the session
 stops the runtime:
 
-- `model_key_switch`, `paused`, when the key's format is `openai-responses` and
-  another key of the run is usable. The caller closes the run `paused` with
-  `model_key_switch`, and a control plane can continue it at once on another key.
+- `model_key_switch`, `paused`, when a key of the session's key group is usable or
+  has its renewal pending, for every format. The caller closes the run `paused` with
+  `model_key_switch`, and a control plane continues it on a usable key, or once the
+  renewal returns a value.
+- `model_key_limit`, `paused`, when no key of the group is usable and one is in
+  cooldown.
 - `model_key_unauthorized`, `failed`, when every key of the run is out and a `401`
   took at least one out. The caller closes the run `failed` with
   `model_key_unauthorized`.

@@ -611,8 +611,9 @@ var keyStops = map[string]string{
 // close of a read run whose setup container could not be removed, and write_needs_wall
 // the close of a run whose access is not read and that has no wall. It accepts
 // model_key_limit, the pause after a limit refusal, and model_key_switch, the pause
-// after a 401 with another key usable, each paused, and model_key_unauthorized, the end
-// once a 401 took the last key out, failed ([keyStops]), each only for a run with a join
+// after a 401 with a key usable or a renewal pending, each paused, and
+// model_key_unauthorized, the end once a 401 took the last key out, failed
+// ([keyStops]), each only for a run with a join
 // whose last dev.qory.session.exited has that reason. It accepts a starter's reason, a
 // code of the reason's pattern that is none of Forager's reserved codes and none of the
 // eleven codes from image_missing to write_needs_wall, only failed, before or after the

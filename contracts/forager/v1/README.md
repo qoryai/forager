@@ -1439,10 +1439,10 @@ revoked or whose subscription ended. The contract has three parts for such a key
   renewal brought back, and `at`, when the `401` arrived (§The server, The model keys).
 - Two reasons of a stop in a batch's answer, `dev.qory.session.exited` and
   `dev.qory.run.exited`: `model_key_switch`, `paused`, when the provider returned `401`
-  for the session's key, another key of the session's group is usable, and the group's
-  format is `openai-responses`, whose requests the gateway does not send again with
-  another key; and `model_key_unauthorized`, `failed`, with no continuation, when every
-  key of the session's group is out and a `401` took at least one out (§The gateway's link, A stop in a batch's answer).
+  for a key of the session's group and a key of the group is usable or has its renewal
+  pending, for every format; and `model_key_unauthorized`, `failed`, with no
+  continuation, when every key of the session's group is out and a `401` took at least
+  one out (§The gateway's link, A stop in a batch's answer).
 
 The gateway acts on a `401` to a request with a model key to the model API's path under
 the key's endpoint: the endpoint's path and `/v1/messages` for `anthropic-messages`, and
@@ -1465,13 +1465,20 @@ After a `401` on the model API's path:
    when no key is usable, the proxy passes the `401` to the session, and from then until
    the session's join ends returns its `429` to each request with the placeholder.
 3. The gateway's answer to the session's next batch has `stop` with the reason the
-   gateway sets in its first such answer: `model_key_unauthorized` when every key of the
-   group is out and a `401` took at least one out; `model_key_switch` when the proxy
-   passed a `401`, the format is `openai-responses` and another key is usable; otherwise
-   `model_key_limit`, such as for a key whose renewal is pending. The session writes
-   `dev.qory.session.exited` `paused` with `model_key_switch`, or `failed` with
-   `model_key_unauthorized`, and the close and the gateway accept each only with its
-   state, after a last session that ended with it (§The events, How a run ends).
+   gateway sets in its first such answer, for every format, by the first of these that
+   applies: `model_key_unauthorized` when every key of the group is out and a `401` took
+   at least one out; `model_key_switch` when the proxy passed a `401` and a key of the
+   group is usable; `model_key_limit` when a key of the group that is not out is in
+   cooldown, also when a `401` took another key out of use; `model_key_switch` when no
+   key is usable and a key's renewal is pending, also for a session that joins while the
+   renewal is pending and gets the gateway's `429` for its first request; otherwise
+   `model_key_limit`. So `model_key_limit` is the reason only when a limit stopped the
+   session. A control plane continues a run that ended with `model_key_switch` on a
+   usable key, or once the renewal returns a value; `stop` has no member for a key. The
+   session writes `dev.qory.session.exited` `paused` with `model_key_switch`, or
+   `failed` with `model_key_unauthorized`, and the close and the gateway accept each
+   only with its state, after a last session that ended with it (§The events, How a run
+   ends).
 4. Each model keys report lists the keys out of use after a `401` in `unauthorized`,
    until a renewal brings a key back (§The server, The model keys).
 
@@ -3183,7 +3190,8 @@ with the last session's `exit_code`. A control plane reads `paused` as a pause o
 run, never as a person's cancel: the run's work is kept, and a continuation of the run
 can resume its runtime session (§The run API, The transcript of a paused run). qory
 closes a run whose last session ended with `model_key_switch` the same way, `paused`, and
-a control plane can start its continuation at once on another key; it closes a run
+a control plane continues the run on a usable key, or once the renewal of a key
+returns a value; it closes a run
 whose last session ended with `model_key_unauthorized` `failed`, and the run has no
 continuation (§Credentials, Keys out after a 401).
 `(*session.Run).Close` returns an error for `model_key_limit` or `model_key_switch` with
@@ -3225,7 +3233,7 @@ of Forager's endings:
 | the run's time limit was reached, during the host work or a session, whose runtime the session stopped; `exit_code` is `124` | `cancelled` | `timeout` |
 | the run was stopped from where it was started (a Ctrl-C) before its close; `exit_code` is the last session's, `-1` when no session ran | `cancelled` | `interrupted` |
 | the run's last session ended with `model_key_limit`, because the run's proxy passed a model provider's limit refusal to it, or the gateway's `429` when every model key of the session's group is at its provider's limit or at its Use up to percentage, and the run's caller closed the run after its host work; `exit_code` is the last session's | `paused` | `model_key_limit` |
-| the run's last session ended with `model_key_switch`, because the model provider returned `401` for its key and another key of the session's group is usable, and the run's caller closed the run after its host work; `exit_code` is the last session's | `paused` | `model_key_switch` |
+| the run's last session ended with `model_key_switch`, because the model provider returned `401` for a key of the session's group and a key of the group is usable or has its renewal pending, and the run's caller closed the run after its host work; `exit_code` is the last session's | `paused` | `model_key_switch` |
 | the run's last session ended with `model_key_unauthorized`, because every key of the session's group is out and a `401` of the model provider took at least one out, and the run's caller closed the run after its host work; `exit_code` is the last session's | `failed` | `model_key_unauthorized` |
 | the run was closed `failed` with no join and no reason, after its host work failed, such as a fetch or a compose; `exit_code` is `-1` | `failed` | `no_session` |
 | the run was closed with no join, after the fetch of the run's image found that its registry, or the registry's mirror, does not have it; `exit_code` is `-1` | `failed` | `image_missing` |
@@ -5917,8 +5925,8 @@ runtime writes no event gets it with the batch of its next heartbeat, up to
 `interval_seconds` later, and the runtime goes on until then.
 
 `stop.reason` has two more values, for a key the model provider returned `401` for
-(§Credentials, Keys out after a 401): `model_key_switch`, when another key of the
-session's group is usable and the group's format is `openai-responses`, and
+(§Credentials, Keys out after a 401): `model_key_switch`, when a key of the session's
+group is usable or has its renewal pending, for every format, and
 `model_key_unauthorized`, when every key of the session's group is out after such a
 `401`:
 
@@ -6398,7 +6406,7 @@ bytes of a file as unverified until the read ends cleanly.
 
 **The transcript of a paused run.** A run whose run configuration has `resume` continues
 the runtime session of a paused run, one that ended `paused` with `model_key_limit`
-(§The events, How a run ends). The run answer contains the run configuration's
+or `model_key_switch` (§The events, How a run ends). The run answer contains the run configuration's
 `resume` (§The gateway's link, Opening a run). Before the runtime of the run's first
 session whose runtime has `resume` in its descriptor starts, the session reads the
 transcript over the gateway's link, `GET <run.url>/<run_id>/transcript` (§The gateway's
@@ -6408,7 +6416,8 @@ any other program, gets `404` `not_found`, and nothing is sent. For the link's r
 the gateway sends Qory Apiary `GET <run.url>/<run_id>/resume/transcript` with this run's
 id, signed as every GET of the run API is. Qory Apiary returns the transcript of `resume.run_id`
 only when that run is the paused run this run continues: the same organisation, work
-item and stage, and the run that ended with `model_key_limit` and queued this run.
+item and stage, and the run that ended with `model_key_limit` or `model_key_switch`
+and queued this run.
 Otherwise, and when the run configuration has no `resume` or the transcript is gone, it
 returns `404` `not_found`, so a run configuration with another run's id reads no other
 run's conversation. The answer is a file, as a `200` of `GET

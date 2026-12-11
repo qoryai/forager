@@ -152,10 +152,10 @@ const (
 	ReasonModelKeyLimit = "model_key_limit"
 	// ReasonModelKeySwitch is the contract's reason, with paused, of a session stopped
 	// after the gateway's answer to a batch had stop with it, and of the close of a run
-	// whose last session ended with it: the model provider returned 401 for the
-	// session's key, and another key of the key group is usable. The contract's README,
-	// §Credentials, Keys out after a 401, lists what the gateway and the session do with
-	// it.
+	// whose last session ended with it: the model provider returned 401 for a key of the
+	// key group, and a key of the group is usable or has its renewal pending. The
+	// contract's README, §Credentials, Keys out after a 401, lists what the gateway and
+	// the session do with it.
 	ReasonModelKeySwitch = "model_key_switch"
 	// ReasonModelKeyUnauthorized is the contract's reason, with failed, of a session
 	// stopped after the gateway's answer to a batch had stop with it, and of the close

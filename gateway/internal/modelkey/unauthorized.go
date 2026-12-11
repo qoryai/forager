@@ -189,14 +189,23 @@ func (g *Group) PassWith(reason string) {
 // Stop returns the reason of the stop in the gateway's answer to a batch, and false
 // while the proxy passed nothing since the last [Group.Resume]. The first call after a
 // pass fixes the reason until the next Resume, so each answer to the session has the
-// same one, and calls [Group.OnStop]'s hook with it:
+// same one, and calls [Group.OnStop]'s hook with it. The reason is read from the keys'
+// state at that call, for every format, by the first of these that applies:
 //   - model_key_unauthorized when every key is out and a 401 took at least one out
 //     ([Group.Revoked]): no key is left for the run;
-//   - model_key_switch when the proxy passed a 401 ([Group.PassRejected]), the
-//     group's format is one whose requests the proxy does not send again ([Resends]),
-//     and a key is usable: a continuation starts on it at once;
-//   - model_key_limit otherwise: a key is in cooldown or has its renewal pending, or is
-//     usable after a refusal the proxy could not send again.
+//   - model_key_switch when the proxy passed a 401 ([Group.PassRejected]) and a key
+//     is usable: a continuation starts on it;
+//   - model_key_limit when a key that is not out is in cooldown, after a limit
+//     refusal, at its Use up to percentage or from the run configuration, also when a
+//     401 took another key out of use;
+//   - model_key_switch when no key is usable and a key's renewal is pending
+//     ([Group.Pending]): a continuation starts once the renewal returns a value. The
+//     pass may be a 401 or a request that found no key usable ([Group.Pass]), so
+//     both give the same reason;
+//   - model_key_limit otherwise: a key is usable after a limit refusal the proxy could
+//     not send again.
+//
+// So model_key_limit is the reason only when a limit stopped the session.
 func (g *Group) Stop() (string, bool) {
 	if g == nil {
 		return "", false
@@ -227,18 +236,28 @@ func (g *Group) Stop() (string, bool) {
 
 // stopReason is the reason [Group.Stop] fixes, at now. Called with g.mu held.
 func (g *Group) stopReason(now time.Time) string {
-	gone, revoked, usable := true, false, false
+	gone, revoked, usable, cooling, pending := true, false, false, false, false
 	for i := range g.keys {
+		refused := !g.unauth[i].IsZero()
 		gone = gone && g.out[i]
-		revoked = revoked || (g.out[i] && !g.unauth[i].IsZero())
+		revoked = revoked || (g.out[i] && refused)
 		usable = usable || g.usable(i, now)
+		cooling = cooling || (!g.out[i] && g.coolingUntil(i, now).After(now))
+		pending = pending || (!g.out[i] && refused)
 	}
 	switch {
 	case gone && revoked:
 		return event.ReasonModelKeyUnauthorized
-	case g.rejected && !Resends(g.format) && usable:
+	case g.rejected && usable:
+		return event.ReasonModelKeySwitch
+	case cooling:
+		return event.ReasonModelKeyLimit
+	case pending && !usable:
 		return event.ReasonModelKeySwitch
 	}
+	// shortcut: for anthropic-messages, a request that finds no key usable between a 401
+	// and its pass, with the renewal's value before this call, reads as a limit; replace
+	// when Pass records that a 401 left no key usable.
 	return event.ReasonModelKeyLimit
 }
 
