@@ -18,7 +18,6 @@ import (
 	"github.com/qoryai/forager/accesskey"
 	"github.com/qoryai/forager/session/internal/descriptor"
 	"github.com/qoryai/forager/session/internal/socket"
-	"golang.org/x/sys/unix"
 )
 
 // afterName is the name of a session's after step.
@@ -44,16 +43,21 @@ func checkAfter(spec runSpec) error {
 }
 
 // afterLaunch is what the session passes the helper's exec of SessionSpec.After: its
-// words as the After container has them, and AfterTimeout.
+// words as the After container has them, AfterTimeout, and the path of the mount that
+// holds the working directory in the After container, "" for none.
 type afterLaunch struct {
 	words   []string
 	timeout time.Duration
+	mount   string
 }
 
-// args are the exec options that run only After: --after-only, then --after-timeout and
-// each word.
+// args are the exec options that run only After: --after-only, then --after-timeout,
+// --after-mount when a has a mount, and each word.
 func (a afterLaunch) args() []string {
 	out := []string{"--after-only", "--after-timeout", strconv.FormatInt(a.timeout.Milliseconds(), 10)}
+	if a.mount != "" {
+		out = append(out, "--after-mount", a.mount)
+	}
 	for _, w := range a.words {
 		out = append(out, "--after-word", w)
 	}
@@ -125,11 +129,6 @@ func execAfter(a afterLaunch, stderr io.Writer) int {
 	return 0
 }
 
-// agentUser is the user After's program check treats as the agent's: the user the helper
-// runs as, which behind a wall is never root, since a run with a root image does not start. A test
-// running as root sets it to another user, since no file is safe from root.
-var agentUser = os.Getuid
-
 // runAfter runs the words of a with no input, in a new process group, with
 // [afterEnv]'s environment and [afterPath]'s PATH, hands line each line of its output
 // and failed the line it writes when it cannot start or wait for the command, and
@@ -137,15 +136,14 @@ var agentUser = os.Getuid
 // past a.timeout, out_of_memory when the cgroup's oom_kill count rose while it ran.
 func runAfter(a afterLaunch, line func(stream string, b []byte), failed func(b []byte)) (int, string) {
 	before, counted := oomKills(cgroupRoot)
-	agent := agentUser()
-	path := afterPath(os.Getenv("PATH"), agent)
+	path := afterPath(os.Getenv("PATH"), a.mount)
 	// LookPath reads the process's PATH: the command is found in the filtered one.
 	os.Setenv("PATH", path)
 	var mu sync.Mutex
 	stdout := &setupLines{mu: &mu, stream: "stdout", line: line}
 	stderr := &setupLines{mu: &mu, stream: "stderr", line: line}
 	cmd := exec.Command(a.words[0], a.words[1:]...)
-	program, err := afterProgram(a.words[0], agent)
+	program, err := afterProgram(a.words[0], a.mount)
 	cmd.Path, cmd.Err = program, err
 	home, removeHome, err := emptyHome()
 	if err != nil {
@@ -306,18 +304,18 @@ func emptyHome() (dir string, remove func(), err error) {
 	return dir, func() { os.Remove(dir) }, nil
 }
 
-// afterPath is path, a PATH, with only its absolute directories that exist and that
-// the agent's user, agent, could not have changed: [agentMayChange] is false for the
-// directory and for every directory above it. A program the agent placed is not found.
-// /usr/bin:/bin when none is left.
-func afterPath(path string, agent int) string {
+// afterPath is path, a PATH, with only its absolute directories that exist and that are
+// not in mount, the mount that holds the working directory, [inWorkMount]. After's container
+// is new from the run's image, so that mount is the one place in it that the agent could
+// have changed. /usr/bin:/bin when none is left.
+func afterPath(path, mount string) string {
 	var kept []string
 	for _, dir := range filepath.SplitList(path) {
 		if dir == "" || !filepath.IsAbs(dir) || slices.Contains(kept, filepath.Clean(dir)) {
 			continue
 		}
 		dir = filepath.Clean(dir)
-		if st, err := os.Stat(dir); err != nil || !st.IsDir() || changeableAbove(dir, agent) {
+		if st, err := os.Stat(dir); err != nil || !st.IsDir() || inWorkMount(dir, mount) {
 			continue
 		}
 		kept = append(kept, dir)
@@ -328,49 +326,26 @@ func afterPath(path string, agent int) string {
 	return strings.Join(kept, string(filepath.ListSeparator))
 }
 
-// changeableAbove reports whether [agentMayChange] is true for p or for a directory
-// above it, up to /.
-func changeableAbove(p string, agent int) bool {
-	for {
-		if agentMayChange(p, agent) {
-			return true
-		}
-		up := filepath.Dir(p)
-		if up == p {
-			return false
-		}
-		p = up
-	}
-}
-
-// agentMayChange reports whether the user agent could have changed the file or
-// directory at p, or replaced what it contains, or whether p cannot be read: p belongs
-// to agent, who may set its mode, or is writable by its group or by others, but for a
-// directory with the sticky bit, or, when the process runs as agent, the process may
-// write it. A file or directory on a read-only mount cannot be changed: no process of
-// the container may mount again.
-func agentMayChange(p string, agent int) bool {
-	var st unix.Stat_t
-	if err := unix.Stat(p, &st); err != nil {
-		return true
-	}
-	if readOnlyMount(p) {
+// inWorkMount reports whether p, with every link followed, is mount or lies under it; it
+// is true when p cannot be resolved, and false for no mount, "".
+func inWorkMount(p, mount string) bool {
+	if mount == "" {
 		return false
 	}
-	dir := st.Mode&unix.S_IFMT == unix.S_IFDIR
-	switch {
-	case int(st.Uid) == agent:
-		return true
-	case st.Mode&0o022 != 0 && !(dir && st.Mode&unix.S_ISVTX != 0):
+	real, err := filepath.EvalSymlinks(p)
+	if err != nil {
 		return true
 	}
-	return agent == os.Getuid() && unix.Access(p, unix.W_OK) == nil
+	if m, err := filepath.EvalSymlinks(mount); err == nil {
+		mount = m
+	}
+	return under(filepath.Clean(mount), real)
 }
 
 // afterProgram is the file After's program, word, runs: [exec.LookPath]'s in the PATH
-// of the process, with every link followed. It returns an error when the agent's user,
-// agent, could have changed the file or a directory above it, [changeableAbove].
-func afterProgram(word string, agent int) (string, error) {
+// of the process, with every link followed. It returns an error when the file is in
+// mount, the mount that holds the working directory, [inWorkMount].
+func afterProgram(word, mount string) (string, error) {
 	found, err := exec.LookPath(word)
 	if err != nil {
 		return "", err
@@ -384,15 +359,15 @@ func afterProgram(word string, agent int) (string, error) {
 			return "", err
 		}
 	}
-	if changeableAbove(real, agent) {
-		return "", fmt.Errorf("%w.\n%s is a file the agent's user could have changed, or lies under such a directory, so After did not run", errAgentProgram, accesskey.ShownValue(real, false))
+	if inWorkMount(real, mount) {
+		return "", fmt.Errorf("%w.\n%s is in the mount of the working directory, which the agent could change, so After did not run", errAgentProgram, accesskey.ShownValue(real, false))
 	}
 	return real, nil
 }
 
-// errAgentProgram is the error of an After program the agent's user could have
-// changed.
-var errAgentProgram = errors.New("Use a program for After in a directory the agent's user cannot write")
+// errAgentProgram is the error of an After program in the mount of the working
+// directory.
+var errAgentProgram = errors.New("Use a program for After from outside the working directory's mount")
 
 // oomKills is the oom_kill count of memory.events under root, and whether it could be
 // read.

@@ -89,7 +89,8 @@ func withExec(helper, unset []string, command string, args []string) (string, []
 // checks no mount of /qory or /qory/runtime, and needs no runtime folder.
 //
 // Its arguments are --unset NAME, any number of times, then -- and the program and its
-// arguments, which no option of its reaches; or --after-only, --after-timeout MS and
+// arguments, which no option of its reaches; or --after-only, --after-timeout MS, an
+// optional --after-mount PATH, the mount that holds the working directory, and
 // --after-word WORD once for each word of After, and nothing after them. A NAME is a
 // variable's name: letters, digits and underscores, starting with a letter or an underscore. When a signal ended
 // the program, Exec ends by the same signal once it has sent the measure, so its
@@ -391,6 +392,12 @@ func parseExec(args []string) (execOptions, []string, error) {
 				return opts, nil, errors.New("exec: --after-timeout is a whole number of milliseconds above 0")
 			}
 			opts.after.timeout, timeout = time.Duration(ms)*time.Millisecond, true
+		case "--after-mount":
+			if i+1 == len(args) || !filepath.IsAbs(args[i+1]) {
+				return opts, nil, errors.New("exec: --after-mount needs an absolute path")
+			}
+			i++
+			opts.after.mount = args[i]
 		case "--after-word":
 			if i+1 == len(args) {
 				return opts, nil, errors.New("exec: --after-word needs a word")
@@ -401,8 +408,8 @@ func parseExec(args []string) (execOptions, []string, error) {
 			switch {
 			case opts.afterOnly:
 				return opts, nil, errors.New("exec: --after-only runs no program: nothing follows its options")
-			case timeout || len(opts.after.words) > 0:
-				return opts, nil, errors.New("exec: --after-timeout and --after-word go with --after-only")
+			case timeout || len(opts.after.words) > 0 || opts.after.mount != "":
+				return opts, nil, errors.New("exec: --after-timeout, --after-mount and --after-word go with --after-only")
 			case i+1 == len(args) || args[i+1] == "":
 				return opts, nil, errors.New("exec: want --unset NAME ... -- program [args]: the program is missing")
 			}
