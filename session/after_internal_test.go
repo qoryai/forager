@@ -9,12 +9,10 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"golang.org/x/sys/unix"
 )
 
-// TestParseExecReadsAfter pins Exec's After options: --after-only, --after-timeout and
-// --after-word go together and take no program; the program of any other launch follows
+// TestParseExecReadsAfter pins Exec's After options: --after-only, --after-timeout,
+// --after-mount and --after-word go together and take no program; the program of any other launch follows
 // --, and no option of After goes with it.
 func TestParseExecReadsAfter(t *testing.T) {
 	opts, argv, err := parseExec([]string{"--after-only", "--after-timeout", "1500", "--after-word", "git", "--after-word", "--"})
@@ -35,6 +33,8 @@ func TestParseExecReadsAfter(t *testing.T) {
 		{"--after-only", "--after-timeout", "1s", "--after-word", "git"},
 		{"--after-only", "--after-timeout", "1000", "--after-word", ""},
 		{"--after-only", "--after-timeout", "1000", "--after-word", "git", "--unset", "A"},
+		{"--after-only", "--after-timeout", "1000", "--after-mount", "work", "--after-word", "git"},
+		{"--after-mount", "/work", "--", "p"},
 		{"--after-docker", "--", "p"},
 		{"--after-only", "--after-timeout"},
 		{"--after-word"},
@@ -44,10 +44,10 @@ func TestParseExecReadsAfter(t *testing.T) {
 		}
 	}
 	// The options afterCommand writes are those parseExec reads.
-	a := afterLaunch{words: []string{"/bin/sh", "-c", "git commit"}, timeout: 2 * time.Second}
+	a := afterLaunch{words: []string{"/bin/sh", "-c", "git commit"}, timeout: 2 * time.Second, mount: "/work"}
 	command, args := afterCommand([]string{"helper", "exec"}, a)
 	opts, argv, err = parseExec(args[1:])
-	if command != "helper" || err != nil || !opts.afterOnly || !slices.Equal(opts.after.words, a.words) || opts.after.timeout != a.timeout || argv != nil {
+	if command != "helper" || err != nil || !opts.afterOnly || !slices.Equal(opts.after.words, a.words) || opts.after.timeout != a.timeout || opts.after.mount != a.mount || argv != nil {
 		t.Errorf("parseExec(%q): %+v, %q, %v", args, opts, argv, err)
 	}
 	// The launch of the runtime has no option of After.
@@ -85,116 +85,63 @@ func TestAfterEnvDropsGitsRedirections(t *testing.T) {
 	}
 }
 
-// TestAfterPathKeepsDirectoriesTheUserCannotWrite pins After's PATH: an empty or
-// relative entry, a directory the user can write or that lies under one, and one that
-// does not exist are left out; with none left it is /usr/bin:/bin.
-func TestAfterPathKeepsDirectoriesTheUserCannotWrite(t *testing.T) {
-	if os.Getuid() == 0 {
-		t.Skip("root can write every directory")
-	}
-	writable := t.TempDir()
-	under := filepath.Join(writable, "bin")
-	if err := os.Mkdir(under, 0o500); err != nil {
+// TestAfterPathLeavesOutTheMount pins After's PATH: an empty or relative entry, a
+// directory that does not exist, the mount of the working directory, a directory under
+// it, a link into it and a link in it that points out of it are left out; with none left it is /usr/bin:/bin. A directory
+// outside the mount stays, also one its group may write, as an image's npm folder is:
+// After's container is new from the image, so no agent changed it.
+func TestAfterPathLeavesOutTheMount(t *testing.T) {
+	mount := t.TempDir()
+	under := filepath.Join(mount, "node_modules", ".bin")
+	if err := os.MkdirAll(under, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	got := afterPath(strings.Join([]string{"", ".", "bin", writable, under, "/nonexistent/bin", "/usr/bin", "/usr/bin/", "/bin"}, ":"), os.Getuid())
-	if got != "/usr/bin:/bin" {
-		t.Errorf("afterPath: %q, want /usr/bin:/bin", got)
+	image := filepath.Join(t.TempDir(), "npm-global", "bin")
+	if err := os.MkdirAll(image, 0o755); err != nil {
+		t.Fatal(err)
 	}
-	if got := afterPath(writable, os.Getuid()); got != "/usr/bin:/bin" {
-		t.Errorf("afterPath of a writable directory alone: %q", got)
+	if err := os.Chmod(image, 0o2775); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(t.TempDir(), "bin")
+	if err := os.Symlink(under, link); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(mount, "out")
+	if err := os.Symlink(image, out); err != nil {
+		t.Fatal(err)
+	}
+	got := afterPath(strings.Join([]string{"", ".", "bin", mount, under, link, out, "/nonexistent/bin", image, "/usr/bin", "/usr/bin/", "/bin"}, ":"), mount)
+	if want := image + ":/usr/bin:/bin"; got != want {
+		t.Errorf("afterPath: %q, want %q", got, want)
+	}
+	if got := afterPath(under, mount); got != "/usr/bin:/bin" {
+		t.Errorf("afterPath of a directory in the mount alone: %q", got)
+	}
+	if got := afterPath(under, ""); got != under {
+		t.Errorf("afterPath with no mount: %q", got)
 	}
 }
 
-// TestAgentMayChangeADirectoryItOwns pins the agent's ~/.local/bin with mode 555 on it
-// and every directory above it up to the home: no process can write it, but the agent
-// owns it and may set its mode again, so After's PATH leaves it out, and a program in
-// it does not run.
-func TestAgentMayChangeADirectoryItOwns(t *testing.T) {
-	if os.Getuid() == 0 {
-		t.Skip("root can write every directory")
-	}
-	home := t.TempDir()
-	bin := filepath.Join(home, ".local", "bin")
-	if err := os.MkdirAll(bin, 0o755); err != nil {
+// TestAfterProgramRefusesTheMount pins the program check: a program in the mount of the
+// working directory, or a link to one, does not run; one outside it does.
+func TestAfterProgramRefusesTheMount(t *testing.T) {
+	mount := t.TempDir()
+	program := filepath.Join(mount, "git")
+	if err := os.WriteFile(program, []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	program := filepath.Join(bin, "git")
-	if err := os.WriteFile(program, []byte("#!/bin/sh\n"), 0o555); err != nil {
+	link := filepath.Join(t.TempDir(), "git")
+	if err := os.Symlink(program, link); err != nil {
 		t.Fatal(err)
 	}
-	for _, d := range []string{bin, filepath.Dir(bin), home} {
-		if err := os.Chmod(d, 0o555); err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { os.Chmod(d, 0o755) })
-	}
-	if unix.Access(bin, unix.W_OK) == nil {
-		t.Fatal("the user can write the directory of mode 555")
-	}
-	for _, p := range []string{bin, program} {
-		if !agentMayChange(p, os.Getuid()) {
-			t.Errorf("%s of mode 555 that the agent owns counts as unchanged", p)
+	for _, p := range []string{program, link} {
+		if _, err := afterProgram(p, mount); !errors.Is(err, errAgentProgram) {
+			t.Errorf("afterProgram of %s: %v", p, err)
 		}
 	}
-	if got := afterPath(bin+":/usr/bin", os.Getuid()); got != "/usr/bin" {
-		t.Errorf("afterPath: %q, want /usr/bin", got)
-	}
-	if _, err := afterProgram(program, os.Getuid()); !errors.Is(err, errAgentProgram) {
-		t.Errorf("afterProgram of the agent's file: %v", err)
-	}
-	if got, err := afterProgram("/bin/sh", os.Getuid()); err != nil || got == "" {
+	if got, err := afterProgram("/bin/sh", mount); err != nil || got == "" {
 		t.Errorf("afterProgram of /bin/sh: %q, %v", got, err)
-	}
-}
-
-// TestAgentMayChangeByMode pins the modes [agentMayChange] reads, as root, for an
-// agent of another user: a directory writable by its group or by others, without the
-// sticky bit, and a file writable by its group or by others, may be changed; the same
-// directory with the sticky bit, and a file and a directory of mode 755 of another
-// user, may not.
-func TestAgentMayChangeByMode(t *testing.T) {
-	if os.Getuid() != 0 {
-		t.Skip("only root makes files of another user")
-	}
-	const owner, agent = 4242, 4243
-	root := t.TempDir()
-	for name, c := range map[string]struct {
-		dir  bool
-		mode uint32
-		want bool
-	}{
-		"group-writable directory": {true, 0o775, true},
-		"other-writable directory": {true, 0o757, true},
-		"sticky other-writable":    {true, 0o1777, false},
-		"directory of mode 755":    {true, 0o755, false},
-		"group-writable file":      {false, 0o775, true},
-		"other-writable file":      {false, 0o757, true},
-		"file of mode 755":         {false, 0o755, false},
-	} {
-		p := filepath.Join(root, strings.ReplaceAll(name, " ", "-"))
-		var err error
-		if c.dir {
-			err = os.Mkdir(p, 0o700)
-		} else {
-			err = os.WriteFile(p, nil, 0o700)
-		}
-		if err == nil {
-			err = os.Chown(p, owner, owner)
-		}
-		if err == nil {
-			// unix.Chmod takes the sticky bit as the mode's 01000.
-			err = unix.Chmod(p, c.mode)
-		}
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got := agentMayChange(p, agent); got != c.want {
-			t.Errorf("%s: agentMayChange %v, want %v", name, got, c.want)
-		}
-		if got := agentMayChange(p, owner); !got {
-			t.Errorf("%s: the owner may not change it", name)
-		}
 	}
 }
 

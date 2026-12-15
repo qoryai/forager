@@ -2074,7 +2074,8 @@ credential the join request asks the gateway for, for this session.
   run needs `Exec`, the command that calls `session.Exec` inside the enclosure, which
   every walled launch starts through, and which runs `After` in After's container. The
   session passes `Exec` its options before `--`: `--unset NAME` for each name to unset.
-  For After's container the session passes `--after-only`, `--after-timeout MS` and
+  For After's container the session passes `--after-only`, `--after-timeout MS`,
+  `--after-mount PATH`, the mount that holds `Dir`, when there is one, and
   `--after-word WORD` for each word, and no program.
   `Mounts` are what else of the machine the wall shows, each a `wall.Mount` with its
   `Path`, `ReadOnly` and an optional `Target`, the place inside where the wall shows it,
@@ -2151,10 +2152,10 @@ credential the join request asks the gateway for, for this session.
   input, without the variables that point git elsewhere, with an empty `HOME` and no
   `XDG_*` variable, and with settings that keep git from running a hook, an fsmonitor,
   a credential helper or a signing program, and from reaching a remote other than over
-  HTTPS. Its `PATH` has no directory the agent's user owns or may write, and its
-  program does not run, exit status 126, when that user could have changed it. A write into the workspace
-  by that user, while After runs, cannot change which program After's command finds in
-  the `PATH`, since no directory that user may write is on it. It does not change which
+  HTTPS. Its `PATH` keeps the image's directories and leaves out the mount that holds
+  `Dir`, the one place of the new container the agent could have changed, and its
+  program does not run, exit status 126, when it is in that mount. A write into the workspace,
+  also while After runs, cannot change which program After's command finds in the `PATH`. It does not change which
   programs git starts from the workspace's `.git/config`: a filter, `textconv` or merge
   driver that file names still runs as After's user, and on git 2.54.0, which has no
   setting that turns off every `hook.<name>.command`, so does such a hook. qory's check

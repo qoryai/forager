@@ -3170,10 +3170,9 @@ release may change what an existing document does, and says so under Upgrading.
   applies the credentials the run's configuration holds, and the push guard as it is.
   After runs with git's hooks, fsmonitor, credential helpers, signing, the system's and
   user's configuration, and remotes other than HTTPS off, an empty `HOME`, no `XDG_*`
-  variable, and a `PATH` without a directory the agent's user owns or may write. A
-  program After's command looks up in `PATH`, and that it could have changed, does not run,
-  and a write into the workspace by that user, while After runs, cannot change which
-  program that lookup finds. It does not change which programs git starts from the
+  variable, and a `PATH` that keeps the image's directories outside the mount that holds
+  `Dir`. A program in that mount does not run, exit status 126, and a write into the
+  workspace, while After runs, cannot change which program a lookup in `PATH` finds. It does not change which programs git starts from the
   workspace's `.git/config`: a filter, `textconv` or merge driver it names still runs as
   After's user, and on git 2.54.0, which has no setting that turns off every
   `hook.<name>.command`, so does such a hook. qory's check of `.git/config` fails on unknown keys.

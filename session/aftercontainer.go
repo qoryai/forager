@@ -122,11 +122,17 @@ func (r *Run) runAfter(a afterRun) {
 	}
 	defer sock.Close()
 	go sock.ServeFirst(steps.handle, func(err error) { r.open.Report("socket: " + accesskey.ShownError(err).Error()) }, window+setupOutputGrace)
-	command, args := afterCommand(a.spec.Exec, afterLaunch{words: a.words, timeout: timeout})
+	mounts := mountHolding(a.mounts, a.dir)
+	// The mount holds what the agent left: After's PATH and program stay out of it.
+	var mount string
+	if len(mounts) == 1 {
+		mount = placeInside(mounts[0])
+	}
+	command, args := afterCommand(a.spec.Exec, afterLaunch{words: a.words, timeout: timeout, mount: mount})
 	launch, err := wrapper.WrapAfter(ctx, wall.Launch{
 		Command: command, Args: args, Dir: a.dir,
 		CA: r.authority, Proxy: a.proxy, ProxyToken: r.relayToken, Socket: sock.Path(),
-		Mounts: mountHolding(a.mounts, a.dir), Limits: a.spec.Limits,
+		Mounts: mounts, Limits: a.spec.Limits,
 	})
 	if err != nil {
 		fail(fmt.Sprintf("Check that the run's image is on this machine and that the wall's engine runs.\nAfter did not run: its container could not be set up: %v.", accesskey.ShownError(err)))

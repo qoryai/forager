@@ -8155,19 +8155,17 @@ them first. The workspace is the one input After shares with the agent; a progra
 of `.git/config` or a `.gitattributes` names runs in After's container, as its user, with
 no root, capability or key, and with the run's credentials as the proxy applies them.
 
-After's `PATH` keeps the absolute directories that exist and that the agent's user
-could not have changed, nor any directory above them: a directory the agent's user
-owns, which it may make writable again, and one its group or other users may write,
-but a directory with the sticky bit such as `/tmp`, is left out, and so is one the
-agent's user may write. A directory on a read-only mount counts as unchanged.
-`/usr/bin:/bin` is the `PATH` when none is left. The program After runs, found in that
-`PATH` or given as a path, with every link followed, does not run under the same rule:
-the step ends `failed` with `126` and the reason as its line. The workspace is on no
-such `PATH`, so a write into it by the agent's user, also while After runs, cannot
-change which program After's command finds there. It does not change which programs git
-starts from `.git/config`, described above. At `AfterTimeout` the group gets `SIGTERM`, and `SIGKILL` 5
-seconds later. When the helper's exec ends, the container ends, and with it every
-process After left.
+After's container is new from the run's image, so the mount that holds the working
+directory is the one place in it that the agent could have changed. After's `PATH` keeps
+the image's absolute directories that exist and lie outside that mount, by their names
+and with every link followed; `/usr/bin:/bin` is the `PATH` when none is left. So After
+finds the same tools as the agent, and a write into the mount, also while After runs,
+cannot change which program After's command finds. The program After runs, found in that
+`PATH` or given as a path, with every link followed, does not run when it is in the
+mount: the step ends `failed` with `126` and the reason as its line. This does not
+change which programs git starts from `.git/config`, described above. At `AfterTimeout`
+the group gets `SIGTERM`, and `SIGKILL` 5 seconds later. When the helper's exec ends,
+the container ends, and with it every process After left.
 
 The helper reports After on `QORY_RUN_SOCKET` in After's container as records of the
 `after` source (§The local socket), and the session writes them as the session's `after`

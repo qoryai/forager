@@ -562,12 +562,11 @@ type SessionSpec struct {
 	// from the workspace's .git/config still run as After's user: a filter, textconv or
 	// merge driver, and on git 2.54.0, which has no setting that turns off every
 	// hook.<name>.command, such a hook. The caller's check of .git/config must fail on such keys. PATH
-	// keeps only absolute directories that the agent's user does not own, nor any
-	// directory above them, and that no group or other user may write, but a directory
-	// with the sticky bit; a directory on a read-only mount counts as unchanged. So a
-	// write into the workspace by that user, also while After runs, cannot change which
-	// program After's command finds in PATH. After does not run a program, and exits with status 126, when it or a directory
-	// above it fails the same check. It is the session's after step, of kind
+	// keeps the image's absolute directories that, with every link followed, lie outside
+	// the mount that holds Dir, the one place of the new container the agent could have
+	// changed. So a write into that mount, also while After runs, cannot change which
+	// program After's command finds in PATH. After does not run a program in that mount,
+	// and exits with status 126. It is the session's after step, of kind
 	// event.StepAfter and name after: its lines are the command's output, and its exit
 	// status the command's. Its records reach the session over the one connection that
 	// Exec opens before After starts, and the session reads that connection alone: a
