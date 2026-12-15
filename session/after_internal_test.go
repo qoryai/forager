@@ -87,7 +87,7 @@ func TestAfterEnvDropsGitsRedirections(t *testing.T) {
 
 // TestAfterPathLeavesOutTheMount pins After's PATH: an empty or relative entry, a
 // directory that does not exist, the mount of the working directory, a directory under
-// it and a link into it are left out; with none left it is /usr/bin:/bin. A directory
+// it, a link into it and a link in it that points out of it are left out; with none left it is /usr/bin:/bin. A directory
 // outside the mount stays, also one its group may write, as an image's npm folder is:
 // After's container is new from the image, so no agent changed it.
 func TestAfterPathLeavesOutTheMount(t *testing.T) {
@@ -107,7 +107,11 @@ func TestAfterPathLeavesOutTheMount(t *testing.T) {
 	if err := os.Symlink(under, link); err != nil {
 		t.Fatal(err)
 	}
-	got := afterPath(strings.Join([]string{"", ".", "bin", mount, under, link, "/nonexistent/bin", image, "/usr/bin", "/usr/bin/", "/bin"}, ":"), mount)
+	out := filepath.Join(mount, "out")
+	if err := os.Symlink(image, out); err != nil {
+		t.Fatal(err)
+	}
+	got := afterPath(strings.Join([]string{"", ".", "bin", mount, under, link, out, "/nonexistent/bin", image, "/usr/bin", "/usr/bin/", "/bin"}, ":"), mount)
 	if want := image + ":/usr/bin:/bin"; got != want {
 		t.Errorf("afterPath: %q, want %q", got, want)
 	}

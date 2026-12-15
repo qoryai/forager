@@ -2074,7 +2074,8 @@ credential the join request asks the gateway for, for this session.
   run needs `Exec`, the command that calls `session.Exec` inside the enclosure, which
   every walled launch starts through, and which runs `After` in After's container. The
   session passes `Exec` its options before `--`: `--unset NAME` for each name to unset.
-  For After's container the session passes `--after-only`, `--after-timeout MS` and
+  For After's container the session passes `--after-only`, `--after-timeout MS`,
+  `--after-mount PATH`, the mount that holds `Dir`, when there is one, and
   `--after-word WORD` for each word, and no program.
   `Mounts` are what else of the machine the wall shows, each a `wall.Mount` with its
   `Path`, `ReadOnly` and an optional `Target`, the place inside where the wall shows it,

@@ -128,6 +128,9 @@ func TestAfterRunsOnceTheRuntimeExits(t *testing.T) {
 	if l.Command != sp.Exec[0] || !slices.Contains(l.Args, "--after-only") || slices.Contains(l.Args, "--") {
 		t.Errorf("After's command %q %q; want the helper's exec with --after-only and no program", l.Command, l.Args)
 	}
+	if i := slices.Index(l.Args, "--after-mount"); len(l.Mounts) != 1 || i < 0 || i+1 == len(l.Args) || l.Args[i+1] != filepath.Clean(l.Mounts[0].Path) {
+		t.Errorf("After's command %q; want --after-mount and the workspace mount's place", l.Args)
+	}
 	if _, err := os.Stat(l.Socket); err == nil {
 		t.Error("After's socket is still there")
 	}

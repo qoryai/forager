@@ -1518,12 +1518,6 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Changed
 
-- After's `PATH` now keeps every directory of the image, and leaves out only those in
-  the mount that holds the working directory, the one place the agent could have
-  changed. So After finds the tools the agent's session finds, such as `pnpm` in an
-  image's group-writable npm folder. Before, it also left out each directory that the
-  agent's user owns or that a group or other users may write. After does not run a
-  program in that mount, as before, and exits `126`.
 - A failed resume prints two lines: `This run starts without its earlier conversation,
   which could not be restored.`, then the fix, a colon and the cause.
 - For a forge token or a model key passed as a variable, such as `GH_TOKEN` in
@@ -3176,10 +3170,9 @@ release may change what an existing document does, and says so under Upgrading.
   applies the credentials the run's configuration holds, and the push guard as it is.
   After runs with git's hooks, fsmonitor, credential helpers, signing, the system's and
   user's configuration, and remotes other than HTTPS off, an empty `HOME`, no `XDG_*`
-  variable, and a `PATH` without a directory the agent's user owns or may write. A
-  program After's command looks up in `PATH`, and that it could have changed, does not run,
-  and a write into the workspace by that user, while After runs, cannot change which
-  program that lookup finds. It does not change which programs git starts from the
+  variable, and a `PATH` that keeps the image's directories outside the mount that holds
+  `Dir`. A program in that mount does not run, exit status 126, and a write into the
+  workspace, while After runs, cannot change which program a lookup in `PATH` finds. It does not change which programs git starts from the
   workspace's `.git/config`: a filter, `textconv` or merge driver it names still runs as
   After's user, and on git 2.54.0, which has no setting that turns off every
   `hook.<name>.command`, so does such a hook. qory's check of `.git/config` fails on unknown keys.

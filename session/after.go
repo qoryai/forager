@@ -326,11 +326,15 @@ func afterPath(path, mount string) string {
 	return strings.Join(kept, string(filepath.ListSeparator))
 }
 
-// inWorkMount reports whether p, with every link followed, is mount or lies under it; it
-// is true when p cannot be resolved, and false for no mount, "".
+// inWorkMount reports whether p, by its name or with every link followed, is mount or lies
+// under it; it is true when p cannot be resolved, and false for no mount, "". A name under
+// the mount counts even when it links out: the agent could change the link.
 func inWorkMount(p, mount string) bool {
 	if mount == "" {
 		return false
+	}
+	if under(filepath.Clean(mount), filepath.Clean(p)) {
+		return true
 	}
 	real, err := filepath.EvalSymlinks(p)
 	if err != nil {

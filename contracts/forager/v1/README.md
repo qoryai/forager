@@ -8157,8 +8157,8 @@ no root, capability or key, and with the run's credentials as the proxy applies 
 
 After's container is new from the run's image, so the mount that holds the working
 directory is the one place in it that the agent could have changed. After's `PATH`
-keeps the image's absolute directories that exist and, with every link followed, lie
-outside that mount; `/usr/bin:/bin` is the `PATH` when none is left. So After finds the
+keeps the image's absolute directories that exist and lie outside that mount, by their
+names and with every link followed; `/usr/bin:/bin` is the `PATH` when none is left. So After finds the
 same tools as the agent, and a write into the mount, also while After runs, cannot
 change which program After's command finds. The program After runs, found in that
 `PATH` or given as a path, with every link followed, does not run when it is in the
