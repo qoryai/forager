@@ -8156,16 +8156,16 @@ of `.git/config` or a `.gitattributes` names runs in After's container, as its u
 no root, capability or key, and with the run's credentials as the proxy applies them.
 
 After's container is new from the run's image, so the mount that holds the working
-directory is the one place in it that the agent could have changed. After's `PATH`
-keeps the image's absolute directories that exist and lie outside that mount, by their
-names and with every link followed; `/usr/bin:/bin` is the `PATH` when none is left. So After finds the
-same tools as the agent, and a write into the mount, also while After runs, cannot
-change which program After's command finds. The program After runs, found in that
+directory is the one place in it that the agent could have changed. After's `PATH` keeps
+the image's absolute directories that exist and lie outside that mount, by their names
+and with every link followed; `/usr/bin:/bin` is the `PATH` when none is left. So After
+finds the same tools as the agent, and a write into the mount, also while After runs,
+cannot change which program After's command finds. The program After runs, found in that
 `PATH` or given as a path, with every link followed, does not run when it is in the
 mount: the step ends `failed` with `126` and the reason as its line. This does not
-change which programs git starts from `.git/config`, described above. At `AfterTimeout` the group gets `SIGTERM`, and `SIGKILL` 5
-seconds later. When the helper's exec ends, the container ends, and with it every
-process After left.
+change which programs git starts from `.git/config`, described above. At `AfterTimeout`
+the group gets `SIGTERM`, and `SIGKILL` 5 seconds later. When the helper's exec ends,
+the container ends, and with it every process After left.
 
 The helper reports After on `QORY_RUN_SOCKET` in After's container as records of the
 `after` source (§The local socket), and the session writes them as the session's `after`
