@@ -1095,6 +1095,9 @@ func (r *Run) close(ctx context.Context, out Outcome) (*Closed, error) {
 	if res.Reason != "" {
 		exited["reason"] = res.Reason
 	}
+	if !closed && len(out.Outputs) > 0 {
+		exited["outputs"] = out.Outputs
+	}
 	if closed {
 		// The end of the run at the gateway is in its stream already: the session
 		// records its run.exited, with the state and the reason the run was closed with,

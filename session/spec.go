@@ -717,14 +717,16 @@ func checkMachine(spec OpenSpec) error {
 // -1 for a run no session joined whose access is not read and that has no wall, or a
 // code of the caller's, which is none of Forager's reserved codes; and
 // ExitCode, the run's exit code: the last session's, 124 at the run's time limit, -1
-// when no session ran. A failed run with no reason that no session joined is closed as
-// failed with no_session and -1. The gateway accepts a code of the caller's only with
-// State failed, before or after a join, and ends any other close with such a code as
-// failed with batch_refused.
+// when no session ran; and Outputs, the names of the outputs that failed qory's check,
+// only with the Reason outputs_invalid, nil for none. A failed run with no reason that
+// no session joined is closed as failed with no_session and -1. The gateway accepts a
+// code of the caller's only with State failed, before or after a join, and ends any
+// other close with such a code as failed with batch_refused.
 type Outcome struct {
 	State    string
 	Reason   string
 	ExitCode int
+	Outputs  []string
 }
 
 // checkOutcome refuses an outcome the close cannot write: a state outside the four, an
