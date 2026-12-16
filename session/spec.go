@@ -727,20 +727,6 @@ type Outcome struct {
 	ExitCode int
 }
 
-// CloseOption sets what [Run.Close] writes beside the [Outcome].
-type CloseOption func(*closeOptions)
-
-// closeOptions is what the options of a close set.
-type closeOptions struct {
-	outputs []string
-}
-
-// CloseOutputs has Close write names, the names of the outputs that failed qory's
-// check, as dev.qory.run.exited's outputs, only with the Reason outputs_invalid.
-func CloseOutputs(names []string) CloseOption {
-	return func(o *closeOptions) { o.outputs = names }
-}
-
 // checkOutcome refuses an outcome the close cannot write: a state outside the four, an
 // exit code under -1, a reason outside the pattern or one of Forager's reserved codes
 // other than timeout, interrupted, no_session, model_key_limit, model_key_switch and

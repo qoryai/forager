@@ -3255,7 +3255,7 @@ Only a `dev.qory.run.exited` with the starter's reason `outputs_invalid` may con
 `outputs`: the names of the run's outputs that failed qory's check, each missing or not
 matching its type, 1 to 32, each once, each an artifact type's name,
 `^[a-z][a-z0-9]*(-[a-z0-9]+)*$`, up to 64 characters. The close writes them from
-`session.CloseOutputs`, and the gateway from the starter's outcome.
+`(*session.Run).CloseWithOutputs`, and the gateway from the starter's outcome.
 
 `stopped` is written only when the starter gave no outcome. On a session's run the
 session records, only in the session's record, how the gateway's `410` says the run

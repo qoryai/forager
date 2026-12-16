@@ -10,9 +10,6 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Upgrading
 
-- `(*session.Run).Close` takes options after the outcome, `opts ...session.CloseOption`.
-  An interface that declares `Close(ctx, session.Outcome)` adds
-  `opts ...session.CloseOption`, or `*session.Run` no longer implements it.
 - Send `push_refs` in place of `push_ref` on an `apply` item: 1 to 64 full branch refs,
   none twice, each in the form `push_ref` had. A git push passes when each of its ref
   commands names a listed ref; one other ref gets the whole push `403`, whose first line
@@ -449,7 +446,7 @@ release may change what an existing document does, and says so under Upgrading.
 
 - `outputs` on `dev.qory.run.exited`, only with the reason `outputs_invalid`: the names
   of the outputs that failed qory's check, 1 to 32. The close writes them when its
-  caller passes `session.CloseOutputs(names)` to `Run.Close`. The run outcome
+  caller closes the run with `(*session.Run).CloseWithOutputs`. The run outcome
   (`server.Outcome.Outputs`), the batch answer's `end` (`server.ServerEnd.Outputs`) and
   the `410` `stopped` carry them too, and the gateway writes them in the
   `dev.qory.run.exited` of a run that its starter's outcome ended.
