@@ -3,6 +3,7 @@ package e2e
 import (
 	"context"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -65,6 +66,21 @@ func furtherSetup(t *testing.T, o Options, h hosts, outside string) {
 			}
 			return strings.TrimSpace(string(b))
 		}
+		// addr is the first address a setup container wrote into its folder dir, empty
+		// for none.
+		addr := func(dir string) string {
+			fields := strings.Fields(read(dir, "setup-addr"))
+			if len(fields) == 0 {
+				t.Errorf("the setup container of %s wrote no address", dir)
+				return ""
+			}
+			a, err := netip.ParseAddr(fields[0])
+			if err != nil {
+				t.Errorf("the setup container of %s wrote %q: %v", dir, fields[0], err)
+				return ""
+			}
+			return a.String()
+		}
 		runID := event.NewRunID()
 		afterSession := func(run *session.Run, workspace string) {
 			ctx := context.Background()
@@ -80,11 +96,17 @@ func furtherSetup(t *testing.T, o Options, h hosts, outside string) {
 				t.Errorf("the further setup: %v", err)
 				return
 			}
-			first := read(workspace, "setup-addr")
-			got := bare(run, fresh, "verify-3", get("qory-setup")+"; "+get("verify-3")+"; "+get(first)+"; test -e "+workspace+" && echo seen || echo unseen")
-			want := furtherLine + "\n" + furtherLine + "\nunreached\nunseen\n"
+			first, further := addr(workspace), addr(fresh)
+			if first == "" || further == "" {
+				return
+			}
+			got := bare(run, fresh, "verify-3", get("qory-setup")+"; "+get("verify-3")+"; "+get(further)+"; "+get(first)+"; test -e "+workspace+" && echo seen || echo unseen")
+			want := furtherLine + "\n" + furtherLine + "\n" + furtherLine + "\nunreached\nunseen\n"
 			if got != want {
 				t.Errorf("the join that names verify-3 got:\n%s\nwant:\n%s", got, want)
+			}
+			if got, want := bare(run, workspace, "", get(first)+"; "+get(further)), setupServiceLine+"\nunreached\n"; got != want {
+				t.Errorf("a join that names no setup got:\n%s\nwant:\n%s", got, want)
 			}
 			for _, dir := range []string{workspace, fresh} {
 				if got := read(dir, "run-api.txt"); !strings.Contains(got, "403") {

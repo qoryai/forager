@@ -310,11 +310,14 @@ func (r *Run) Setup(ctx context.Context, spec SetupSpec) (err error) {
 	if r.open.Wall == nil {
 		return errors.New("Open the run with a wall to run its setup: setup runs in a container of the run's image.")
 	}
+	name := spec.Name
 	if !r.joining.TryLock() {
+		if name != "" {
+			return fmt.Errorf("Start the setup %s once the session returns: a session of the run is still running.", accesskey.ShownName(name, true))
+		}
 		return errors.New("Run the setup before the first join: a session of the run is still running.")
 	}
 	defer r.joining.Unlock()
-	name := spec.Name
 	if name != "" && !r.closed {
 		if err := r.checkFurther(spec); err != nil {
 			return err

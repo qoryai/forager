@@ -3,6 +3,7 @@ package session_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -366,5 +367,46 @@ func TestAFurtherSetupOfAnImageByReferenceWorksAtWorkspace(t *testing.T) {
 	}
 	if want := []string{"verify-3: sh /workspace/checks.sh"}; !slices.Equal(w.ran, want) {
 		t.Errorf("the commands %q, want %q", w.ran, want)
+	}
+}
+
+// TestAFurtherSetupThatStaysStopsOnlyItsJoins pins a removal of a further setup that
+// fails: a container that may still run fails the wall step, ContainerKept is true, and
+// a join that names the setup is refused; a relay or network that stays, which matches
+// wall.ErrNoContainerKept, is no failure.
+func TestAFurtherSetupThatStaysStopsOnlyItsJoins(t *testing.T) {
+	ctx := context.Background()
+	for _, c := range []struct {
+		name string
+		err  error
+		kept bool
+	}{
+		{name: "the container stays", err: errors.New("docker rm: the engine cannot be reached"), kept: true},
+		{name: "the relay stays", err: fmt.Errorf("docker rm of the relay: %w", wall.ErrNoContainerKept)},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			w := &furtherWall{}
+			sp, r := openWithJoin(t, w)
+			defer r.Close(ctx, session.Outcome{State: event.StateFailed, ExitCode: -1})
+			fresh := t.TempDir()
+			if err := r.Setup(ctx, session.SetupSpec{Name: "verify-3", Dir: fresh, Commands: twoCommands}); err != nil {
+				t.Fatal(err)
+			}
+			w.mu.Lock()
+			w.removeErr = c.err
+			w.mu.Unlock()
+			err := r.RemoveSetup(ctx, "verify-3")
+			if c.kept != (err != nil) || r.ContainerKept() != c.kept {
+				t.Fatalf("RemoveSetup: %v; ContainerKept %v", err, r.ContainerKept())
+			}
+			if c.kept && !strings.HasPrefix(err.Error(), "Close the run: the setup container verify-3 may still run, so no session can join it: ") {
+				t.Errorf("RemoveSetup: %v", err)
+			}
+			checks := sp.SessionSpec
+			checks.Dir, checks.SetupName = fresh, "verify-3"
+			if _, err := r.Join(ctx, checks); err == nil {
+				t.Error("a join that names verify-3 after its removal got no error")
+			}
+		})
 	}
 }
