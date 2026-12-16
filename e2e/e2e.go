@@ -315,8 +315,12 @@ func Main() {
 	case modeStepBinds:
 		os.Exit(stepBindsProbe())
 	case modeService:
+		line := setupServiceLine
+		if v := os.Getenv(serviceLineVar); v != "" {
+			line = v
+		}
 		err := http.ListenAndServe(":"+setupServicePort, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			io.WriteString(w, setupServiceLine)
+			io.WriteString(w, line)
 		}))
 		fmt.Fprintln(os.Stderr, "service:", err)
 		os.Exit(1)
@@ -744,6 +748,7 @@ func Run(t *testing.T, o Options) {
 	readOnlyWorkspace(t, o, origin, outside)
 	setupRemoved(t, o, origin, outside)
 	setupRemovedAfterSession(t, o, origin, outside)
+	furtherSetup(t, o, origin, outside)
 	agentVariables(t, o, origin, outside)
 	afterJoinFreshHome(t, o, origin, outside)
 	sessionNumbers(t, o, origin, outside)
