@@ -446,12 +446,7 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Added
 
-- Start a further setup after a join with `session.SetupSpec.Name`, on a folder no
-  session, setup or step of the run wrote, and join it with `SessionSpec.SetupName`. It
-  has its own network, relay and container, `qory-<RunID>-setup-<name>`, reached by
-  `qory-setup` and its name, and runs beside the first setup. `SetupSpec.Timeout` limits
-  a setup: at the limit its step ends `cancelled` with the reason `timeout`, the setup
-  container is removed, and `Setup` returns a `*session.SetupTimeoutError`.
+- Start a further setup after a join with `session.SetupSpec.Name` and join it with `SessionSpec.SetupName`; limit any setup with `SetupSpec.Timeout`.
 - `session.OpenSpec.StartImage` and the run request's `images.start`: the name of one
   of the machine's images that a run starts in when its policy selects none, in place
   of the default. qory sets it for a building run to its machine's build image, so the

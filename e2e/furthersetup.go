@@ -22,7 +22,7 @@ const serviceLineVar = "PROBE_SERVICE_LINE"
 const furtherLine = "the further setup"
 
 // furtherSetup checks a further setup, (*session.Run).Setup with a Name, after a
-// session: on a folder of its own it starts a service with another answer; a session
+// session: on a fresh folder it starts a service with another answer; a session
 // with no runtime that names it reaches that service by the names qory-setup and its
 // name, does not reach the first setup's address, and does not see the first workspace;
 // a request of each setup container to the run API gets 403, as no session sent it;

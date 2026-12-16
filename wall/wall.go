@@ -253,7 +253,7 @@ type Launch struct {
 	// read-only; the zero value binds none.
 	Runtime RuntimeFolder
 	// Setup is the name of a further setup container (session.SetupSpec.Name). Given to
-	// StartSetup, it starts that setup on a network of its own; given to Wrap, the
+	// StartSetup, it starts that setup on the network qory-<RunID>-in-<name>; given to Wrap, the
 	// agent's container is on that setup's network alone. Empty is the run's inside
 	// network and its first setup.
 	Setup string

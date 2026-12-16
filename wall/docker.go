@@ -1684,9 +1684,9 @@ func (e *dockerEnclosure) removeContainer(ctx context.Context, name string, gone
 // /etc/group as Wrap does. l.Command, l.Args, l.Interactive and l.Socket are not read:
 // the setup container gets no hook socket.
 //
-// With l.Setup, a further setup's name, it starts that setup on a network of its own,
-// qory-<RunID>-in-<name>, made as the inside network is, with a relay of its own,
-// qory-<RunID>-relay-<name>, started as the run's relay is with l.ProxyToken and
+// With l.Setup, a further setup's name, it starts that setup on the network
+// qory-<RunID>-in-<name>, made as the inside network is, with the relay
+// qory-<RunID>-relay-<name>, which no other setup or join uses, started as the run's relay is with l.ProxyToken and
 // l.ProxyPeer and reached there by the name qory-proxy. The container is
 // qory-<RunID>-setup-<name>, reached on that network by the names qory-setup and <name>.
 // The first setup's container and network are not reached from there, nor it from them.

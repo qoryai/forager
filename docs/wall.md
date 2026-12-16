@@ -1269,6 +1269,10 @@ if err := run.RemoveSetup(ctx, ""); err != nil {
   `cancelled` with the reason `timeout`, the setup container is removed, and `Setup`
   returns a `*session.SetupTimeoutError`.
 
+The setup container has no Docker daemon, so a setup command that calls docker fails
+with Docker's error in its step's log. With wall.setup: inside, the setup commands run
+in the agent's container, which has nested Docker when the wall starts it with one.
+
 ### A further setup
 
 After a join, a setup with `SetupSpec.Name` runs beside the first one, on a folder no
@@ -1285,15 +1289,12 @@ err = run.RemoveSetup(ctx, "verify-3")
 - The name is 1 to 32 of `a-z`, `0-9` and `-`, not starting with `qory-`, used once per
   run. Its `wall` steps are `start the setup container verify-3` and `remove the setup
   container verify-3`.
-- It has its own network, relay and container. A join that names it reaches it and not
-  the first setup; any other join reaches the first setup and not it. No other join or
-  setup binds its folder.
-- One that fails stops only the joins that name it. No step runs while one runs, and
-  `Unprivileged` is refused for it.
-
-The setup container has no Docker daemon, so a setup command that calls docker fails
-with Docker's error in its step's log. With wall.setup: inside, the setup commands run
-in the agent's container, which has nested Docker when the wall starts it with one.
+- It gets the network `qory-<RunID>-in-verify-3`, the relay
+  `qory-<RunID>-relay-verify-3` and the container `qory-<RunID>-setup-verify-3`, which
+  no other setup or join uses. A join that names it reaches it and not the first setup;
+  any other join reaches the first setup and not it. No other join or setup binds its
+  folder.
+- One that fails stops only the joins that name it. No step runs while one runs.
 
 ## Nested Docker
 

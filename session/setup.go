@@ -44,16 +44,16 @@ type SetupSpec struct {
 	// proxy sets no credential on them but one with steps read on an exact GET or HEAD,
 	// and the run API returns 403 for them. Its environment has no QORY_RUN_API. While
 	// it runs, no session joins: call [Run.RemoveSetup] first. [Run.RunStep] runs beside
-	// a setup container only when the setup started with Unprivileged. A setup with a
-	// Name is refused with it.
+	// a setup container only when the setup started with Unprivileged.
 	Unprivileged bool
 	// Name, when not empty, starts a further setup after a join, beside the first setup
 	// if that one runs: 1 to 32 of a-z, 0-9 and -, not starting with qory-, once per run,
-	// also after its removal. Its container is on a network of its own with a relay of
-	// its own, reached there by the names qory-setup and Name, and only a join with
-	// SessionSpec.SetupName set to Name reaches it. Dir is its folder: it is, contains or
-	// lies inside no place that a join, setup or step of the run bound writable, and no
-	// other join or setup binds it. Empty is the run's first setup.
+	// also after its removal. Its container qory-<RunID>-setup-<Name> is on the network
+	// qory-<RunID>-in-<Name> with the relay qory-<RunID>-relay-<Name>, which no other
+	// setup or join uses. It is reached there by the names qory-setup and Name, and only
+	// a join with SessionSpec.SetupName set to Name reaches it. Dir is its folder: it is,
+	// contains or lies inside no place that a join, setup or step of the run bound
+	// writable, and no other join or setup binds it. Empty is the run's first setup.
 	Name string
 	// Timeout is the time limit of the Setup call; zero is none. At the limit the step
 	// that runs ends cancelled with the reason timeout, the setup container is removed
@@ -303,7 +303,8 @@ func eachNoContainerKept(err error) bool {
 // than 0 ends its step failed with its exit status and returns a [*SetupError]. Any
 // other failure in a step ends the step failed, or cancelled when ctx ended, with -1,
 // after its line, and is the error. After a step that fails no later step starts, and
-// no session joins the run.
+// no session joins the run; after a step of a setup with a Name that fails, no join
+// that names it.
 // The run's masker replaces the run's secrets in the error, as in Open's.
 func (r *Run) Setup(ctx context.Context, spec SetupSpec) (err error) {
 	defer func() { err = maskError(r.masker, err) }()
@@ -398,8 +399,8 @@ func (r *Run) Setup(ctx context.Context, spec SetupSpec) (err error) {
 	// The setup container may reach the run's forwarder from here on.
 	r.shutCheck(errCheckAfterSetup, false)
 
-	// A further setup is the run's from its first step on: its name is used, and its
-	// folder its own.
+	// A further setup is the run's from its first step on: its name is used, and no other
+	// join or setup binds its folder.
 	var further *furtherSetup
 	if name != "" {
 		further = &furtherSetup{dir: workspaceSource(plan)}
@@ -563,14 +564,11 @@ func setupStepName(what, name string) string {
 	return what + " " + name
 }
 
-// workspaceSource is the bind of plan that holds its workspace, a setup's folder.
+// workspaceSource is the bind of plan that holds its workspace, a setup's folder: a
+// setup's plan has that one place.
 func workspaceSource(plan mountPlan) bindSource {
-	for _, s := range plan.sources {
-		if s.Kind == "" && s.Path == plan.workspace {
-			return s
-		}
-	}
-	return plan.sources[0]
+	i := slices.IndexFunc(plan.sources, func(s bindSource) bool { return s.Kind == "" && s.Path == plan.workspace })
+	return plan.sources[i]
 }
 
 // RemoveSetup removes the run's setup container named name, "" for the first, and with a
@@ -591,7 +589,7 @@ func workspaceSource(plan mountPlan) bindSource {
 // after a join or during a host step, so a caller needs no condition: a run with no
 // wall, a run whose setup failed before the start of the setup container, and a run
 // whose setup container RemoveSetup removed already. After a join a run gets no setup
-// container: Setup does not run after a join.
+// container from Setup without a Name, which does not run after a join.
 //
 // RemoveSetup writes one step, numbered on from the run's last step: the wall step
 // "remove the setup container", which ends succeeded with -1. A run whose setup failed

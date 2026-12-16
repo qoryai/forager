@@ -18,7 +18,7 @@ import (
 )
 
 // The tests of this file pin a further setup, [session.SetupSpec.Name]: a setup
-// container that starts after a join, on a folder of its own, and serves the joins that
+// container that starts after a join, on a fresh folder, and serves the joins that
 // name it.
 
 // furtherWall is a setupWall that notes each setup by its name: the launch of its start,
@@ -67,11 +67,12 @@ func (w *furtherWall) RemoveSetup(ctx context.Context, name string) error {
 	return w.setupWall.RemoveSetup(ctx, name)
 }
 
-// openWithJoin opens a run behind w with a first setup on the spec's folder, and joins
-// it once.
+// openWithJoin opens a run with a push credential behind w, with a first setup on the
+// spec's folder, and joins it once.
 func openWithJoin(t *testing.T, w *furtherWall, env ...string) (runSpec, *session.Run) {
 	t.Helper()
-	sp, _ := specGateway(t, append([]string{"FAKE_EXIT=0"}, env...)...)
+	sp, g := specGateway(t, append([]string{"FAKE_EXIT=0"}, env...)...)
+	withPush(g, true)
 	sp.Wall, sp.Image = w, "example.com/agent:1"
 	ctx := context.Background()
 	r, err := session.Open(ctx, opened(sp))
@@ -188,7 +189,7 @@ func TestAFurtherSetupStartsWithNoFirstSetupRunning(t *testing.T) {
 
 // TestAFurtherSetupsFolderIsItsOwn pins the places of a further setup: one whose folder
 // a session wrote, or that lies inside or holds such a place, is refused; so is a bad or
-// used name, and Unprivileged. A join that names it works in its folder and binds
+// used name. A join that names it works in its folder and binds
 // nothing the run wrote; any other join or setup binds no further setup's folder.
 func TestAFurtherSetupsFolderIsItsOwn(t *testing.T) {
 	ctx := context.Background()
@@ -208,7 +209,6 @@ func TestAFurtherSetupsFolderIsItsOwn(t *testing.T) {
 		"a name with capitals": {session.SetupSpec{Name: "Verify", Dir: t.TempDir()}, "Name the setup with 1 to 32 of a-z, 0-9 and -"},
 		"a name of Forager's":  {session.SetupSpec{Name: "qory-setup", Dir: t.TempDir()}, "Name the setup with 1 to 32 of a-z, 0-9 and -"},
 		"a long name":          {session.SetupSpec{Name: strings.Repeat("a", 33), Dir: t.TempDir()}, "Name the setup with 1 to 32 of a-z, 0-9 and -"},
-		"Unprivileged":         {session.SetupSpec{Name: "a", Dir: t.TempDir(), Unprivileged: true}, "Start the setup a without Unprivileged"},
 	} {
 		c.spec.Commands = twoCommands
 		if err := r.Setup(ctx, c.spec); err == nil || !strings.HasPrefix(err.Error(), c.want) {
@@ -256,11 +256,11 @@ func TestAFurtherSetupsFolderIsItsOwn(t *testing.T) {
 	if _, err := r.Join(ctx, checks); err == nil || !strings.HasPrefix(err.Error(), "Start the setup \"verify-9\" with Setup") {
 		t.Errorf("a join that names no setup of the run: %v", err)
 	}
-	if _, err := r.PushProxy(); err == nil {
-		t.Error("PushProxy beside the setup verify-3 got no error")
-	}
 	if err := r.RemoveSetup(ctx, ""); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := r.PushProxy(); err == nil || err.Error() != "Call RemoveSetup for the setup verify-3 before PushProxy: that setup container can still write the run's binds." {
+		t.Errorf("PushProxy beside the setup verify-3: %v", err)
 	}
 	if _, err := r.RunStep(ctx, session.StepSpec{Name: "step first/x", Dir: t.TempDir(), Command: []string{"true"}}); err == nil || !strings.Contains(err.Error(), "verify-3") {
 		t.Errorf("a step beside the setup verify-3: %v", err)
@@ -372,8 +372,8 @@ func TestAFurtherSetupOfAnImageByReferenceWorksAtWorkspace(t *testing.T) {
 
 // TestAFurtherSetupThatStaysStopsOnlyItsJoins pins a removal of a further setup that
 // fails: a container that may still run fails the wall step, ContainerKept is true, and
-// a join that names the setup is refused; a relay or network that stays, which matches
-// wall.ErrNoContainerKept, is no failure.
+// a join that names the setup is refused while a join that names none runs; a relay or
+// network that stays, which matches wall.ErrNoContainerKept, is no failure.
 func TestAFurtherSetupThatStaysStopsOnlyItsJoins(t *testing.T) {
 	ctx := context.Background()
 	for _, c := range []struct {
@@ -406,6 +406,9 @@ func TestAFurtherSetupThatStaysStopsOnlyItsJoins(t *testing.T) {
 			checks.Dir, checks.SetupName = fresh, "verify-3"
 			if _, err := r.Join(ctx, checks); err == nil {
 				t.Error("a join that names verify-3 after its removal got no error")
+			}
+			if _, err := r.Join(ctx, sp.SessionSpec); err != nil {
+				t.Errorf("a join that names no setup: %v", err)
 			}
 		})
 	}

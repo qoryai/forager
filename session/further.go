@@ -13,8 +13,9 @@ import (
 )
 
 // furtherSetup is a setup with a name, [SetupSpec.Name]: a setup container that starts
-// after a join, beside the first setup, on a network of its own. The run keeps it after
-// its removal, so its name is used once per run and its folder stays its own.
+// after a join, beside the first setup, on the network qory-<RunID>-in-<name>. The run
+// keeps it after its removal, so its name is used once per run and no other join or
+// setup binds its folder.
 type furtherSetup struct {
 	// dir is the bind of its working folder.
 	dir bindSource
@@ -62,8 +63,6 @@ func (r *Run) checkFurther(spec SetupSpec) error {
 		return fmt.Errorf("Give the setup another name: the setup %s ran in this run already.", name)
 	case r.numbered == 0:
 		return fmt.Errorf("Join the run before the setup %s: a setup with a name starts after a join.", name)
-	case spec.Unprivileged:
-		return fmt.Errorf("Start the setup %s without Unprivileged: a join names it, and no session joins beside an unprivileged setup.", name)
 	}
 	return nil
 }
