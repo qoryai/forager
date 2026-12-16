@@ -7696,8 +7696,9 @@ to one file before the runtime starts: one JSON object, each value a string, mod
 `0600`. In Go its path is `Run.SessionEnvPath()`. Behind a wall it is
 `/qory/session-env.json`, bound read-only: the image's `ENV`, then the launch's
 environment with the proxy, socket and bundle variables, the later value of a name
-winning, without the names the helper unsets, and with the `HOME` the engine gives
-when neither sets one. A wall user other than Forager's user cannot read it. Without a
+winning, without the names the helper unsets, and with the `HOME`, `TERM` and, with
+nested Docker, `DOCKER_CONFIG` the agent gets when neither sets one; without
+`HOSTNAME`. A wall user other than Forager's user cannot read it. Without a
 wall it is `session-env.json` in the run directory, the launch's environment, which
 the agent can change; the close removes it.
 

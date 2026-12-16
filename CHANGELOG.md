@@ -444,14 +444,12 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Added
 
-- `Run.SessionEnvPath()` and the session's environment file: each join writes the
-  runtime's whole environment to it before the runtime starts, one JSON object of
-  strings, mode `0600`. Behind a wall it is `/qory/session-env.json`, read-only, and
-  holds the image's `ENV` too, the launch's values winning. Without a wall it is
-  `session-env.json` in the run directory, which the close removes. qory passes the
-  path to the hooks, so a hook starts with the runtime's environment and not with the
-  agent's changes to it. `wall.Launch.Unset` names what the helper unsets, which the
-  file leaves out.
+- `Run.SessionEnvPath()`: each join writes the runtime's environment to one JSON
+  file of strings, mode `0600`, before the runtime starts. Behind a wall it is
+  `/qory/session-env.json`, read-only, with the image's `ENV`. Without a wall it is
+  `session-env.json` in the run directory, which the close removes.
+  `wall.Launch.Unset` names the variables the helper unsets, and the file leaves them
+  out.
 - `session.OpenSpec.StartImage` and the run request's `images.start`: the name of one
   of the machine's images that a run starts in when its policy selects none, in place
   of the default. qory sets it for a building run to its machine's build image, so the

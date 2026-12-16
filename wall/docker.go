@@ -495,6 +495,10 @@ type dockerEnclosure struct {
 	// etc is what [dockerEnclosure.imageEtc] read of the image's /etc/passwd and
 	// /etc/group, by path, nil until it reads them.
 	etc map[string]etcFile
+	// config is the image's Config once [dockerEnclosure.imageConfig] read it, configRead
+	// true then: the enclosure's image does not change.
+	config     *imageConf
+	configRead bool
 }
 
 func (e *dockerEnclosure) inside() string  { return e.base + "-in" }
@@ -1007,8 +1011,11 @@ type imageConf struct {
 
 // imageConfig is the Config of the run's image, nil when it has none. It is the whole
 // Config, since an image that sets no user has no User in it, which a template of
-// .Config.User fails on; no Config at all is no user either.
+// .Config.User fails on; no Config at all is no user either. It is read once.
 func (e *dockerEnclosure) imageConfig(ctx context.Context) (*imageConf, error) {
+	if e.configRead {
+		return e.config, nil
+	}
 	argv := []string{e.command(), "image", "inspect", "--format", "{{json .Config}}", e.req.Image}
 	out, err := e.sys.output(ctx, argv, e.env)
 	if err != nil {
@@ -1018,6 +1025,7 @@ func (e *dockerEnclosure) imageConfig(ctx context.Context) (*imageConf, error) {
 	if err := json.Unmarshal(bytes.TrimSpace(out), &config); err != nil {
 		return nil, fmt.Errorf("wall docker: the image's user: %w", err)
 	}
+	e.config, e.configRead = config, true
 	return config, nil
 }
 
@@ -1346,7 +1354,7 @@ func (e *dockerEnclosure) Wrap(ctx context.Context, l Launch) (Launch, error) {
 	if err != nil {
 		return Launch{}, err
 	}
-	sessionEnv, err := e.sessionEnv(ctx, env, l.Unset)
+	sessionEnv, err := e.sessionEnv(ctx, env, l.Unset, l.Interactive)
 	if err != nil {
 		return Launch{}, err
 	}
@@ -1845,9 +1853,12 @@ func (e *dockerEnclosure) bundle(ctx context.Context, ca []byte) (string, error)
 }
 
 // sessionEnv writes the session's environment file, mode 0600, and returns its mount at
-// [SessionEnvPath]: the image's ENV, then env, the launch's, without the names of unset.
-// When neither sets HOME, it is the HOME the process gets, [dockerEnclosure.home].
-func (e *dockerEnclosure) sessionEnv(ctx context.Context, env, unset []string) (string, error) {
+// [SessionEnvPath]: the agent's environment, as the engine, [Nest] and the helper's exec
+// give it, but HOSTNAME. That is the image's ENV, then env, the launch's, without the
+// names of unset. When neither sets HOME, it is the HOME the process gets,
+// [dockerEnclosure.home]; on a terminal TERM is xterm when neither sets it; with nested
+// Docker DOCKER_CONFIG is [nestConfig] when neither sets one that is not empty.
+func (e *dockerEnclosure) sessionEnv(ctx context.Context, env, unset []string, terminal bool) (string, error) {
 	config, err := e.imageConfig(ctx)
 	if err != nil {
 		return "", err
@@ -1857,12 +1868,27 @@ func (e *dockerEnclosure) sessionEnv(ctx context.Context, env, unset []string) (
 		all = slices.Clone(config.Env)
 	}
 	all = append(all, env...)
-	if !slices.ContainsFunc(all, func(kv string) bool { return strings.HasPrefix(kv, "HOME=") }) {
-		home, err := e.home(ctx, env, e.req.Docker)
+	last := func(name string) string {
+		v := ""
+		for _, kv := range all {
+			if value, ok := strings.CutPrefix(kv, name+"="); ok {
+				v = value
+			}
+		}
+		return v
+	}
+	if last("HOME") == "" {
+		home, err := e.home(ctx, all, e.req.Docker)
 		if err != nil {
 			return "", err
 		}
 		all = append(all, "HOME="+home)
+	}
+	if terminal && !slices.ContainsFunc(all, func(kv string) bool { return strings.HasPrefix(kv, "TERM=") }) {
+		all = append(all, "TERM=xterm")
+	}
+	if e.req.Docker && last("DOCKER_CONFIG") == "" {
+		all = append(all, "DOCKER_CONFIG="+nestConfig)
 	}
 	all = slices.DeleteFunc(all, func(kv string) bool {
 		name, _, _ := strings.Cut(kv, "=")
@@ -2544,12 +2570,19 @@ func (e *dockerEnclosure) home(ctx context.Context, env []string, root bool) (st
 	if root {
 		user = "0"
 	}
-	container, err := e.filesContainer(ctx)
-	if err != nil {
-		return "", err
+	// The image's /etc/passwd as [dockerEnclosure.imageEtc] read it, when it read it as
+	// a regular file or found none; otherwise read through a link.
+	passwd, over := e.etc[passwdFile].content, !e.etc[passwdFile].bindable
+	if f, ok := e.etc[passwdFile]; !ok || (f.content == nil && !f.bindable) {
+		container, err := e.filesContainer(ctx)
+		if err != nil {
+			return "", err
+		}
+		if passwd, over, err = e.copyOut(ctx, container, "/etc/passwd"); err != nil {
+			return "/", nil
+		}
 	}
-	passwd, over, err := e.copyOut(ctx, container, "/etc/passwd")
-	if err != nil || over {
+	if over {
 		return "/", nil
 	}
 	if h, ok := passwdHome(passwd, user); ok && h != "" {

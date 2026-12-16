@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -951,8 +952,10 @@ echo "HOME=$HOME"
 }
 
 // sessionEnvFile requires that the agent reads the session's environment file at
-// /qory/session-env.json and cannot change it, and that it holds the image's PATH, a
-// value the image alone sets, and the launch's value where the image sets the same name.
+// /qory/session-env.json and cannot change it, that it holds the environment the agent's
+// process started with, every name and value but HOSTNAME, and that this is the image's
+// PATH, a value the image alone sets, and the launch's value where the image sets the
+// same name.
 func sessionEnvFile(t *testing.T) {
 	command, helper := relayEngine(t)
 	image := fmt.Sprintf("qory-walltest-session-env:%d", os.Getpid())
@@ -979,6 +982,9 @@ func sessionEnvFile(t *testing.T) {
 	dir := t.TempDir()
 	script := `cat ` + wall.SessionEnvPath + `
 echo
+echo ---
+tr '\0' '\n' < /proc/$$/environ
+echo ---
 { echo x > ` + wall.SessionEnvPath + `; } 2>/dev/null && echo did write`
 	agent, err := e.Wrap(ctx, wall.Launch{Command: "sh", Args: []string{"-c", script}, Dir: dir, Mounts: []wall.Mount{{Path: dir}},
 		Env: []string{"BOTH=launch"}, Proxy: proxy.Addr().String(), ProxyToken: relaySecret})
@@ -986,12 +992,24 @@ echo
 		t.Fatal(err)
 	}
 	out := (relayRun{agent: agent}).start(ctx, t)()
-	file, rest, _ := strings.Cut(out, "\n")
+	parts := strings.Split(out, "\n---\n")
+	if len(parts) != 3 {
+		t.Fatalf("the agent printed %q", out)
+	}
 	var env map[string]string
-	if err := json.Unmarshal([]byte(file), &env); err != nil {
+	if err := json.Unmarshal([]byte(parts[0]), &env); err != nil {
 		t.Fatalf("the agent printed %q: %v", out, err)
 	}
-	if env["PATH"] != "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" || env["IMAGE_ONLY"] != "image" || env["BOTH"] != "launch" || rest != "" {
+	process := map[string]string{}
+	for _, kv := range strings.Split(strings.TrimSuffix(parts[1], "\n"), "\n") {
+		name, value, _ := strings.Cut(kv, "=")
+		process[name] = value
+	}
+	delete(process, "HOSTNAME")
+	if !maps.Equal(env, process) {
+		t.Errorf("the file holds\n%v\nthe agent's process started with\n%v", env, process)
+	}
+	if env["PATH"] != "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" || env["IMAGE_ONLY"] != "image" || env["BOTH"] != "launch" || parts[2] != "" {
 		t.Errorf("the agent printed %q; want the file with busybox's PATH, IMAGE_ONLY=image and BOTH=launch, and no line \"did write\"", out)
 	}
 }

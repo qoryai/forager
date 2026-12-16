@@ -758,65 +758,81 @@ func TestDockerNestedCommandLine(t *testing.T) {
 // TestDockerWritesTheSessionsEnvironmentFile pins the session's environment file: bound
 // read-only at /qory/session-env.json, mode 0600, one JSON object of strings with the
 // image's ENV, then the launch's environment and the proxy variables, the last entry of
-// a name winning, without the launch's Unset names, even one the image sets, and with
-// the HOME of the image's /etc/passwd when neither sets one.
+// a name winning, without the launch's Unset names, even one the image sets. When
+// neither sets them, HOME is the image's /etc/passwd's, TERM is xterm on a terminal,
+// and with nested Docker DOCKER_CONFIG is the wall's docker configuration.
 func TestDockerWritesTheSessionsEnvironmentFile(t *testing.T) {
-	rec := &recorder{t: t, gateway: "172.30.0.1", uid: 1000, user: `"1000"`,
-		heads: map[string]tar.Header{passwdFile: {Typeflag: tar.TypeReg}, groupFile: {Typeflag: tar.TypeReg}},
-		files: map[string]string{passwdFile: "dev:x:1000:1000::/home/dev:/bin/sh\n", groupFile: "dev:x:1000:\n"}}
-	d := &Docker{Helper: "/opt/qory/qory-linux", RelayArgs: []string{"relay"}, sys: rec}
-	e, err := d.Prepare(context.Background(), Request{RunID: runID, Image: "example.com/agent:1"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer e.Close(context.Background())
 	for _, c := range []struct {
+		name       string
+		nested     bool
+		terminal   bool
 		env, unset []string
 		want       map[string]string
 		gone       []string
 	}{
-		{env: []string{"A=1", "A=2", "DROP=x"}, unset: []string{"DROP"}, want: map[string]string{"PATH": "/bin", "A": "2", "HOME": "/home/dev"}, gone: []string{"DROP"}},
-		{env: []string{"PATH=/launch/bin", "HOME=/launch"}, unset: []string{"A"}, want: map[string]string{"PATH": "/launch/bin", "HOME": "/launch"}, gone: []string{"A"}},
-		{unset: []string{"PATH"}, want: map[string]string{"HOME": "/home/dev"}, gone: []string{"PATH"}},
+		{name: "last wins, unset left out", env: []string{"A=1", "A=2", "DROP=x"}, unset: []string{"DROP"}, want: map[string]string{"PATH": "/bin", "A": "2", "HOME": "/home/dev"}, gone: []string{"DROP", "TERM", "DOCKER_CONFIG"}},
+		{name: "the launch wins over the image", env: []string{"PATH=/launch/bin", "HOME=/launch"}, unset: []string{"A"}, want: map[string]string{"PATH": "/launch/bin", "HOME": "/launch"}, gone: []string{"A"}},
+		{name: "an image's value unset", unset: []string{"PATH"}, want: map[string]string{"HOME": "/home/dev"}, gone: []string{"PATH"}},
+		{name: "an empty HOME", env: []string{"HOME="}, want: map[string]string{"HOME": "/home/dev"}},
+		{name: "a terminal", terminal: true, want: map[string]string{"TERM": "xterm"}},
+		{name: "a terminal with TERM", terminal: true, env: []string{"TERM=dumb"}, want: map[string]string{"TERM": "dumb"}},
+		{name: "nested Docker", nested: true, want: map[string]string{"DOCKER_CONFIG": nestConfig, "HOME": "/"}},
+		{name: "nested Docker with an empty DOCKER_CONFIG", nested: true, env: []string{"DOCKER_CONFIG="}, want: map[string]string{"DOCKER_CONFIG": nestConfig}},
+		{name: "nested Docker with a DOCKER_CONFIG", nested: true, env: []string{"DOCKER_CONFIG=/etc/agent-docker"}, want: map[string]string{"DOCKER_CONFIG": "/etc/agent-docker"}},
 	} {
-		l := launch()
-		l.Env, l.Unset = c.env, c.unset
-		wrapped, err := e.Wrap(context.Background(), l)
-		if err != nil {
-			t.Fatal(err)
-		}
-		file := filepath.Join(e.(*dockerEnclosure).temp, "session-env.json")
-		if want := "type=bind,src=" + file + ",dst=/qory/session-env.json,readonly"; !slices.Contains(wrapped.Args, want) {
-			t.Errorf("the agent's command lacks --mount %s: %q", want, wrapped.Args)
-		}
-		fi, err := os.Stat(file)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if fi.Mode().Perm() != 0o600 {
-			t.Errorf("mode %v; want 0600", fi.Mode().Perm())
-		}
-		b, err := os.ReadFile(file)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var got map[string]string
-		if err := json.Unmarshal(b, &got); err != nil {
-			t.Fatalf("the file is not one object of strings: %v: %s", err, b)
-		}
-		for name, value := range c.want {
-			if got[name] != value {
-				t.Errorf("env %q unset %q: %s is %q; want %q", c.env, c.unset, name, got[name], value)
+		t.Run(c.name, func(t *testing.T) {
+			rec := &recorder{t: t, gateway: "172.30.0.1", uid: 1000, user: `"1000"`,
+				heads: map[string]tar.Header{passwdFile: {Typeflag: tar.TypeReg}, groupFile: {Typeflag: tar.TypeReg}},
+				files: map[string]string{passwdFile: "dev:x:1000:1000::/home/dev:/bin/sh\n", groupFile: "dev:x:1000:\n"}}
+			d := &Docker{Helper: "/opt/qory/qory-linux", RelayArgs: []string{"relay"}, NestArgs: []string{"run", "nest"}, sys: rec}
+			req := Request{RunID: runID, Image: "example.com/agent:1"}
+			if c.nested {
+				req.Runtime, req.Docker = "sysbox-runc", true
 			}
-		}
-		for _, name := range c.gone {
-			if _, ok := got[name]; ok {
-				t.Errorf("env %q unset %q: the file has %s", c.env, c.unset, name)
+			e, err := d.Prepare(context.Background(), req)
+			if err != nil {
+				t.Fatal(err)
 			}
-		}
-		if got["HTTPS_PROXY"] != "http://qory-proxy:3128" {
-			t.Errorf("HTTPS_PROXY is %q; want the relay", got["HTTPS_PROXY"])
-		}
+			defer e.Close(context.Background())
+			l := launch()
+			l.Env, l.Unset, l.Interactive = c.env, c.unset, c.terminal
+			wrapped, err := e.Wrap(context.Background(), l)
+			if err != nil {
+				t.Fatal(err)
+			}
+			file := filepath.Join(e.(*dockerEnclosure).temp, "session-env.json")
+			if want := "type=bind,src=" + file + ",dst=/qory/session-env.json,readonly"; !slices.Contains(wrapped.Args, want) {
+				t.Errorf("the agent's command lacks --mount %s: %q", want, wrapped.Args)
+			}
+			fi, err := os.Stat(file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if fi.Mode().Perm() != 0o600 {
+				t.Errorf("mode %v; want 0600", fi.Mode().Perm())
+			}
+			b, err := os.ReadFile(file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got map[string]string
+			if err := json.Unmarshal(b, &got); err != nil {
+				t.Fatalf("the file is not one object of strings: %v: %s", err, b)
+			}
+			for name, value := range c.want {
+				if v, ok := got[name]; !ok || v != value {
+					t.Errorf("%s is %q; want %q", name, v, value)
+				}
+			}
+			for _, name := range c.gone {
+				if _, ok := got[name]; ok {
+					t.Errorf("the file has %s", name)
+				}
+			}
+			if got["HTTPS_PROXY"] != "http://qory-proxy:3128" {
+				t.Errorf("HTTPS_PROXY is %q; want the relay", got["HTTPS_PROXY"])
+			}
+		})
 	}
 }
 
