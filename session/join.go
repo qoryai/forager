@@ -24,6 +24,7 @@ import (
 	"github.com/qoryai/forager/refusal"
 	"github.com/qoryai/forager/server"
 	"github.com/qoryai/forager/session/internal/parents"
+	"github.com/qoryai/forager/session/internal/runfile"
 	"github.com/qoryai/forager/session/internal/socket"
 	"github.com/qoryai/forager/session/internal/variables"
 	"github.com/qoryai/forager/session/runtimes"
@@ -1282,8 +1283,16 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 			ProxyToken: r.relayToken, ProxyPassword: walledPassword, ProxyPeer: r.relayPeer,
 			Transcript: transcriptAt.wallTranscript(),
 			Runtime:    runtimeFolder(spec, rt),
+			Unset:      unset,
 		})
 		if err != nil {
+			return fail(accesskey.ShownError(err))
+		}
+	}
+	// Behind a wall Wrap wrote the session's environment file; without one it is the
+	// launch's environment.
+	if enclosure == nil {
+		if err := runfile.Replace(filepath.Join(r.dir, SessionEnvFile), wall.SessionEnv(launch.Env), 0o600); err != nil {
 			return fail(accesskey.ShownError(err))
 		}
 	}

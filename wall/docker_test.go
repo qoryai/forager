@@ -57,7 +57,7 @@ type recorder struct {
 	noIPv6  bool
 	ipv6    bool
 	// user is the image's user as a JSON value, the User of the Config image inspect
-	// prints, or none for a Config without one and null for no Config; files are the files
+	// prints, or none or empty for a Config without one and null for no Config; files are the files
 	// docker cp reads out of a container, by the path inside.
 	user  string
 	files map[string]string
@@ -280,7 +280,7 @@ func (r *recorder) output(_ context.Context, argv, env []string) ([]byte, error)
 	case strings.Contains(line, " image inspect --format '{{json .RepoDigests}}' "):
 		b, _ := json.Marshal(r.heldNow())
 		return append(b, '\n'), nil
-	case strings.Contains(line, " image inspect ") && r.user == "none":
+	case strings.Contains(line, " image inspect ") && (r.user == "none" || r.user == ""):
 		return []byte(`{"Env":["PATH=/bin"],"Cmd":["sh"]}` + "\n"), nil
 	case strings.Contains(line, " image inspect ") && r.user == "null":
 		return []byte("null\n"), nil
@@ -753,6 +753,71 @@ func TestDockerNestedCommandLine(t *testing.T) {
 		}
 	}
 	golden(t, "nested", strings.Join(rec.lines, "\n")+"\n\nwrapped:\n"+run+"\n")
+}
+
+// TestDockerWritesTheSessionsEnvironmentFile pins the session's environment file: bound
+// read-only at /qory/session-env.json, mode 0600, one JSON object of strings with the
+// image's ENV, then the launch's environment and the proxy variables, the last entry of
+// a name winning, without the launch's Unset names, even one the image sets, and with
+// the HOME of the image's /etc/passwd when neither sets one.
+func TestDockerWritesTheSessionsEnvironmentFile(t *testing.T) {
+	rec := &recorder{t: t, gateway: "172.30.0.1", uid: 1000, user: `"1000"`,
+		heads: map[string]tar.Header{passwdFile: {Typeflag: tar.TypeReg}, groupFile: {Typeflag: tar.TypeReg}},
+		files: map[string]string{passwdFile: "dev:x:1000:1000::/home/dev:/bin/sh\n", groupFile: "dev:x:1000:\n"}}
+	d := &Docker{Helper: "/opt/qory/qory-linux", RelayArgs: []string{"relay"}, sys: rec}
+	e, err := d.Prepare(context.Background(), Request{RunID: runID, Image: "example.com/agent:1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer e.Close(context.Background())
+	for _, c := range []struct {
+		env, unset []string
+		want       map[string]string
+		gone       []string
+	}{
+		{env: []string{"A=1", "A=2", "DROP=x"}, unset: []string{"DROP"}, want: map[string]string{"PATH": "/bin", "A": "2", "HOME": "/home/dev"}, gone: []string{"DROP"}},
+		{env: []string{"PATH=/launch/bin", "HOME=/launch"}, unset: []string{"A"}, want: map[string]string{"PATH": "/launch/bin", "HOME": "/launch"}, gone: []string{"A"}},
+		{unset: []string{"PATH"}, want: map[string]string{"HOME": "/home/dev"}, gone: []string{"PATH"}},
+	} {
+		l := launch()
+		l.Env, l.Unset = c.env, c.unset
+		wrapped, err := e.Wrap(context.Background(), l)
+		if err != nil {
+			t.Fatal(err)
+		}
+		file := filepath.Join(e.(*dockerEnclosure).temp, "session-env.json")
+		if want := "type=bind,src=" + file + ",dst=/qory/session-env.json,readonly"; !slices.Contains(wrapped.Args, want) {
+			t.Errorf("the agent's command lacks --mount %s: %q", want, wrapped.Args)
+		}
+		fi, err := os.Stat(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if fi.Mode().Perm() != 0o600 {
+			t.Errorf("mode %v; want 0600", fi.Mode().Perm())
+		}
+		b, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got map[string]string
+		if err := json.Unmarshal(b, &got); err != nil {
+			t.Fatalf("the file is not one object of strings: %v: %s", err, b)
+		}
+		for name, value := range c.want {
+			if got[name] != value {
+				t.Errorf("env %q unset %q: %s is %q; want %q", c.env, c.unset, name, got[name], value)
+			}
+		}
+		for _, name := range c.gone {
+			if _, ok := got[name]; ok {
+				t.Errorf("env %q unset %q: the file has %s", c.env, c.unset, name)
+			}
+		}
+		if got["HTTPS_PROXY"] != "http://qory-proxy:3128" {
+			t.Errorf("HTTPS_PROXY is %q; want the relay", got["HTTPS_PROXY"])
+		}
+	}
 }
 
 // TestDockerGivesANestAnIsolatedIPv6Subnet pins the inside network of an enclosure with

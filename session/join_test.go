@@ -2,6 +2,7 @@ package session_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -83,6 +84,56 @@ func TestARunWithTwoJoins(t *testing.T) {
 	}
 	if got := ofType(g.Events(), "dev.qory.run.exited"); len(got) != 1 {
 		t.Errorf("the link got %d run.exited", len(got))
+	}
+}
+
+// TestAJoinWritesTheSessionsEnvironmentFile pins the session's environment file of a
+// run without a wall: at SessionEnvPath, in the run directory, mode 0600, each join
+// writes its launch's environment as one JSON object of strings, the next join writes
+// it again, and the close removes it.
+func TestAJoinWritesTheSessionsEnvironmentFile(t *testing.T) {
+	sp, _ := specGateway(t, "FAKE_EXIT=0")
+	ctx := context.Background()
+	r, err := session.Open(ctx, opened(sp))
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := r.SessionEnvPath()
+	if file != filepath.Join(r.Dir(), session.SessionEnvFile) {
+		t.Errorf("SessionEnvPath is %s; want %s in the run directory", file, session.SessionEnvFile)
+	}
+	for _, value := range []string{"one", "two"} {
+		s := sp.SessionSpec
+		name := "JOIN_" + strings.ToUpper(value)
+		s.Variables.Run = []string{name + "=" + value}
+		if _, err := r.Join(ctx, s); err != nil {
+			t.Fatal(err)
+		}
+		fi, err := os.Stat(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if fi.Mode().Perm() != 0o600 {
+			t.Errorf("join %s: mode %v; want 0600", value, fi.Mode().Perm())
+		}
+		b, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var env map[string]string
+		if err := json.Unmarshal(b, &env); err != nil {
+			t.Fatalf("join %s: the file is not one object of strings: %v: %s", value, err, b)
+		}
+		_, earlier := env["JOIN_ONE"]
+		if env[name] != value || env["FAKE_EXIT"] != "0" || env[session.EnvSocket] == "" || (value == "two" && earlier) {
+			t.Errorf("join %s: the file holds %v; want %s=%s, FAKE_EXIT=0, %s and no earlier join's variable", value, env, name, value, session.EnvSocket)
+		}
+	}
+	if _, err := r.Close(ctx, session.Outcome{State: "succeeded"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(file); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("after the close the file is still there: %v", err)
 	}
 }
 

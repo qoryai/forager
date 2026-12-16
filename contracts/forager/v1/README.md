@@ -3359,6 +3359,8 @@ compose keeps it out of git:
 - `ca-bundle.pem`: the trusted bundle with the run's certificate, for every run with a
   certificate authority, walled or not, when the machine has a CA bundle; certificates
   only, never a key (§Credentials, Termination).
+- `session-env.json`: without a wall, the environment of the last session's runtime,
+  mode `0600`, which the close removes (§The wall, The session's environment file).
 - `undelivered/`: the batches the server has not accepted, when there are any.
 - `answered`: behind a separate gateway, an empty file the gateway writes before it
   answers a run request; a gateway that starts again keeps a record that holds it, and
@@ -7688,6 +7690,16 @@ name outside a variable's grammar is refused, and a program it does not find or 
 execute ends the run with 127 or 126, as a shell's would. A run with no names to unset
 starts its launch through the helper too, with no `--unset`. `dev.qory.session.started`
 reports the launch without the helper.
+
+**The session's environment file.** Each join writes the runtime's whole environment
+to one file before the runtime starts: one JSON object, each value a string, mode
+`0600`. In Go its path is `Run.SessionEnvPath()`. Behind a wall it is
+`/qory/session-env.json`, bound read-only: the image's `ENV`, then the launch's
+environment with the proxy, socket and bundle variables, the later value of a name
+winning, without the names the helper unsets, and with the `HOME` the engine gives
+when neither sets one. A wall user other than Forager's user cannot read it. Without a
+wall it is `session-env.json` in the run directory, the launch's environment, which
+the agent can change; the close removes it.
 
 **Forager's files.** A walled run, one without a server included, refuses a mount,
 or the workspace, that is, contains or lies inside one of Forager's files: no run,

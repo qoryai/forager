@@ -44,6 +44,9 @@ const (
 	// BundlePath is where the enclosure finds the authorities it trusts when the run has
 	// one of its own: the image's bundle and the run's certificate, in one file.
 	BundlePath = "/qory/ca-bundle.pem"
+	// SessionEnvPath is the session's environment file inside, read-only: the agent's
+	// environment as the runtime starts with it, [SessionEnv].
+	SessionEnvPath = "/qory/session-env.json"
 	// RuntimeDir holds the installed runtimes' folders, read-only:
 	// /qory/runtime/<runtime>, [Launch.Runtime].
 	RuntimeDir = "/qory/runtime"
@@ -1290,8 +1293,9 @@ func (e *dockerEnclosure) firstUse(ctx context.Context, ca []byte) (string, erro
 // transcript directory it creates the agent's container, makes the bind's parents in
 // it, [dockerEnclosure.copyDirs], and returns the docker start that attaches to it in
 // place of the docker run. Copies of the image's /etc/passwd and /etc/group with a line
-// for the wall's user are bound read-only, [dockerEnclosure.userMounts]. The session
-// calls it once for each session.
+// for the wall's user are bound read-only, [dockerEnclosure.userMounts], and so is the
+// session's environment file at [SessionEnvPath], [dockerEnclosure.sessionEnv]. The
+// session calls it once for each session.
 func (e *dockerEnclosure) Wrap(ctx context.Context, l Launch) (Launch, error) {
 	mounts, dir, err := e.mounts(l)
 	if err != nil {
@@ -1342,6 +1346,10 @@ func (e *dockerEnclosure) Wrap(ctx context.Context, l Launch) (Launch, error) {
 	if err != nil {
 		return Launch{}, err
 	}
+	sessionEnv, err := e.sessionEnv(ctx, env, l.Unset)
+	if err != nil {
+		return Launch{}, err
+	}
 
 	run := []string{"run", "--rm", "--interactive"}
 	if l.Interactive {
@@ -1382,6 +1390,7 @@ func (e *dockerEnclosure) Wrap(ctx context.Context, l Launch) (Launch, error) {
 	if bundle != "" {
 		run = append(run, "--mount", bundle)
 	}
+	run = append(run, "--mount", sessionEnv)
 	if runtimeMount != "" {
 		run = append(run, "--mount", runtimeMount)
 	}
@@ -1833,6 +1842,40 @@ func (e *dockerEnclosure) bundle(ctx context.Context, ca []byte) (string, error)
 		return "", accesskey.ShownError(err)
 	}
 	return mount(file, BundlePath, true)
+}
+
+// sessionEnv writes the session's environment file, mode 0600, and returns its mount at
+// [SessionEnvPath]: the image's ENV, then env, the launch's, without the names of unset.
+// When neither sets HOME, it is the HOME the process gets, [dockerEnclosure.home].
+func (e *dockerEnclosure) sessionEnv(ctx context.Context, env, unset []string) (string, error) {
+	config, err := e.imageConfig(ctx)
+	if err != nil {
+		return "", err
+	}
+	var all []string
+	if config != nil {
+		all = slices.Clone(config.Env)
+	}
+	all = append(all, env...)
+	if !slices.ContainsFunc(all, func(kv string) bool { return strings.HasPrefix(kv, "HOME=") }) {
+		home, err := e.home(ctx, env, e.req.Docker)
+		if err != nil {
+			return "", err
+		}
+		all = append(all, "HOME="+home)
+	}
+	all = slices.DeleteFunc(all, func(kv string) bool {
+		name, _, _ := strings.Cut(kv, "=")
+		return slices.Contains(unset, name)
+	})
+	if err := e.makeTemp(); err != nil {
+		return "", err
+	}
+	file := filepath.Join(e.temp, "session-env.json")
+	if err := os.WriteFile(file, SessionEnv(all), 0o600); err != nil {
+		return "", accesskey.ShownError(err)
+	}
+	return mount(file, SessionEnvPath, true)
 }
 
 // firstFile is the content of the first file in a tar stream, what docker cp writes,

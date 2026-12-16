@@ -3,6 +3,7 @@ package e2e_test
 import (
 	"context"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -49,6 +50,7 @@ func TestDockerConforms(t *testing.T) {
 	t.Run("a read-only target below a sticky directory of the image is bound", readOnlyTargetBelowSticky)
 	t.Run("a read-only file at /etc/codex/hooks.json stays as it is", codexHooksFileStays)
 	t.Run("the agent's user and group have names", agentUserHasNames)
+	t.Run("the session's environment file holds the image's and the launch's values", sessionEnvFile)
 	t.Run("an enclosure closed and prepared again under its run id runs", preparedAgain)
 }
 
@@ -945,6 +947,52 @@ echo "HOME=$HOME"
 	want := regexp.MustCompile(`^qory\n([a-z][a-z0-9_-]*)\n1\nHOME=/\n$`)
 	if !want.MatchString(out) {
 		t.Errorf("the agent printed %q; want qory, a group name, root's line once, HOME=/, and no line with \"did\"", out)
+	}
+}
+
+// sessionEnvFile requires that the agent reads the session's environment file at
+// /qory/session-env.json and cannot change it, and that it holds the image's PATH, a
+// value the image alone sets, and the launch's value where the image sets the same name.
+func sessionEnvFile(t *testing.T) {
+	command, helper := relayEngine(t)
+	image := fmt.Sprintf("qory-walltest-session-env:%d", os.Getpid())
+	build := exec.Command(command, "build", "--quiet", "--tag", image, "-")
+	build.Stdin = strings.NewReader("FROM " + busybox + "\nENV IMAGE_ONLY=image BOTH=image\n")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("the image %s: %v: %s", image, err, out)
+	}
+	t.Cleanup(func() { exec.Command(command, "image", "rm", image).Run() })
+	w := &wall.Docker{Command: command, Helper: helper, RelayArgs: e2e.RelayArgs, NestArgs: e2e.NestArgs}
+	runID := fmt.Sprintf("walltest-env-%d-%d", os.Getpid(), time.Now().UnixNano())
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	e, err := w.Prepare(ctx, wall.Request{RunID: runID, Image: image})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { e.Close(context.Background()) })
+	proxy, err := net.Listen("tcp", e.ProxyAddr())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { proxy.Close() })
+	dir := t.TempDir()
+	script := `cat ` + wall.SessionEnvPath + `
+echo
+{ echo x > ` + wall.SessionEnvPath + `; } 2>/dev/null && echo did write`
+	agent, err := e.Wrap(ctx, wall.Launch{Command: "sh", Args: []string{"-c", script}, Dir: dir, Mounts: []wall.Mount{{Path: dir}},
+		Env: []string{"BOTH=launch"}, Proxy: proxy.Addr().String(), ProxyToken: relaySecret})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := (relayRun{agent: agent}).start(ctx, t)()
+	file, rest, _ := strings.Cut(out, "\n")
+	var env map[string]string
+	if err := json.Unmarshal([]byte(file), &env); err != nil {
+		t.Fatalf("the agent printed %q: %v", out, err)
+	}
+	if env["PATH"] != "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" || env["IMAGE_ONLY"] != "image" || env["BOTH"] != "launch" || rest != "" {
+		t.Errorf("the agent printed %q; want the file with busybox's PATH, IMAGE_ONLY=image and BOTH=launch, and no line \"did write\"", out)
 	}
 }
 
