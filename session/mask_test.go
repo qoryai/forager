@@ -665,7 +665,7 @@ func TestTheErrorsOfSetupFetchImageAndStepsAreMasked(t *testing.T) {
 		if err := r.Setup(ctx, session.SetupSpec{Dir: sp.Dir, Commands: twoCommands[:1]}); err != nil {
 			t.Fatal(err)
 		}
-		err = r.RemoveSetup(ctx, "")
+		err = r.RemoveSetup(ctx)
 		r.Close(ctx, session.Outcome{State: event.StateFailed, ExitCode: -1})
 		const want = "Close the run: the setup container may still run, so no session can join: fails with *** and ***"
 		check(t, "RemoveSetup", err, want)

@@ -10,8 +10,7 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Upgrading
 
-- Pass the setup's name to `(*session.Run).RemoveSetup(ctx, name)`: `""` for the first
-  setup, as before. A wall's `ExecSetup` and `RemoveSetup` take the name too.
+- Give a wall's `ExecSetup` and `RemoveSetup` the setup's name, `""` for the first setup.
 - Send `push_refs` in place of `push_ref` on an `apply` item: 1 to 64 full branch refs,
   none twice, each in the form `push_ref` had. A git push passes when each of its ref
   commands names a listed ref; one other ref gets the whole push `403`, whose first line
@@ -446,7 +445,7 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Added
 
-- Start a further setup after a join with `session.SetupSpec.Name` and join it with `SessionSpec.SetupName`; limit any setup with `SetupSpec.Timeout`.
+- Start a further setup after a join with `session.SetupSpec.Name`, join it with `SessionSpec.SetupName` and remove it with `Run.RemoveFurtherSetup`; limit any setup with `SetupSpec.Timeout`.
 - `session.OpenSpec.StartImage` and the run request's `images.start`: the name of one
   of the machine's images that a run starts in when its policy selects none, in place
   of the default. qory sets it for a building run to its machine's build image, so the

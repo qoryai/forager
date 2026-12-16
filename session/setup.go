@@ -571,8 +571,7 @@ func workspaceSource(plan mountPlan) bindSource {
 	return plan.sources[i]
 }
 
-// RemoveSetup removes the run's setup container named name, "" for the first, and with a
-// further setup's its relay and network, and returns once it is gone: every
+// RemoveSetup removes the run's first setup container and returns once it is gone: every
 // process in it has ended, and the name qory-setup no longer resolves. Call it when no
 // session is running and no host step is open: between [Run.Setup] and the first
 // [Run.Join], so a service that a setup command started does not run beside the agent
@@ -588,8 +587,8 @@ func workspaceSource(plan mountPlan) bindSource {
 // In an open run with no setup container RemoveSetup returns nil and writes nothing, also
 // after a join or during a host step, so a caller needs no condition: a run with no
 // wall, a run whose setup failed before the start of the setup container, and a run
-// whose setup container RemoveSetup removed already. After a join a run gets no setup
-// container from Setup without a Name, which does not run after a join.
+// whose setup container RemoveSetup removed already. After a join a run gets no first
+// setup container: Setup without a Name does not run after a join.
 //
 // RemoveSetup writes one step, numbered on from the run's last step: the wall step
 // "remove the setup container", which ends succeeded with -1. A run whose setup failed
@@ -607,7 +606,20 @@ func workspaceSource(plan mountPlan) bindSource {
 // joins the run after it, also when a later RemoveSetup succeeds, and [Run.Close] tries
 // the removal again. The run's masker replaces the run's secrets in the error, as in
 // Open's.
-func (r *Run) RemoveSetup(ctx context.Context, name string) (err error) {
+func (r *Run) RemoveSetup(ctx context.Context) error { return r.removeSetup(ctx, "") }
+
+// RemoveFurtherSetup removes the further setup named name ([SetupSpec.Name]) as
+// RemoveSetup removes the first: its container, then its relay and network, with the
+// wall step "remove the setup container <name>". A relay or network that stays is
+// reported and left to Close. A failed removal of the container stops only the joins
+// that name the setup, and ContainerKept is true after it. A name the run never started,
+// or a setup removed already, returns nil and writes nothing.
+func (r *Run) RemoveFurtherSetup(ctx context.Context, name string) error {
+	return r.removeSetup(ctx, name)
+}
+
+// removeSetup is RemoveSetup for the setup named name, "" for the first.
+func (r *Run) removeSetup(ctx context.Context, name string) (err error) {
 	defer func() { err = maskError(r.masker, err) }()
 	if !r.joining.TryLock() {
 		return errors.New("Call RemoveSetup after the run's other call returns: another call of the run is running.")

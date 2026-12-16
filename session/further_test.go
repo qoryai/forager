@@ -117,10 +117,10 @@ func TestAFurtherSetupServesTheJoinThatNamesIt(t *testing.T) {
 	if w.got.Setup != "verify-3" || !slices.ContainsFunc(w.got.Mounts, func(m wall.Mount) bool { return m.Path == fresh && !m.ReadOnly }) {
 		t.Errorf("the join that names verify-3 got %q, mounts %v", w.got.Setup, w.got.Mounts)
 	}
-	if err := r.RemoveSetup(ctx, "verify-3"); err != nil {
+	if err := r.RemoveFurtherSetup(ctx, "verify-3"); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.RemoveSetup(ctx, "verify-3"); err != nil {
+	if err := r.RemoveFurtherSetup(ctx, "verify-3"); err != nil {
 		t.Errorf("a second RemoveSetup: %v", err)
 	}
 	if !slices.Equal(w.removed, []string{"verify-3"}) {
@@ -160,7 +160,7 @@ func TestAFurtherSetupStartsWithNoFirstSetupRunning(t *testing.T) {
 	ctx := context.Background()
 	w := &furtherWall{}
 	_, r := openWithJoin(t, w)
-	if err := r.RemoveSetup(ctx, ""); err != nil {
+	if err := r.RemoveSetup(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.Setup(ctx, session.SetupSpec{Name: "verify-1", Dir: t.TempDir(), Commands: twoCommands}); err != nil {
@@ -256,7 +256,7 @@ func TestAFurtherSetupsFolderIsItsOwn(t *testing.T) {
 	if _, err := r.Join(ctx, checks); err == nil || !strings.HasPrefix(err.Error(), "Start the setup \"verify-9\" with Setup") {
 		t.Errorf("a join that names no setup of the run: %v", err)
 	}
-	if err := r.RemoveSetup(ctx, ""); err != nil {
+	if err := r.RemoveSetup(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := r.PushProxy(); err == nil || err.Error() != "Call RemoveSetup for the setup verify-3 before PushProxy: that setup container can still write the run's binds." {
@@ -395,7 +395,7 @@ func TestAFurtherSetupThatStaysStopsOnlyItsJoins(t *testing.T) {
 			w.mu.Lock()
 			w.removeErr = c.err
 			w.mu.Unlock()
-			err := r.RemoveSetup(ctx, "verify-3")
+			err := r.RemoveFurtherSetup(ctx, "verify-3")
 			if c.kept != (err != nil) || r.ContainerKept() != c.kept {
 				t.Fatalf("RemoveSetup: %v; ContainerKept %v", err, r.ContainerKept())
 			}

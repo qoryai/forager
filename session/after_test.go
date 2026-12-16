@@ -1019,7 +1019,7 @@ func TestAfterStartsOnceTheSetupContainerIsGone(t *testing.T) {
 		t.Errorf("the steps %q; want the removal's wall step, then the after step, last", names)
 	}
 	ctx := context.Background()
-	if err := r.RemoveSetup(ctx, ""); err != nil {
+	if err := r.RemoveSetup(ctx); err != nil {
 		t.Errorf("RemoveSetup after After: %v; want nil", err)
 	}
 	if w.removes != 1 {
@@ -1053,7 +1053,7 @@ func TestAFailedSetupRemovalSkipsAfter(t *testing.T) {
 		t.Error("ContainerKept is false after a setup container that may still run")
 	}
 	ctx := context.Background()
-	if err := r.RemoveSetup(ctx, ""); err == nil || w.removes != 2 {
+	if err := r.RemoveSetup(ctx); err == nil || w.removes != 2 {
 		t.Errorf("RemoveSetup: %v after %d removals; want an error and a second try", err, w.removes)
 	}
 	r.Close(ctx, session.Outcome{State: event.StateFailed})

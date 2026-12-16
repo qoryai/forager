@@ -461,7 +461,7 @@ func TestThePushProxyWaitsForTheRunsContainers(t *testing.T) {
 			if _, err := r.PushProxy(); err == nil || err.Error() != setupUp {
 				t.Errorf("PushProxy with the setup container up: %v, want %q", err, setupUp)
 			}
-			r.RemoveSetup(ctx, "")
+			r.RemoveSetup(ctx)
 			_, err = r.PushProxy()
 			switch {
 			case c.after == "" && err != nil:

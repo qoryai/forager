@@ -678,10 +678,10 @@ func TestRemoveSetupComesBetweenTheSetupAndTheJoin(t *testing.T) {
 	if err := r.Setup(ctx, session.SetupSpec{Dir: sp.Dir, Commands: twoCommands[:1]}); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.RemoveSetup(ctx, ""); err != nil {
+	if err := r.RemoveSetup(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.RemoveSetup(ctx, ""); err != nil {
+	if err := r.RemoveSetup(ctx); err != nil {
 		t.Errorf("the second call: %v", err)
 	}
 	err = r.Setup(ctx, session.SetupSpec{Dir: sp.Dir, Commands: twoCommands[:1]})
@@ -742,10 +742,10 @@ func TestRemoveSetupAfterASessionEnded(t *testing.T) {
 	if w.removes != 0 {
 		t.Errorf("the wall removed the setup container %d times before the call", w.removes)
 	}
-	if err := r.RemoveSetup(ctx, ""); err != nil {
+	if err := r.RemoveSetup(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.RemoveSetup(ctx, ""); err != nil {
+	if err := r.RemoveSetup(ctx); err != nil {
 		t.Errorf("the second call: %v", err)
 	}
 	hostStep(t, r, event.StepPush, "push work to github.com/example-org/app", "pushed\n")
@@ -784,7 +784,7 @@ func TestARemovalAfterASessionReachesTheGatewaysRecord(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := r.RemoveSetup(ctx, ""); err != nil {
+	if err := r.RemoveSetup(ctx); err != nil {
 		t.Fatal(err)
 	}
 	hostStep(t, r, event.StepPush, "push work to github.com/example-org/app", "pushed\n")
@@ -824,7 +824,7 @@ func TestARemovalThatFailsAfterASessionFailsItsStep(t *testing.T) {
 		t.Fatal(err)
 	}
 	const line = "Close the run: the setup container may still run, so no session can join: wall docker: docker rm --force: exit status 1: told to fail"
-	if err := r.RemoveSetup(ctx, ""); err == nil || err.Error() != line {
+	if err := r.RemoveSetup(ctx); err == nil || err.Error() != line {
 		t.Fatalf("the removal: %v, want %q", err, line)
 	}
 	_, err = r.Join(ctx, sp.SessionSpec)
@@ -862,7 +862,7 @@ func TestALaterJoinAfterARemovalAfterASession(t *testing.T) {
 	if _, err := r.Join(ctx, sp.SessionSpec); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.RemoveSetup(ctx, ""); err != nil {
+	if err := r.RemoveSetup(ctx); err != nil {
 		t.Fatal(err)
 	}
 	res, err := r.Join(ctx, sp.SessionSpec)
@@ -926,7 +926,7 @@ func TestRemoveSetupWithNoSetupContainerWritesNothing(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := r.RemoveSetup(ctx, ""); err != nil {
+			if err := r.RemoveSetup(ctx); err != nil {
 				t.Errorf("RemoveSetup: %v", err)
 			}
 			res, err := r.Join(ctx, sp.SessionSpec)
@@ -985,7 +985,7 @@ func TestRemoveSetupAfterAStartThatFailed(t *testing.T) {
 			if err := r.Setup(ctx, session.SetupSpec{Dir: sp.Dir, Commands: twoCommands}); err == nil || err.Error() != started {
 				t.Fatalf("the setup: %v, want %q", err, started)
 			}
-			if err := r.RemoveSetup(ctx, ""); (err != nil) != (c.removeErr != nil) {
+			if err := r.RemoveSetup(ctx); (err != nil) != (c.removeErr != nil) {
 				t.Errorf("RemoveSetup: %v, want an error: %v", err, c.removeErr != nil)
 			}
 			if w.removes != 1 {
@@ -1035,7 +1035,7 @@ func TestRemoveSetupAfterAJoinWithNoSetupContainerReturnsNil(t *testing.T) {
 				if err := r.Setup(ctx, session.SetupSpec{Dir: sp.Dir, Commands: twoCommands[:1]}); err != nil {
 					t.Fatal(err)
 				}
-				if err := r.RemoveSetup(ctx, ""); err != nil {
+				if err := r.RemoveSetup(ctx); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -1043,14 +1043,14 @@ func TestRemoveSetupAfterAJoinWithNoSetupContainerReturnsNil(t *testing.T) {
 				t.Fatal(err)
 			}
 			before := len(stepOrder(events(t, &session.Result{Dir: r.Dir()})))
-			if err := r.RemoveSetup(ctx, ""); err != nil {
+			if err := r.RemoveSetup(ctx); err != nil {
 				t.Errorf("after the join: %v", err)
 			}
 			step, err := r.StartStep(event.StepPush, "push the run's commits")
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := r.RemoveSetup(ctx, ""); err != nil {
+			if err := r.RemoveSetup(ctx); err != nil {
 				t.Errorf("during a host step: %v", err)
 			}
 			if err := step.Exit(event.StateSucceeded, 0); err != nil {
@@ -1063,7 +1063,7 @@ func TestRemoveSetupAfterAJoinWithNoSetupContainerReturnsNil(t *testing.T) {
 			if _, err := r.Close(ctx, session.Outcome{State: event.StateSucceeded}); err != nil {
 				t.Fatal(err)
 			}
-			if err := r.RemoveSetup(ctx, ""); err == nil || err.Error() != "Remove the setup container before the close: the run is closed." {
+			if err := r.RemoveSetup(ctx); err == nil || err.Error() != "Remove the setup container before the close: the run is closed." {
 				t.Errorf("after the close: %v", err)
 			}
 			if w.removes != c.want {
@@ -1121,7 +1121,7 @@ func TestRemoveSetupThatCannotStartRemovesNothing(t *testing.T) {
 			joined <- err
 		}()
 		<-held.reached
-		got := r.RemoveSetup(ctx, "")
+		got := r.RemoveSetup(ctx)
 		close(held.release)
 		if err := <-joined; err != nil {
 			t.Fatal(err)
@@ -1145,7 +1145,7 @@ func TestRemoveSetupThatCannotStartRemovesNothing(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { os.Remove(filepath.Join(registry(t), r.ID())) })
-		got := r.RemoveSetup(ctx, "")
+		got := r.RemoveSetup(ctx)
 		if _, err := r.Close(ctx, session.Outcome{State: event.StateSucceeded}); err != nil {
 			t.Fatal(err)
 		}
@@ -1166,7 +1166,7 @@ func TestRemoveSetupThatCannotStartRemovesNothing(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		got := r.RemoveSetup(ctx, "")
+		got := r.RemoveSetup(ctx)
 		if err := step.Exit(event.StateSucceeded, 0); err != nil {
 			t.Fatal(err)
 		}
@@ -1184,7 +1184,7 @@ func TestRemoveSetupThatCannotStartRemovesNothing(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		got := r.RemoveSetup(ctx, "")
+		got := r.RemoveSetup(ctx)
 		if err := step.Exit(event.StateSucceeded, 0); err != nil {
 			t.Fatal(err)
 		}
@@ -1199,7 +1199,7 @@ func TestRemoveSetupThatCannotStartRemovesNothing(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		got := r.RemoveSetup(ctx, "")
+		got := r.RemoveSetup(ctx)
 		if err := step.Exit(event.StateSucceeded, 0); err != nil {
 			t.Fatal(err)
 		}
@@ -1213,7 +1213,7 @@ func TestRemoveSetupThatCannotStartRemovesNothing(t *testing.T) {
 		if _, err := r.Close(ctx, session.Outcome{State: event.StateFailed, ExitCode: -1}); err != nil {
 			t.Fatal(err)
 		}
-		check(t, w, r, r.RemoveSetup(ctx, ""), "Remove the setup container before the close: the run is closed.")
+		check(t, w, r, r.RemoveSetup(ctx), "Remove the setup container before the close: the run is closed.")
 	})
 }
 
@@ -1267,7 +1267,7 @@ func TestAnEngineThatCannotBeReachedEndsTheRunsHostWork(t *testing.T) {
 	if _, err := r.HostProxy(); err == nil || err.Error() != want {
 		t.Errorf("HostProxy: %v, want %q", err, want)
 	}
-	if err := r.RemoveSetup(ctx, ""); err == nil {
+	if err := r.RemoveSetup(ctx); err == nil {
 		t.Error("RemoveSetup returned nil beside the agent's container")
 	}
 	if w.removes != 0 {
@@ -1331,14 +1331,14 @@ func TestARemovalThatFailsFailsTheRun(t *testing.T) {
 			if c.cancel {
 				cancel()
 			}
-			if err := r.RemoveSetup(removing, ""); err == nil || err.Error() != want {
+			if err := r.RemoveSetup(removing); err == nil || err.Error() != want {
 				t.Errorf("got %v\nwant %s", err, want)
 			}
 			_, err = r.Join(ctx, sp.SessionSpec)
 			if want := "Open another run: setup step 3 of this run failed, so no session can join it."; err == nil || err.Error() != want {
 				t.Errorf("the join: %v, want %q", err, want)
 			}
-			if err := r.RemoveSetup(ctx, ""); err == nil || err.Error() != want {
+			if err := r.RemoveSetup(ctx); err == nil || err.Error() != want {
 				t.Errorf("the second call: %v\nwant %s", err, want)
 			}
 			if w.removes != 2 {
@@ -1377,14 +1377,14 @@ func TestARetryAfterAFailedRemovalLeavesTheJoinBlocked(t *testing.T) {
 	if err := r.Setup(ctx, session.SetupSpec{Dir: sp.Dir, Commands: twoCommands[:1]}); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.RemoveSetup(ctx, ""); err == nil {
+	if err := r.RemoveSetup(ctx); err == nil {
 		t.Fatal("the first removal succeeded")
 	}
 	w.removeErr = nil
-	if err := r.RemoveSetup(ctx, ""); err != nil {
+	if err := r.RemoveSetup(ctx); err != nil {
 		t.Errorf("the retry: %v", err)
 	}
-	if err := r.RemoveSetup(ctx, ""); err != nil {
+	if err := r.RemoveSetup(ctx); err != nil {
 		t.Errorf("the third call: %v", err)
 	}
 	_, err = r.Join(ctx, sp.SessionSpec)
@@ -1423,7 +1423,7 @@ func TestRemoveSetupAfterAFailedSetupRemovesItAndNoSessionJoins(t *testing.T) {
 	if err := r.Setup(ctx, session.SetupSpec{Dir: sp.Dir, Commands: twoCommands}); err == nil {
 		t.Fatal("the setup succeeded")
 	}
-	if err := r.RemoveSetup(ctx, ""); err != nil {
+	if err := r.RemoveSetup(ctx); err != nil {
 		t.Fatal(err)
 	}
 	_, err = r.Join(ctx, sp.SessionSpec)
@@ -1453,7 +1453,7 @@ func TestTheRunsEntryListsTheSetupFolderAfterTheRemoval(t *testing.T) {
 	if err := r.Setup(ctx, session.SetupSpec{Dir: other, Commands: twoCommands}); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.RemoveSetup(ctx, ""); err != nil {
+	if err := r.RemoveSetup(ctx); err != nil {
 		t.Fatal(err)
 	}
 	lists := func(when string) {

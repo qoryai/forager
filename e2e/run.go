@@ -75,7 +75,7 @@ func runOne(ctx context.Context, sp runSpec) (*session.Result, error) {
 		}
 	}
 	if sp.removeSetup {
-		if err := r.RemoveSetup(ctx, ""); err != nil {
+		if err := r.RemoveSetup(ctx); err != nil {
 			r.Close(ctx, session.Outcome{State: event.StateFailed, ExitCode: -1})
 			return nil, err
 		}

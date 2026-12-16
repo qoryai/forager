@@ -1217,7 +1217,7 @@ if err != nil {
 	return err
 }
 // For a read run: no process of the setup container runs beside the agent.
-if err := run.RemoveSetup(ctx, ""); err != nil {
+if err := run.RemoveSetup(ctx); err != nil {
 	return err                                    // close the run: no session joins it
 }
 ```
@@ -1283,7 +1283,7 @@ err := run.Setup(ctx, session.SetupSpec{Name: "verify-3", Dir: fresh, Commands: 
 	Timeout: 10 * time.Minute})
 spec.Dir, spec.SetupName = fresh, "verify-3"  // bind nothing else the run wrote
 res, err := run.Join(ctx, spec)               // reaches verify-3:5432 or qory-setup:5432
-err = run.RemoveSetup(ctx, "verify-3")
+err = run.RemoveFurtherSetup(ctx, "verify-3")
 ```
 
 - The name is 1 to 32 of `a-z`, `0-9` and `-`, not starting with `qory-`, used once per

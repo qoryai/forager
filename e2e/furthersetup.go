@@ -113,7 +113,7 @@ func furtherSetup(t *testing.T, o Options, h hosts, outside string) {
 					t.Errorf("the run API's answer to the setup container of %s: %q, want 403", dir, got)
 				}
 			}
-			if err := run.RemoveSetup(ctx, "verify-3"); err != nil {
+			if err := run.RemoveFurtherSetup(ctx, "verify-3"); err != nil {
 				t.Errorf("RemoveSetup: %v", err)
 			}
 			if o.Leftovers != nil {
