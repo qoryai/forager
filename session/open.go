@@ -1042,14 +1042,19 @@ func (r *Run) setApplied(m map[string]any) {
 // refused, and nothing is written: the run stays open, and Close may be called again;
 // the run is closed already; or ctx ended while a step stopped, before RunStep
 // returned, and Close may be called again. The run's masker replaces the run's secrets
-// in the error's text.
-func (r *Run) Close(ctx context.Context, out Outcome) (*Closed, error) {
-	res, err := r.close(ctx, out)
+// in the error's text. [CloseOutputs] adds outputs to the dev.qory.run.exited the close
+// writes.
+func (r *Run) Close(ctx context.Context, out Outcome, opts ...CloseOption) (*Closed, error) {
+	var o closeOptions
+	for _, opt := range opts {
+		opt(&o)
+	}
+	res, err := r.close(ctx, out, o)
 	return res, maskError(r.masker, err)
 }
 
 // close is Close with its error unmasked.
-func (r *Run) close(ctx context.Context, out Outcome) (*Closed, error) {
+func (r *Run) close(ctx context.Context, out Outcome, opts closeOptions) (*Closed, error) {
 	check := func() error {
 		if r.closed {
 			return errors.New("the run is closed already")
@@ -1095,8 +1100,8 @@ func (r *Run) close(ctx context.Context, out Outcome) (*Closed, error) {
 	if res.Reason != "" {
 		exited["reason"] = res.Reason
 	}
-	if !closed && len(out.Outputs) > 0 {
-		exited["outputs"] = out.Outputs
+	if !closed && len(opts.outputs) > 0 {
+		exited["outputs"] = opts.outputs
 	}
 	if closed {
 		// The end of the run at the gateway is in its stream already: the session

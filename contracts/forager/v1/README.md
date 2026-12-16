@@ -3182,7 +3182,7 @@ validate: `quiet`, `credential_expired`, `credential_check_unreachable`,
 may contain `outputs`: the names of the outputs that failed qory's check of the run,
 each output the process declares that is missing or does not match its type, 1 to 32,
 each once, each an artifact type's name, `^[a-z][a-z0-9]*(-[a-z0-9]+)*$`, up to 64
-characters. The close writes them from `session.Outcome.Outputs`, and the gateway from
+characters. The close writes them from `session.CloseOutputs`, and the gateway from
 the starter's outcome. Any other code is the starter's, carried as given,
 and a receiver shows a code outside its list as it is. A starter's reason that equals a
 reserved code is dropped, its outcome kept: the run has no reason, but for a `cancelled`
