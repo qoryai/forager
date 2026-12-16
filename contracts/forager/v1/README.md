@@ -8046,8 +8046,8 @@ setup and not the first. Its folder is, contains or lies inside no place that a 
 setup or step of the run bound writable; a join that names it works in that folder and
 binds nothing else that overlaps such a place; no other join or setup binds it. No step
 runs while one runs. One that fails stops only the joins that name it.
-`(*session.Run).RemoveFurtherSetup(ctx, name)` removes its container, then its relay and network; a relay or network that stays is reported and
-left to the close.
+`(*session.Run).RemoveFurtherSetup(ctx, name)` removes its container, then its relay
+and network; a relay or network that stays is reported and left to the close.
 
 **Removing the setup container.** `(*session.Run).RemoveSetup` removes the setup
 container and returns once it is gone: every process in it has ended, and the name

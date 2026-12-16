@@ -622,7 +622,11 @@ func (r *Run) RemoveFurtherSetup(ctx context.Context, name string) error {
 func (r *Run) removeSetup(ctx context.Context, name string) (err error) {
 	defer func() { err = maskError(r.masker, err) }()
 	if !r.joining.TryLock() {
-		return errors.New("Call RemoveSetup after the run's other call returns: another call of the run is running.")
+		method := "RemoveSetup"
+		if name != "" {
+			method = "RemoveFurtherSetup"
+		}
+		return fmt.Errorf("Call %s after the run's other call returns: another call of the run is running.", method)
 	}
 	defer r.joining.Unlock()
 	up := r.setupUp
@@ -651,11 +655,12 @@ func (r *Run) removeSetup(ctx context.Context, name string) (err error) {
 
 // removeSetupContainer removes the run's setup container named name, "" for the first,
 // which the caller checked is there, and writes the wall step "remove the setup
-// container", with the name of a further setup after it, as [Run.RemoveSetup] does: a
-// success clears the setup's container, so the run is as one that never had it; a
-// failure sets wallFailed and the setup's failed step, and keeps the container for the
-// next try. A further setup's relay or network that could not be removed is reported
-// and left to Close: neither can write a bind. The caller holds r.joining.
+// container", with the name of a further setup after it, as [Run.RemoveSetup] and
+// [Run.RemoveFurtherSetup] do: a success clears the setup's container, so the run is as
+// one that never had it; a failure sets wallFailed and the setup's failed step, and
+// keeps the container for the next try. A further setup's relay or network that could
+// not be removed is reported and left to Close: neither can write a bind. The caller
+// holds r.joining.
 func (r *Run) removeSetupContainer(ctx context.Context, name string) error {
 	further := r.further[name]
 	up := r.setupUp

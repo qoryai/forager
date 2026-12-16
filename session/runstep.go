@@ -215,7 +215,7 @@ func (r *Run) RunStep(ctx context.Context, spec StepSpec) (res *StepResult, err 
 	case r.setupUp != nil && !r.setupUnprivileged:
 		return nil, errors.New("Start the setup with Unprivileged to run steps: the setup container gets credentials.")
 	case r.furtherUp() != "":
-		return nil, fmt.Errorf("Call RemoveSetup for the setup %s before the step: the setup container gets credentials.", r.furtherUp())
+		return nil, fmt.Errorf("Call RemoveFurtherSetup for the setup %s before the step: the setup container gets credentials.", r.furtherUp())
 	case r.imageReady("the step") != nil:
 		return nil, r.imageReady("the step")
 	case r.ContainerKept():

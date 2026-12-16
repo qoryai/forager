@@ -91,7 +91,7 @@ func openWithJoin(t *testing.T, w *furtherWall, env ...string) (runSpec, *sessio
 // TestAFurtherSetupServesTheJoinThatNamesIt pins a further setup after a join, on
 // another folder: it starts with its name in the wall's launch, on that folder alone
 // and with the run's forwarder; a join that names it works in that folder on its
-// network; RemoveSetup removes it and not the first setup; an agent's join after it is
+// network; RemoveFurtherSetup removes it and not the first setup; an agent's join after it is
 // on the first setup's network; and a join that names it after its removal is refused.
 func TestAFurtherSetupServesTheJoinThatNamesIt(t *testing.T) {
 	w := &furtherWall{}
@@ -121,7 +121,7 @@ func TestAFurtherSetupServesTheJoinThatNamesIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := r.RemoveFurtherSetup(ctx, "verify-3"); err != nil {
-		t.Errorf("a second RemoveSetup: %v", err)
+		t.Errorf("a second RemoveFurtherSetup: %v", err)
 	}
 	if !slices.Equal(w.removed, []string{"verify-3"}) {
 		t.Errorf("removed %q, want verify-3 alone", w.removed)
@@ -259,7 +259,7 @@ func TestAFurtherSetupsFolderIsItsOwn(t *testing.T) {
 	if err := r.RemoveSetup(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.PushProxy(); err == nil || err.Error() != "Call RemoveSetup for the setup verify-3 before PushProxy: that setup container can still write the run's binds." {
+	if _, err := r.PushProxy(); err == nil || err.Error() != "Call RemoveFurtherSetup for the setup verify-3 before PushProxy: that setup container can still write the run's binds." {
 		t.Errorf("PushProxy beside the setup verify-3: %v", err)
 	}
 	if _, err := r.RunStep(ctx, session.StepSpec{Name: "step first/x", Dir: t.TempDir(), Command: []string{"true"}}); err == nil || !strings.Contains(err.Error(), "verify-3") {
@@ -397,10 +397,10 @@ func TestAFurtherSetupThatStaysStopsOnlyItsJoins(t *testing.T) {
 			w.mu.Unlock()
 			err := r.RemoveFurtherSetup(ctx, "verify-3")
 			if c.kept != (err != nil) || r.ContainerKept() != c.kept {
-				t.Fatalf("RemoveSetup: %v; ContainerKept %v", err, r.ContainerKept())
+				t.Fatalf("RemoveFurtherSetup: %v; ContainerKept %v", err, r.ContainerKept())
 			}
 			if c.kept && !strings.HasPrefix(err.Error(), "Close the run: the setup container verify-3 may still run, so no session can join it: ") {
-				t.Errorf("RemoveSetup: %v", err)
+				t.Errorf("RemoveFurtherSetup: %v", err)
 			}
 			checks := sp.SessionSpec
 			checks.Dir, checks.SetupName = fresh, "verify-3"

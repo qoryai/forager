@@ -26,7 +26,7 @@ const furtherLine = "the further setup"
 // with no runtime that names it reaches that service by the names qory-setup and its
 // name, does not reach the first setup's address, and does not see the first workspace;
 // a request of each setup container to the run API gets 403, as no session sent it;
-// RemoveSetup removes its container, relay and network; and a later join reaches the
+// RemoveFurtherSetup removes its container, relay and network; and a later join reaches the
 // first setup again.
 func furtherSetup(t *testing.T, o Options, h hosts, outside string) {
 	const name = "a further setup after a session serves the join that names it"
@@ -114,7 +114,7 @@ func furtherSetup(t *testing.T, o Options, h hosts, outside string) {
 				}
 			}
 			if err := run.RemoveFurtherSetup(ctx, "verify-3"); err != nil {
-				t.Errorf("RemoveSetup: %v", err)
+				t.Errorf("RemoveFurtherSetup: %v", err)
 			}
 			if o.Leftovers != nil {
 				after, err := o.Leftovers(runID)

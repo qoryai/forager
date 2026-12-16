@@ -19,7 +19,7 @@ import (
 type furtherSetup struct {
 	// dir is the bind of its working folder.
 	dir bindSource
-	// up is its container from the call of StartSetup until RemoveSetup removes it, nil
+	// up is its container from the call of StartSetup until RemoveFurtherSetup removes it, nil
 	// otherwise.
 	up setupContainer
 	// failed is the number of its step that failed, 0 for none: no join names it then.
