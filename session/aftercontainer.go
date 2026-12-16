@@ -94,13 +94,15 @@ func (r *Run) runAfter(a afterRun) {
 	})
 	defer stopWatch()
 
-	// The setup container shares the workspace and the inside network with After's
-	// container, so it is removed first, as Run.RemoveSetup removes it and with its
+	// The setup container of the session, the first or the one that SessionSpec.SetupName
+	// names, shares the workspace with After's container, so it is removed first; a
+	// further setup's network goes with it, and After's container is on the inside
+	// network. It is removed as Run.RemoveSetup removes it and with its
 	// wall step: a later Join, RemoveSetup and ContainerKept see a run that never had
 	// one. The step comes before the after step, which is the one open at a time.
 	var setupErr error
-	if r.setupUp != nil {
-		setupErr = r.removeSetupContainer(ctx)
+	if name := a.spec.SetupName; name == "" && r.setupUp != nil || name != "" && r.further[name].up != nil {
+		setupErr = r.removeSetupContainer(ctx, name)
 	}
 	steps.handle(runtimes.Record{Source: runtimes.SourceAfter, Record: map[string]any{"event": setupStarted}})
 	fail := func(text string) {

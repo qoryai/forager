@@ -252,6 +252,11 @@ type Launch struct {
 	// Runtime is the folder a runtime was installed in, which the enclosure binds
 	// read-only; the zero value binds none.
 	Runtime RuntimeFolder
+	// Setup is the name of a further setup container (session.SetupSpec.Name). Given to
+	// StartSetup, it starts that setup on a network of its own; given to Wrap, the
+	// agent's container is on that setup's network alone. Empty is the run's inside
+	// network and its first setup.
+	Setup string
 }
 
 // RuntimeFolder is a folder of this machine that holds a runtime's installed program.

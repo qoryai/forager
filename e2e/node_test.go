@@ -143,7 +143,7 @@ func TestDockerNodeUsesTheRunsProxy(t *testing.T) {
 	}
 	fetchArgs := []string{"/usr/local/bin/node", "fetch.js", allowed, denied}
 	setupErr := r.Setup(ctx, session.SetupSpec{Dir: dir, Commands: []session.SetupCommand{{Name: "node fetch", Args: fetchArgs}}})
-	removeErr := r.RemoveSetup(ctx)
+	removeErr := r.RemoveSetup(ctx, "")
 	step, stepErr := r.RunStep(ctx, session.StepSpec{Name: "node fetch", Command: fetchArgs, Dir: dir, Timeout: 2 * time.Minute})
 	var out, errs strings.Builder
 	res, joinErr := r.Join(ctx, session.SessionSpec{

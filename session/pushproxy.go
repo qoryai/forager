@@ -57,7 +57,7 @@ func (r *Run) PushProxy() (HostProxy, error) {
 	if r.ContainerKept() {
 		return HostProxy{}, errPushContainerKept
 	}
-	if r.setupUp != nil {
+	if r.setupUp != nil || r.furtherUp() != "" {
 		return HostProxy{}, errPushSetupUp
 	}
 	if r.bundleErr != nil {

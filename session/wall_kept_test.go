@@ -228,7 +228,7 @@ func TestWallKeptAfterRemoveSetup(t *testing.T) {
 			}
 			for _, removal := range c.removals {
 				c.w.removeErr = removal
-				err := r.RemoveSetup(ctx)
+				err := r.RemoveSetup(ctx, "")
 				if (err != nil) != (removal != nil) {
 					t.Fatalf("RemoveSetup: %v, want an error: %v", err, removal != nil)
 				}

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/qoryai/forager/accesskey"
 	"github.com/qoryai/forager/event"
@@ -43,8 +44,21 @@ type SetupSpec struct {
 	// proxy sets no credential on them but one with steps read on an exact GET or HEAD,
 	// and the run API returns 403 for them. Its environment has no QORY_RUN_API. While
 	// it runs, no session joins: call [Run.RemoveSetup] first. [Run.RunStep] runs beside
-	// a setup container only when the setup started with Unprivileged.
+	// a setup container only when the setup started with Unprivileged. A setup with a
+	// Name is refused with it.
 	Unprivileged bool
+	// Name, when not empty, starts a further setup after a join, beside the first setup
+	// if that one runs: 1 to 32 of a-z, 0-9 and -, not starting with qory-, once per run,
+	// also after its removal. Its container is on a network of its own with a relay of
+	// its own, reached there by the names qory-setup and Name, and only a join with
+	// SessionSpec.SetupName set to Name reaches it. Dir is its folder: it is, contains or
+	// lies inside no place that a join, setup or step of the run bound writable, and no
+	// other join or setup binds it. Empty is the run's first setup.
+	Name string
+	// Timeout is the time limit of the Setup call; zero is none. At the limit the step
+	// that runs ends cancelled with the reason timeout, the setup container is removed
+	// with its wall step, and Setup returns a [*SetupTimeoutError].
+	Timeout time.Duration
 }
 
 // SetupError is the error of [Run.Setup] when a setup command exits otherwise than 0:
@@ -79,6 +93,9 @@ type unwrapper interface {
 // StartSetup starts it with l's Dir, Env, CA, Mounts, Limits, Proxy and ProxyToken, and
 // ExecSetup runs one command in it and returns its exit status.
 //
+// The name of ExecSetup and RemoveSetup is the setup's, [wall.Launch.Setup] of its
+// StartSetup: "" for the first setup.
+//
 // RemoveSetup removes the setup container, and returns nil only once it is gone: every
 // process in it has ended, by force when it does not end by itself, and the name
 // qory-setup no longer resolves inside the enclosure. What the container wrote to its
@@ -94,8 +111,8 @@ type unwrapper interface {
 // follow, so RemoveSetup leaves everything else of the enclosure as it is.
 type setupContainer interface {
 	StartSetup(ctx context.Context, l wall.Launch) error
-	ExecSetup(ctx context.Context, args []string, stdout, stderr io.Writer) (int, error)
-	RemoveSetup(ctx context.Context) error
+	ExecSetup(ctx context.Context, name string, args []string, stdout, stderr io.Writer) (int, error)
+	RemoveSetup(ctx context.Context, name string) error
 }
 
 // openWall builds the run's wall as the run opens: the wall's preparation, the run's
@@ -244,7 +261,8 @@ func eachNoContainerKept(err error) bool {
 // Setup runs the run's setup commands in the setup container: a separate container of
 // the run's image on the wall's internal network, which runs until [Run.RemoveSetup]
 // removes it, or else until [Run.Close]. It runs once per walled run, before the first
-// join and outside every host step. While the setup container runs, the agent reaches it
+// join and outside every host step; a further setup, with SetupSpec.Name, runs after a
+// join, once per name, and its wall steps carry its name. While the setup container runs, the agent reaches it
 // by the name qory-setup, so a service that a setup command starts stays reachable by
 // that name, such as qory-setup:5432. A service sends its output to a file, so its
 // command returns.
@@ -296,14 +314,20 @@ func (r *Run) Setup(ctx context.Context, spec SetupSpec) (err error) {
 		return errors.New("Run the setup before the first join: a session of the run is still running.")
 	}
 	defer r.joining.Unlock()
+	name := spec.Name
+	if name != "" && !r.closed {
+		if err := r.checkFurther(spec); err != nil {
+			return err
+		}
+	}
 	switch {
 	case r.closed:
 		return errors.New("Open another run to run its setup: the run is closed.")
-	case r.numbered > 0:
+	case name == "" && r.numbered > 0:
 		return fmt.Errorf("Run the setup before the first join: session %d joined the run.", r.numbered)
 	case r.imageReady("the setup") != nil:
 		return r.imageReady("the setup")
-	case r.setupFirst > 0:
+	case name == "" && r.setupFirst > 0:
 		return fmt.Errorf("Run the setup once per run: it ran in steps %d to %d.", r.setupFirst, r.setupLast)
 	case r.ContainerKept():
 		return wall.ContainerKeptError(r.keptError())
@@ -342,6 +366,9 @@ func (r *Run) Setup(ctx context.Context, spec SetupSpec) (err error) {
 	if err != nil {
 		return err
 	}
+	if err := r.checkFurtherPlaces(plan.sources, name, "", ""); err != nil {
+		return err
+	}
 	shown, inside := plan, func(s string) string { return s }
 	if r.byReference {
 		if shown, inside, err = plan.atWorkspace(); err != nil {
@@ -368,39 +395,75 @@ func (r *Run) Setup(ctx context.Context, spec SetupSpec) (err error) {
 	// The setup container may reach the run's forwarder from here on.
 	r.shutCheck(errCheckAfterSetup, false)
 
+	// A further setup is the run's from its first step on: its name is used, and its
+	// folder its own.
+	var further *furtherSetup
+	if name != "" {
+		further = &furtherSetup{dir: workspaceSource(plan)}
+		if r.further == nil {
+			r.further = map[string]*furtherSetup{}
+		}
+		r.further[name] = further
+	}
+	failed := func(n int) {
+		if further != nil {
+			further.failed = n
+		} else {
+			r.setupFailed = n
+		}
+	}
+	// The setup's time limit ends every step of it; the removal after it runs without.
+	stepCtx := ctx
+	if spec.Timeout > 0 {
+		var cancel context.CancelFunc
+		stepCtx, cancel = context.WithTimeoutCause(ctx, spec.Timeout, errSetupTimeout)
+		defer cancel()
+	}
 	// open is the setup's step that runs, nil for none. A panic that a caller recovers
 	// leaves no step open, and the setup failed.
 	var open *Step
 	defer func() {
 		if open != nil {
-			r.setupFailed = open.n
+			failed(open.n)
 			open.end(event.StateFailed, -1)
 		}
 	}()
-	begin := func(kind, name string) {
-		open = r.startStep(kind, name)
-		if r.setupFirst == 0 {
-			r.setupFirst = open.n
+	begin := func(kind, stepName string) {
+		open = r.startStep(kind, stepName)
+		if further == nil {
+			if r.setupFirst == 0 {
+				r.setupFirst = open.n
+			}
+			r.setupLast = open.n
 		}
-		r.setupLast = open.n
 	}
 	end := func(state string, code int) {
 		open.end(state, code)
 		open = nil
 	}
 	fail := func(err error) error {
-		r.writeLog("stderr", 0, open.n, failureLine(err))
+		step := open.n
+		r.writeLog("stderr", 0, step, failureLine(err))
+		failed(step)
+		if ctx.Err() == nil && errors.Is(context.Cause(stepCtx), errSetupTimeout) {
+			open.endWith(event.StateCancelled, -1, afterReasonTimeout)
+			open = nil
+			timeout := &SetupTimeoutError{Name: name, Step: step, Timeout: spec.Timeout}
+			if further == nil && r.setupUp == nil || further != nil && further.up == nil {
+				return timeout
+			}
+			return errors.Join(timeout, r.removeSetupContainer(context.WithoutCancel(ctx), name))
+		}
 		state := event.StateFailed
 		if ctx.Err() != nil {
 			state = event.StateCancelled
 		}
-		r.setupFailed = open.n
 		end(state, -1)
 		return err
 	}
 	if pulls {
 		begin(event.StepImage, r.imageShown())
-		if err := r.pullImage(ctx, puller); err != nil {
+		if err := r.pullImage(stepCtx, puller); err != nil {
 			return fail(err)
 		}
 		r.imageStep = open.n
@@ -408,7 +471,7 @@ func (r *Run) Setup(ctx context.Context, spec SetupSpec) (err error) {
 	}
 	// The wall step checks the places again, just before the setup container binds
 	// them, as a join's wall step does, and lists the wall's binds, which exist by now.
-	begin(event.StepWall, "start the setup container")
+	begin(event.StepWall, setupStepName("start the setup container", name))
 	again, err := checkMounts(ws, r.dir, "")
 	if err == nil {
 		err = samePlan(plan, again)
@@ -421,7 +484,7 @@ func (r *Run) Setup(ctx context.Context, spec SetupSpec) (err error) {
 		return fail(err)
 	}
 	if r.listed != nil {
-		r.listed.askID(ctx, r.open.Wall)
+		r.listed.askID(stepCtx, r.open.Wall)
 		all := slices.Concat(r.openBinds, again.sources, binds)
 		if err := r.listed.update(all); err != nil {
 			return fail(err)
@@ -430,8 +493,13 @@ func (r *Run) Setup(ctx context.Context, spec SetupSpec) (err error) {
 		// lists its binds with the session's, and each session's end rewrites the run's
 		// entry with them, until the run closes.
 		r.openBinds = all
-		r.setupBinds = slices.Concat(again.sources, binds)
+		if further != nil {
+			r.setupBinds = withNew(r.setupBinds, slices.Concat(again.sources, binds))
+		} else {
+			r.setupBinds = slices.Concat(again.sources, binds)
+		}
 	}
+	r.addWrote(again.sources)
 	// The run's push proxy forwarders end before the setup container starts, so no push
 	// runs while it can write the run's binds.
 	r.pushes.closeAll()
@@ -445,11 +513,16 @@ func (r *Run) Setup(ctx context.Context, spec SetupSpec) (err error) {
 	}
 	// The engine may have started the setup container also when StartSetup returns an
 	// error, as when ctx ends after docker run reached it, so RemoveSetup removes it.
-	r.setupUp, r.setupUnprivileged = container, spec.Unprivileged
-	r.setupPlaces = again.sources
-	err = container.StartSetup(ctx, wall.Launch{
+	if further != nil {
+		further.up = container
+	} else {
+		r.setupUp, r.setupUnprivileged = container, spec.Unprivileged
+		r.setupPlaces = again.sources
+	}
+	err = container.StartSetup(stepCtx, wall.Launch{
 		Dir: shown.Dir, Env: env, CA: r.authority, Mounts: shown.Mounts,
 		Limits: spec.Limits, Proxy: r.wallFwd.Addr(), ProxyToken: r.relayToken, ProxyPeer: r.relayPeer,
+		Setup: name,
 	})
 	if err != nil {
 		return fail(accesskey.ShownError(err))
@@ -462,14 +535,14 @@ func (r *Run) Setup(ctx context.Context, spec SetupSpec) (err error) {
 		line := func(stream string, b []byte) { r.writeLog(stream, 0, step, b) }
 		stdout := &setupLines{mu: &mu, stream: "stdout", line: line}
 		stderr := &setupLines{mu: &mu, stream: "stderr", line: line}
-		code, err := container.ExecSetup(ctx, c.Args, stdout, stderr)
+		code, err := container.ExecSetup(stepCtx, name, c.Args, stdout, stderr)
 		stdout.flush()
 		stderr.flush()
 		if err != nil {
 			return fail(accesskey.ShownError(err))
 		}
 		if code != 0 {
-			r.setupFailed = step
+			failed(step)
 			end(event.StateFailed, code)
 			return &SetupError{Name: r.stepName(c.Name), Step: step, ExitCode: code}
 		}
@@ -478,7 +551,27 @@ func (r *Run) Setup(ctx context.Context, spec SetupSpec) (err error) {
 	return nil
 }
 
-// RemoveSetup removes the run's setup container and returns once it is gone: every
+// setupStepName is the name of a wall step of the setup named name: what, then the name
+// for a further setup.
+func setupStepName(what, name string) string {
+	if name == "" {
+		return what
+	}
+	return what + " " + name
+}
+
+// workspaceSource is the bind of plan that holds its workspace, a setup's folder.
+func workspaceSource(plan mountPlan) bindSource {
+	for _, s := range plan.sources {
+		if s.Kind == "" && s.Path == plan.workspace {
+			return s
+		}
+	}
+	return plan.sources[0]
+}
+
+// RemoveSetup removes the run's setup container named name, "" for the first, and with a
+// further setup's its relay and network, and returns once it is gone: every
 // process in it has ended, and the name qory-setup no longer resolves. Call it when no
 // session is running and no host step is open: between [Run.Setup] and the first
 // [Run.Join], so a service that a setup command started does not run beside the agent
@@ -513,16 +606,23 @@ func (r *Run) Setup(ctx context.Context, spec SetupSpec) (err error) {
 // joins the run after it, also when a later RemoveSetup succeeds, and [Run.Close] tries
 // the removal again. The run's masker replaces the run's secrets in the error, as in
 // Open's.
-func (r *Run) RemoveSetup(ctx context.Context) (err error) {
+func (r *Run) RemoveSetup(ctx context.Context, name string) (err error) {
 	defer func() { err = maskError(r.masker, err) }()
 	if !r.joining.TryLock() {
 		return errors.New("Call RemoveSetup after the run's other call returns: another call of the run is running.")
 	}
 	defer r.joining.Unlock()
+	up := r.setupUp
+	if f := r.further[name]; name != "" {
+		up = nil
+		if f != nil {
+			up = f.up
+		}
+	}
 	switch {
 	case r.closed:
 		return errors.New("Remove the setup container before the close: the run is closed.")
-	case r.setupUp == nil:
+	case up == nil:
 		return nil
 	case r.hostStep != nil:
 		return fmt.Errorf("Exit step %d before you remove the setup container: one host step is open at a time.", r.hostStep.n)
@@ -533,36 +633,59 @@ func (r *Run) RemoveSetup(ctx context.Context) (err error) {
 	case r.buildKept:
 		return wall.ContainerKeptError(errors.New("Close the run: the build session's container could not be removed and may still run, so the setup container stays until the close."))
 	}
-	return r.removeSetupContainer(ctx)
+	return r.removeSetupContainer(ctx, name)
 }
 
-// removeSetupContainer removes the run's setup container, which the caller checked is
-// there, and writes the wall step "remove the setup container" as [Run.RemoveSetup]
-// does: a success clears setupUp, so the run is as one that never had the container;
-// a failure sets wallFailed and setupFailed, and keeps setupUp for the next try. The
-// caller holds r.joining.
-func (r *Run) removeSetupContainer(ctx context.Context) error {
-	step := r.startStep(event.StepWall, "remove the setup container")
+// removeSetupContainer removes the run's setup container named name, "" for the first,
+// which the caller checked is there, and writes the wall step "remove the setup
+// container", with the name of a further setup after it, as [Run.RemoveSetup] does: a
+// success clears the setup's container, so the run is as one that never had it; a
+// failure sets wallFailed and the setup's failed step, and keeps the container for the
+// next try. A further setup's relay or network that could not be removed is reported
+// and left to Close: neither can write a bind. The caller holds r.joining.
+func (r *Run) removeSetupContainer(ctx context.Context, name string) error {
+	further := r.further[name]
+	up := r.setupUp
+	if name != "" {
+		up = further.up
+	}
+	failed := func(n int) {
+		if name != "" {
+			further.failed = n
+		} else {
+			r.setupFailed = n
+		}
+	}
+	step := r.startStep(event.StepWall, setupStepName("remove the setup container", name))
 	// A panic that a caller recovers leaves no step open, and no session joins.
 	defer func() {
 		if !step.exited {
-			r.setupFailed = step.n
+			failed(step.n)
 			step.end(event.StateFailed, -1)
 		}
 	}()
-	if err := r.setupUp.RemoveSetup(ctx); err != nil {
+	if cause := up.RemoveSetup(ctx, name); cause != nil && (name == "" || !closeKeptNothing(cause)) {
 		r.wallFailed.Store(true)
-		err = fmt.Errorf("Close the run: the setup container may still run, so no session can join: %w", accesskey.ShownError(err))
+		err := fmt.Errorf("Close the run: the setup container may still run, so no session can join: %w", accesskey.ShownError(cause))
+		if name != "" {
+			err = fmt.Errorf("Close the run: the setup container %s may still run, so no session can join it: %w", name, accesskey.ShownError(cause))
+		}
 		r.writeLog("stderr", 0, step.n, failureLine(err))
 		state := event.StateFailed
 		if ctx.Err() != nil {
 			state = event.StateCancelled
 		}
-		r.setupFailed = step.n
+		failed(step.n)
 		step.end(state, -1)
 		return err
+	} else if cause != nil {
+		r.open.Report(fmt.Sprintf("removing the setup %s: %s", name, accesskey.ShownError(cause).Error()))
 	}
-	r.setupUp, r.setupUnprivileged = nil, false
+	if name != "" {
+		further.up = nil
+	} else {
+		r.setupUp, r.setupUnprivileged = nil, false
+	}
 	step.end(event.StateSucceeded, -1)
 	return nil
 }

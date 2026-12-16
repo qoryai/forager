@@ -41,7 +41,7 @@ func TestAnUnprivilegedSetupEndsItsWindowAtTheJoin(t *testing.T) {
 	if len(w.restarts) != 0 || w.wrapped {
 		t.Fatalf("the refused join restarted the relay %d times, wrapped %v", len(w.restarts), w.wrapped)
 	}
-	if err := r.RemoveSetup(ctx); err != nil {
+	if err := r.RemoveSetup(ctx, ""); err != nil {
 		t.Fatal(err)
 	}
 	for range 2 {
@@ -70,7 +70,7 @@ func TestAFailedRestartFailsTheJoin(t *testing.T) {
 	if err := r.Setup(ctx, session.SetupSpec{Dir: sp.Dir, Commands: twoCommands, Unprivileged: true}); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.RemoveSetup(ctx); err != nil {
+	if err := r.RemoveSetup(ctx, ""); err != nil {
 		t.Fatal(err)
 	}
 	res, err := r.Join(ctx, sp.SessionSpec)
@@ -139,7 +139,7 @@ func TestTheHostProxyWaitsForAnUnprivilegedSetup(t *testing.T) {
 			t.Errorf("HostProxy beside the privileged setup container: %v", err)
 		}
 		h.Close()
-		if err := r.RemoveSetup(ctx); err != nil {
+		if err := r.RemoveSetup(ctx, ""); err != nil {
 			t.Fatal(err)
 		}
 		h, err = r.HostProxy()
@@ -214,7 +214,7 @@ func TestTheStackProxyWaitsForAnUnprivilegedSetup(t *testing.T) {
 			t.Errorf("StackProxy beside the privileged setup container: %v", err)
 		}
 		h.Close()
-		if err := r.RemoveSetup(ctx); err != nil {
+		if err := r.RemoveSetup(ctx, ""); err != nil {
 			t.Fatal(err)
 		}
 		h, err = r.StackProxy()

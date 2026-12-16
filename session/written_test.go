@@ -178,7 +178,7 @@ func TestASettingsFileAWalledRunCouldWriteIsNoRun(t *testing.T) {
 		if err := r.Setup(ctx, session.SetupSpec{Dir: folder, Commands: twoCommands[:1]}); err != nil {
 			t.Fatal(err)
 		}
-		if err := r.RemoveSetup(ctx); err != nil {
+		if err := r.RemoveSetup(ctx, ""); err != nil {
 			t.Fatal(err)
 		}
 		res, err := r.Join(ctx, sp.SessionSpec)

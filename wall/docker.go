@@ -346,7 +346,7 @@ func (d *Docker) checked(req Request) (system, string, error) {
 // prepare makes the run's networks, once the request is checked and an image by
 // reference found.
 func (e *dockerEnclosure) prepare(ctx context.Context) (Enclosure, error) {
-	req, sys := e.req, e.sys
+	sys := e.sys
 	// What removes a thing is noted before the thing is asked for: a command cut off by
 	// the context may still have been carried out by the engine.
 	//
@@ -355,15 +355,8 @@ func (e *dockerEnclosure) prepare(ctx context.Context) (Enclosure, error) {
 	// IPv6 subnet, whatever the daemon's default. With nested Docker it is created with
 	// an IPv6 subnet, the engine's choice, in the isolated gateway mode, where the bridge
 	// has IPv6 off and no address.
-	create := []string{"network", "create", "--internal"}
-	if req.Docker {
-		create = append(create, "--ipv6", "--opt", "com.docker.network.bridge.gateway_mode_ipv6=isolated")
-	} else {
-		create = append(create, "--ipv6=false")
-	}
-	create = append(create, "--opt", "com.docker.network.bridge.inhibit_ipv4=true", "--label", e.label(), e.inside())
 	e.made = append(e.made, []string{"network", "rm", e.inside()})
-	if _, err := e.docker(ctx, create...); err != nil {
+	if _, err := e.docker(ctx, e.createInside(e.inside())...); err != nil {
 		return nil, errors.Join(err, e.Close(context.WithoutCancel(ctx)))
 	}
 	e.made = append(e.made, []string{"network", "rm", e.outside()})
@@ -385,15 +378,36 @@ func (e *dockerEnclosure) prepare(ctx context.Context) (Enclosure, error) {
 	// on the ordinary network, what reaches it would have its connections opened with
 	// the run's hop token. The engine gives the relay its address there only when it
 	// starts, so the relay finds it by the subnet.
-	out, err = e.docker(ctx, "network", "inspect", "--format", "{{range .IPAM.Config}}{{.Subnet}} {{end}}", e.inside())
-	if err != nil {
+	if e.subnets, err = e.insideSubnets(ctx, e.inside()); err != nil {
 		return nil, errors.Join(err, e.Close(context.WithoutCancel(ctx)))
 	}
-	e.subnets = strings.Fields(string(out))
-	if req.Docker && !slices.ContainsFunc(e.subnets, ipv6Subnet) {
-		return nil, errors.Join(errors.New("wall docker: the inside network got no IPv6 subnet"), e.Close(context.WithoutCancel(ctx)))
-	}
 	return e, nil
+}
+
+// createInside is the docker network create of an inside network named name: the run's
+// inside network, or a further setup's ([Launch.Setup]).
+func (e *dockerEnclosure) createInside(name string) []string {
+	create := []string{"network", "create", "--internal"}
+	if e.req.Docker {
+		create = append(create, "--ipv6", "--opt", "com.docker.network.bridge.gateway_mode_ipv6=isolated")
+	} else {
+		create = append(create, "--ipv6=false")
+	}
+	return append(create, "--opt", "com.docker.network.bridge.inhibit_ipv4=true", "--label", e.label(), name)
+}
+
+// insideSubnets reads the subnets of the inside network name, where a relay listens. With
+// nested Docker one of them must be IPv6.
+func (e *dockerEnclosure) insideSubnets(ctx context.Context, name string) ([]string, error) {
+	out, err := e.docker(ctx, "network", "inspect", "--format", "{{range .IPAM.Config}}{{.Subnet}} {{end}}", name)
+	if err != nil {
+		return nil, err
+	}
+	subnets := strings.Fields(string(out))
+	if e.req.Docker && !slices.ContainsFunc(subnets, ipv6Subnet) {
+		return nil, errors.New("wall docker: the inside network got no IPv6 subnet")
+	}
+	return subnets, nil
 }
 
 // relayURL is the proxy URL of the relay inside: with password, the password of the
@@ -483,15 +497,46 @@ type dockerEnclosure struct {
 	relayed     bool
 	used        bool
 	bundleMount string
-	// setupDir is the setup container's working directory and setupEnv the path of its
-	// environment file, both empty until the setup container starts.
-	setupDir, setupEnv string
+	// setups are the setup containers started, by name ([Launch.Setup]), "" for the
+	// first: each one's working directory and the path of its environment file.
+	setups map[string]setupPlace
+	// agentNet is the network of the agent's container of the last Wrap: the inside
+	// network, or a further setup's.
+	agentNet string
 	// placed is the place of the last transcript directory worked out, which
 	// CheckTranscript and then Wrap read.
 	placed *transcriptPlace
 	// etc is what [dockerEnclosure.imageEtc] read of the image's /etc/passwd and
 	// /etc/group, by path, nil until it reads them.
 	etc map[string]etcFile
+}
+
+// setupPlace is where a setup container's commands run: its working directory and the
+// path of its environment file.
+type setupPlace struct{ dir, env string }
+
+// insideOf is the network of the setup named name and of a container that joins it: the
+// inside network for "", the first setup, and qory-<RunID>-in-<name> for a further one.
+func (e *dockerEnclosure) insideOf(name string) string {
+	if name == "" {
+		return e.inside()
+	}
+	return e.inside() + "-" + name
+}
+
+// setupOf is the container of the setup named name, relayOf its relay.
+func (e *dockerEnclosure) setupOf(name string) string {
+	if name == "" {
+		return e.setup()
+	}
+	return e.setup() + "-" + name
+}
+
+func (e *dockerEnclosure) relayOf(name string) string {
+	if name == "" {
+		return e.relay()
+	}
+	return e.relay() + "-" + name
 }
 
 func (e *dockerEnclosure) inside() string  { return e.base + "-in" }
@@ -1161,6 +1206,18 @@ func (e *dockerEnclosure) StartRelay(ctx context.Context, l Launch) error {
 	if e.relayed {
 		return nil
 	}
+	if err := e.startRelay(ctx, l, "", e.subnets); err != nil {
+		return err
+	}
+	e.relayed = true
+	return nil
+}
+
+// startRelay starts the relay of the setup named name, "" for the run's relay, on the
+// outside network and on that setup's inside network, [dockerEnclosure.insideOf], with
+// the alias qory-proxy there, listening in subnets, that network's, as StartRelay
+// describes.
+func (e *dockerEnclosure) startRelay(ctx context.Context, l Launch, name string, subnets []string) error {
 	_, port, err := net.SplitHostPort(l.Proxy)
 	if err != nil {
 		return fmt.Errorf("wall docker: the proxy's address: %w", accesskey.ShownError(err))
@@ -1169,18 +1226,23 @@ func (e *dockerEnclosure) StartRelay(ctx context.Context, l Launch) error {
 	if err != nil {
 		return err
 	}
-	relayEnv := []string{RelayInsideEnv + "=" + strings.Join(e.subnets, ",")}
+	relayEnv := []string{RelayInsideEnv + "=" + strings.Join(subnets, ",")}
 	if l.ProxyToken != "" {
 		relayEnv = append(relayEnv, RelayTokenEnv+"="+l.ProxyToken)
 	}
 	if l.ProxyPeer {
 		relayEnv = append(relayEnv, RelayPeerEnv+"=1")
 	}
-	relayEnvFile, err := e.envFile("relay-env", relayEnv)
+	envName := "relay-env"
+	if name != "" {
+		envName = "relay-" + name + "-env"
+	}
+	relayEnvFile, err := e.envFile(envName, relayEnv)
 	if err != nil {
 		return err
 	}
-	create := []string{"create", "--name", e.relay(), "--label", e.label(), "--network", e.outside()}
+	relay := e.relayOf(name)
+	create := []string{"create", "--name", relay, "--label", e.label(), "--network", e.outside()}
 	if e.host == hostName {
 		create = append(create, "--add-host", hostName+":host-gateway")
 	}
@@ -1205,23 +1267,19 @@ func (e *dockerEnclosure) StartRelay(ctx context.Context, l Launch) error {
 	create = append(create, fmt.Sprintf("%d=%s", relayPort, net.JoinHostPort(e.host, port)))
 	pull, cancel := context.WithTimeout(ctx, relayWait)
 	defer cancel()
-	if rm := []string{"rm", "--force", "--volumes", e.relay()}; !slices.ContainsFunc(e.made, func(c []string) bool { return slices.Equal(c, rm) }) {
+	if rm := []string{"rm", "--force", "--volumes", relay}; !slices.ContainsFunc(e.made, func(c []string) bool { return slices.Equal(c, rm) }) {
 		e.made = append(e.made, rm)
 	}
 	if out, err := e.docker(pull, create...); err != nil {
 		return e.unpulled(e.relayImage(), out, err)
 	}
-	if _, err := e.docker(ctx, "network", "connect", "--alias", relayAlias, e.inside(), e.relay()); err != nil {
+	if _, err := e.docker(ctx, "network", "connect", "--alias", relayAlias, e.insideOf(name), relay); err != nil {
 		return err
 	}
-	if _, err := e.docker(ctx, "start", e.relay()); err != nil {
+	if _, err := e.docker(ctx, "start", relay); err != nil {
 		return err
 	}
-	if err := e.relayListens(ctx); err != nil {
-		return err
-	}
-	e.relayed = true
-	return nil
+	return e.relayListens(ctx, relay)
 }
 
 // RestartRelay removes the relay with docker rm --force, which returns once every
@@ -1347,7 +1405,8 @@ func (e *dockerEnclosure) Wrap(ctx context.Context, l Launch) (Launch, error) {
 	if l.Interactive {
 		run = append(run, "--tty")
 	}
-	run = append(run, "--name", e.agent(), "--label", e.label(), "--network", e.inside())
+	e.agentNet = e.insideOf(l.Setup)
+	run = append(run, "--name", e.agent(), "--label", e.label(), "--network", e.agentNet)
 	if e.req.Runtime != "" {
 		run = append(run, "--runtime", e.req.Runtime)
 	}
@@ -1528,14 +1587,19 @@ func (e *dockerEnclosure) UnwrapAfter(ctx context.Context) error {
 	return e.removeContainer(ctx, e.after(), noSuchContainer)
 }
 
-// AgentAddrs returns the addresses of the agent's container on the inside network,
-// read with docker inspect: its IPv4 address and, with nested Docker, its IPv6 one. A
+// AgentAddrs returns the addresses of the agent's container on the network of the last
+// Wrap, the inside network or the further setup's of [Launch.Setup], read with docker
+// inspect: its IPv4 address and, with nested Docker, its IPv6 one. A
 // container that does not run, or has no address there, is an error, so the route
 // serves no request until the agent's container of the session runs.
 func (e *dockerEnclosure) AgentAddrs(ctx context.Context) ([]netip.Addr, error) {
 	// The endpoint is read as JSON: from Docker 29 on, a template prints an unset
 	// address field as "invalid IP", and JSON prints it as "".
-	format := fmt.Sprintf("{{if .State.Running}}{{json (index .NetworkSettings.Networks %q)}}{{end}}", e.inside())
+	network := e.agentNet
+	if network == "" {
+		network = e.inside()
+	}
+	format := fmt.Sprintf("{{if .State.Running}}{{json (index .NetworkSettings.Networks %q)}}{{end}}", network)
 	out, err := e.docker(ctx, "inspect", "--type", "container", "--format", format, e.agent())
 	if err != nil {
 		return nil, err
@@ -1619,11 +1683,19 @@ func (e *dockerEnclosure) removeContainer(ctx context.Context, name string, gone
 // [dockerEnclosure.targetLinks], as Wrap does, and binds the copies of /etc/passwd and
 // /etc/group as Wrap does. l.Command, l.Args, l.Interactive and l.Socket are not read:
 // the setup container gets no hook socket.
+//
+// With l.Setup, a further setup's name, it starts that setup on a network of its own,
+// qory-<RunID>-in-<name>, made as the inside network is, with a relay of its own,
+// qory-<RunID>-relay-<name>, started as the run's relay is with l.ProxyToken and
+// l.ProxyPeer and reached there by the name qory-proxy. The container is
+// qory-<RunID>-setup-<name>, reached on that network by the names qory-setup and <name>.
+// The first setup's container and network are not reached from there, nor it from them.
 func (e *dockerEnclosure) StartSetup(ctx context.Context, l Launch) error {
 	if len(e.d.HoldArgs) == 0 {
 		return errors.New("wall docker: setup needs the helper's arguments that keep the setup container running, HoldArgs")
 	}
-	if e.setupEnv != "" {
+	name := l.Setup
+	if _, ok := e.setups[name]; ok {
 		return errors.New("wall docker: the setup container of the run started already")
 	}
 	l.Socket = ""
@@ -1651,22 +1723,44 @@ func (e *dockerEnclosure) StartSetup(ctx context.Context, l Launch) error {
 			env = append(env, n+"="+BundlePath)
 		}
 	}
-	envFile, err := e.envFile("setup-env", append(env, l.Env...))
+	who := "setup"
+	if name != "" {
+		who = "setup-" + name
+	}
+	envFile, err := e.envFile(who+"-env", append(env, l.Env...))
 	if err != nil {
 		return err
 	}
 	if err := e.StartRelay(ctx, l); err != nil {
 		return err
 	}
+	aliases := []string{"--network-alias", setupAlias}
+	if name != "" {
+		// What removes a thing is noted before the thing is asked for, as in prepare.
+		network := e.insideOf(name)
+		e.made = append(e.made, []string{"network", "rm", network})
+		if _, err := e.docker(ctx, e.createInside(network)...); err != nil {
+			return err
+		}
+		subnets, err := e.insideSubnets(ctx, network)
+		if err != nil {
+			return err
+		}
+		if err := e.startRelay(ctx, l, name, subnets); err != nil {
+			return err
+		}
+		aliases = append(aliases, "--network-alias", name)
+	}
 	bundle, err := e.firstUse(ctx, l.CA)
 	if err != nil {
 		return err
 	}
-	users, err := e.userMounts(ctx, "setup", l, false)
+	users, err := e.userMounts(ctx, who, l, false)
 	if err != nil {
 		return err
 	}
-	run := []string{"run", "--detach", "--name", e.setup(), "--label", e.label(), "--network", e.inside(), "--network-alias", setupAlias}
+	run := []string{"run", "--detach", "--name", e.setupOf(name), "--label", e.label(), "--network", e.insideOf(name)}
+	run = append(run, aliases...)
 	if e.req.Runtime != "" {
 		run = append(run, "--runtime", e.req.Runtime)
 	}
@@ -1691,29 +1785,33 @@ func (e *dockerEnclosure) StartSetup(ctx context.Context, l Launch) error {
 	run = append(run, e.d.HoldArgs...)
 	pull, cancel := context.WithTimeout(ctx, relayWait)
 	defer cancel()
-	e.made = append(e.made, []string{"rm", "--force", "--volumes", e.setup()})
+	e.made = append(e.made, []string{"rm", "--force", "--volumes", e.setupOf(name)})
 	if out, err := e.docker(pull, run...); err != nil {
 		if e.req.Pull {
 			return err
 		}
 		return e.unpulled(e.req.Image, out, err)
 	}
-	e.setupDir, e.setupEnv = l.Dir, envFile
+	if e.setups == nil {
+		e.setups = map[string]setupPlace{}
+	}
+	e.setups[name] = setupPlace{dir: l.Dir, env: envFile}
 	return nil
 }
 
 // ExecSetup runs one setup command, args, the program inside and its arguments, in the
-// setup container with docker exec: as the wall's user, in the setup container's
-// working directory, with its environment file and no input. The command's standard
-// output and standard error go to stdout and stderr as they come. It returns the
-// command's exit status, as docker exec exits with it. An exit status other than 0 from
-// a setup container that stopped, the ctx's end, and a docker exec that did not run are
-// errors.
-func (e *dockerEnclosure) ExecSetup(ctx context.Context, args []string, stdout, stderr io.Writer) (int, error) {
-	if e.setupEnv == "" {
+// setup container named name, "" for the first, with docker exec: as the wall's user, in
+// the setup container's working directory, with its environment file and no input. The
+// command's standard output and standard error go to stdout and stderr as they come. It
+// returns the command's exit status, as docker exec exits with it. An exit status other
+// than 0 from a setup container that stopped, the ctx's end, and a docker exec that did
+// not run are errors.
+func (e *dockerEnclosure) ExecSetup(ctx context.Context, name string, args []string, stdout, stderr io.Writer) (int, error) {
+	place, ok := e.setups[name]
+	if !ok {
 		return -1, errors.New("wall docker: start the setup container before its commands")
 	}
-	argv := append([]string{e.command(), "exec", "--user", e.user, "--workdir", e.setupDir, "--env-file", e.setupEnv, e.setup()}, args...)
+	argv := append([]string{e.command(), "exec", "--user", e.user, "--workdir", place.dir, "--env-file", place.env, e.setupOf(name)}, args...)
 	code, err := e.sys.stream(ctx, argv, e.env, stdout, stderr)
 	switch {
 	case ctx.Err() != nil:
@@ -1723,37 +1821,66 @@ func (e *dockerEnclosure) ExecSetup(ctx context.Context, args []string, stdout, 
 	case code != 0:
 		// docker exec exits otherwise than 0 too when the setup container stopped: the
 		// inspect of the container's state sets the two apart.
-		if err := e.setupRuns(ctx); err != nil {
+		if err := e.setupRuns(ctx, name); err != nil {
 			return -1, err
 		}
 	}
 	return code, nil
 }
 
-// setupRuns is nil while the setup container runs, and otherwise an error with what the
-// container printed.
-func (e *dockerEnclosure) setupRuns(ctx context.Context) error {
-	state, err := e.docker(ctx, "inspect", "--format", "{{.State.Running}}", e.setup())
+// setupRuns is nil while the setup container named name runs, and otherwise an error
+// with what the container printed.
+func (e *dockerEnclosure) setupRuns(ctx context.Context, name string) error {
+	state, err := e.docker(ctx, "inspect", "--format", "{{.State.Running}}", e.setupOf(name))
 	if err != nil {
 		return err
 	}
 	if strings.TrimSpace(string(state)) == "true" {
 		return nil
 	}
-	out, _ := e.docker(ctx, "logs", e.setup())
+	out, _ := e.docker(ctx, "logs", e.setupOf(name))
 	return fmt.Errorf("wall docker: the setup container stopped: %s", accesskey.ShownValue(string(bytes.TrimSpace(out)), false))
 }
 
-// RemoveSetup removes the setup container within closeWait, with Close's docker rm
-// --force --volumes, and returns once the engine removed it: every process in it has
-// ended, and the name qory-setup no longer resolves on the internal network. A docker rm
-// that fails with [noSuchContainer]'s text is not an error, and one whose removal is in
-// progress waits for its end, [dockerEnclosure.awaitRemoval]. Every other failure is,
-// matches [ErrContainerKept], and the container stays for a later call or Close to
-// remove. It touches the setup container alone, so it may follow an Unwrap, and a later
-// Wrap may follow it.
-func (e *dockerEnclosure) RemoveSetup(ctx context.Context) error {
-	return e.removeContainer(ctx, e.setup(), noSuchContainer)
+// RemoveSetup removes the setup container named name, "" for the first, within
+// closeWait, with Close's docker rm --force --volumes, and returns once the engine
+// removed it: every process in it has ended, and the name qory-setup no longer resolves
+// on its network. A docker rm that fails with [noSuchContainer]'s text is not an error,
+// and one whose removal is in progress waits for its end, [dockerEnclosure.awaitRemoval].
+// Every other failure is, matches [ErrContainerKept], and the container stays for a
+// later call or Close to remove. It touches that setup alone, so it may follow an
+// Unwrap, and a later Wrap may follow it.
+//
+// For a further setup it then removes the setup's relay and network. A failure of those
+// two matches [ErrNoContainerKept], since neither can write a bind, and Close tries
+// again.
+func (e *dockerEnclosure) RemoveSetup(ctx context.Context, name string) error {
+	if err := e.removeContainer(ctx, e.setupOf(name), noSuchContainer); err != nil {
+		return err
+	}
+	delete(e.setups, name)
+	if name == "" {
+		return nil
+	}
+	// Neither the relay nor a network left attached to it can write a bind.
+	nothingKept := func(err error) error {
+		var k containerKept
+		if errors.As(err, &k) {
+			return noContainerKept{k.err}
+		}
+		return err
+	}
+	var errs []error
+	if err := e.removeContainer(ctx, e.relayOf(name), noSuchContainer); err != nil {
+		errs = append(errs, nothingKept(err))
+	}
+	rm := []string{"network", "rm", e.insideOf(name)}
+	if err := e.remove(ctx, rm, goneAlready); err != nil {
+		errs = append(errs, nothingKept(err))
+	} else {
+		e.made = slices.DeleteFunc(e.made, func(c []string) bool { return slices.Equal(c, rm) })
+	}
+	return errors.Join(errs...)
 }
 
 // Binds lists the adapter's own binds before an enclosure is prepared: the helper,
@@ -2641,17 +2768,17 @@ func (e *dockerEnclosure) envFile(name string, env []string) (string, error) {
 
 // relayListens polls the relay's output for [RelayReady]. A relay that exited instead
 // is an error carrying what it printed.
-func (e *dockerEnclosure) relayListens(ctx context.Context) error {
+func (e *dockerEnclosure) relayListens(ctx context.Context, relay string) error {
 	deadline := time.Now().Add(15 * time.Second)
 	for {
-		out, err := e.docker(ctx, "logs", e.relay())
+		out, err := e.docker(ctx, "logs", relay)
 		if err != nil {
 			return err
 		}
 		if bytes.Contains(out, []byte(RelayReady)) {
 			return nil
 		}
-		if state, err := e.docker(ctx, "inspect", "--format", "{{.State.Running}}", e.relay()); err == nil && strings.TrimSpace(string(state)) == "false" {
+		if state, err := e.docker(ctx, "inspect", "--format", "{{.State.Running}}", relay); err == nil && strings.TrimSpace(string(state)) == "false" {
 			return fmt.Errorf("wall docker: the relay exited: %s", accesskey.ShownValue(string(bytes.TrimSpace(out)), false))
 		}
 		if time.Now().After(deadline) {

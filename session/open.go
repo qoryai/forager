@@ -198,6 +198,11 @@ type Run struct {
 	// setupPlaces are the places that the setup container in setupUp binds, as its
 	// plan lists them.
 	setupPlaces []bindSource
+	// further are the run's setups with a name, [SetupSpec.Name], kept after their
+	// removal, and wrote the places that its joins, setups and steps bound writable,
+	// apart from those setups' folders.
+	further map[string]*furtherSetup
+	wrote   []bindSource
 	// stepping is the step that [Run.RunStep] runs, nil for none, which stepMu guards:
 	// Close reads it while RunStep holds the joining lock. stepKept is true once the
 	// removal of a step container failed: it may still run, and no session joins.

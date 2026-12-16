@@ -1582,7 +1582,7 @@ func setupRemovedAfterSession(t *testing.T, o Options, h hosts, outside string) 
 					t.Error(err)
 				}
 			}
-			if err := run.RemoveSetup(ctx); err != nil {
+			if err := run.RemoveSetup(ctx, ""); err != nil {
 				t.Errorf("RemoveSetup: %v", err)
 			}
 			if o.Leftovers != nil {

@@ -920,7 +920,7 @@ func TestNoSetupContainerRunsBesideTheBuildJoin(t *testing.T) {
 	if n := len(g.Joins()); n != 0 {
 		t.Errorf("the gateway got %d join requests, want none", n)
 	}
-	if err := r.RemoveSetup(ctx); err != nil {
+	if err := r.RemoveSetup(ctx, ""); err != nil {
 		t.Fatal(err)
 	}
 	marker := filepath.Join(t.TempDir(), "go")
