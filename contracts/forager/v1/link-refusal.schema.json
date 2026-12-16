@@ -40,7 +40,7 @@
       "$ref": "events/run.exited.schema.json#/properties/reason"
     },
     "outputs": {
-      "description": "On a 410 that ends a run, the outputs of the gateway's dev.qory.run.exited of it, only with the reason outputs_invalid. The session reads none of them. Absent when that event has none, and on every other refusal.",
+      "description": "On a 410 that ends a run, the outputs of the gateway's dev.qory.run.exited of it, only with the reason outputs_invalid. The session does not read it. Absent when that event has none, and on every other refusal.",
       "$ref": "events/run.exited.schema.json#/properties/outputs"
     },
     "retry_after": {

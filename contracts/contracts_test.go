@@ -468,9 +468,10 @@ const beyondLinkSchema = "-beyond-schema-"
 // message, C0, DEL or C1, with a state other than the three, paused among them, with
 // a retry_after of 0 or over 31 days, or with outputs and another reason, a run outcome
 // and a batch answer's end paused, a run outcome with outputs and no reason, a batch
-// answer's end with outputs and another reason, and an API format outside the list, in upper case or as an object; and, for several
-// model keys and a resume, a run configuration whose API credential has a pause_for_s
-// of 0 or over a week or a resets_at that is no time, with seven API credentials, a
+// answer's end with outputs and another reason, and an API format outside the list, in
+// upper case or as an object; and, for several model keys and a resume, a run
+// configuration whose API credential has a pause_for_s of 0 or over a week or a
+// resets_at that is no time, with seven API credentials, a
 // host credential with pause_for_s or with use_up_to_percent and use_up_to_windows, an
 // API credential with a use_up_to_percent of 0 or 100, without use_up_to_windows, or
 // with use_up_to_windows alone, empty, of 12 windows, with a window twice or a window

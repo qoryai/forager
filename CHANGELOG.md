@@ -10,6 +10,9 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Upgrading
 
+- `(*session.Run).Close` takes options after the outcome, `opts ...session.CloseOption`.
+  An interface that declares `Close(ctx, session.Outcome)` adds
+  `opts ...session.CloseOption`, or `*session.Run` no longer implements it.
 - Send `push_refs` in place of `push_ref` on an `apply` item: 1 to 64 full branch refs,
   none twice, each in the form `push_ref` had. A git push passes when each of its ref
   commands names a listed ref; one other ref gets the whole push `403`, whose first line
@@ -448,7 +451,7 @@ release may change what an existing document does, and says so under Upgrading.
   of the outputs that failed qory's check, 1 to 32. The close writes them when its
   caller passes `session.CloseOutputs(names)` to `Run.Close`. The run outcome
   (`server.Outcome.Outputs`), the batch answer's `end` (`server.ServerEnd.Outputs`) and
-  the `410` `stopped` carry it too, and the gateway writes it in the
+  the `410` `stopped` carry them too, and the gateway writes them in the
   `dev.qory.run.exited` of a run that its starter's outcome ended.
 - `session.OpenSpec.StartImage` and the run request's `images.start`: the name of one
   of the machine's images that a run starts in when its policy selects none, in place

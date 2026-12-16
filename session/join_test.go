@@ -283,8 +283,7 @@ func TestANoJoinReasonClosesARunNoSessionJoined(t *testing.T) {
 }
 
 // TestTheCloseWritesTheOutputs pins a close failed with outputs_invalid and
-// CloseOutputs after a join: Close writes the outputs in dev.qory.run.exited and posts
-// it.
+// CloseOutputs after a join: Close posts dev.qory.run.exited with the outputs.
 func TestTheCloseWritesTheOutputs(t *testing.T) {
 	sp, g := specGateway(t, "FAKE_EXIT=0")
 	ctx := context.Background()
