@@ -1877,7 +1877,7 @@ func (e *dockerEnclosure) sessionEnv(ctx context.Context, env, unset []string, t
 		}
 		return v
 	}
-	if last("HOME") == "" {
+	if !slices.ContainsFunc(all, func(kv string) bool { return strings.HasPrefix(kv, "HOME=") }) {
 		home, err := e.home(ctx, all, e.req.Docker)
 		if err != nil {
 			return "", err

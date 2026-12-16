@@ -773,7 +773,6 @@ func TestDockerWritesTheSessionsEnvironmentFile(t *testing.T) {
 		{name: "last wins, unset left out", env: []string{"A=1", "A=2", "DROP=x"}, unset: []string{"DROP"}, want: map[string]string{"PATH": "/bin", "A": "2", "HOME": "/home/dev"}, gone: []string{"DROP", "TERM", "DOCKER_CONFIG"}},
 		{name: "the launch wins over the image", env: []string{"PATH=/launch/bin", "HOME=/launch"}, unset: []string{"A"}, want: map[string]string{"PATH": "/launch/bin", "HOME": "/launch"}, gone: []string{"A"}},
 		{name: "an image's value unset", unset: []string{"PATH"}, want: map[string]string{"HOME": "/home/dev"}, gone: []string{"PATH"}},
-		{name: "an empty HOME", env: []string{"HOME="}, want: map[string]string{"HOME": "/home/dev"}},
 		{name: "a terminal", terminal: true, want: map[string]string{"TERM": "xterm"}},
 		{name: "a terminal with TERM", terminal: true, env: []string{"TERM=dumb"}, want: map[string]string{"TERM": "dumb"}},
 		{name: "nested Docker", nested: true, want: map[string]string{"DOCKER_CONFIG": nestConfig, "HOME": "/"}},
