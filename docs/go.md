@@ -2423,10 +2423,11 @@ the gateway numbered a join of it. When qory knows the cause, it closes a failed
 with one of its end codes, listed in `$defs/end_codes` of integrations'
 `contracts/run/v1/outcome.schema.json`, whether or not a session joined it. The gateway
 accepts such a code only `failed`; otherwise it ends the run `failed` with
-`batch_refused`. Close a run that failed qory's check of its outputs with `failed`,
-`outputs_invalid` through `(*session.Run).CloseWithOutputs(ctx, out, names)`, which
+`batch_refused`. Close a run that failed qory's check of its outputs, `failed` with
+`outputs_invalid`, through `(*session.Run).CloseWithOutputs(ctx, out, names)`: it
 closes the run as `Close` does and writes the names in `outputs`. `Close` refuses an
-outcome the contract refuses, and a close while a `Join` runs. `session.Closed` is what the run came to:
+outcome the contract refuses, and a close while a `Join` runs. `session.Closed` is what
+the run came to:
 
 - `RunID` and `Dir`, the run directory with the record.
 - `State`, `Reason` and `ExitCode`, those of the run's `dev.qory.run.exited`.
