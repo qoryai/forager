@@ -2655,7 +2655,8 @@ the last join and before the close (`(*session.Run).StartStep`), the image's, `i
 (`(*session.Run).FetchImage`, §Images), the setup's, `wall` and `setup`
 (`(*session.Run).Setup`, §The wall, Setup), and the removal of the setup container,
 `wall` (`(*session.Run).RemoveSetup`, §The wall, Setup). The `wall` steps of the setup
-lie outside every session, before the first join. The `wall` step of the removal lies
+lie outside every session, before the first join, and those of a further setup between
+joins (§The wall, Further setups). The `wall` step of the removal lies
 outside every session, before the first join, between joins, or after the last join and
 before the close. The caller writes the lines of a `machine` step from a file the
 machine wrote, and can give the step's start and end with `(*session.Run).StartStepAt`
@@ -8029,8 +8030,27 @@ of the setup that does not end `succeeded`, no later step of it starts and no se
 joins the run. The setup container has no Docker daemon. While it runs, its services
 use the relay of every session, so a request recorded during a session may be a service's;
 the setup container and the agent's run code from the working folder as the wall's user.
+`SetupSpec.Timeout`, when above zero, limits the whole `Setup` call: at the limit the
+step that runs ends `cancelled` with `-1` and the reason `timeout`, the setup container
+is removed with its wall step, and `Setup` returns a `*session.SetupTimeoutError`.
 
-**Removing the setup container.** `(*session.Run).RemoveSetup` removes the setup
+**Further setups.** `SetupSpec.Name` starts a further setup after a join, beside the
+first setup if it runs: 1 to 32 of `a-z`, `0-9` and `-`, not starting with `qory-`,
+once per run, also after its removal. It gets a network of its own,
+`qory-<RunID>-in-<name>`, a relay of its own on it, `qory-<RunID>-relay-<name>`, reached
+there at `qory-proxy:3128`, and the container `qory-<RunID>-setup-<name>`, reached there
+by the names `qory-setup` and `<name>`. Its wall steps are `start the setup container
+<name>` and `remove the setup container <name>`. A join with `SessionSpec.SetupName`
+set to the name has the agent's container on that network alone, so it reaches that
+setup and not the first. Its folder is, contains or lies inside no place that a join,
+setup or step of the run bound writable; a join that names it works in that folder and
+binds nothing else that overlaps such a place; no other join or setup binds it. A
+further setup with `Unprivileged` is refused, and so is a step while one runs. One that
+fails stops only the joins that name it. `RemoveSetup(ctx, name)` removes its
+container, then its relay and network; a relay or network that stays is reported and
+left to the close.
+
+**Removing the setup container.** `(*session.Run).RemoveSetup(ctx, "")` removes the setup
 container and returns once it is gone: every process in it has ended, and the name
 `qory-setup` no longer resolves, so a connection to `qory-setup:5432` fails, a later
 join's too. Call it after `Setup`, when no session is running and no host step is open:

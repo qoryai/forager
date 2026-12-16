@@ -559,7 +559,8 @@ if err := step.Exit(state, code); err != nil {
 ```
 
 A walled run's `(*session.Run).Setup` writes its steps itself, and
-`(*session.Run).RemoveSetup(ctx)` removes its setup container: see
+`(*session.Run).RemoveSetup(ctx, "")` removes its setup container, and
+`RemoveSetup(ctx, name)` a further setup's ([a further setup](wall.md#a-further-setup)): see
 [setup in a separate container](wall.md#setup-in-a-separate-container). Call
 `RemoveSetup` when no session is running and no host step is open: between `Setup` and
 the first `Join` for a read run, or after a session ended and before a `push` step when
