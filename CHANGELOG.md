@@ -444,6 +444,11 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Added
 
+- `outputs` on `dev.qory.run.exited`, only with the reason `outputs_invalid`: the names
+  of the outputs that failed qory's check, 1 to 32. The run outcome
+  (`server.Outcome.Outputs`), the batch answer's `end` (`server.ServerEnd.Outputs`) and
+  the `410` `stopped` carry it too, and the gateway writes it in the
+  `dev.qory.run.exited` of a run that its starter's outcome ended.
 - `session.OpenSpec.StartImage` and the run request's `images.start`: the name of one
   of the machine's images that a run starts in when its policy selects none, in place
   of the default. qory sets it for a building run to its machine's build image, so the

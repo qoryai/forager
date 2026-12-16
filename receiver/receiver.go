@@ -404,11 +404,13 @@ type beat struct {
 }
 
 // outcome is a run's starter's outcome as the receiver recorded it: the SHA-256 of the
-// bytes that gave it, its state and its reason, empty when it has none.
+// bytes that gave it, its state, its reason, empty when it has none, and its outputs,
+// nil for none.
 type outcome struct {
-	sum    [sha256.Size]byte
-	state  string
-	reason string
+	sum     [sha256.Size]byte
+	state   string
+	reason  string
+	outputs []string
 }
 
 // serve records that the run was answered the run configuration of the digest.
@@ -1042,9 +1044,10 @@ func withRegistration(doc []byte, run Run) ([]byte, error) {
 // outcomeBody is what the receiver reads of an outcome's body, once the schema passed
 // it.
 type outcomeBody struct {
-	State  string `json:"state"`
-	Reason string `json:"reason"`
-	Time   string `json:"time"`
+	State   string   `json:"state"`
+	Reason  string   `json:"reason"`
+	Outputs []string `json:"outputs"`
+	Time    string   `json:"time"`
 }
 
 // outcome answers one verified outcome of the run runID, in its order after the shared
@@ -1073,7 +1076,7 @@ func (h *Handler) outcome(w http.ResponseWriter, v verified, runID string, body 
 		h.refuseSigned(w, v, http.StatusNotFound, "not_found")
 		return
 	}
-	given := &outcome{sum: sum, state: o.State, reason: o.Reason}
+	given := &outcome{sum: sum, state: o.State, reason: o.Reason, outputs: o.Outputs}
 	if given.state == "" {
 		given.state, given.reason = event.StateCancelled, event.ReasonStopped
 	} else if !event.StarterReason(given.reason) {
@@ -1572,9 +1575,12 @@ func (h *Handler) deliver(w http.ResponseWriter, v verified, body []byte) {
 	h.digests(w, v, reg)
 	var answer []byte
 	if reg != nil && reg.outcome != nil && !reg.exited {
-		end := map[string]string{"state": reg.outcome.state}
+		end := map[string]any{"state": reg.outcome.state}
 		if reg.outcome.reason != "" {
 			end["reason"] = reg.outcome.reason
+		}
+		if len(reg.outcome.outputs) > 0 {
+			end["outputs"] = reg.outcome.outputs
 		}
 		answer, _ = json.Marshal(map[string]any{"end": end})
 		w.Header().Set("Content-Type", "application/json")

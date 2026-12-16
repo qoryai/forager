@@ -11,6 +11,8 @@
       "type": "object",
       "additionalProperties": false,
       "required": ["state"],
+      "if": {"required": ["outputs"]},
+      "then": {"required": ["reason"], "properties": {"reason": {"const": "outputs_invalid"}}},
       "properties": {
         "state": {
           "description": "How the starter says the run ended: succeeded, failed or cancelled, dev.qory.run.exited's vocabulary but paused, which only Forager writes, with model_key_limit or model_key_switch.",
@@ -20,6 +22,10 @@
           "description": "The starter's reason, a code, absent when the outcome has none: the server drops a reason that is no code at the outcome, so an end never carries one. A body whose reason is no code is refused, and Forager reads no end from it. Forager drops a reason that is one of its reserved codes, and keeps the state.",
           "type": "string",
           "pattern": "^[a-z][a-z0-9_]{0,63}$"
+        },
+        "outputs": {
+          "description": "The outputs that failed qory's check of the run, only with the reason outputs_invalid, as dev.qory.run.exited has them; absent when the outcome has none.",
+          "$ref": "events/run.exited.schema.json#/properties/outputs"
         }
       }
     }

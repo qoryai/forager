@@ -1418,8 +1418,8 @@ func TestAnAttachedRunWhoseConfigurationIsRefusedKeepsItsRecord(t *testing.T) {
 
 // TestTheEndMember pins the end member of the server's 2xx to a batch, behind a
 // separate gateway and on a direct node's local link alike: the gateway ends the run
-// with the outcome, its record's dev.qory.run.exited has its state and reason and
-// exit_code -1, numbered and posted after the run's last events; the session's next
+// with the outcome, its record's dev.qory.run.exited has its state, reason and outputs
+// and exit_code -1, numbered and posted after the run's last events; the session's next
 // request is a 410 stopped carrying them; a later end is ignored. An end cancelled
 // with no reason has the reason stopped, "no outcome given". Behind the gateway the
 // ended run, once let go of, still answers its 410.
@@ -1429,10 +1429,24 @@ func TestTheEndMember(t *testing.T) {
 		reason, words string
 	}{
 		{server.ServerEnd{State: "failed", Reason: "checks_failed"}, "checks_failed", "failed, checks failed"},
+		{server.ServerEnd{State: "failed", Reason: "outputs_invalid", Outputs: []string{"test-report", "build-log"}}, "outputs_invalid", "failed, outputs invalid"},
 		{server.ServerEnd{State: "succeeded"}, "", "succeeded"},
 		{server.ServerEnd{State: "cancelled"}, "stopped", "cancelled, no outcome given"},
 	} {
 		text := "the run has ended: " + c.words
+		// outputs reports whether v, a decoded outputs member, is the end's outputs.
+		outputs := func(v any) bool {
+			got, _ := v.([]any)
+			if (v != nil && len(got) == 0) || len(got) != len(c.end.Outputs) {
+				return false
+			}
+			for i, name := range c.end.Outputs {
+				if got[i] != name {
+					return false
+				}
+			}
+			return true
+		}
 		ended := func(t *testing.T, rec []recorded, posted []recorded) {
 			t.Helper()
 			var exits []recorded
@@ -1445,7 +1459,7 @@ func TestTheEndMember(t *testing.T) {
 				t.Fatalf("%d run.exited in the record %v", len(exits), types(rec))
 			}
 			x := exits[0].Data
-			if x["state"] != c.end.State || (c.reason == "" && x["reason"] != nil) || (c.reason != "" && x["reason"] != c.reason) || x["exit_code"] != float64(-1) {
+			if x["state"] != c.end.State || (c.reason == "" && x["reason"] != nil) || (c.reason != "" && x["reason"] != c.reason) || x["exit_code"] != float64(-1) || !outputs(x["outputs"]) {
 				t.Errorf("the record's run.exited %v", x)
 			}
 			validEvents(t, rec)
@@ -1465,7 +1479,7 @@ func TestTheEndMember(t *testing.T) {
 				return last.status == http.StatusGone
 			})
 			got := last.refusal()
-			if got["error"] != "stopped" || got["from"] != "gateway" || got["message"] != text || got["state"] != c.end.State || (c.reason != "" && got["reason"] != c.reason) {
+			if got["error"] != "stopped" || got["from"] != "gateway" || got["message"] != text || got["state"] != c.end.State || (c.reason != "" && got["reason"] != c.reason) || !outputs(got["outputs"]) {
 				t.Errorf("the 410 %s", last.body)
 			}
 			validDocument(t, "link-refusal.schema.json", last.body)
@@ -1498,7 +1512,7 @@ func TestTheEndMember(t *testing.T) {
 				t.Errorf("the 410 %+v", d)
 			}
 			status, got := h.refusalOf("/v1/events", string(mustJSON(t, []map[string]any{heartbeat(a.RunID)})))
-			if status != http.StatusGone || got["message"] != text {
+			if status != http.StatusGone || got["message"] != text || !outputs(got["outputs"]) {
 				t.Errorf("the 410's message: %d %v", status, got)
 			}
 			ctl.end.Store(&server.ServerEnd{State: "succeeded", Reason: "other_reason"})

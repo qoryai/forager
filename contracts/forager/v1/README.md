@@ -2326,7 +2326,7 @@ The types, one namespace. Forager's:
 | `dev.qory.session.exited` | a session ended: its runtime exited or was stopped, its join was refused, or the run ended while it ran, when the gateway's or the resend's `dev.qory.session.exited` comes right before the run's `dev.qory.run.exited`; one per join, the last event of the session's | `session`, `state`, `exit_code`, `signal`, `reason`, `duration_ms`, `peak_memory_bytes`, `cpu_time_ms` |
 | `dev.qory.session.transcript` | one per chunk of the transcript of a runtime's session, for a runtime whose descriptor has `resume`, between the session's `dev.qory.session.started` and `dev.qory.session.exited` (A session's transcript, below) | `session`, `session_id`, `path`, `offset`, `bytes` |
 | `dev.qory.session.resume` | whether the session restored the conversation of the paused run its run continues; at most one per session, after its `dev.qory.session.started`, right before the launch starts, so a session whose join fails has none, and before the session's setup commands; in a run with `resume`, a later session than the one that tried has none (§The run API, The transcript of a paused run) | `session`, `state`: `restored`, `not_restored` or `not_asked`; with `not_restored`, `fix` and `cause` |
-| `dev.qory.run.exited` | the run ended: the close wrote the caller's outcome, or the run ended without a close; the result and the last event, as `dev.qory.run.refused` is the last of a refused run | `state`, `exit_code`, `signal`, `reason`, `duration_ms` |
+| `dev.qory.run.exited` | the run ended: the close wrote the caller's outcome, or the run ended without a close; the result and the last event, as `dev.qory.run.refused` is the last of a refused run | `state`, `exit_code`, `signal`, `reason`, `outputs`, `duration_ms` |
 | `dev.qory.run.refused` | the run was refused before it started; in place of `dev.qory.run.started`, the first event after `dev.qory.run.registered` where there is one, heartbeats aside, and the last. The session writes it: when a gateway refused the run request, with the code in its answer on the link, which opens no run at the gateway, recorded only in the session's record, and nothing reaches the server for it; when a gateway's `410` closed the run before the runtime started, with the `410`'s code, `session_lost`, `batch_refused`, `stopped` or `run_closed`, and `status` `410`, only in the session's record; when the session fails after the gateway's run answer and before it writes `dev.qory.run.started`, posted on the link too, and the gateway delivers it | `code`; for a gateway's `410` its code and `status`, `410`; for a gateway's refusal its code and, when it lists any, `names`; for a refusal of the server's its code and `status`. A code without `status` is one of the schema's list; a code of the server's, with its `status`, is kept as the server sent it, one the list does not hold yet included, and a receiver shows a code it does not know as it is |
 
 The runtime's, produced by a descriptor from what the runtime reports:
@@ -3178,7 +3178,11 @@ seven old names, which Forager never writes, kept so that records written before
 validate: `quiet`, `credential_expired`, `credential_check_unreachable`,
 `credential_check_invalid`, `run_ended_at_issuer`, `issuer_unreachable` and
 `issuer_answer_invalid`. A `dev.qory.run.exited` with the old `quiet` contains
-`quiet_seconds`, and no other does. Any other code is the starter's, carried as given,
+`quiet_seconds`, and no other does. Only one with the starter's reason `outputs_invalid`
+may contain `outputs`: the names of the outputs that failed qory's check of the run,
+each output the process declares that is missing or does not match its type, 1 to 32,
+each once, each an artifact type's name, `^[a-z][a-z0-9]*(-[a-z0-9]+)*$`, up to 64
+characters. Any other code is the starter's, carried as given,
 and a receiver shows a code outside its list as it is. A starter's reason that equals a
 reserved code is dropped, its outcome kept: the run has no reason, but for a `cancelled`
 run, whose reason is then `stopped`, as when its starter gave none (§The gateway's link,
@@ -4322,6 +4326,9 @@ document:
   and Forager passes each unchanged, as it passes any other code. The rule that those
   codes go only with `state` `failed` belongs to that contract and to the control plane,
   not to Forager.
+- `outputs`, optional, only with the reason `outputs_invalid`: the names of the outputs
+  that failed qory's check, as `dev.qory.run.exited` has them (§The events, How a run
+  ends).
 - `time`, required, held to the same window as a registration's.
 
 The starter's outcome sets the run's state whenever it arrives while the run's record is
@@ -4556,7 +4563,8 @@ Forager reads a body's code only from a signed answer.
 {"end": {"state": "succeeded", "reason": "all_checks_passed"}}
 ```
 
-`state` is required, and `reason` is absent when the outcome has none. An empty body, or
+`state` is required, and `reason` is absent when the outcome has none. `outputs` is the
+outcome's, only with the reason `outputs_invalid`. An empty body, or
 one without `end`, means no end. Once the server has recorded the run's starter's outcome
 (The outcome, above), it sends `end` on every `2xx` for the run until the run's
 `dev.qory.run.exited` arrives; the answer to the batch that carries
@@ -5981,7 +5989,7 @@ reason absent when that event has none: `{"error": "<code>", "message": "…", "
 
 | Code | From | Cause |
 |---|---|---|
-| `stopped` | `gateway` | the run's starter ended the run; `state` and `reason` are the starter's outcome and reason, or `cancelled` and `stopped` when it gave no outcome |
+| `stopped` | `gateway` | the run's starter ended the run; `state` and `reason` are the starter's outcome and reason, or `cancelled` and `stopped` when it gave no outcome, and `outputs` the outcome's outputs |
 | `session_lost` | `gateway` | the session was silent for 3 × the heartbeat interval (Heartbeats and liveness, above); `failed` and `session_lost` |
 | `batch_refused` | `gateway` | the gateway refused a batch from the run's session (Events, above); `failed` and `batch_refused` |
 | `run_closed` | `gateway` | the run had already ended otherwise: after the session's final event, or when the gateway stops; no `state` |
@@ -5989,12 +5997,12 @@ reason absent when that event has none: `{"error": "<code>", "message": "…", "
 **The end member.** When the server's signed `2xx` to a batch of the run carries `end`,
 the outcome the run's starter gave (§The server, The end member), the gateway ends the run
 with it, a direct node's gateway and a separate gateway alike: code `stopped`, from
-`gateway`, and the gateway's `dev.qory.run.exited` of it has the outcome's `state` and
-`reason`, and `exit_code: -1`. An `end` `cancelled` with no reason gives the reason
+`gateway`, and the gateway's `dev.qory.run.exited` of it has the outcome's `state`,
+`reason` and `outputs`, and `exit_code: -1`. An `end` `cancelled` with no reason gives the reason
 `stopped`, the starter ending the run with no outcome. The gateway still numbers the
 run's last events and its `dev.qory.run.exited` and delivers them, and ignores any
 later `end`, the first having ended the run. The session's next request is the `410`
-`stopped` with that state and reason, its message "the run has ended: <state>, <words>":
+`stopped` with that state, reason and outputs, its message "the run has ended: <state>, <words>":
 the reason's words, `no outcome given` for `stopped`, and any other reason with spaces
 for its underscores, "the run has ended: failed, checks failed" for `checks_failed`;
 with no reason, "the run has ended: <state>", "the run has ended: succeeded".

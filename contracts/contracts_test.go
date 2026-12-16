@@ -307,9 +307,10 @@ func namedSchema(s map[string]*jsonschema.Schema, f string) string {
 // model_key_switch, and with model_key_unauthorized and failed, a batch answer with
 // each of those two stops, a batch of two session.transcript chunks, a batch of a
 // session.resume of each state, restored, not_restored and not_asked, a batch of a
-// run.exited with a member that its schema does not define, and refusals from the
-// gateway, two internal ones among them, one whose message spans lines, two 410s with
-// the state and the reason of the run's end, and from apiary.
+// run.exited with a member that its schema does not define, a batch of a run.exited
+// with outputs_invalid and its outputs, and refusals from the gateway, two internal
+// ones among them, one whose message spans lines, three 410s with the state and the
+// reason of the run's end, one with its outputs too, and from apiary.
 func TestLinkFixturesValidate(t *testing.T) {
 	s := compile(t, linkDiscovery, linkRunRequest, linkRunAnswer, linkReload, linkBatch, linkRefusal,
 		linkJoinReq, linkJoinAnswer, linkBatchAns, linkSwitchReq, linkSwitchAns)

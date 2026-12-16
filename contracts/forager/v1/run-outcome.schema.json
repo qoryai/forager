@@ -6,6 +6,8 @@
   "type": "object",
   "additionalProperties": false,
   "required": ["version", "time"],
+  "if": {"required": ["outputs"]},
+  "then": {"required": ["reason"], "properties": {"reason": {"const": "outputs_invalid"}}},
   "properties": {
     "version": {
       "description": "The document format. A server refuses a version it does not read.",
@@ -18,6 +20,10 @@
     "reason": {
       "description": "The starter's reason: a code, a lower-case letter, then lower-case letters, digits and underscores, up to 64. A reason that is no code, or that is one of Forager's reserved codes, is dropped, and the outcome is kept. Forager's client sends a reason only with a state.",
       "type": "string"
+    },
+    "outputs": {
+      "description": "The outputs that failed qory's check of the run, only with the reason outputs_invalid, as dev.qory.run.exited has them.",
+      "$ref": "events/run.exited.schema.json#/properties/outputs"
     },
     "time": {
       "description": "When the starter gave the outcome, RFC 3339 in UTC with whole seconds. A server refuses a time more than 300 seconds from its clock, either way, with an unsigned 401.",
