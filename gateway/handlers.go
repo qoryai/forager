@@ -597,17 +597,16 @@ var keyStops = map[string]string{
 // when it accepts it: the close's, with no reason or with timeout, interrupted,
 // no_session, image_missing, image_user_root, image_access_denied, image_rate_limited,
 // image_registry_unreachable, workflow_not_in_harness, read_needs_wall,
-// read_needs_setup_outside, read_needs_no_nested_docker, read_needs_setup_removed or
-// write_needs_wall, the last twelve only for a run with no join the gateway numbered,
-// and the last eleven only failed with exit_code -1: image_missing and image_user_root
+// read_needs_setup_outside, read_needs_setup_removed or write_needs_wall, the last
+// eleven only for a run with no join the gateway numbered, and the last ten only failed
+// with exit_code -1: image_missing and image_user_root
 // the close after a fetch of the run's image that its registry did not have or whose
 // user is root, image_access_denied, image_rate_limited and image_registry_unreachable
 // the close after a check of the run's image that its registry refused, rate-limited or
 // did not reach, workflow_not_in_harness the close of a run whose workflow is not in
 // the harness, read_needs_wall the close of a read run (the contract's §The events, How
 // a run ends) that has no wall, read_needs_setup_outside the close of a read run whose
-// setup is set to run inside the agent's container, read_needs_no_nested_docker the
-// close of a read run whose image runs nested Docker, read_needs_setup_removed the
+// setup is set to run inside the agent's container, read_needs_setup_removed the
 // close of a read run whose setup container could not be removed, and write_needs_wall
 // the close of a run whose access is not read and that has no wall. It accepts
 // model_key_limit, the pause after a limit refusal, and model_key_switch, the pause
@@ -615,7 +614,7 @@ var keyStops = map[string]string{
 // model_key_unauthorized, the end once a 401 took the last key out, failed
 // ([keyStops]), each only for a run with a join whose last dev.qory.session.exited has
 // that reason. It accepts a starter's reason, a code of the reason's pattern that is
-// none of Forager's reserved codes and none of the eleven codes from image_missing to
+// none of Forager's reserved codes and none of the ten codes from image_missing to
 // write_needs_wall, only failed, before or after the gateway numbered a join of the
 // run. When qory knows the cause, it closes a failed run with one of its end codes,
 // listed in $defs/end_codes of integrations' contracts/run/v1/outcome.schema.json,
@@ -642,7 +641,7 @@ func closeRule(data map[string]any, joined bool, last string) string {
 		}
 	case why == refusal.ImageMissing, why == refusal.ImageUserRoot, why == refusal.ImageAccessDenied,
 		why == refusal.ImageRateLimited, why == refusal.ImageRegistryUnreachable, why == event.ReasonWorkflowNotInHarness,
-		why == event.ReasonReadNeedsWall, why == event.ReasonReadNeedsSetupOutside, why == event.ReasonReadNeedsNoNestedDocker,
+		why == event.ReasonReadNeedsWall, why == event.ReasonReadNeedsSetupOutside,
 		why == event.ReasonReadNeedsSetupRemoved, why == event.ReasonWriteNeedsWall:
 		code, _ := data["exit_code"].(float64)
 		switch {

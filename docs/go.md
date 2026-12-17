@@ -2409,12 +2409,10 @@ the refusal `image_missing`, `image_user_root`, `image_access_denied`,
 the harness with `failed`, `workflow_not_in_harness` and `-1`. Close a read run (the
 contract's §The events, How a run ends) that no session joined with `failed` and `-1`,
 and `read_needs_wall` when the run has no wall, `read_needs_setup_outside` when its
-setup is set to run inside the agent's container, `read_needs_no_nested_docker` when its
-image runs nested Docker, which is when `Docker` is true in the image
-`(*session.Run).Image` returns, or `read_needs_setup_removed` when its setup container
-could not be removed. Close a run that no session joined with `failed`,
+setup is set to run inside the agent's container, or `read_needs_setup_removed` when its
+setup container could not be removed. Close a run that no session joined with `failed`,
 `write_needs_wall` and `-1` when its access is not read and it has no wall. `Close`
-refuses each of the eleven codes with another state or exit code, or after a join, as
+refuses each of the ten codes with another state or exit code, or after a join, as
 the gateway does. Close a run whose last session ended with `model_key_limit` with
 `paused`, `model_key_limit` and that session's `ExitCode`: a control plane reads it as a
 pause of the run. Close a run whose last session ended with `model_key_switch` the same
@@ -2426,7 +2424,7 @@ with no join, and after a last session that ended otherwise.
 Close a failed run with `failed` and a code of yours, before or after the gateway
 numbered a join of the run. The code is a lower-case letter, then lower-case letters,
 digits and `_`, up to 64 characters, none of Forager's reserved codes and none of the
-eleven codes from `image_missing` to `write_needs_wall`, which close a run only before
+ten codes from `image_missing` to `write_needs_wall`, which close a run only before
 the gateway numbered a join of it. When qory knows the cause, it closes a failed run
 with one of its end codes, listed in `$defs/end_codes` of integrations'
 `contracts/run/v1/outcome.schema.json`, whether or not a session joined it. The gateway

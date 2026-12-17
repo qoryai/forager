@@ -180,17 +180,21 @@ const ReasonWorkflowNotInHarness = "workflow_not_in_harness"
 // ReasonReadNeedsWall is the reason qory gives the close of a read run (the contract's
 // §The events, How a run ends) with no join that has no wall,
 // ReasonReadNeedsSetupOutside the close of a read run whose setup is set to run inside
-// the agent's container, ReasonReadNeedsNoNestedDocker the close of a read run whose
-// image runs nested Docker, and ReasonReadNeedsSetupRemoved the close of a read run whose
+// the agent's container, and ReasonReadNeedsSetupRemoved the close of a read run whose
 // setup container could not be removed, each failed with exit code -1. They are
 // caller's codes, not Forager's reserved codes; the close and the gateway accept them
 // only failed with exit code -1, for a run with no join.
 const (
-	ReasonReadNeedsWall           = "read_needs_wall"
-	ReasonReadNeedsSetupOutside   = "read_needs_setup_outside"
-	ReasonReadNeedsNoNestedDocker = "read_needs_no_nested_docker"
-	ReasonReadNeedsSetupRemoved   = "read_needs_setup_removed"
+	ReasonReadNeedsWall         = "read_needs_wall"
+	ReasonReadNeedsSetupOutside = "read_needs_setup_outside"
+	ReasonReadNeedsSetupRemoved = "read_needs_setup_removed"
 )
+
+// ReasonReadNeedsNoNestedDocker was the reason qory gave the close of a read run whose
+// image runs nested Docker. It is withdrawn: a session that does not set
+// session.SessionSpec.Docker gets no Docker daemon, so the close and the gateway take
+// this code as any starter's reason. It stays for callers that still name it.
+const ReasonReadNeedsNoNestedDocker = "read_needs_no_nested_docker"
 
 // ReasonWriteNeedsWall is the reason qory gives the close of a run with no join: the
 // run's access is not read, so the agent may change the checkout, and the machine has
