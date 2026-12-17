@@ -10,6 +10,16 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Upgrading
 
+- Expect `wall.Nest` to take `--dir` and the working folder before `--user`: `wall.Docker`
+  passes `Launch.Dir` there, and `wall.Nest` refuses its arguments without it. A binary
+  that runs `wall.Nest` passes its arguments as they are and as the last of its command
+  line, since `wall.Nest` starts the filter on the inner daemon's socket by running the
+  same command line with `--filter`, `--dir` and `--owner` in place of them.
+- Expect a container the agent starts with nested Docker to be refused when it is
+  privileged, joins a namespace of the enclosure's, adds a capability, device or security
+  option, names a runtime other than `runc`, or binds a path outside the working folder
+  or one that does not exist yet; see Security. Create a bind's source before the
+  container. The inner daemon no longer reads the image's `/etc/docker/daemon.json`.
 - Set `SessionSpec.Docker` on each join that needs a Docker daemon, the build join
   included. Before this change every session in a run whose image has Docker got one;
   now a session without `Docker` gets none, also in such a run, and its agent's
@@ -1769,6 +1779,23 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Security
 
+- With nested Docker the agent reaches the inner daemon only through a filter on
+  `/var/run/docker.sock`; `dockerd` listens on `/run/qory/dockerd/docker.sock`, which only
+  the enclosure's root reaches. Before this change the agent reached the daemon
+  unfiltered, and a container it started could undo the wall's read-only places. The
+  filter refuses, with `403` and a one-line `message` the docker command prints, such as
+  `qory: --privileged is not allowed in this session`: a privileged container or exec;
+  the host's PID, network, IPC, UTS, user or cgroup namespace; added capabilities,
+  devices, GPUs, device cgroup rules and security options; a runtime other than `runc`;
+  a bind outside the working folder, with `bind-recursive=disabled`, or read-write over
+  a read-only path; a mount type other than bind, volume and tmpfs; a volume driver
+  other than `local` and any volume option; a build with `--network=host`; and the
+  plugin, swarm, service, node, task, secret and config endpoints. BuildKit grants no
+  build the host's network. The filter opens each bind's source in the working folder
+  without following a link and gives the daemon a bind of what it opened, so a
+  link put in the source's place after the check changes nothing. When a container the
+  agent started ends, the filter gives the agent's user and group every entry in its
+  binds that another user or group owns, a link itself and never what it points to.
 - `denied-variables.json` lists `IS_SANDBOX` and `CLAUDE_CODE_BUBBLEWRAP`: either one
   lets Claude Code started as root run in its `bypassPermissions` mode, which asks
   before no tool call. A value of the server's, the run's, the machine's or the

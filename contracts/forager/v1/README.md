@@ -7846,9 +7846,10 @@ up in its parent, so two binds of one root are allowed:
   each directory between them is a read-only place; otherwise it is
   `mount_mode_conflict`, since the agent can rename a directory of the writable place
   and the bind moves with it. A writable place inside a read-only one is
-  `mount_mode_conflict`. Under nested Docker this is unverified: the enclosure's root,
-  which the agent reaches through the inner Docker daemon, may remount a read-only place
-  writable (Nested Docker, below). A symbolic link on the machine among the names from a
+  `mount_mode_conflict`. Under nested Docker the filter on the inner daemon's socket
+  refuses a container the agent starts that could change a read-only place: a privileged
+  one, one in the enclosure's PID namespace, and a bind outside the working folder, not
+  recursive, or read-write over a read-only path (Nested Docker, below). A symbolic link on the machine among the names from a
   place's path down to a place inside it, of either mode, such as a link at
   `/srv/runs/r1/codex-home/hooks.json` that an agent of an earlier session made, is
   `mount_target_conflict`, at the join and again before the wall step: the engine
@@ -7861,9 +7862,9 @@ up in its parent, so two binds of one root are allowed:
   one whose place inside contains it;
 - a session with `SessionSpec.WorkspaceReadOnly` binds the workspace read-only for its
   container alone, so a write into the workspace inside fails with `Read-only file
-  system`. Under nested Docker this is unverified: the enclosure's root, which the agent
-  reaches through the inner Docker daemon, may remount the workspace writable (Nested
-  Docker, below). In a run that does not call `(*session.Run).RemoveSetup`, the setup
+  system`. Under nested Docker the filter on the inner daemon's socket refuses a
+  container the agent starts with the workspace bound read-write, or privileged, so a
+  write from a container fails as well (Nested Docker, below). In a run that does not call `(*session.Run).RemoveSetup`, the setup
   container still binds the working folder writable (Setup, below) until the run closes,
   so a service a setup command starts there, such as one at `qory-setup:5432`, can still
   write the workspace, for example when the agent asks it to. After `RemoveSetup` the
@@ -8294,10 +8295,13 @@ the machine's, which it reads from `/proc/self/uid_map`, so a runtime without a 
 namespace is no run. The agent's container of a session with Docker starts as that root,
 with no privileged mode and `no-new-privileges`, and with the whole
 set of capabilities the runtime grants it inside its user namespace, which the daemon
-needs; the wall's helper, not the image, starts it: `dockerd` on its Unix socket alone,
-never a port of the enclosure's network, the socket in the agent's group, the daemon's
-output in a separate file. The daemon and what it starts run with the system directories
-§Images lists as their `PATH` and, of the run's environment, only the proxy, with no
+needs; the wall's helper, not the image, starts it: `dockerd` on a Unix socket alone,
+`/run/qory/dockerd/docker.sock`, which only the enclosure's root reaches, never a port
+of the enclosure's network, with its configuration in `/run/qory/dockerd/daemon.json`,
+not the image's `/etc/docker/daemon.json`, and the daemon's output in a separate file.
+The agent reaches the daemon only through the helper's filter on
+`/var/run/docker.sock`, in the agent's group with mode 0660 (The filter, below). The
+daemon and what it starts run with the system directories §Images lists as their `PATH` and, of the run's environment, only the proxy, with no
 user name or password, and the run's bundle; the rest of the run's environment, such as
 a `PATH` into the workspace or `LD_PRELOAD`, reaches the agent alone. Once the daemon
 answers, the helper drops every capability, the bounding set included, becomes the
@@ -8310,16 +8314,16 @@ read differently under it, and every other stands as written:
 - *no added capabilities*: the agent has none, and none to gain. The enclosure's root has
   every capability inside its user namespace, and nothing of the machine's;
 - *not root*: the agent runs as a user that is not root. The enclosure has a root, a
-  user of the machine's that is not root, and whoever reaches the daemon's socket is
-  that root, inside the enclosure and nowhere else;
+  user of the machine's that is not root. A container the agent starts runs as that
+  root or as a user of its image, inside the enclosure and nowhere else, with only what
+  the filter allows;
 - *no file of the host beyond the mounts the run lists*: beyond those, and the runtime's
   files. Sysbox adds the machine's kernel modules, read-only, and its scratch
   directories, and shows emulated parts of `/proc` and `/sys`; `/proc/partitions` lists
   the machine's disks, none of which opens.
 
-The containers the agent starts are inside the enclosure's network namespace, a
-container on the host's network or a privileged one included, so they reach the relay
-and nothing else, and what they reach is decided and recorded as the agent's traffic.
+The containers the agent starts are inside the enclosure's network namespace, so they
+reach the relay and nothing else, and what they reach is decided and recorded as the agent's traffic.
 The daemon pulls through the proxy, so a registry is a host the policy allows. Those
 containers do not resolve the relay's name: the agent's docker configuration,
 `DOCKER_CONFIG` at `/run/qory/docker` unless the enclosure's environment has a non-empty
@@ -8339,7 +8343,37 @@ through it and cannot write in it. The helper sets these owners and modes whatev
 umask, and on a `/run/qory` already in the image, and refuses a link in either place.
 The containers the agent starts get the run's bundle only when the agent mounts it into
 them, and they inherit `no-new-privileges`, so a setuid program in them gains nothing.
-Docker in Docker with `--privileged`, and the machine's socket, stay refused. gVisor
+Docker in Docker with `--privileged`, and the machine's socket, stay refused.
+
+*The filter.* The helper starts it before the agent, as the enclosure's root, and it
+passes the agent's requests on to the daemon. It passes the Engine API's `_ping`,
+`version`, `info`, `events`, `system/df`, `auth`, `containers`, `exec`, `images`,
+`build`, `session`, `grpc`, `networks`, `volumes`, `distribution` and `commit`, with
+or without a version prefix such as `/v1.47`, and the streams of attach, exec, build
+sessions and gRPC. It refuses any other path, such as plugins or swarm, and these
+requests, each with `403` and a one-line `message` that the docker command prints, such
+as `qory: --privileged is not allowed in this session`:
+
+- a privileged container or exec;
+- the host's PID, network, IPC, UTS, user or cgroup namespace, which are the
+  enclosure's;
+- added capabilities, devices, GPUs, device cgroup rules, security options, and a
+  runtime other than `runc`;
+- a bind whose source lies outside the working folder, `Launch.Dir`; a bind with
+  `bind-recursive=disabled`; a read-write bind of a path that is read-only or holds a
+  read-only path; a mount type other than bind, volume and tmpfs; a volume driver other
+  than `local`, and any volume option;
+- a build with `--network=host`. BuildKit grants no build the host's network either.
+
+For each bind it allows, the filter opens the source in the working folder without
+following a symbolic link, binds what it opened under `/run/qory/dockerd/binds`, and
+gives the daemon that path, so a link put in the source's place after the check changes
+nothing. A source that does not exist is refused, where Docker would create it. The
+binds stay until the session ends, but those of a create the daemon refuses. When a
+container the agent started ends, the filter gives the agent's user and group every
+entry in its binds that another user or group owns, such as files written as root or as
+a user of the container's image: it changes the owner of a link and never of what the
+link points to, and enters no other mount. gVisor
 breaks the list: its daemon inside starts only with every capability added.
 
 **One conformance suite**, the `e2e` package, checks the list from inside the

@@ -523,8 +523,8 @@ up in its parent, so two binds of one root are allowed.
     workspace inside or the session's directory, are `mount_target_conflict`. For a run
     whose image is named by its reference, the workspace inside is `/workspace`.
 
-  Under nested Docker these rules are unverified: the enclosure's root, which the agent
-  reaches through the inner Docker daemon, may remount a read-only place writable.
+  Under nested Docker, the filter on the inner daemon's socket keeps these rules for the
+  containers the agent starts: see [Nested Docker](#nested-docker).
 - **Links on the way to a target.** The engine follows a symbolic link when it binds,
   so a link could move a bind over another mount or over `/qory`:
   - A symbolic link on this machine among the names from a place's path down to a place
@@ -917,7 +917,8 @@ The helper is the caller's binary:
 - It runs there as the hook forwarder.
 - It runs there as `session.Exec`, which starts the runtime and waits for it.
 - For a session with nested Docker, it also runs as `wall.Nest`. That starts the
-  daemon inside, then becomes the agent's user and executes `session.Exec`.
+  daemon inside and the filter on its socket, then becomes the agent's user and
+  executes `session.Exec`.
 
 So the wall needs no separate image.
 
@@ -991,9 +992,8 @@ can write it can add files beside `hooks.json`, such as `/etc/codex/config.toml`
 The case "a read-only file at /etc/codex/hooks.json stays as it is" of the
 [conformance suite](../e2e/docker_test.go) checks this against Docker, with the file
 at mode `0666` on the node, so the read-only bind alone stops a write. Under nested
-Docker this is unverified, as for every mount at a target
-([Mounts at a target](#no-bind-from-a-place-an-agent-can-change)), and the agent can
-replace the file through the daemon ([Nested Docker](#nested-docker)).
+Docker the filter on the inner daemon's socket refuses a container that binds the file
+or the folder above it ([Nested Docker](#nested-docker)).
 
 ### The measure of the enclosure
 
@@ -1351,12 +1351,41 @@ the mounts the run lists as the machine's root. It has not been verified. So:
 - the option may change;
 - a run that uses it mounts nothing the machine's root must protect.
 
-In a session with Docker, a read-only mount protects nothing from the agent. The agent
-reaches the daemon inside its container, and through it the agent can replace what is
-mounted read-only there. No test has tried this. The agent gets no secret and no network
-path from it: the relay's token and the session's table stay outside the container, and
-the network's limits sit outside it too. The files behind those mounts on the machine stay
-as they are.
+### The filter on the daemon's socket
+
+The agent reaches the daemon only through a filter that `wall.Nest` starts on
+`/var/run/docker.sock` as the enclosure's root. The daemon listens on
+`/run/qory/dockerd/docker.sock`, which only that root reaches, and reads its
+configuration from `/run/qory/dockerd/daemon.json`, not the image's
+`/etc/docker/daemon.json`. The filter refuses what would let a container the agent
+starts undo the wall's read-only places, with `403` and one line that the docker command
+prints:
+
+```
+$ docker run --privileged alpine true
+docker: Error response from daemon: qory: --privileged is not allowed in this session
+```
+
+It refuses:
+
+- a privileged container or `docker exec --privileged`;
+- `--pid`, `--network`, `--ipc`, `--uts`, `--userns` or `--cgroupns` set to `host`;
+- `--cap-add`, `--device`, `--gpus`, `--device-cgroup-rule`, `--security-opt`, and a
+  `--runtime` other than `runc`;
+- a bind outside the working folder, a bind with `bind-recursive=disabled`, and a
+  read-write bind of a path that is read-only or holds a read-only path; bind such a
+  path with `:ro` or `readonly`;
+- a bind of a path that does not exist yet: create it first;
+- a `--mount` type other than `bind`, `volume` and `tmpfs`, a volume driver other than
+  `local`, and any volume option;
+- `docker build --network=host`; BuildKit grants no build the host's network either;
+- the plugin, swarm, service, node, task, secret and config endpoints.
+
+The filter opens each bind's source in the working folder without following a symbolic
+link and binds what it opened, so a link put in the source's place after the check
+changes nothing. When a container the agent started ends, the filter gives the agent's
+user and group every entry in its binds that another user or group owns, such as files
+written as root, so the agent can change and delete them.
 
 ## The details
 
