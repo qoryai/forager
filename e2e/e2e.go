@@ -1466,7 +1466,8 @@ func setupOutside(t *testing.T, o Options, h hosts, outside string) {
 // does the same write from a container the agent starts with the workspace bound
 // read-only when it has a Docker inside; the inner daemon's socket refuses the
 // workspace bound read-write and a privileged container;
-// after the close the folder on this machine has setupFile and no agentFile.
+// after the close the folder on this machine has setupFile and no agentFile. The setup
+// command has no capability, the bounding set included, and NoNewPrivs 1.
 func readOnlyWorkspace(t *testing.T, o Options, h hosts, outside string) {
 	const name = "the agent reads the workspace the setup wrote and cannot write it"
 	if !o.Setup {
@@ -1476,7 +1477,9 @@ func readOnlyWorkspace(t *testing.T, o Options, h hosts, outside string) {
 	t.Run(name, func(t *testing.T) {
 		runID := event.NewRunID()
 		var setupErr error
-		write := session.SetupCommand{Name: "write " + setupFile, Args: []string{"sh", "-c", "echo setup > " + setupFile}}
+		// The command also writes its capability lines: under sysbox-runc the setup
+		// container's root and docker exec get every capability, which the helper drops.
+		write := session.SetupCommand{Name: "write " + setupFile, Args: []string{"sh", "-c", "echo setup > " + setupFile + "; " + capsScript + " > " + setupCaps}}
 		r, err := runIn(t, o, variant{runID: runID, setup: []session.SetupCommand{write},
 			onSetup: func(err error) { setupErr = err }, readOnly: true,
 			env: []string{"PROBE_READ_ONLY=1"}}, false, h, outside)
@@ -1512,6 +1515,11 @@ func readOnlyWorkspace(t *testing.T, o Options, h hosts, outside string) {
 		}
 		if _, err := os.Stat(filepath.Join(r.dir, agentFile)); !errors.Is(err, fs.ErrNotExist) {
 			t.Errorf("%s on this machine: %v, want none", agentFile, err)
+		}
+		if b, err := os.ReadFile(filepath.Join(r.dir, setupCaps)); err != nil {
+			t.Errorf("the setup command wrote no %s: %v", setupCaps, err)
+		} else {
+			noCapabilities(t, "the setup command", string(b))
 		}
 		if o.Leftovers != nil {
 			if left, err := o.Leftovers(runID); err != nil || len(left) != 0 {

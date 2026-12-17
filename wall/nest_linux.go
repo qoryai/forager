@@ -22,10 +22,11 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// nest starts the daemon and the filter, filter the command line that runs it, and then
-// the launch as the agent, and exits with the launch's status once the filter handed back
-// what the containers the agent left running wrote: see [Nest].
-func nest(user string, argv, filter []string) error {
+// nest becomes the agent when daemon is false. Otherwise it starts the daemon and the
+// filter, filter the command line that runs it, and then the launch as the agent, and
+// exits with the launch's status once the filter handed back what the containers the
+// agent left running wrote: see [Nest].
+func nest(daemon bool, user string, argv, filter []string) error {
 	uidMap, err := os.ReadFile("/proc/self/uid_map")
 	if err != nil {
 		return fmt.Errorf("nest: %w", err)
@@ -40,86 +41,14 @@ func nest(user string, argv, filter []string) error {
 	if err != nil {
 		return err
 	}
-	dockerd, err := findDaemon(daemonDirs)
-	if err != nil {
-		return err
-	}
 	command, err := exec.LookPath(argv[0])
 	if err != nil {
 		return fmt.Errorf("nest: the launch: %w", accesskey.ShownError(err))
 	}
-	log, err := os.OpenFile(NestLog, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
-	if err != nil {
-		return fmt.Errorf("nest: the daemon's log: %w", err)
+	if !daemon {
+		return nestExec(uid, gid, command, argv, os.Environ())
 	}
-	bundle := ""
-	if info, err := os.Stat(BundlePath); err == nil && info.Mode().IsRegular() {
-		bundle = BundlePath
-	}
-	root := nestOwner{0, 0}
-	if err := os.MkdirAll("/run", 0o755); err != nil {
-		return fmt.Errorf("nest: %w", err)
-	}
-	for _, d := range []struct {
-		path string
-		mode os.FileMode
-	}{{filepath.Dir(nestDaemonDir), 0o755}, {nestDaemonDir, 0o700}, {nestBinds, 0o700}} {
-		if err := nestDir(d.path, d.mode, root); err != nil {
-			return fmt.Errorf("nest: the daemon's directory: %w", err)
-		}
-	}
-	if err := writeRootFile(nestDaemonConfig, nestDaemonSettings); err != nil {
-		return fmt.Errorf("nest: the daemon's configuration: %w", err)
-	}
-	socket, err := nestListen(gid)
-	if err != nil {
-		return fmt.Errorf("nest: the filter's socket: %w", err)
-	}
-	filterCmd := exec.Command("/proc/self/exe")
-	filterCmd.Args = append(filter, "--owner", strconv.Itoa(uid)+":"+strconv.Itoa(gid))
-	filterCmd.Dir, filterCmd.Stdout, filterCmd.Stderr = "/", log, log
-	filterCmd.Env = []string{"PATH=" + strings.Join(daemonDirs, ":")}
-	filterCmd.ExtraFiles = []*os.File{socket}
-	filterCmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	err = filterCmd.Start()
-	socket.Close()
-	if err != nil {
-		return fmt.Errorf("nest: the filter: %w", err)
-	}
-	exited, filterDone := make(chan error, 2), make(chan struct{})
-	go func() {
-		err := filterCmd.Wait()
-		close(filterDone)
-		exited <- fmt.Errorf("the filter exited: %v", err)
-	}()
-
-	daemon := exec.Command(dockerd, "--host=unix://"+nestDaemonSocket, "--config-file="+nestDaemonConfig)
-	daemon.Dir, daemon.Stdout, daemon.Stderr = "/", log, log
-	daemon.Env = daemonEnv(os.Getenv, bundle)
-	daemon.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	if err := daemon.Start(); err != nil {
-		return fmt.Errorf("nest: dockerd: %w", err)
-	}
-	log.Close()
-	go func() { exited <- fmt.Errorf("dockerd exited: %v", daemon.Wait()) }()
-	if err := nestAnswers(exited); err != nil {
-		tail, _ := os.ReadFile(NestLog)
-		if len(tail) > 2048 {
-			tail = tail[len(tail)-2048:]
-		}
-		return fmt.Errorf("%w; the daemon said:\n%s", err, accesskey.ShownValue(string(bytes.TrimSpace(tail)), false))
-	}
-
-	env, err := nestAgentEnv(os.Environ(), func() (bool, error) {
-		config, err := nestProxies(os.Getenv, net.LookupHost)
-		if err != nil || config == nil {
-			return false, err
-		}
-		if err := writeNestConfig(nestConfig, config, root, nestOwner{uid, gid}); err != nil {
-			return false, fmt.Errorf("nest: the agent's docker configuration: %w", err)
-		}
-		return true, nil
-	})
+	env, filterCmd, filterDone, err := startDaemon(uid, gid, filter)
 	if err != nil {
 		return err
 	}
@@ -172,6 +101,93 @@ func nestForward(launch *exec.Cmd, signals <-chan os.Signal) syscall.WaitStatus 
 	}
 }
 
+// startDaemon starts the filter, filter the command line that runs it, for the agent's
+// group gid, and dockerd behind it, waits until the daemon answers through the filter and
+// writes the agent's docker configuration, owned by uid and gid. It returns the agent's
+// environment, [nestAgentEnv], the filter's process and a channel closed when it exits.
+func startDaemon(uid, gid int, filter []string) ([]string, *exec.Cmd, <-chan struct{}, error) {
+	dockerd, err := findDaemon(daemonDirs)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	log, err := os.OpenFile(NestLog, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("nest: the daemon's log: %w", err)
+	}
+	bundle := ""
+	if info, err := os.Stat(BundlePath); err == nil && info.Mode().IsRegular() {
+		bundle = BundlePath
+	}
+	root := nestOwner{0, 0}
+	if err := os.MkdirAll("/run", 0o755); err != nil {
+		return nil, nil, nil, fmt.Errorf("nest: %w", err)
+	}
+	for _, d := range []struct {
+		path string
+		mode os.FileMode
+	}{{filepath.Dir(nestDaemonDir), 0o755}, {nestDaemonDir, 0o700}, {nestBinds, 0o700}} {
+		if err := nestDir(d.path, d.mode, root); err != nil {
+			return nil, nil, nil, fmt.Errorf("nest: the daemon's directory: %w", err)
+		}
+	}
+	if err := writeRootFile(nestDaemonConfig, nestDaemonSettings); err != nil {
+		return nil, nil, nil, fmt.Errorf("nest: the daemon's configuration: %w", err)
+	}
+	socket, err := nestListen(gid)
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("nest: the filter's socket: %w", err)
+	}
+	filterCmd := exec.Command("/proc/self/exe")
+	filterCmd.Args = append(filter, "--owner", strconv.Itoa(uid)+":"+strconv.Itoa(gid))
+	filterCmd.Dir, filterCmd.Stdout, filterCmd.Stderr = "/", log, log
+	filterCmd.Env = []string{"PATH=" + strings.Join(daemonDirs, ":")}
+	filterCmd.ExtraFiles = []*os.File{socket}
+	filterCmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	err = filterCmd.Start()
+	socket.Close()
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("nest: the filter: %w", err)
+	}
+	exited, filterDone := make(chan error, 2), make(chan struct{})
+	go func() {
+		err := filterCmd.Wait()
+		close(filterDone)
+		exited <- fmt.Errorf("the filter exited: %v", err)
+	}()
+
+	daemon := exec.Command(dockerd, "--host=unix://"+nestDaemonSocket, "--config-file="+nestDaemonConfig)
+	daemon.Dir, daemon.Stdout, daemon.Stderr = "/", log, log
+	daemon.Env = daemonEnv(os.Getenv, bundle)
+	daemon.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := daemon.Start(); err != nil {
+		return nil, nil, nil, fmt.Errorf("nest: dockerd: %w", err)
+	}
+	log.Close()
+	go func() { exited <- fmt.Errorf("dockerd exited: %v", daemon.Wait()) }()
+	if err := nestAnswers(exited); err != nil {
+		tail, _ := os.ReadFile(NestLog)
+		if len(tail) > 2048 {
+			tail = tail[len(tail)-2048:]
+		}
+		return nil, nil, nil, fmt.Errorf("%w; the daemon said:\n%s", err, accesskey.ShownValue(string(bytes.TrimSpace(tail)), false))
+	}
+
+	env, err := nestAgentEnv(os.Environ(), func() (bool, error) {
+		config, err := nestProxies(os.Getenv, net.LookupHost)
+		if err != nil || config == nil {
+			return false, err
+		}
+		if err := writeNestConfig(nestConfig, config, root, nestOwner{uid, gid}); err != nil {
+			return false, fmt.Errorf("nest: the agent's docker configuration: %w", err)
+		}
+		return true, nil
+	})
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return env, filterCmd, filterDone, nil
+}
+
 // nestStart starts the launch, whose SysProcAttr sets the agent's user, with no
 // capability. The bounding set belongs to a thread, and a child gets the sets of the
 // thread that forks it: the launch is forked from a thread whose bounding, inheritable and
@@ -212,6 +228,46 @@ func nestStart(launch *exec.Cmd) error {
 		}()
 	}()
 	return <-started
+}
+
+// nestExec becomes the agent's user, uid and gid, with no capability, and executes the
+// launch, command with argv and env. It returns only on an error.
+func nestExec(uid, gid int, command string, argv, env []string) error {
+	// Capabilities belong to a thread: the bounding set is dropped on the thread that
+	// executes the launch. Changing the user drops the permitted and effective sets, on
+	// every thread; the inheritable and ambient sets are cleared after it.
+	runtime.LockOSThread()
+	last := 63
+	if b, err := os.ReadFile("/proc/sys/kernel/cap_last_cap"); err == nil {
+		if n, err := strconv.Atoi(strings.TrimSpace(string(b))); err == nil {
+			last = n
+		}
+	}
+	for c := 0; c <= last; c++ {
+		if err := unix.Prctl(unix.PR_CAPBSET_DROP, uintptr(c), 0, 0, 0); err != nil && !errors.Is(err, unix.EINVAL) {
+			return fmt.Errorf("nest: dropping capability %d: %w", c, err)
+		}
+	}
+	if err := syscall.Setgroups([]int{gid}); err != nil {
+		return fmt.Errorf("nest: setgroups: %w", err)
+	}
+	if err := syscall.Setgid(gid); err != nil {
+		return fmt.Errorf("nest: setgid: %w", err)
+	}
+	if err := syscall.Setuid(uid); err != nil {
+		return fmt.Errorf("nest: setuid: %w", err)
+	}
+	// Changing the user clears the permitted, effective and ambient sets, not the
+	// inheritable one: it is cleared here, and the ambient set with it, on the thread
+	// that executes the launch.
+	var none [2]unix.CapUserData
+	if err := unix.Capset(&unix.CapUserHeader{Version: unix.LINUX_CAPABILITY_VERSION_3}, &none[0]); err != nil {
+		return fmt.Errorf("nest: clearing the inheritable capabilities: %w", err)
+	}
+	if err := unix.Prctl(unix.PR_CAP_AMBIENT, unix.PR_CAP_AMBIENT_CLEAR_ALL, 0, 0, 0); err != nil && !errors.Is(err, unix.EINVAL) {
+		return fmt.Errorf("nest: clearing the ambient capabilities: %w", err)
+	}
+	return fmt.Errorf("nest: exec %s: %w", accesskey.ShownValue(command, false), syscall.Exec(command, argv, env))
 }
 
 // nestAnswers waits until the daemon answers through the filter on [NestSocket], or the

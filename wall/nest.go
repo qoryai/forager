@@ -69,12 +69,17 @@ const nestWait = 2 * 60
 // filter stops the containers that still run, each with 3 seconds before the daemon kills
 // it, and hands back their binds before the enclosure ends.
 //
-// Its arguments are --dir, the working folder, --user, uid:gid or a name of the image's,
-// then -- and the launch. The caller's binary runs it in a hidden mode, as it runs
-// [Relay]; Nest starts the filter by running the same binary again, with the arguments
-// before Nest's and then --filter, --dir and the working folder, and --owner and the
-// agent's uid:gid, so the arguments the binary passes to Nest are the last of its
-// command line.
+// With --no-daemon it starts no daemon or filter and writes no docker configuration: it
+// only drops every capability, becomes the agent's user and executes the launch. The
+// wall starts each container of a run under sysbox-runc that has no daemon that way,
+// since that runtime gives a container the full bounding set whatever the engine asks.
+//
+// Its arguments are --dir, the working folder, or --no-daemon, then --user, uid:gid or a
+// name of the image's, then -- and the launch. The caller's binary runs it in a hidden
+// mode, as it runs [Relay]; Nest starts the filter by running the same binary again,
+// with the arguments before Nest's and then --filter, --dir and the working folder, and
+// --owner and the agent's uid:gid, so the arguments the binary passes to Nest are the
+// last of its command line.
 //
 // Experimental: see contracts/forager/v1/README.md §The wall.
 func Nest(args []string) error {
@@ -91,16 +96,19 @@ func Nest(args []string) error {
 		}
 		return nestServe(dir, nestOwner{uid, gid})
 	}
-	dir, user, argv, err := parseNest(args)
+	daemon, dir, user, argv, err := parseNest(args)
 	if err != nil {
 		return err
+	}
+	if !daemon {
+		return nest(false, user, argv, nil)
 	}
 	n := len(os.Args) - len(args)
 	if n < 1 || !slices.Equal(os.Args[n:], args) {
 		return errors.New("nest: its arguments are not the last of the command line, so it cannot start the filter")
 	}
 	filter := append(slices.Clone(os.Args[:n]), "--filter", "--dir", dir)
-	return nest(user, argv, filter)
+	return nest(true, user, argv, filter)
 }
 
 // nestForwarded are the signals nest passes on to the launch: those docker-init passes
@@ -119,16 +127,29 @@ func nestExitCode(ws syscall.WaitStatus) int {
 	return ws.ExitStatus()
 }
 
-// parseNest reads Nest's arguments.
-func parseNest(args []string) (string, string, []string, error) {
-	if len(args) < 6 || args[0] != "--dir" || args[2] != "--user" || args[4] != "--" || args[5] == "" {
-		return "", "", nil, errors.New("nest: want --dir folder --user uid:gid -- command [args]")
+// noDaemon is the argument that makes [Nest] start no daemon.
+const noDaemon = "--no-daemon"
+
+// parseNest reads Nest's arguments: whether to start the daemon, the working folder when
+// it does, the user and the launch.
+func parseNest(args []string) (bool, string, string, []string, error) {
+	daemon, dir := true, ""
+	switch {
+	case len(args) > 0 && args[0] == noDaemon:
+		daemon, args = false, args[1:]
+	case len(args) > 1 && args[0] == "--dir":
+		var err error
+		if dir, err = workingFolder(args[1]); err != nil {
+			return false, "", "", nil, err
+		}
+		args = args[2:]
+	default:
+		args = nil
 	}
-	dir, err := workingFolder(args[1])
-	if err != nil {
-		return "", "", nil, err
+	if len(args) < 4 || args[0] != "--user" || args[2] != "--" || args[3] == "" {
+		return false, "", "", nil, errors.New("nest: want --dir folder or --no-daemon, then --user uid:gid -- command [args]")
 	}
-	return dir, args[3], args[5:], nil
+	return daemon, dir, args[1], args[3:], nil
 }
 
 // workingFolder checks the working folder: an absolute, clean path that is not /.

@@ -12,12 +12,17 @@ import (
 	"testing"
 )
 
-// TestNestReadsItsArguments pins the one shape Nest takes: the working folder, the user,
-// then the launch after --. The working folder is an absolute, clean path below /.
+// TestNestReadsItsArguments pins the shapes Nest takes: the working folder or
+// --no-daemon, the user, then the launch after --. The working folder is an absolute,
+// clean path below /.
 func TestNestReadsItsArguments(t *testing.T) {
-	dir, user, argv, err := parseNest([]string{"--dir", "/workspace", "--user", "1000:1000", "--", "claude", "-p", "hi"})
-	if err != nil || dir != "/workspace" || user != "1000:1000" || len(argv) != 3 || argv[0] != "claude" {
-		t.Errorf("got %q %q %v %v", dir, user, argv, err)
+	daemon, dir, user, argv, err := parseNest([]string{"--dir", "/workspace", "--user", "1000:1000", "--", "claude", "-p", "hi"})
+	if err != nil || !daemon || dir != "/workspace" || user != "1000:1000" || len(argv) != 3 || argv[0] != "claude" {
+		t.Errorf("got %v %q %q %v %v", daemon, dir, user, argv, err)
+	}
+	daemon, dir, user, argv, err = parseNest([]string{"--no-daemon", "--user", "1000:1000", "--", "sh", "-c", "id"})
+	if err != nil || daemon || dir != "" || user != "1000:1000" || len(argv) != 3 || argv[0] != "sh" {
+		t.Errorf("with --no-daemon: got %v %q %q %v %v", daemon, dir, user, argv, err)
 	}
 	for _, args := range [][]string{
 		nil, {"--user", "1000", "--", "claude"}, {"--dir", "/w", "--user", "1000"}, {"--dir", "/w", "--user", "1000", "claude"},
@@ -25,8 +30,12 @@ func TestNestReadsItsArguments(t *testing.T) {
 		{"--dir", "w", "--user", "1000", "--", "claude"}, {"--dir", "/", "--user", "1000", "--", "claude"},
 		{"--dir", "/w/../etc", "--user", "1000", "--", "claude"}, {"--dir", "/w/", "--user", "1000", "--", "claude"},
 		{"--dir", "", "--user", "1000", "--", "claude"},
+		{"--no-daemon"}, {"--no-daemon", "--user", "1000"}, {"--no-daemon", "--user", "1000", "claude"}, {"--no-daemon", "--user", "1000", "--"},
+		{"--no-daemon", "--user", "1000", "--", ""}, {"--no-daemon", "-u", "1000", "--", "claude"}, {"--user", "1000", "--no-daemon", "--", "claude"},
+		{"--no-daemon", "--no-daemon", "--user", "1000", "--", "claude"}, {"--no-daemon", "--dir", "/w", "--user", "1000", "--", "claude"},
+		{"--dir", "/w", "--no-daemon", "--user", "1000", "--", "claude"},
 	} {
-		if _, _, _, err := parseNest(args); err == nil {
+		if _, _, _, _, err := parseNest(args); err == nil {
 			t.Errorf("%q was read", args)
 		}
 	}

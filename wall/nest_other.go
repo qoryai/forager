@@ -5,7 +5,7 @@ package wall
 import "errors"
 
 // nest runs only in a Linux enclosure.
-func nest(string, []string, []string) error {
+func nest(bool, string, []string, []string) error {
 	return errors.New("nest: nested Docker starts only inside a Linux enclosure")
 }
 

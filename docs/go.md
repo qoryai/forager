@@ -635,7 +635,8 @@ if res.ExitCode != 0 {
 }
 ```
 
-The step container runs as the wall's user with the flags of the setup container, with
+The step container runs as the wall's user with every capability dropped and
+`no-new-privileges`, with
 `Dir` writable at `/workspace` in every run, `Mounts` with the checks of
 `SessionSpec.Mounts` and, for a run with an
 authority, the bundle. The wall mounts no helper in it: a program that the image does
@@ -646,15 +647,14 @@ placeholder and no `QORY_RUN_API`. It has no nested Docker daemon and no hook so
 The Docker wall pins the engine's built-in seccomp profile on it and refuses a step on an
 engine where a step could mount ([the wall's docs](wall.md#step-containers-and-the-engine)).
 
-A run whose image starts with nested Docker, or under a container runtime that
-`wall/step-runtimes.json` does not list, runs no step: such a runtime, such as
-`sysbox-runc`, lets a process in the container mount, so a step could mount over its
-read-only places. The session and the wall read the same list, `wall.StepRuntimes()`.
-`RunStep` then returns `Run steps in an image with a runtime that steps support and no
-nested Docker.` and, on its second line, `The run's image <image> sets runtime
-<runtime>. Steps run under the engine's default runtime or <the list>, with no nested
-Docker.` Select an image with no runtime, or a listed one, for a run with steps, in the
-node's policy or the machine's default image.
+A step runs under the engine's default runtime, never under the run's, also in a run
+with nested Docker: a runtime such as `sysbox-runc` lets a process mount, so a step
+could mount over its read-only places. The wall refuses an engine whose default runtime
+`wall.StepRuntimes()` does not list. A run whose image sets a runtime that
+`wall.StepRunRuntimes()` does not list, such as `runsc`, runs no step: `RunStep` returns
+`Run steps in an image with a runtime that steps support.` and, on its second line,
+`The run's image <image> sets runtime <runtime>. Steps run in an image that sets no
+runtime or one of <the list>.` Both lists are in `wall/step-runtimes.json`.
 
 `Mounts` differ from a session's in one way: a mount with no `Target` whose path lies
 below `Dir` is bound over the bind it lies in, at its names below `/workspace`, read-only
@@ -2153,8 +2153,8 @@ credential the join request asks the gateway for, for this session.
   above zero, how long it may run. The session removes the agent's container first
   (`Unwrap`), so no process of the agent is left, background jobs and, with nested Docker,
   inner containers included. It then starts After's container from the run's image,
-  under the run's container runtime, as the wall's user with no capability and no
-  nested Docker, on the inside network with the run's proxy. The container binds the
+  under the run's container runtime, where After runs as the wall's user with no
+  capability, and no nested Docker, on the inside network with the run's proxy. The container binds the
   mount that holds `Dir` and a socket in a directory that no other container binds, and
   none of the run's variables. It binds no installed runtime folder: After runs the
   caller's command, so a path into that folder in `After` is passed as it is. Its proxy URL has no password, so it has no route to the

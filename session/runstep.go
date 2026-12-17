@@ -122,20 +122,21 @@ type runningStep struct {
 }
 
 // RunStep runs spec.Command in a step container: a new container of the run's image on
-// the run's inside network, as the wall's user with the flags of the setup container,
-// with the working folder writable at /workspace, spec.Mounts and, for a run with an
-// authority, the bundle. The paths of the working folder in spec.Command are written as
+// the run's inside network, as the wall's user with every capability dropped and no new
+// privileges, with the working folder writable at /workspace, spec.Mounts and, for a run
+// with an authority, the bundle. The paths of the working folder in spec.Command are written as
 // /workspace. Its environment is the relay's proxy variables and the bundle's: no run
 // secret, no placeholder and no QORY_RUN_API. It has no nested Docker daemon, no hook
-// socket and no home. A run whose image starts with nested Docker, or under a container
-// runtime that [wall.StepRuntimes] does not list, runs no step. While a step container
-// may run, every connection of the wall's relay is unprivileged: the gateway's proxy
-// applies the run's allow list to its requests and records them, and sets no credential
-// on them but one with steps read on an exact GET or HEAD to its hosts and paths. It
-// returns 403 for any other method but TRACE and TRACK, and for a method-override
-// header, to that credential's hosts, sends none of the requests to a tool and returns
-// 403 for each run API request. A service that an unprivileged setup container runs is
-// reached by the name qory-setup, as from a session.
+// socket and no home. It runs under the engine's default runtime, which the wall checks
+// against [wall.StepRuntimes]. A run whose image sets a runtime that
+// [wall.StepRunRuntimes] does not list, such as runsc, runs no step. While a step
+// container may run, every connection of the wall's relay is unprivileged: the gateway's
+// proxy applies the run's allow list to its requests and records them, and sets no
+// credential on them but one with steps read on an exact GET or HEAD to its hosts and
+// paths. It returns 403 for any other method but TRACE and TRACK, and for a
+// method-override header, to that credential's hosts, sends none of the requests to a
+// tool and returns 403 for each run API request. A service that an unprivileged setup
+// container runs is reached by the name qory-setup, as from a session.
 //
 // RunStep writes one step, numbered on from the run's last step, of kind
 // event.StepContainer, with the run's masker applied to spec.Name, the command's output
@@ -164,17 +165,17 @@ type runningStep struct {
 // after it; a join whose restart fails returns an error, and the next join tries again.
 //
 // An error before the step means nothing is written: the run has no wall, or one that
-// does not implement step containers; the run's image sets nested Docker or a container
-// runtime that steps do not support; another call of the run runs; a host step is
-// open; the run is closed; the setup failed; the setup container runs without
-// Unprivileged; the run had its build join and its image is not switched yet
-// ([Run.SwitchImage]); a container of the run may still run (ContainerKept); the run's
-// image by reference was not fetched; spec is refused; a place fails a check; or a place
-// bound over the working folder lies in or contains a place that an unprivileged setup
-// container still running can write. A failure of the wall after the step's start ends the step failed, or cancelled when ctx ended,
-// with -1, after its line, and is the error. A step container that could not be
-// removed may still run: ContainerKept is true from then on, and no session joins.
-// The run's masker replaces the run's secrets in the error, as in Open's.
+// does not implement step containers; the run's image sets a runtime that steps do not
+// support; another call of the run runs; a host step is open; the run is closed; the
+// setup failed; the setup container runs without Unprivileged; the run had its build
+// join and its image is not switched yet ([Run.SwitchImage]); a container of the run may
+// still run (ContainerKept); the run's image by reference was not fetched; spec is
+// refused; a place fails a check; or a place bound over the working folder lies in or
+// contains a place that an unprivileged setup container still running can write. A
+// failure of the wall after the step's start ends the step failed, or cancelled when ctx
+// ended, with -1, after its line, and is the error. A step container that could not be
+// removed may still run: ContainerKept is true from then on, and no session joins. The
+// run's masker replaces the run's secrets in the error, as in Open's.
 func (r *Run) RunStep(ctx context.Context, spec StepSpec) (res *StepResult, err error) {
 	defer func() { err = maskError(r.masker, err) }()
 	if r.open.Wall == nil {
@@ -432,26 +433,17 @@ func (r *Run) checkStep(spec StepSpec) error {
 	return r.stepRuntime()
 }
 
-// stepRuntime refuses a step in a run whose image starts with nested Docker, or under
-// a container runtime that [wall.StepRuntimes] does not list: such a runtime, such as
-// sysbox-runc, lets a process in the container mount, so a step could mount over its
-// read-only places. The wall checks the engine's default runtime against the same list.
+// stepRuntime refuses a step in a run whose image sets a container runtime that
+// [wall.StepRunRuntimes] does not list, such as runsc: the step would run under the
+// engine's default runtime, without the isolation of the image's runtime.
 func (r *Run) stepRuntime() error {
-	allowed := wall.StepRuntimes()
-	badRuntime := r.img.Runtime != "" && !slices.Contains(allowed, r.img.Runtime)
-	if !badRuntime && !r.img.Docker {
+	allowed := wall.StepRunRuntimes()
+	if r.img.Runtime == "" || slices.Contains(allowed, r.img.Runtime) {
 		return nil
 	}
-	var sets []string
-	if badRuntime {
-		sets = append(sets, "runtime "+accesskey.ShownName(r.img.Runtime, false))
-	}
-	if r.img.Docker {
-		sets = append(sets, "nested Docker")
-	}
-	return fmt.Errorf("Run steps in an image with a runtime that steps support and no nested Docker.\n"+
-		"The run's image %s sets %s. Steps run under the engine's default runtime or %s, with no nested Docker.",
-		accesskey.ShownName(r.imageShown(), false), strings.Join(sets, " and "), strings.Join(allowed, ", "))
+	return fmt.Errorf("Run steps in an image with a runtime that steps support.\n"+
+		"The run's image %s sets runtime %s. Steps run in an image that sets no runtime or one of %s.",
+		accesskey.ShownName(r.imageShown(), false), accesskey.ShownName(r.img.Runtime, false), strings.Join(allowed, ", "))
 }
 
 // besideSetup fails a step whose place bound over its working folder's bind is, contains

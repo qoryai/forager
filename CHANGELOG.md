@@ -10,11 +10,12 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Upgrading
 
-- Expect `wall.Nest` to take `--dir` and the working folder before `--user`: `wall.Docker`
-  passes `Launch.Dir` there, and `wall.Nest` refuses its arguments without it. A binary
-  that runs `wall.Nest` passes its arguments as they are and as the last of its command
-  line, since `wall.Nest` starts the filter on the inner daemon's socket by running the
-  same command line with `--filter`, `--dir` and `--owner` in place of them.
+- Expect `wall.Nest` to take `--dir` and the working folder before `--user` when it
+  starts the daemon, or `--no-daemon` when it does not: `wall.Docker` passes `Launch.Dir`
+  there, and `wall.Nest` refuses its arguments without either. A binary that runs
+  `wall.Nest` passes its arguments as they are and as the last of its command line,
+  since `wall.Nest` starts the filter on the inner daemon's socket by running the same
+  command line with `--filter`, `--dir` and `--owner` in place of them.
 - Expect a container the agent starts with nested Docker to be refused when it is
   privileged, joins a namespace of the enclosure's, adds a capability, device or security
   option, names a runtime other than `runc`, or binds a path outside the working folder,
@@ -24,8 +25,13 @@ release may change what an existing document does, and says so under Upgrading.
   no longer reads the image's `/etc/docker/daemon.json`.
 - Set `SessionSpec.Docker` on each join that needs a Docker daemon, the build join
   included. Before this change every session in a run whose image has Docker got one;
-  now a session without `Docker` gets none, also in such a run, and its agent's
-  container starts as the wall's user with no capability. `Join` refuses `Docker` in a
+  now a session without `Docker` gets none, also in such a run, and its agent has no
+  capability. Under `sysbox-runc`, with or without Docker, the agent's container of a
+  session without `Docker`, After's, the setup container and each setup command start
+  as the enclosure's root, and the helper's nest, with the new `--no-daemon`, drops
+  every capability, the bounding set included, and becomes the wall's user:
+  `sysbox-runc` ignores `--cap-drop ALL` and gives a container the full bounding set.
+  A Docker wall under `sysbox-runc` now needs `NestArgs`, also without Docker. `Join` refuses `Docker` in a
   run whose image has no Docker before the join request, `image_without_docker` with
   the image as its name, and writes nothing. `dev.qory.session.started` has `docker:
   true` only for a session with `Docker`.
@@ -1543,13 +1549,13 @@ release may change what an existing document does, and says so under Upgrading.
   with `docker inspect --size`, and `StepDataDir`, Docker's `DockerRootDir` from the
   engine check's `docker info`, or `""` when that folder is missing here, as on Docker
   Desktop or with a remote daemon.
-- `RunStep` refuses a step in a run whose image starts with nested Docker, or under a
-  container runtime that `wall/step-runtimes.json` does not list, with `Run steps in an
-  image with a runtime that steps support and no nested Docker.` and the image, its
-  runtime and the listed runtimes on the second line. A runtime that lets a process
-  mount, such as `sysbox-runc`, would let the step mount over its read-only places.
-  `wall.StepRuntimes()` returns the list, which the wall checks the engine's default
-  runtime against too.
+- A step runs under the engine's default runtime, never under the run's, also in a run
+  with nested Docker: a runtime such as `sysbox-runc` lets a process mount, so a step
+  could mount over its read-only places. `RunStep` refuses a step in a run whose image
+  sets a runtime that `wall.StepRunRuntimes()` does not list, such as `runsc`, with
+  `Run steps in an image with a runtime that steps support.` and the image, its runtime
+  and the listed runtimes on the second line. `wall.StepRunRuntimes()` returns
+  `default_runtimes` and `run_runtimes` (`sysbox-runc`) of `wall/step-runtimes.json`.
 - `HostProxy` returns `Call RemoveSetup before HostProxy: the setup container with
   Unprivileged can write the run's binds.` while a setup container started with
   `SetupSpec.Unprivileged` runs, so host work with the run's credentials does not read
@@ -2678,6 +2684,12 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Security
 
+- A step's `GET` or `HEAD` to a host of a credential with `steps: "read"` gets the
+  credential only when each scope in its query is a pull of one repository, such as
+  `scope=repository:app:pull`. Before this change a step could ask a registry's token
+  endpoint for a push scope, or an `offline_token`, and get a token that can push. A
+  request with another scope or with `offline_token` now passes with no credential,
+  and the registry answers `401`. A query without a scope parameter is unchanged.
 - The proxy denies a request whose path has a segment that is `.`, `..` or empty
   before its first `;` or `%3B`, such as `/allowed/..;/secret`, with
   `wall:ambiguous-path` and a `403`, in either mode, and sets no credential on it. A
@@ -2906,11 +2918,14 @@ release may change what an existing document does, and says so under Upgrading.
   daemon set to `unconfined` or to a looser profile does not apply to it. Before a run's
   first step it refuses an engine on which a step could mount over its read-only places.
   It refuses `podman` and `nerdctl` with `Use the docker command for a run with steps:
-  the wall's command is podman.` It refuses a Docker engine that reports no seccomp, and
-  a step runtime, the run's or else the engine's default, that the data file
+  the wall's command is podman.` It refuses a Docker engine that reports no seccomp, an
+  engine's default runtime, under which every step runs, that the data file
   `wall/step-runtimes.json` does not list (`runc`, `io.containerd.runc.v2`, `crun`),
   with `Run steps on an engine with seccomp on and a default runtime that steps
-  support.` and the cause on a second line, which lists the runtimes for the latter.
+  support.` and the cause on a second line, which lists those runtimes for the latter.
+  It refuses a run's runtime that `wall.StepRunRuntimes()` does not list, such as
+  `runsc`, with `Run steps in an image with a runtime that steps support.` and, on a
+  second line, the runtimes a run may have: those three and `sysbox-runc`.
 - The Docker wall checks each mount's `Target` in the image before it starts the setup
   container or After's container, as it does for the agent's container and a step
   container: a name on the way to it that is a symbolic link in the image is refused,
@@ -4139,6 +4154,8 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Changed
 
+- CI's nested Docker job installs Sysbox 0.7.2 in place of 0.7.1. It still turns off
+  Docker's time namespaces (nestybox/sysbox#1011).
 - `TestDockerClaudeCodeThroughTheWall` no longer sets
   `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` in the launch: the descriptor's `fixed`
   sets it. A third headless run has a workspace `.claude/settings.json` that sets the

@@ -1802,11 +1802,20 @@ only GET or HEAD here, with no method-override header.` A `TRACE` or `TRACK` get
 (§Credentials, The answer). Sessions, host work and the setup without `Unprivileged` get
 the credential as without `steps`.
 
+A step's `GET` or `HEAD` with a query parameter named `scope`, in any case and with any
+suffix, such as `scope[]`, gets the credential only when each scope is
+`repository:<name>:pull`. Scopes may be separated by spaces. A registry's token
+request has this form, so a step can get a pull token and nothing more. For a
+registry, give the credential `basic` auth on its token host, with `paths` that cover
+only the token path, such as `/token`: on `/v2/*` it would replace the step's bearer
+token. A step's request with another scope, such as `repository:app:push`,
+`repository:app:*` or `registry:catalog:*`, an empty one, or with `offline_token`,
+passes with no credential, and the registry answers `401`. Give steps a pull-only
+credential.
+
 The token's scope is the limit: a step can do everything the token allows with a `GET`
-on the credential's hosts and paths, and a `GET` of a token endpoint can return a new
-token, which the proxy does not replace in the answer. Store a token that can only read
-packages, and leave the host's login and token endpoints out of the paths. Paths never
-match the query string.
+on the credential's hosts and paths. Store a token that can only read packages, and
+leave the host's login endpoint out of the paths. Paths never match the query string.
 
 Each of these is `run_configuration_invalid`, with the credential's name in `names`:
 `steps` with a value other than `read`, on an API credential, or with an `apply` item
@@ -2626,7 +2635,7 @@ kernel killed a process of the step's container for lack of memory while the ste
 | `merge` | host work that brings the change up to date with its base: for a repository, a merge of the base into the change's branch |
 | `commit` | host work, outside every session, that records what a session left in the workspace and checks it: for a repository, a commit of the files the session left uncommitted; qory checks that commit |
 | `after` | the command `SessionSpec.After` runs inside the wall once the runtime exits (§The wall, After) |
-| `container` | a command of the caller's in a step container, `Run.RunStep`: a new container of the run's image on the wall's inside network, with the unprivileged mark (§The gateway's link, The unprivileged mark), which gets no credential but one with `steps: "read"` on a `GET` or `HEAD` (§Credentials, Steps and package sources); a run whose image sets nested Docker, or a container runtime that `wall/step-runtimes.json` does not list, runs none |
+| `container` | a command of the caller's in a step container, `Run.RunStep`: a new container of the run's image on the wall's inside network, with the unprivileged mark (§The gateway's link, The unprivileged mark), which gets no credential but one with `steps: "read"` on a `GET` or `HEAD` (§Credentials, Steps and package sources); it runs under the engine's default runtime, and a run whose image sets a container runtime that `wall/step-runtimes.json` does not list, such as `runsc`, runs none |
 
 The steps come after `dev.qory.run.started`, numbered from 1 in the order they start,
 one at a time, apart from one case: a session with no runtime, `bare: true` in its
@@ -8042,8 +8051,9 @@ steps follow the run's last step (§The events, Steps): the image step when the 
 image is a reference no step fetched yet; the wall step, `start the setup container`;
 and a `setup` step for each command, with the command's name, its standard output and
 standard error as the step's lines, with no `session`, and its exit status as the
-step's `exit_code`. The setup container runs as the agent's container does in an image
-without Docker: as the wall's user, with no capability and none to gain, under `--init`,
+step's `exit_code`. The setup container runs as the agent's container of a session
+without Docker does: its commands run as the wall's user, with no capability and none
+to gain, under `--init`,
 with no health check of the image's and no IPv6 address but loopback's, and with the
 limit flags the agent's container gets, for `SetupSpec.Limits`. It gets the working
 folder, writable, at `/workspace` for an image by reference (§Images), with a
@@ -8174,8 +8184,10 @@ daemon and every inner container. It then starts After's container with the help
 exec in its `--after-only` mode, and no program of the agent's has run in it.
 
 After's container is a new container of the run's image, under the run's container
-runtime, started as the wall's user with no capability and none to gain, with no nested
-Docker, daemon or store volume, on the inside network. It binds the mount that holds
+runtime, with no capability and none to gain, with no nested Docker, daemon or store
+volume, on the inside network. Under `sysbox-runc` it starts through the wall's helper,
+which drops every capability and becomes the wall's user (§The wall, nested Docker);
+under any other runtime it starts as the wall's user. It binds the mount that holds
 the working directory, as the agent had it, a directory with After's socket at
 `/qory/hooks`, the helper and the bundle, and none of the agent's other mounts, the
 agent's hook socket or its transcript. Its environment is the image's, the proxy
@@ -8286,8 +8298,15 @@ An image the machine defines with a daemon, or an image by reference under an
 machine's, for each session that asks for one with `SessionSpec.Docker`. The daemon is
 the session's: it starts in that session's agent's container and ends with it, and the
 next session gets a new one only when it asks too. A session that does not ask gets
-none: its agent's container starts as the wall's user, with no capability, no daemon
-and no daemon socket, under the image's runtime. A join that asks for
+none: its agent's container, under the image's runtime, starts no daemon and has no
+daemon socket, and the agent has no capability. `sysbox-runc` gives a container the full
+bounding set whatever `--cap-drop ALL` asks. So under it, with or without Docker, the
+agent's container of a session without Docker, After's container, the setup container
+and each setup command's `docker exec` start as the enclosure's root, with `--cap-drop
+ALL` and `no-new-privileges`. The wall's helper drops every capability, the bounding
+set included, becomes the wall's user, clears the inheritable and ambient sets, and
+starts the command, with no daemon. Under any other runtime they start as the wall's
+user. A join that asks for
 one in a run whose image has no Docker is refused before its join request,
 `image_without_docker` with the image as its name, and writes nothing. The daemon needs
 a runtime that runs a daemon in a container without privileges: `sysbox-runc`, whose

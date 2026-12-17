@@ -28,14 +28,11 @@ const (
 	stepProbeDir  = "/opt/step-probe"
 )
 
-// stepRefusal is the first line of RunStep's refusal of a run whose image starts nested
-// Docker.
-const stepRefusal = "Run steps in an image with a runtime that steps support and no nested Docker.\n"
-
 // stepReport is what the program of a step container found: the status of its request
-// inside the suite's credential's paths, and the status and the body of its POST of
-// artifacts to the run API.
+// inside the suite's credential's paths, the status and the body of its POST of
+// artifacts to the run API, and its /proc/self/uid_map with its spaces folded.
 type stepReport struct {
+	UIDMap        string `json:"uid_map"`
 	Credential    int    `json:"credential"`
 	CredentialErr string `json:"credential_err"`
 	Push          int    `json:"push"`
@@ -44,8 +41,9 @@ type stepReport struct {
 }
 
 // stepProbe requests the suite's credential's host inside its paths, trusting the run's
-// bundle, and posts artifacts to the run API at its argument, both through the proxy of
-// HTTP_PROXY, and prints a [stepReport] after probePrefix.
+// bundle, posts artifacts to the run API at its argument, both through the proxy of
+// HTTP_PROXY, reads its user namespace's uid map, and prints a [stepReport] after
+// probePrefix.
 func stepProbe(args []string) int {
 	if len(args) != 1 {
 		fmt.Fprintln(os.Stderr, "step: give the run API's URL")
@@ -59,6 +57,9 @@ func stepProbe(args []string) int {
 	// The system's roots on Linux include the file of SSL_CERT_FILE, the run's bundle.
 	client := &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(proxyURL), DisableKeepAlives: true}, Timeout: 30 * time.Second}
 	var r stepReport
+	if b, err := os.ReadFile("/proc/self/uid_map"); err == nil {
+		r.UIDMap = strings.Join(strings.Fields(string(b)), " ")
+	}
 	if resp, err := client.Get("https://" + credentialHost + credentialPath); err != nil {
 		r.CredentialErr = err.Error()
 	} else {
@@ -119,8 +120,9 @@ func stepBindsProbe() int {
 // write it whatever its ids. It mounts the folder checks there, writable, and
 // checks/check.txt read-only: a write of check.txt fails with "read-only file system",
 // the rename of checks with "device or resource busy", and the step writes other.txt
-// beside them and renames the folder plain, which is no mount. With nested Docker,
-// RunStep refuses both steps with stepRefusal and the run goes on.
+// beside them and renames the folder plain, which is no mount. With nested Docker the
+// steps run as well, under the engine's default runtime: runc, whose container has the
+// machine's uid map, where sysbox-runc's maps root to a user that is not root.
 func stepContainer(t *testing.T, o Options, h hosts, outside string) {
 	const name = "a step container gets no credential and no run API"
 	if !o.Setup {
@@ -163,18 +165,6 @@ func stepContainer(t *testing.T, o Options, h hosts, outside string) {
 			})
 		}
 		r, err := runIn(t, o, variant{runID: runID, server: startRunAPIControl(t), beforeJoin: step}, false, h, outside)
-		if o.Docker {
-			// RunStep starts no step container in a run whose image starts nested Docker.
-			if err != nil {
-				t.Fatalf("the run: %v", err)
-			}
-			for _, e := range []error{stepErr, bindsErr} {
-				if e == nil || !strings.HasPrefix(e.Error(), stepRefusal) {
-					t.Errorf("RunStep with nested Docker: %v; want the refusal %q", e, stepRefusal)
-				}
-			}
-			return
-		}
 		if err != nil || stepErr != nil {
 			t.Fatalf("the step: %v; the run: %v", stepErr, err)
 		}
@@ -212,6 +202,9 @@ func stepContainer(t *testing.T, o Options, h hosts, outside string) {
 		_, report, _ := strings.Cut(string(res.Output), probePrefix)
 		if err := json.Unmarshal([]byte(strings.TrimSpace(report)), &p); err != nil {
 			t.Fatalf("the step's report %q: %v", res.Output, err)
+		}
+		if o.Docker && p.UIDMap != "0 0 4294967295" {
+			t.Errorf("the step's uid map is %q; want the machine's, 0 0 4294967295, under runc, not the run's runtime", p.UIDMap)
 		}
 		if p.Push != http.StatusForbidden || !strings.Contains(p.PushBody, `"unprivileged"`) {
 			t.Errorf("the step's POST of artifacts: %d %s %s; want 403 unprivileged", p.Push, p.PushBody, p.PushErr)
