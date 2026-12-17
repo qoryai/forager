@@ -644,11 +644,14 @@ placeholder and no `QORY_RUN_API`. It has no nested Docker daemon and no hook so
 The Docker wall pins the engine's built-in seccomp profile on it and refuses a step on an
 engine where a step could mount ([the wall's docs](wall.md#step-containers-and-the-engine)).
 
-A step runs under the engine's default runtime, whatever runtime the run's image sets,
-also in a run with nested Docker: a runtime such as `sysbox-runc` lets a process in the
-container mount, so a step could mount over its read-only places. The wall refuses an
-engine whose default runtime `wall/step-runtimes.json` does not list, and
-`wall.StepRuntimes()` returns that list.
+A step runs under the engine's default runtime, never under the run's, also in a run
+with nested Docker: a runtime such as `sysbox-runc` lets a process mount, so a step
+could mount over its read-only places. The wall refuses an engine whose default runtime
+`wall.StepRuntimes()` does not list. A run whose image sets a runtime that
+`wall.StepRunRuntimes()` does not list, such as `runsc`, runs no step: `RunStep` returns
+`Run steps in an image with a runtime that steps support.` and, on its second line,
+`The run's image <image> sets runtime <runtime>. Steps run in an image with no runtime
+or one of <the list>.` Both lists are in `wall/step-runtimes.json`.
 
 `Mounts` differ from a session's in one way: a mount with no `Target` whose path lies
 below `Dir` is bound over the bind it lies in, at its names below `/workspace`, read-only
