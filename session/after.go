@@ -32,7 +32,7 @@ func checkAfter(spec runSpec) error {
 	case spec.AfterResultExit != 0 && len(spec.After) == 0:
 		return errors.New("Set SessionSpec.AfterResultExit only with SessionSpec.After: it is an exit status of After.")
 	case spec.AfterResultExit < 0 || spec.AfterResultExit > 255 || (spec.AfterResultExit >= 125 && spec.AfterResultExit <= 127):
-		return fmt.Errorf("Set SessionSpec.AfterResultExit from 1 to 255, but not 125, 126 or 127, which the helper uses; it is %d.", spec.AfterResultExit)
+		return fmt.Errorf("Set SessionSpec.AfterResultExit from 1 to 255, but not 125, 126 or 127: %d is not one.\nExec exits with 125, 126 and 127 when After cannot run.", spec.AfterResultExit)
 	case len(spec.After) == 0:
 		return nil
 	case spec.Wall == nil:

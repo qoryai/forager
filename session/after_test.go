@@ -749,6 +749,7 @@ func TestAfterResultExitEndsTheStepSucceeded(t *testing.T) {
 		want    session.AfterResult
 	}{
 		"the reserved status": {[]string{"/bin/sh", "-c", "exit 4"}, 4, 0, "", session.AfterResult{State: event.StateSucceeded, ExitCode: 4}},
+		"the top bound":       {[]string{"/bin/sh", "-c", "exit 255"}, 255, 0, "", session.AfterResult{State: event.StateSucceeded, ExitCode: 255}},
 		"another status":      {[]string{"/bin/sh", "-c", "exit 5"}, 4, 0, "", session.AfterResult{State: event.StateFailed, ExitCode: 5}},
 		"a timeout":           {[]string{"/bin/sh", "-c", "exec sleep 30"}, 143, 300 * time.Millisecond, "", session.AfterResult{State: event.StateCancelled, ExitCode: 143, Reason: event.ReasonTimeout}},
 		"out of memory":       {[]string{"/bin/sh", "-c", `printf 'oom 1\noom_kill 1\n' > "$1"; exit 4`, "after", memory}, 4, 0, root, session.AfterResult{State: event.StateFailed, ExitCode: 4, Reason: event.ReasonOutOfMemory}},
@@ -836,10 +837,12 @@ func TestAfterNeedsAWallExecAndATimeout(t *testing.T) {
 		reserve int
 		want    string
 	}{
-		"no After":   {nil, 4, "Set SessionSpec.AfterResultExit only with SessionSpec.After: it is an exit status of After."},
-		"negative":   {[]string{"true"}, -1, "Set SessionSpec.AfterResultExit from 1 to 255, but not 125, 126 or 127, which the helper uses; it is -1."},
-		"over 255":   {[]string{"true"}, 256, "Set SessionSpec.AfterResultExit from 1 to 255, but not 125, 126 or 127, which the helper uses; it is 256."},
-		"the helper": {[]string{"true"}, 126, "Set SessionSpec.AfterResultExit from 1 to 255, but not 125, 126 or 127, which the helper uses; it is 126."},
+		"no After": {nil, 4, "Set SessionSpec.AfterResultExit only with SessionSpec.After: it is an exit status of After."},
+		"negative": {[]string{"true"}, -1, "Set SessionSpec.AfterResultExit from 1 to 255, but not 125, 126 or 127: -1 is not one.\nExec exits with 125, 126 and 127 when After cannot run."},
+		"over 255": {[]string{"true"}, 256, "Set SessionSpec.AfterResultExit from 1 to 255, but not 125, 126 or 127: 256 is not one.\nExec exits with 125, 126 and 127 when After cannot run."},
+		"125":      {[]string{"true"}, 125, "Set SessionSpec.AfterResultExit from 1 to 255, but not 125, 126 or 127: 125 is not one.\nExec exits with 125, 126 and 127 when After cannot run."},
+		"126":      {[]string{"true"}, 126, "Set SessionSpec.AfterResultExit from 1 to 255, but not 125, 126 or 127: 126 is not one.\nExec exits with 125, 126 and 127 when After cannot run."},
+		"127":      {[]string{"true"}, 127, "Set SessionSpec.AfterResultExit from 1 to 255, but not 125, 126 or 127: 127 is not one.\nExec exits with 125, 126 and 127 when After cannot run."},
 	} {
 		t.Run(name, func(t *testing.T) {
 			sp := preparedSpec(t, "touch runtime-ran")
