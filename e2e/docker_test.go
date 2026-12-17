@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -227,6 +228,7 @@ func conform(t *testing.T, image, rt string, docker bool) {
 	t.Run("the agent's container runs no health check", func(t *testing.T) { agentRunsNoHealthCheck(t, command, helper, image, rt, docker) })
 	if docker {
 		t.Run("the inside network's IPv6 subnet is isolated", func(t *testing.T) { insideHasIsolatedIPv6(t, command, helper, image, rt) })
+		t.Run("probe: root-owned files of nested Docker handed back to the agent", func(t *testing.T) { probeRootOwnedHandBack(t, command, helper, image, rt) })
 	} else {
 		t.Run("no IPv6 inside but loopback's", func(t *testing.T) { insideHasNoIPv6(t, command, helper, image) })
 		t.Run("the wall finds an image held by its digest with its registry gone, and Pull fails", func(t *testing.T) { heldWithoutRegistry(t, command, helper, image) })
@@ -1444,6 +1446,201 @@ func insideHasIsolatedIPv6(t *testing.T, command, helper, image, rt string) {
 			t.Errorf("the agent has %d addresses in %s on eth0, want one:\n%s", inSubnet, subnet, out)
 		}
 	})
+}
+
+// ownerProbeAgent is the agent's script in [probeRootOwnedHandBack], after W='<workspace>'.
+// Each line it prints starts with "owner probe agent:". It writes outA and outC with an
+// inner container of its daemon, then takes turns with the test through marker files in
+// the workspace: it waits for <phase>.done, checks, and writes <phase>.checked.
+const ownerProbeAgent = `say() { echo "owner probe agent: $*"; }
+owners() { for p in "$1" "$1/d" "$1/d/f" "$1/link"; do say "$2: owner inside of ${p#$W/}: $(stat -c '%u:%g %A' "$p" 2>&1)"; done; }
+await() { i=0; while [ ! -e "$W/$1.done" ]; do i=$((i+1)); if [ $i -gt 300 ]; then say "no $1.done after 300 s"; exit 0; fi; sleep 1; done; }
+try() { n=$1; shift; if e=$("$@" 2>&1); then say "$n: ok"; else say "$n: refused: $e"; fi; }
+say "uid:gid $(id -u):$(id -g) ($(id))"
+say "uid_map inside: $(tr -s ' ' < /proc/self/uid_map | tr '\n' ';')"
+say "gid_map inside: $(tr -s ' ' < /proc/self/gid_map | tr '\n' ';')"
+say "mountinfo of the workspace: $(grep " $W " /proc/self/mountinfo)"
+if command -v findmnt >/dev/null; then say "findmnt: $(findmnt -n -o TARGET,FSTYPE,OPTIONS -T "$W" 2>&1)"; else say "findmnt: not in the image"; fi
+touch "$W/ref" && say "wrote ref"
+tar -c -f "$W/inner.tar" -C / --exclude lib/apk bin lib && docker import "$W/inner.tar" walltest-inner >/dev/null && say "set up the image"
+for w in A C; do
+  mkdir "$W/out$w"
+  try "way $w inner write" docker run --rm --network none -v "$W/out$w":/out walltest-inner /bin/sh -c 'mkdir /out/d; echo x > /out/d/f; ln -s / /out/link'
+  owners "$W/out$w" "way $w after the inner write"
+done
+echo "$(id -u):$(id -g)" > "$W/written.done"
+await A
+owners "$W/outA" "way A after the chown inside"
+try "way A agent deletes d and link" rm -rf "$W/outA/d" "$W/outA/link"
+say "way A left in outA: $(ls -A "$W/outA" | tr '\n' ' ')"
+touch "$W/A.checked"
+await C1
+owners "$W/outC" "way C after the runner's chown"
+try "way C after the runner's chown, agent deletes d/f" rm -f "$W/outC/d/f"
+touch "$W/C1.checked"
+await C2
+owners "$W/outC" "way C after the sudo chown"
+try "way C after the sudo chown, agent deletes d and link" rm -rf "$W/outC/d" "$W/outC/link"
+say "way C left in outC: $(ls -A "$W/outC" | tr '\n' ' ')"
+`
+
+// probeRootOwnedHandBack records whether files that an inner container writes as root
+// into the workspace can be handed back to the agent's user: from inside the agent's
+// container with docker exec as its root (way A), and from this machine as the test's
+// user and with sudo (way C). It logs facts on lines that start with "owner probe", and
+// fails only when the set-up does not finish.
+func probeRootOwnedHandBack(t *testing.T, command, helper, image, rt string) {
+	dir, err := os.MkdirTemp("", "owner-probe-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Registered before the enclosure's own clean-up, so it runs after the container
+	// is gone. Files of another user's stay unless sudo hands them back first.
+	t.Cleanup(func() {
+		if out, err := exec.Command("sudo", "-n", "chown", "-hR", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()), dir).CombinedOutput(); err != nil {
+			t.Logf("owner probe clean-up: sudo chown: %v: %s", err, out)
+		}
+		if err := os.RemoveAll(dir); err != nil {
+			t.Logf("owner probe clean-up: %v", err)
+		}
+	})
+	if err := os.Chmod(dir, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	logf := func(format string, args ...any) { t.Logf("owner probe host: "+format, args...) }
+	run := func(name string, args ...string) string {
+		out, err := exec.Command(name, args...).CombinedOutput()
+		s := strings.TrimSpace(string(out))
+		if err != nil {
+			return fmt.Sprintf("failed: %v: %s", err, s)
+		}
+		return "ok: " + s
+	}
+	owner := func(p string) string {
+		info, err := os.Lstat(p)
+		if err != nil {
+			return err.Error()
+		}
+		st, ok := info.Sys().(*syscall.Stat_t)
+		if !ok {
+			return fmt.Sprintf("no owner in %T", info.Sys())
+		}
+		return fmt.Sprintf("%d:%d %v", st.Uid, st.Gid, info.Mode())
+	}
+	owners := func(folder, label string) {
+		for _, p := range []string{folder, folder + "/d", folder + "/d/f", folder + "/link"} {
+			logf("%s: owner on the host of %s: %s", label, strings.TrimPrefix(p, dir+"/"), owner(filepath.Join(dir, p)))
+		}
+	}
+	logf("test user %d:%d", os.Getuid(), os.Getgid())
+	logf("kernel: %s", run("uname", "-r"))
+	logf("sysbox-runc --version: %s", run("sysbox-runc", "--version"))
+
+	r := startEnclosureWith(t, command, helper, wall.Request{Image: image, Runtime: rt, Docker: true}, dir,
+		[]wall.Mount{{Path: dir}}, "-c", "W='"+dir+"'\n"+ownerProbeAgent)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+	defer cancel()
+	wait := r.start(ctx, t)
+	done := make(chan string, 1)
+	go func() { done <- wait() }()
+	var out string
+	ended := false
+	// await waits up to five minutes for the agent's marker name, and reports false when
+	// the agent ended or the time ran out first.
+	await := func(name string) bool {
+		deadline := time.Now().Add(5 * time.Minute)
+		for time.Now().Before(deadline) {
+			if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
+				return true
+			}
+			select {
+			case out = <-done:
+				ended = true
+				return false
+			case <-time.After(time.Second):
+			}
+		}
+		return false
+	}
+	mark := func(name string) {
+		if err := os.WriteFile(filepath.Join(dir, name), nil, 0o644); err != nil {
+			t.Errorf("owner probe: marker %s: %v", name, err)
+		}
+	}
+	defer func() {
+		if !ended {
+			cancel()
+			out = <-done
+		}
+		t.Logf("the agent printed:\n%s", out)
+	}()
+
+	if !await("written.done") {
+		t.Errorf("owner probe: the agent did not write outA and outC (set-up)")
+		return
+	}
+	b, _ := os.ReadFile(filepath.Join(dir, "written.done"))
+	agent := strings.TrimSpace(string(b))
+	logf("the agent's uid:gid inside: %s", agent)
+	logf("the workspace: %s; ref, which the agent wrote: %s", owner(dir), owner(filepath.Join(dir, "ref")))
+	pid := strings.TrimPrefix(run(command, "inspect", "--format", "{{.State.Pid}}", r.container), "ok: ")
+	logf("the agent container's pid on the host: %s", pid)
+	for _, m := range []string{"uid_map", "gid_map"} {
+		b, err := os.ReadFile("/proc/" + pid + "/" + m)
+		s := strings.Join(strings.Fields(string(b)), " ")
+		if err != nil {
+			s = run("sudo", "-n", "cat", "/proc/"+pid+"/"+m)
+		}
+		logf("%s of the agent container: %s", m, s)
+	}
+	mountinfo := run("sudo", "-n", "cat", "/proc/"+pid+"/mountinfo")
+	for _, l := range strings.Split(mountinfo, "\n") {
+		if strings.Contains(l, " "+dir+" ") {
+			logf("mountinfo of the agent container for the workspace: %s", l)
+		}
+	}
+	logf("findmnt on the host in the agent container's mounts: %s", run("sudo", "-n", "findmnt", "-N", pid, "-n", "-o", "TARGET,FSTYPE,OPTIONS,VFS-OPTIONS", dir))
+	owners("outA", "way A after the inner write")
+	owners("outC", "way C after the inner write")
+
+	// Way A: the agent container's root hands the files back, as a filter inside would.
+	a := filepath.Join(dir, "outA")
+	logf("way A: files of uid 0 inside: %s", run(command, "exec", "-u", "0", r.container, "find", a, "-user", "0"))
+	logf("way A: find -user 0 -exec chown -h %s: %s", agent, run(command, "exec", "-u", "0", r.container,
+		"find", a, "-user", "0", "-exec", "chown", "-h", agent, "{}", "+"))
+	logf("way A: owners inside after: %s", run(command, "exec", "-u", "0", r.container, "sh", "-c",
+		"stat -c '%u:%g %n' "+a+" "+a+"/d "+a+"/d/f "+a+"/link"))
+	owners("outA", "way A after the chown inside")
+	mark("A.done")
+	if !await("A.checked") {
+		t.Errorf("owner probe: the agent did not check way A")
+		return
+	}
+
+	// Way C: this machine hands the files back to the owner, on this machine, of the file
+	// the agent wrote.
+	ref, err := os.Lstat(filepath.Join(dir, "ref"))
+	if err != nil {
+		t.Errorf("owner probe: ref: %v", err)
+		return
+	}
+	st := ref.Sys().(*syscall.Stat_t)
+	to := fmt.Sprintf("%d:%d", st.Uid, st.Gid)
+	c := filepath.Join(dir, "outC")
+	paths := []string{c + "/d", c + "/d/f", c + "/link"}
+	logf("way C: the runner's chown -h %s: %s", to, run("chown", append([]string{"-h", to}, paths...)...))
+	owners("outC", "way C after the runner's chown")
+	mark("C1.done")
+	if !await("C1.checked") {
+		t.Errorf("owner probe: the agent did not check way C after the runner's chown")
+		return
+	}
+	logf("way C: sudo chown -h %s: %s", to, run("sudo", append([]string{"-n", "chown", "-h", to}, paths...)...))
+	owners("outC", "way C after the sudo chown")
+	mark("C2.done")
+	out, ended = <-done, true
+	owners("outC", "way C after the agent's delete")
+	owners("outA", "way A after the agent's delete")
 }
 
 // procAddr is an address and port of /proc/net/tcp6, written host:port: the address as

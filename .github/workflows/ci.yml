@@ -437,7 +437,7 @@ jobs:
     # the machine, as a node's owner installs it.
     runs-on: ubuntu-latest
     env:
-      SYSBOX_VERSION: 0.7.1
+      SYSBOX_VERSION: 0.7.2
     steps:
       - uses: actions/checkout@v7
 
