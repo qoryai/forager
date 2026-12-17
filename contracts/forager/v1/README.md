@@ -1802,11 +1802,20 @@ only GET or HEAD here, with no method-override header.` A `TRACE` or `TRACK` get
 (§Credentials, The answer). Sessions, host work and the setup without `Unprivileged` get
 the credential as without `steps`.
 
+A step's `GET` or `HEAD` with a query parameter named `scope`, in any case and with any
+suffix, such as `scope[]`, gets the credential only when each scope is
+`repository:<name>:pull`. Scopes may be separated by spaces. A registry's token
+request has this form, so a step can get a pull token and nothing more. For a
+registry, give the credential `basic` auth on its token host, with `paths` that cover
+only the token path, such as `/token`: on `/v2/*` it would replace the step's bearer
+token. A step's request with another scope, such as `repository:app:push`,
+`repository:app:*` or `registry:catalog:*`, an empty one, or with `offline_token`,
+passes with no credential, and the registry answers `401`. Give steps a pull-only
+credential.
+
 The token's scope is the limit: a step can do everything the token allows with a `GET`
-on the credential's hosts and paths, and a `GET` of a token endpoint can return a new
-token, which the proxy does not replace in the answer. Store a token that can only read
-packages, and leave the host's login and token endpoints out of the paths. Paths never
-match the query string.
+on the credential's hosts and paths. Store a token that can only read packages, and
+leave the host's login endpoint out of the paths. Paths never match the query string.
 
 Each of these is `run_configuration_invalid`, with the credential's name in `names`:
 `steps` with a value other than `read`, on an API credential, or with an `apply` item
