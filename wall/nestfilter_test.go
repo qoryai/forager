@@ -564,6 +564,41 @@ func TestNestFilterLeavesWhatRunningContainersUse(t *testing.T) {
 	if got := h.take(); got != "pgdata-rw skip " {
 		t.Errorf("db started again and ended: handed back %q, want pgdata", got)
 	}
+
+	// A container created and not started uses nothing; it is handed back when removed.
+	createIn(t, f, "idle", ".")
+	createIn(t, f, "run", ".")
+	f.event("start", "run")
+	<-f.ended("run")
+	if got := h.take(); got != ".-rw skip " {
+		t.Errorf("run ended while idle was not started: handed back %q, want the working folder", got)
+	}
+	f.event("destroy", "idle")
+	for i := 0; i < 200 && f.ended("idle") != nil; i++ {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if got := h.take(); got != ".-rw skip " {
+		t.Errorf("idle removed: handed back %q, want the working folder once", got)
+	}
+
+	// The answer to a start marks the container running before the daemon's event,
+	// unless the event of its end came first.
+	createIn(t, f, "quick", "q")
+	createIn(t, f, "late", "q/sub")
+	f.startedSince(waitOf{"quick", 0})
+	<-f.ended("late")
+	if got := h.take(); got != "" {
+		t.Errorf("late ended while quick runs: handed back %q, want nothing", got)
+	}
+	<-f.ended("quick")
+	h.take()
+	f.startedSince(waitOf{"quick", 0})
+	f.mu.Lock()
+	running := f.containers["quick"].running
+	f.mu.Unlock()
+	if running {
+		t.Errorf("the answer to a start that came after the end marked quick running")
+	}
 }
 
 // TestNestFilterHandsBackOnARemoval pins that a container removed without an end, such

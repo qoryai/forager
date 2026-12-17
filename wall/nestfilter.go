@@ -158,7 +158,9 @@ type nestFilter struct {
 // nestContainer is a container the filter made binds for.
 type nestContainer struct {
 	binds *bindsMade
-	// running is set from the container's create or start until it ends.
+	// owed is set from the container's create or start until its hand-back starts.
+	owed bool
+	// running is set from the container's start until it ends.
 	running bool
 	// exits counts the times it ended.
 	exits int
@@ -618,7 +620,8 @@ type bindsKey struct{}
 // waitOf.
 type waitKey struct{}
 
-// waitOf is a wait for the container id, sent when it had ended exits times.
+// waitOf is a wait for, or a start of, the container id, sent when it had ended exits
+// times.
 type waitOf struct {
 	id    string
 	exits int
@@ -642,8 +645,18 @@ func (f *nestFilter) created(resp *http.Response, made *bindsMade) error {
 	if f.containers == nil {
 		f.containers = map[string]*nestContainer{}
 	}
-	f.containers[c.ID] = &nestContainer{binds: made, running: true}
+	f.containers[c.ID] = &nestContainer{binds: made, owed: true}
 	return nil
+}
+
+// started records that the container id started: it uses its binds, and owes a
+// hand-back when it ends.
+func (f *nestFilter) started(id string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if c := f.containers[id]; c != nil {
+		c.owed, c.running = true, true
+	}
 }
 
 // within reports whether rel is the path in or lies in it, both paths in the working
@@ -670,20 +683,35 @@ func handBackSkip(rel string, inUse []string) (skip []string, all bool) {
 	return skip, false
 }
 
+// startedSince is [nestFilter.started] for the answer to a start, s, unless the
+// container ended since s was sent: then the event of its end came first.
+func (f *nestFilter) startedSince(s waitOf) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if c := f.containers[s.id]; c != nil && c.exits == s.exits {
+		c.owed, c.running = true, true
+	}
+}
+
 // ended records that the container id ended and starts the hand-back of its binds,
 // once for each end. It returns a channel that is closed when that hand-back is done,
 // or nil when the filter made no binds for id.
 func (f *nestFilter) ended(id string) <-chan struct{} {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	return f.endedLocked(id)
+}
+
+// endedLocked is [nestFilter.ended] with f.mu held.
+func (f *nestFilter) endedLocked(id string) <-chan struct{} {
 	c := f.containers[id]
 	if c == nil {
 		return nil
 	}
-	if !c.running {
+	if !c.owed {
 		return c.handed
 	}
-	c.running, c.exits, c.handed = false, c.exits+1, make(chan struct{})
+	c.owed, c.running, c.exits, c.handed = false, false, c.exits+1, make(chan struct{})
 	var inUse []string
 	for other, o := range f.containers {
 		if other != id && o.running {
@@ -716,26 +744,21 @@ func (f *nestFilter) ended(id string) <-chan struct{} {
 // since w was sent, it returns the channel of that hand-back and starts none.
 func (f *nestFilter) endedSince(w waitOf) <-chan struct{} {
 	f.mu.Lock()
+	defer f.mu.Unlock()
 	if c := f.containers[w.id]; c != nil && c.exits > w.exits {
-		f.mu.Unlock()
 		return c.handed
 	}
-	f.mu.Unlock()
-	return f.ended(w.id)
+	return f.endedLocked(w.id)
 }
 
 // event follows an event of the daemon's for the container id, in the order the daemon
-// sent them; each may come twice. A container that starts again uses its binds again.
+// sent them; each may come twice. A container that starts uses its binds.
 // One that ends hands them back. One that is removed hands them back if it did not end,
 // such as one that never started, and then its binds are removed.
 func (f *nestFilter) event(action, id string) {
 	switch action {
 	case "start":
-		f.mu.Lock()
-		if c := f.containers[id]; c != nil {
-			c.running = true
-		}
-		f.mu.Unlock()
+		f.started(id)
 	case "die":
 		f.ended(id)
 	case "destroy":
@@ -834,16 +857,21 @@ func (b *heldBody) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// waitedFor is the container a request waits for, POST /containers/{id}/wait, or "".
-// shortcut: a wait by the container's name or a prefix of its ID is not held; docker run
-// and docker compose run wait by the full ID. Resolve names when a client waits by one.
-func waitedFor(method, p string) string {
+// containerRequest is the container of a request POST /containers/{id}/<action>, or "".
+// shortcut: a start or wait by the container's name or a prefix of its ID is not
+// followed; docker run and docker compose run use the full ID. Resolve names when a
+// client uses one.
+func containerRequest(method, p, action string) string {
 	parts := strings.Split(strings.TrimPrefix(apiPath(p), "/"), "/")
-	if !strings.EqualFold(method, http.MethodPost) || len(parts) != 3 || parts[0] != "containers" || parts[2] != "wait" {
+	if !strings.EqualFold(method, http.MethodPost) || len(parts) != 3 || parts[0] != "containers" || parts[2] != action {
 		return ""
 	}
 	return parts[1]
 }
+
+// startKey carries, in the context of a start of a container the filter made binds for,
+// a waitOf: its ID and the times it had ended when the start was sent.
+type startKey struct{}
 
 // handler is the filter's HTTP handler: it refuses a request with 403 and a message,
 // and passes on every other to the daemon's socket, the upgraded streams of attach,
@@ -869,6 +897,11 @@ func (f *nestFilter) handler(daemon string, logger *log.Logger) http.Handler {
 		},
 		FlushInterval: -1,
 		ModifyResponse: func(resp *http.Response) error {
+			// The container uses its binds from the answer to its start on, before the
+			// daemon's event of the start comes.
+			if s, ok := resp.Request.Context().Value(startKey{}).(waitOf); ok && resp.StatusCode < 300 {
+				f.startedSince(s)
+			}
 			if w, ok := resp.Request.Context().Value(waitKey{}).(waitOf); ok && resp.StatusCode == http.StatusOK {
 				resp.Body = &heldBody{ReadCloser: resp.Body, hold: func() {
 					if done := f.endedSince(w); done != nil {
@@ -917,13 +950,14 @@ func (f *nestFilter) handler(daemon string, logger *log.Logger) http.Handler {
 		if m != nil {
 			r = r.WithContext(context.WithValue(r.Context(), bindsKey{}, m))
 		}
-		if id := waitedFor(r.Method, r.URL.Path); id != "" {
-			f.mu.Lock()
-			if c := f.containers[id]; c != nil {
-				r = r.WithContext(context.WithValue(r.Context(), waitKey{}, waitOf{id, c.exits}))
-			}
-			f.mu.Unlock()
+		f.mu.Lock()
+		if id := containerRequest(r.Method, r.URL.Path, "wait"); f.containers[id] != nil {
+			r = r.WithContext(context.WithValue(r.Context(), waitKey{}, waitOf{id, f.containers[id].exits}))
 		}
+		if id := containerRequest(r.Method, r.URL.Path, "start"); f.containers[id] != nil {
+			r = r.WithContext(context.WithValue(r.Context(), startKey{}, waitOf{id, f.containers[id].exits}))
+		}
+		f.mu.Unlock()
 		proxy.ServeHTTP(w, r)
 	})
 }

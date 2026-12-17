@@ -8374,7 +8374,7 @@ as `qory: --privileged is not allowed in this session`:
   the container's HostConfig;
 - a body of a create of a container, exec, volume or network that has an object key
   that is not ASCII, or a key twice in one object, exactly or in another case, at any
-  depth, `Labels` included. The daemon matches keys whatever their case, `ſ` as `s`
+  depth, `Labels`, `Volumes` and `Tmpfs` included. The daemon matches keys whatever their case, `ſ` as `s`
   included, and reads a second key for one field as well, so such a key could carry a
   value the filter did not check. The filter passes on the body as it read and checked it, encoded again.
 

@@ -1382,7 +1382,8 @@ It refuses:
 - `docker build --network=host`; BuildKit grants no build the host's network either;
 - the plugin, swarm, service, node, task, secret and config endpoints;
 - in the API: a body on a container's start, and a request body with a key that is not
-  ASCII or a key twice in one object, also in another case, `Labels` included.
+  ASCII or a key twice in one object, also in another case, `Labels`, `Volumes` and
+  `Tmpfs` included, so `--tmpfs /données`, or `-v /data -v /Data`, is refused.
 
 The filter checks a create's HostConfig fields at the top level of its body too, and
 passes on each body it checks as it read it, encoded again.
