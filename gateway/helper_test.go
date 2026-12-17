@@ -1,7 +1,6 @@
 package gateway_test
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -577,19 +576,19 @@ type recorded struct {
 	Data     map[string]any `json:"data"`
 }
 
+// readLines decodes the complete lines of file. A last line with no newline is left
+// out: a test that polls the record may read it while the gateway still writes it.
 func readLines(t *testing.T, file string) []recorded {
 	t.Helper()
-	f, err := os.Open(file)
+	b, err := os.ReadFile(file)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer f.Close()
+	b = b[:bytes.LastIndexByte(b, '\n')+1]
 	var out []recorded
-	sc := bufio.NewScanner(f)
-	sc.Buffer(nil, 4<<20)
-	for sc.Scan() {
+	for line := range bytes.Lines(b) {
 		var r recorded
-		if err := json.Unmarshal(sc.Bytes(), &r); err != nil {
+		if err := json.Unmarshal(line, &r); err != nil {
 			t.Fatalf("%s: %v", file, err)
 		}
 		out = append(out, r)
