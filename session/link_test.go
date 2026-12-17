@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -350,14 +351,31 @@ func TestTheRunEndsWhenItIsClosed(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			sp, g := specGateway(t)
 			sleeps(&sp, 30*time.Second)
+			sp.Args = []string{"-c", "echo working; exec sleep 30"}
 			sp.StopGrace = time.Second
+			// The gateway answers from the batch with the runtime's first line on, so
+			// the run ends while the session runs, however long its start takes.
+			var running atomic.Bool
+			isRunning := func(evs []map[string]any) bool {
+				if hasLog(evs, "working") {
+					running.Store(true)
+				}
+				return running.Load()
+			}
 			if c.batch != nil {
-				g.OnBatch(func([]map[string]any) linktest.Reply { return *c.batch })
+				g.OnBatch(func(evs []map[string]any) linktest.Reply {
+					if isRunning(evs) {
+						return *c.batch
+					}
+					return linktest.Reply{Status: 200}
+				})
 			}
 			if c.reload != nil {
 				g.SetRunDigest("sha256=" + strings.Repeat("1", 64))
-				g.OnBatch(func([]map[string]any) linktest.Reply {
-					g.SetRunDigest("sha256=" + strings.Repeat("2", 64))
+				g.OnBatch(func(evs []map[string]any) linktest.Reply {
+					if isRunning(evs) {
+						g.SetRunDigest("sha256=" + strings.Repeat("2", 64))
+					}
 					return linktest.Reply{Status: 200}
 				})
 				g.OnReload(func(string) linktest.Reply { return *c.reload })

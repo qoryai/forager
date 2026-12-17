@@ -120,7 +120,7 @@ func furtherSetup(t *testing.T, o Options, h hosts, outside string) {
 			}
 			if o.Leftovers != nil {
 				after, err := o.Leftovers(runID)
-				if err != nil || !slices.Equal(after, before) {
+				if err != nil || !slices.Equal(slices.Sorted(slices.Values(after)), slices.Sorted(slices.Values(before))) {
 					t.Errorf("before the further setup the run had %q, and after its removal %q (%v)", before, after, err)
 				}
 			}

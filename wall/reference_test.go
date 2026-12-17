@@ -107,7 +107,7 @@ func TestDockerGivesAnImageByReferenceNestedDocker(t *testing.T) {
 	run := words(wrapped.Args)
 	for _, want := range []string{
 		"--runtime sysbox-runc --user 0:0 --security-opt no-new-privileges --init --mount type=volume,dst=/var/lib/docker",
-		"--pull=never --entrypoint /qory/qory " + byReference + " nest --user 1000:1000 -- claude",
+		"--pull=never --entrypoint /qory/qory " + byReference + " nest --dir /work --user 1000:1000 -- claude",
 	} {
 		if !strings.Contains(run, want) {
 			t.Errorf("the agent's command lacks %q:\n%s", want, run)

@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/qoryai/forager/accesskey"
 )
@@ -43,26 +44,53 @@ const nestWait = 2 * 60
 
 // Nest is the program that starts an enclosure with a Docker of the agent's own. It
 // runs as the enclosure's root, which the runtime maps to a user of the machine's that
-// is not root: it starts dockerd on [NestSocket] alone, in a session of its own so the
-// terminal's signals do not reach it, with its socket in the agent's group and none of
-// the run's environment but the proxy; waits until the daemon answers; writes the
-// agent's docker configuration, which sets the proxy for the containers the agent
-// starts by its address, since they do not resolve its name; then drops every
-// capability, the bounding set included, becomes the agent's user and executes the
-// launch with the run's environment. The session starts every walled launch through
-// the helper's exec, session.Exec, so the process that waits for the runtime and
-// measures the enclosure runs as the agent's user, with no capability. It returns
-// only on an error.
+// is not root: it starts dockerd on a socket of root's alone, in a session of its own so
+// the terminal's signals do not reach it, with none of the run's environment but the
+// proxy, and with BuildKit granting no build the host's network; starts the filter on
+// [NestSocket], the only socket the agent reaches, in the agent's group with mode 0660;
+// waits until the daemon answers through the filter; writes the agent's docker
+// configuration, which sets the proxy for the containers the agent starts by its
+// address, since they do not resolve its name; then starts the launch as the agent's
+// user, with the run's environment and no capability, the bounding set included. Nest
+// stays the launch's parent, as root, which the agent cannot signal or trace: it passes
+// on the signals docker-init passes on, and when the launch ends it has the filter stop
+// the containers the agent left running and hand back their binds, then exits with the
+// launch's status. The session starts every walled launch through the helper's exec,
+// session.Exec, so the process that waits for the runtime and measures the enclosure
+// runs as the agent's user, with no capability. It returns only on an error.
 //
-// Its arguments are --user, uid:gid or a name of the image's, then -- and the launch.
-// The caller's binary runs it in a hidden mode, as it runs [Relay].
+// The filter passes a request on to the daemon only when the session allows it: no
+// privileged container or exec, no namespace of the host's, no added capability, device,
+// security option or other runtime, and no bind but of a path in the working folder,
+// read-only when it is or holds a read-only path. The filter binds each such path itself,
+// opened without following a symbolic link, and the daemon gets that bind in its place.
+// When a container the agent started ends, the filter gives the agent's user and group
+// every entry in those binds that another user or group owns. When the launch ends, the
+// filter stops the containers that still run, each with 3 seconds before the daemon kills
+// it, and hands back their binds before the enclosure ends.
 //
-// The app container, session.Run.StartApp's, starts it with more arguments before --:
-// --hold, the file it waits for before the launch; --own, the folder it gives to the
-// agent's user then, without following a link; and --pull, once per image. It pulls
-// each image through the daemon, stops the daemon and its containerd and starts the
-// daemon again, so no process keeps a registry's token, writes the pulls' results to
-// /run/qory/app/pulled, and waits for the --hold file before it starts the launch. Three
+// With --no-daemon it starts no daemon or filter and writes no docker configuration: it
+// only drops every capability, becomes the agent's user and executes the launch. The
+// wall starts each container of a run under sysbox-runc that has no daemon that way,
+// since that runtime gives a container the full bounding set whatever the engine asks.
+//
+// Its arguments are --dir, the working folder, or --no-daemon, then --user, uid:gid or a
+// name of the image's, then -- and the launch. The caller's binary runs it in a hidden
+// mode, as it runs [Relay]; Nest starts the filter by running the same binary again,
+// with the arguments before Nest's and then --filter, --dir and the working folder, and
+// --owner and the agent's uid:gid, so the arguments the binary passes to Nest are the
+// last of its command line.
+//
+// The app container, session.Run.StartApp's, starts it with neither --dir nor
+// --no-daemon, and with more arguments before --: --hold, the file it waits for before
+// the launch; --own, the folder it gives to the agent's user then, without following a
+// link; and --pull, once per image. It starts dockerd on [NestSocket] itself, in the
+// agent's group with mode 0660, with no filter, since the container holds no place of
+// the machine's but read-only ones. It pulls each image through the daemon, stops the
+// daemon and its containerd and starts the daemon again, so no process keeps a
+// registry's token, writes the pulls' results to /run/qory/app/pulled, and waits for the
+// --hold file. It then drops every capability, becomes the agent's user and executes the
+// launch, as with --no-daemon, but with the agent's docker configuration. Three
 // more forms serve the host's docker exec into that container, each the whole argument
 // list: --wait file prints the file once it exists; --dial host:port returns once a
 // connection to that address opens; and --pull image, once per image, pulls each
@@ -71,6 +99,19 @@ const nestWait = 2 * 60
 //
 // Experimental: see contracts/forager/v1/README.md §The wall.
 func Nest(args []string) error {
+	if len(args) == 5 && args[0] == "--filter" && args[1] == "--dir" && args[3] == "--owner" {
+		dir, err := workingFolder(args[2])
+		if err != nil {
+			return err
+		}
+		u, g, ok := strings.Cut(args[4], ":")
+		uid, err1 := strconv.Atoi(u)
+		gid, err2 := strconv.Atoi(g)
+		if !ok || err1 != nil || err2 != nil || uid <= 0 || gid <= 0 {
+			return fmt.Errorf("nest: the filter's owner %s is not uid:gid of a user that is not root", accesskey.ShownValue(args[4], false))
+		}
+		return nestServe(dir, nestOwner{uid, gid})
+	}
 	n, err := parseNest(args)
 	if err != nil {
 		return err
@@ -82,12 +123,41 @@ func Nest(args []string) error {
 		return nestDial(n.dial)
 	case n.pullOnly:
 		return nestPullNow(n.pull)
+	case !n.daemon || n.hold != "":
+		return nest(n, nil)
 	}
-	return nest(n)
+	k := len(os.Args) - len(args)
+	if k < 1 || !slices.Equal(os.Args[k:], args) {
+		return errors.New("nest: its arguments are not the last of the command line, so it cannot start the filter")
+	}
+	filter := append(slices.Clone(os.Args[:k]), "--filter", "--dir", n.dir)
+	return nest(n, filter)
 }
+
+// nestForwarded are the signals nest passes on to the launch: those docker-init passes
+// on, as session.Exec does.
+var nestForwarded = []os.Signal{
+	syscall.SIGHUP, syscall.SIGINT, syscall.SIGQUIT, syscall.SIGABRT, syscall.SIGUSR1, syscall.SIGUSR2, syscall.SIGALRM,
+	syscall.SIGTERM, syscall.SIGCONT, syscall.SIGTSTP, syscall.SIGTTIN, syscall.SIGTTOU, syscall.SIGWINCH,
+}
+
+// nestExitCode is the status nest exits with for the launch's, ws: the launch's exit
+// code, or 128 and the signal that ended it, as docker-init gives.
+func nestExitCode(ws syscall.WaitStatus) int {
+	if ws.Signaled() {
+		return 128 + int(ws.Signal())
+	}
+	return ws.ExitStatus()
+}
+
+// noDaemon is the argument that makes [Nest] start no daemon.
+const noDaemon = "--no-daemon"
 
 // nestArgs are Nest's arguments, read.
 type nestArgs struct {
+	// daemon is false with --no-daemon; dir is --dir, the working folder.
+	daemon bool
+	dir    string
 	// user is --user, argv the launch after --.
 	user string
 	argv []string
@@ -101,11 +171,11 @@ type nestArgs struct {
 }
 
 // errNestArgs is the error of arguments Nest does not take.
-var errNestArgs = errors.New("nest: want --user uid:gid [--hold file --own dir [--pull image]...] -- command [args], --wait file, --dial host:port or --pull image [--pull image]...")
+var errNestArgs = errors.New("nest: want --dir folder or --no-daemon, then --user uid:gid -- command [args]; --user uid:gid --hold file --own dir [--pull image]... -- command [args]; --wait file; --dial host:port; or --pull image [--pull image]...")
 
 // parseNest reads Nest's arguments.
 func parseNest(args []string) (nestArgs, error) {
-	var n nestArgs
+	n := nestArgs{daemon: true}
 	if len(args) == 2 && args[1] != "" {
 		switch args[0] {
 		case "--wait":
@@ -116,9 +186,21 @@ func parseNest(args []string) (nestArgs, error) {
 			return n, nil
 		}
 	}
+	switch {
+	case len(args) > 0 && args[0] == noDaemon:
+		n.daemon, args = false, args[1:]
+	case len(args) > 1 && args[0] == "--dir":
+		dir, err := workingFolder(args[1])
+		if err != nil {
+			return nestArgs{}, err
+		}
+		n.dir, args = dir, args[2:]
+	}
+	// The app container's form alone has neither the working folder nor --no-daemon.
+	app := n.daemon && n.dir == ""
 	for i := 0; i < len(args); i += 2 {
 		if args[i] == "--" {
-			if n.user == "" || i+1 >= len(args) || args[i+1] == "" || (n.hold == "") != (n.own == "") || len(n.pull) > 0 && n.hold == "" {
+			if n.user == "" || i+1 >= len(args) || args[i+1] == "" || (n.hold == "") != (n.own == "") || len(n.pull) > 0 && n.hold == "" || app != (n.hold != "") {
 				return nestArgs{}, errNestArgs
 			}
 			n.argv = args[i+1:]
@@ -141,11 +223,19 @@ func parseNest(args []string) (nestArgs, error) {
 			return nestArgs{}, errNestArgs
 		}
 	}
-	if n.user == "" && n.hold == "" && n.own == "" && len(n.pull) > 0 {
+	if app && n.user == "" && n.hold == "" && n.own == "" && len(n.pull) > 0 {
 		n.pullOnly = true
 		return n, nil
 	}
 	return nestArgs{}, errNestArgs
+}
+
+// workingFolder checks the working folder: an absolute, clean path that is not /.
+func workingFolder(dir string) (string, error) {
+	if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir || dir == "/" {
+		return "", fmt.Errorf("nest: the working folder %s is not an absolute path below /", accesskey.ShownValue(dir, false))
+	}
+	return dir, nil
 }
 
 // userNamespaced reports whether a uid_map, /proc/self/uid_map's content, maps the

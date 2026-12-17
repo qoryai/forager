@@ -411,9 +411,9 @@ forwarder unanswered; one the forwarder took before the swap keeps its mark. Ste
 follow one another share one restart.
 
 The step container itself is a container of the run's image on the inside network, under
-the engine's default runtime, as the wall's user with the hardening of After's container,
-no hook socket, no nested Docker daemon and no token. In a run with nested Docker it has
-no root and no store volume. The Docker adapter creates it with `docker create`, attaches
+the engine's default runtime, as the wall's user with every capability dropped and
+`no-new-privileges`, no hook socket, no nested Docker daemon and no token. In a run with
+nested Docker it has no root and no store volume. The Docker adapter creates it with `docker create`, attaches
 with `docker start --attach`, stops it with `docker stop -t 5`, reads its exit status and
 `OOMKilled` with `docker inspect`, and removes it with `docker rm --force`.
 
@@ -528,8 +528,8 @@ up in its parent, so two binds of one root are allowed.
     workspace inside or the session's directory, are `mount_target_conflict`. For a run
     whose image is named by its reference, the workspace inside is `/workspace`.
 
-  Under nested Docker these rules are unverified: the enclosure's root, which the agent
-  reaches through the inner Docker daemon, may remount a read-only place writable.
+  Under nested Docker, the filter on the inner daemon's socket keeps these rules for the
+  containers the agent starts: see [Nested Docker](#nested-docker).
 - **Links on the way to a target.** The engine follows a symbolic link when it binds,
   so a link could move a bind over another mount or over `/qory`:
   - A symbolic link on this machine among the names from a place's path down to a place
@@ -922,7 +922,11 @@ The helper is the caller's binary:
 - It runs there as the hook forwarder.
 - It runs there as `session.Exec`, which starts the runtime and waits for it.
 - For a session with nested Docker, it also runs as `wall.Nest`. That starts the
-  daemon inside, then becomes the agent's user and executes `session.Exec`.
+  daemon inside and the filter on its socket, then starts `session.Exec` as the
+  agent's user and stays its parent until it ends.
+- Under `sysbox-runc` without nested Docker, it runs as `wall.Nest` with
+  `--no-daemon`. That drops every capability, becomes the wall's user and executes
+  the launch.
 
 So the wall needs no separate image.
 
@@ -996,9 +1000,8 @@ can write it can add files beside `hooks.json`, such as `/etc/codex/config.toml`
 The case "a read-only file at /etc/codex/hooks.json stays as it is" of the
 [conformance suite](../e2e/docker_test.go) checks this against Docker, with the file
 at mode `0666` on the node, so the read-only bind alone stops a write. Under nested
-Docker this is unverified, as for every mount at a target
-([Mounts at a target](#no-bind-from-a-place-an-agent-can-change)), and the agent can
-replace the file through the daemon ([Nested Docker](#nested-docker)).
+Docker the filter on the inner daemon's socket refuses a container that binds the file
+or the folder above it ([Nested Docker](#nested-docker)).
 
 ### The measure of the enclosure
 
@@ -1237,7 +1240,7 @@ if err := run.RemoveSetup(ctx); err != nil {
 - `Setup` writes the `image` step when no step fetched the image yet, the `wall` step
   `start the setup container`, and a `setup` step for each command, with its output and
   exit status.
-- The setup container runs as the wall's user, with no capability, and reaches only the
+- The setup container's commands run as the wall's user, with no capability, and it reaches only the
   relay. It gets the working folder, writable, and the helper and the run's bundle,
   read-only: no home, run directory, hook socket or engine socket. It gets no host
   proxy's URL or password.
@@ -1313,8 +1316,8 @@ err = run.RemoveFurtherSetup(ctx, "verify-3")
 *Experimental.* In an image with `Docker`, a session with `SessionSpec.Docker` gets
 nested Docker: a Docker daemon inside its agent's container, separate from the
 machine's. The daemon is the session's and ends with it. A session without `Docker`
-gets none, and its agent's container starts as the wall's user, with no capability,
-no daemon and no daemon socket. A join with `Docker` in a run
+gets none: its agent has no capability, no daemon and no daemon socket. A join with
+`Docker` in a run
 whose image has no Docker is refused before its join request with
 `image_without_docker`, and writes nothing.
 
@@ -1323,6 +1326,13 @@ whose image has no Docker is refused before its join request with
 - The enclosure's root is then a user of the machine's that is not root.
 - The agent is not root.
 - `wall.Nest` refuses a runtime that maps the enclosure's root to the machine's.
+- Under `sysbox-runc`, with or without Docker, the agent's container of a session
+  without `Docker`, After's container, the setup container and each setup command start
+  as the enclosure's root, since `sysbox-runc` gives a container the full bounding set
+  whatever `--cap-drop ALL` asks. `wall.Nest` with `--no-daemon` drops every
+  capability, the bounding set included, becomes the wall's user and starts the
+  command, with no daemon. `HOME` is the one the wall's user gets. A Docker wall under
+  `sysbox-runc` needs `NestArgs`, also without Docker.
 - `wall.Nest` starts `dockerd`, and the daemon starts `containerd`, `runc` and
   `iptables`, from the image's system directories, `/usr/local/sbin`, `/usr/local/bin`,
   `/usr/sbin`, `/usr/bin`, `/sbin` and `/bin`: these are the daemon's `PATH`.
@@ -1356,12 +1366,57 @@ the mounts the run lists as the machine's root. It has not been verified. So:
 - the option may change;
 - a run that uses it mounts nothing the machine's root must protect.
 
-In a session with Docker, a read-only mount protects nothing from the agent. The agent
-reaches the daemon inside its container, and through it the agent can replace what is
-mounted read-only there. No test has tried this. The agent gets no secret and no network
-path from it: the relay's token and the session's table stay outside the container, and
-the network's limits sit outside it too. The files behind those mounts on the machine stay
-as they are.
+### The filter on the daemon's socket
+
+The agent reaches the daemon only through a filter that `wall.Nest` starts on
+`/var/run/docker.sock` as the enclosure's root. The daemon listens on
+`/run/qory/dockerd/docker.sock`, which only that root reaches, and reads its
+configuration from `/run/qory/dockerd/daemon.json`. The daemon does not read the
+image's `/etc/docker/daemon.json`. The filter refuses what would let a container the
+agent starts undo the wall's read-only places, with `403` and one line that the docker
+command prints:
+
+```
+$ docker run --privileged alpine true
+docker: Error response from daemon: qory: --privileged is not allowed in this session
+```
+
+It refuses:
+
+- a privileged container or `docker exec --privileged`;
+- `--pid`, `--network`, `--ipc`, `--uts`, `--userns` or `--cgroupns` set to `host`;
+- `--cap-add`, `--device`, `--gpus`, `--device-cgroup-rule`, `--security-opt`, a
+  `--runtime` other than `runc`, and `MaskedPaths` or `ReadonlyPaths` in the API;
+- a bind outside the working folder, a bind with `bind-recursive=disabled`, and a
+  read-write bind of a path that is read-only or holds a read-only path; bind such a
+  path with `:ro` or `readonly`;
+- a `--mount` type other than `bind`, `volume` and `tmpfs`, a volume driver other than
+  `local`, and any volume option;
+- a `docker network create --driver` other than `bridge`, such as `macvlan` or
+  `ipvlan`;
+- `docker build --network=host`; BuildKit grants no build the host's network either;
+- the plugin, swarm, service, node, task, secret and config endpoints;
+- in the API: a body on a container's start, and a request body with a key that is not
+  ASCII or a key twice in one object, also in another case, `Labels`, `Volumes` and
+  `Tmpfs` included, so `--tmpfs /données`, or `-v /data -v /Data`, is refused.
+
+The filter checks a create's HostConfig fields at the top level of its body too, and
+passes on each body it checks as it read it, encoded again.
+
+The filter opens each bind's source in the working folder without following a symbolic
+link and binds what it opened, so a link put in the source's place after the check
+changes nothing. For `-v`, it creates a missing source as the agent's, as Docker does;
+a `--mount` bind of a missing source is refused, as Docker refuses it. When a container
+the agent started ends, and again when it is removed, the filter gives the agent's user
+and group every entry in its binds that another user or group owns, such as files
+written as root or copied in with `docker cp`, so the agent can change and delete them
+once `docker run` returns. It leaves out what a container that still runs binds or
+takes with `--volumes-from`, such as a database's folder, until the last container that
+uses it ends. When the launch ends, the filter stops the containers that still run,
+such as after `docker compose up -d`, each with 3 seconds before the daemon kills it,
+and hands back their binds before the agent's container exits. The launch and this
+hand-back share the session's stop time, 10 seconds by default; what the wall removes
+after it, with `docker rm --force`, is not handed back.
 
 ## The app container
 
@@ -1395,6 +1450,8 @@ What to know:
 - An image gets the run's credential only when it is in `AppSpec.Pull` and the
   credential lists the image's registry host: `registry-1.docker.io` for a Docker Hub
   name. An image the app pulls later gets none.
+- The app reaches its daemon directly, with no filter: the container holds no place of
+  the machine but the helper, the bundle and the copies of `/etc/passwd` and `/etc/group`.
 - A step container has `qory-app` in `NO_PROXY` and `no_proxy` while the app runs.
 - `StartApp` is refused while a setup container runs. While the app runs, `Join`, a
   setup without `Unprivileged` and `SwitchImage` are refused: call `RemoveApp` first.

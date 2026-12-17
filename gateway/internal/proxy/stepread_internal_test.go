@@ -26,8 +26,8 @@ type stepReadRun struct {
 	keys []Credential
 }
 
-// stepHit is one request the origin got: its method, path and Authorization.
-type stepHit struct{ method, path, auth string }
+// stepHit is one request the origin got: its method, path, Authorization and query.
+type stepHit struct{ method, path, auth, query string }
 
 const (
 	stepSourceHost = "npm.example.com"
@@ -47,7 +47,7 @@ func newStepReadRun(t *testing.T) *stepReadRun {
 	s := &stepReadRun{stepRun: &stepRun{obs: &decisions{}}}
 	origin := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
-		s.got = append(s.got, stepHit{r.Method, r.URL.Path, r.Header.Get("Authorization")})
+		s.got = append(s.got, stepHit{r.Method, r.URL.Path, r.Header.Get("Authorization"), r.URL.RawQuery})
 		s.mu.Unlock()
 		// The origin sends back the value it got, which the proxy replaces.
 		io.WriteString(w, "got "+r.Header.Get("Authorization"))
@@ -231,6 +231,72 @@ func TestAStepOverrideToAStepReadHostGetsA403(t *testing.T) {
 	}
 	if n := s.hits(); n != 0 {
 		t.Fatalf("the origin got %d requests with an override header: %+v", n, s.got)
+	}
+}
+
+// TestAStepTokenRequestGetsAStepReadCredentialOnlyForPull pins that a step's GET or
+// HEAD to a path of a credential with StepRead gets the credential only when each scope
+// its query asks for is a pull of one repository: a push, *, any other action, a scope
+// that is not a repository's, an empty scope, a scope parameter in another case, encoded
+// or as scope[], and an offline_token each reach the origin with the step's
+// Authorization. A pair url.ParseQuery cannot read gets the credential but never
+// reaches the origin. A pull on a host the credential does not list gets none, and a
+// session's request with a push scope gets the credential as before.
+func TestAStepTokenRequestGetsAStepReadCredentialOnlyForPull(t *testing.T) {
+	s := newStepReadRun(t)
+	step := s.client(t, link.UnprivilegedLine(s.secret))
+	const token = "/npm/token?service=npm.example.com&"
+	for _, c := range []struct {
+		method, query string
+		credential    bool
+	}{
+		{http.MethodGet, "scope=repository:app:pull", true},
+		{http.MethodHead, "scope=repository:app:pull", true},
+		{http.MethodGet, "scope=repository:team/app:pull&scope=repository:base:pull", true},
+		{http.MethodGet, "scope=repository:app:pull+repository:base:pull", true},
+		{http.MethodGet, "account=reader", true},
+		{http.MethodGet, "scope=repository:app:push", false},
+		{http.MethodHead, "scope=repository:app:push", false},
+		{http.MethodGet, "scope=repository:app:pull,push", false},
+		{http.MethodGet, "scope=repository:app:*", false},
+		{http.MethodGet, "scope=repository:app:delete", false},
+		{http.MethodGet, "scope=repository:app:PULL", false},
+		{http.MethodGet, "scope=repository:app:pull&scope=repository:app:push", false},
+		{http.MethodGet, "scope=repository:app:pull%20repository:app:push", false},
+		{http.MethodGet, "scope=registry:catalog:*", false},
+		{http.MethodGet, "scope=repository(plugin):app:pull", false},
+		{http.MethodGet, "scope=repository:registry.example:5000/app:pull", false},
+		{http.MethodGet, "scope=repository::pull", false},
+		{http.MethodGet, "scope=", false},
+		{http.MethodGet, "Scope=repository:app:push", false},
+		{http.MethodGet, "sc%6Fpe=repository:app:push", false},
+		{http.MethodGet, "scope[]=repository:app:push", false},
+		{http.MethodGet, "scope=repository:app:pull&offline_token=true", false},
+	} {
+		target := "https://" + stepSourceHost + token + c.query
+		code, _ := stepSend(t, step, c.method, target, nil)
+		want, name := "Bearer stand-in", ""
+		if c.credential {
+			want, name = "Bearer "+stepSourceKey, "src"
+		}
+		if got := s.last(); code != http.StatusOK || got.method != c.method || got.auth != want {
+			t.Errorf("%s %s: %d, the origin got %+v", c.method, c.query, code, got)
+		}
+		if d := s.obs.at(-1); d.Credential != name || !d.Allowed {
+			t.Errorf("%s %s: the record %+v", c.method, c.query, d)
+		}
+	}
+	code, _ := stepSend(t, step, http.MethodGet, "https://"+stepSourceHost+token+"x=1;scope=repository:app:push", nil)
+	if got := s.last(); code != http.StatusOK || got.auth != "Bearer "+stepSourceKey || strings.Contains(got.query, "push") {
+		t.Errorf("a pair with a semicolon: %d, the origin got %+v", code, got)
+	}
+	code, _ = stepSend(t, step, http.MethodGet, "https://"+stepWorkHost+token+"scope=repository:app:pull", nil)
+	if got := s.last(); code != http.StatusOK || got.auth != "Bearer stand-in" {
+		t.Errorf("a pull on another host: %d, the origin got %+v", code, got)
+	}
+	code, _ = stepSend(t, s.client(t, link.RelayLine(s.secret)), http.MethodGet, "https://"+stepSourceHost+token+"scope=repository:app:push", nil)
+	if got := s.last(); code != http.StatusOK || got.auth != "Bearer "+stepSourceKey {
+		t.Errorf("a session's push scope: %d, the origin got %+v", code, got)
 	}
 }
 

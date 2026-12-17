@@ -227,6 +227,8 @@ func conform(t *testing.T, image, rt string, docker bool) {
 	t.Run("the agent's container runs no health check", func(t *testing.T) { agentRunsNoHealthCheck(t, command, helper, image, rt, docker) })
 	if docker {
 		t.Run("the inside network's IPv6 subnet is isolated", func(t *testing.T) { insideHasIsolatedIPv6(t, command, helper, image, rt) })
+		t.Run("the inner daemon's socket refuses the ways past a read-only bind", func(t *testing.T) { filterRefusesTheWaysPastAReadOnlyBind(t, command, helper, image, rt) })
+		t.Run("the agent uses nested Docker through the inner daemon's socket", func(t *testing.T) { filterPassesNormalUse(t, command, helper, image, rt) })
 	} else {
 		t.Run("no IPv6 inside but loopback's", func(t *testing.T) { insideHasNoIPv6(t, command, helper, image) })
 		t.Run("the wall finds an image held by its digest with its registry gone, and Pull fails", func(t *testing.T) { heldWithoutRegistry(t, command, helper, image) })

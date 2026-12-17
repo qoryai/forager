@@ -18,7 +18,7 @@ import (
 var dockerSessionScript = `
 if [ -e ` + wall.NestSocket + ` ]; then echo socket; else echo no-socket; fi
 for c in /proc/[0-9]*/comm; do read -r n < "$c" 2>/dev/null && [ "$n" = dockerd ] && echo dockerd; done
-grep -E '^(Cap(Inh|Prm|Eff|Bnd|Amb)|NoNewPrivs):' /proc/self/status
+` + capsScript + `
 if msg=$( (echo agent > ` + agentFile + `) 2>&1 ); then echo write-ok; else echo "write-failed: $msg"; fi
 `
 
@@ -60,18 +60,7 @@ func dockerPerSession(t *testing.T, o Options, h hosts, outside string) {
 		if !strings.Contains(out.String(), "no-socket\n") || strings.Contains(out.String(), "dockerd\n") {
 			t.Errorf("the session without Docker has a daemon or its socket:\n%s", out.String())
 		}
-		caps := 0
-		for _, l := range lines {
-			if name, value, ok := strings.Cut(l, ":"); ok && strings.HasPrefix(name, "Cap") {
-				caps++
-				if strings.Trim(strings.TrimSpace(value), "0") != "" {
-					t.Errorf("the session without Docker has %s", l)
-				}
-			}
-		}
-		if caps != 5 || !slices.ContainsFunc(lines, func(l string) bool { return slices.Equal(strings.Fields(l), []string{"NoNewPrivs:", "1"}) }) {
-			t.Errorf("the session without Docker printed %d capability lines, want 5, and NoNewPrivs 1:\n%s", caps, out.String())
-		}
+		noCapabilities(t, "the session without Docker", out.String())
 		if last := lines[len(lines)-1]; !strings.HasPrefix(last, "write-failed: ") || !strings.Contains(strings.ToLower(last), "read-only file system") {
 			t.Errorf("the write into the read-only workspace: %q; want a failure with %q", last, "Read-only file system")
 		}
@@ -90,4 +79,28 @@ func dockerPerSession(t *testing.T, o Options, h hosts, outside string) {
 			}
 		}
 	})
+}
+
+// capsScript prints the capability and NoNewPrivs lines of the status of the shell that
+// runs it.
+const capsScript = `grep -E '^(Cap(Inh|Prm|Eff|Bnd|Amb)|NoNewPrivs):' /proc/self/status`
+
+// noCapabilities checks out, which holds the lines of [capsScript]: five capability lines,
+// each of them empty, the bounding set included, and NoNewPrivs 1. who names the process
+// in the errors.
+func noCapabilities(t *testing.T, who, out string) {
+	t.Helper()
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	caps := 0
+	for _, l := range lines {
+		if name, value, ok := strings.Cut(l, ":"); ok && strings.HasPrefix(name, "Cap") {
+			caps++
+			if strings.Trim(strings.TrimSpace(value), "0") != "" {
+				t.Errorf("%s has %s", who, l)
+			}
+		}
+	}
+	if caps != 5 || !slices.ContainsFunc(lines, func(l string) bool { return slices.Equal(strings.Fields(l), []string{"NoNewPrivs:", "1"}) }) {
+		t.Errorf("%s printed %d capability lines, want 5, and NoNewPrivs 1:\n%s", who, caps, out)
+	}
 }

@@ -18,16 +18,22 @@ import (
 	"time"
 )
 
-// TestNestReadsItsArguments pins the shapes Nest takes: the user, then the launch after
-// --; the app container's --hold, --own and --pull before --; and the three whole forms
-// of the host's docker exec, --wait, --dial and --pull alone.
+// TestNestReadsItsArguments pins the shapes Nest takes: the working folder or
+// --no-daemon, the user, then the launch after --; the app container's --hold, --own and
+// --pull before --, with neither the working folder nor --no-daemon; and the three whole
+// forms of the host's docker exec, --wait, --dial and --pull alone. The working folder is
+// an absolute, clean path below /.
 func TestNestReadsItsArguments(t *testing.T) {
-	n, err := parseNest([]string{"--user", "1000:1000", "--", "claude", "-p", "hi"})
-	if err != nil || n.user != "1000:1000" || !slices.Equal(n.argv, []string{"claude", "-p", "hi"}) || n.hold != "" {
+	n, err := parseNest([]string{"--dir", "/workspace", "--user", "1000:1000", "--", "claude", "-p", "hi"})
+	if err != nil || !n.daemon || n.dir != "/workspace" || n.user != "1000:1000" || !slices.Equal(n.argv, []string{"claude", "-p", "hi"}) || n.hold != "" {
 		t.Errorf("got %+v %v", n, err)
 	}
+	n, err = parseNest([]string{"--no-daemon", "--user", "1000:1000", "--", "sh", "-c", "id"})
+	if err != nil || n.daemon || n.dir != "" || n.user != "1000:1000" || !slices.Equal(n.argv, []string{"sh", "-c", "id"}) {
+		t.Errorf("with --no-daemon: got %+v %v", n, err)
+	}
 	n, err = parseNest([]string{"--user", "1000:1000", "--own", "/workspace", "--hold", "/run/qory/app/start", "--pull", "redis:7", "--pull", "example.com/db@sha256:00", "--", "sh", "-c", "--pull x"})
-	if err != nil || n.own != "/workspace" || n.hold != "/run/qory/app/start" || !slices.Equal(n.pull, []string{"redis:7", "example.com/db@sha256:00"}) || !slices.Equal(n.argv, []string{"sh", "-c", "--pull x"}) {
+	if err != nil || !n.daemon || n.dir != "" || n.own != "/workspace" || n.hold != "/run/qory/app/start" || !slices.Equal(n.pull, []string{"redis:7", "example.com/db@sha256:00"}) || !slices.Equal(n.argv, []string{"sh", "-c", "--pull x"}) {
 		t.Errorf("the app container's: got %+v %v", n, err)
 	}
 	if n, err := parseNest([]string{"--wait", "/run/qory/app/pulled"}); err != nil || n.wait != "/run/qory/app/pulled" {
@@ -40,12 +46,24 @@ func TestNestReadsItsArguments(t *testing.T) {
 		t.Errorf("--pull alone: got %+v %v", n, err)
 	}
 	for _, args := range [][]string{
-		nil, {"--user", "1000"}, {"--user", "1000", "claude"}, {"--user", "1000", "--"}, {"--user", "1000", "--", ""}, {"-u", "1000", "--", "claude"},
-		{"--user", "1000", "--user", "1001", "--", "sh"}, {"--hold", "/f", "--own", "/w", "--", "sh"},
+		nil, {"--user", "1000", "--", "claude"}, {"--dir", "/w", "--user", "1000"}, {"--dir", "/w", "--user", "1000", "claude"},
+		{"--dir", "/w", "--user", "1000", "--"}, {"--dir", "/w", "--user", "1000", "--", ""}, {"--dir", "/w", "-u", "1000", "--", "claude"},
+		{"--dir", "w", "--user", "1000", "--", "claude"}, {"--dir", "/", "--user", "1000", "--", "claude"},
+		{"--dir", "/w/../etc", "--user", "1000", "--", "claude"}, {"--dir", "/w/", "--user", "1000", "--", "claude"},
+		{"--dir", "", "--user", "1000", "--", "claude"},
+		{"--no-daemon"}, {"--no-daemon", "--user", "1000"}, {"--no-daemon", "--user", "1000", "claude"}, {"--no-daemon", "--user", "1000", "--"},
+		{"--no-daemon", "--user", "1000", "--", ""}, {"--no-daemon", "-u", "1000", "--", "claude"}, {"--user", "1000", "--no-daemon", "--", "claude"},
+		{"--no-daemon", "--no-daemon", "--user", "1000", "--", "claude"}, {"--no-daemon", "--dir", "/w", "--user", "1000", "--", "claude"},
+		{"--dir", "/w", "--no-daemon", "--user", "1000", "--", "claude"},
+		{"--dir", "/w", "--user", "1000", "--user", "1001", "--", "sh"}, {"--hold", "/f", "--own", "/w", "--", "sh"},
 		{"--user", "1000", "--hold", "/f", "--", "sh"}, {"--user", "1000", "--own", "/w", "--", "sh"},
 		{"--user", "1000", "--pull", "redis", "--", "sh"}, {"--user", "1000", "--pull", "", "--hold", "/f", "--own", "/w", "--", "sh"},
 		{"--wait", ""}, {"--dial", ""}, {"--wait", "/f", "--", "sh"},
 		{"--pull"}, {"--pull", ""}, {"--pull", "redis", "--hold", "/f"}, {"--pull", "redis", "--wait", "/f"},
+		{"--dir", "/w", "--user", "1000", "--own", "/w", "--hold", "/f", "--", "sh"},
+		{"--no-daemon", "--user", "1000", "--own", "/w", "--hold", "/f", "--", "sh"},
+		{"--no-daemon", "--user", "1000", "--pull", "redis", "--", "sh"},
+		{"--dir", "/w", "--pull", "redis"}, {"--no-daemon", "--pull", "redis"}, {"--no-daemon", "--wait", "/f"},
 	} {
 		if n, err := parseNest(args); err == nil {
 			t.Errorf("%q was read: %+v", args, n)
@@ -631,6 +649,19 @@ func TestNestSetsOneDockerConfigForTheAgent(t *testing.T) {
 		want, _ := getenv(tc.want, "DOCKER_CONFIG")
 		if v, _ := getenv(got, "DOCKER_CONFIG"); v != want {
 			t.Errorf("%s: getenv reads DOCKER_CONFIG as %q, want %q", tc.name, v, want)
+		}
+	}
+}
+
+// TestNestExitsWithTheLaunchsStatus pins the status nest exits with: the launch's exit
+// code, or 128 and the signal that ended it.
+func TestNestExitsWithTheLaunchsStatus(t *testing.T) {
+	for _, c := range []struct {
+		ws   syscall.WaitStatus
+		want int
+	}{{0, 0}, {3 << 8, 3}, {syscall.WaitStatus(syscall.SIGTERM), 143}, {syscall.WaitStatus(syscall.SIGKILL), 137}} {
+		if got := nestExitCode(c.ws); got != c.want {
+			t.Errorf("%#x: exits %d, want %d", uint32(c.ws), got, c.want)
 		}
 	}
 }

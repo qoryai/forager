@@ -122,9 +122,9 @@ type runningStep struct {
 }
 
 // RunStep runs spec.Command in a step container: a new container of the run's image on
-// the run's inside network, as the wall's user with the flags of the setup container,
-// with the working folder writable at /workspace, spec.Mounts and, for a run with an
-// authority, the bundle. The paths of the working folder in spec.Command are written as
+// the run's inside network, as the wall's user with every capability dropped and no new
+// privileges, with the working folder writable at /workspace, spec.Mounts and, for a run
+// with an authority, the bundle. The paths of the working folder in spec.Command are written as
 // /workspace. Its environment is the relay's proxy variables and the bundle's: no run
 // secret, no placeholder and no QORY_RUN_API. It has no nested Docker daemon, no hook
 // socket and no home. It runs under the engine's default runtime, which the wall checks

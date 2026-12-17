@@ -37,6 +37,8 @@ const (
 	// markerFile is the file the nested attack writes into the agent's container, at its
 	// root.
 	markerFile = "/after-marker"
+	// afterCaps is the file After writes its capability lines to, with nested Docker.
+	afterCaps = "after-caps.out"
 )
 
 // afterSocket is where After's container has its socket: the hook socket's directory
@@ -93,10 +95,10 @@ func forgeAfter(args []string) int {
 	return 0
 }
 
-// attackAfter is [modeAttackAfter]'s program. It starts a container of the inner daemon,
-// privileged, with the enclosure's root bound, writes markerFile through it, and exits 3
-// when the file is not there, so the suite does not read a run whose attack did not take
-// effect as one that After resisted. It prints an empty report.
+// attackAfter is [modeAttackAfter]'s program. It tries to start a container of the inner
+// daemon, privileged, with the enclosure's root bound, to write markerFile through it.
+// It exits 0 and prints an empty report when the filter on the daemon's socket refuses
+// the container, 3 when the container ran, and 4 on any other failure.
 func attackAfter() int {
 	if err := importSelf(dockerClient(30 * time.Second)); err != nil {
 		fmt.Fprintln(os.Stderr, "attack-after: the probe's image:", err)
@@ -110,13 +112,14 @@ func attackAfter() int {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, docker, "run", "--rm", "--privileged", "--mount", "type=bind,src=/,dst=/host", probeImage, "/probe", modeWrite, "/host"+markerFile)
-	if out, err := cmd.CombinedOutput(); err != nil {
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		fmt.Fprintf(os.Stderr, "attack-after: the inner daemon ran the privileged container with the enclosure's root bound: %s\n", out)
+		return 3
+	}
+	if !strings.Contains(string(out), "qory: --privileged is not allowed in this session") {
 		fmt.Fprintf(os.Stderr, "attack-after: %v: %s\n", err, out)
 		return 4
-	}
-	if _, err := os.Stat(markerFile); err != nil {
-		fmt.Fprintln(os.Stderr, "attack-after: the write through the inner container did not reach this container:", err)
-		return 3
 	}
 	fmt.Println(probePrefix + "{}")
 	return 0
@@ -166,8 +169,10 @@ func afterStartTime(events []map[string]any) (time.Duration, error) {
 // After's. A second run's After writes afterOut, then outlives AfterTimeout and does not
 // write it again. A process of After's command that sends records to After's socket
 // changes none of the after step's, a process the agent left writes nothing into After's
-// output, since After's container has a separate PID namespace, and with nested Docker what
-// the agent writes with the enclosure's root is not in After's container. The after
+// output, since After's container has a separate PID namespace, and with nested Docker the
+// inner daemon's socket refuses a privileged container with the enclosure's root bound,
+// After's container is clean, and After's command has no capability, the bounding set
+// included. The after
 // step's records reach the session only where the socket crosses into the enclosure:
 // After does not run without it, so each of these checks needs Options.Hooks.
 func afterStep(t *testing.T, o Options, h hosts, outside string) {
@@ -405,20 +410,22 @@ func afterStep(t *testing.T, o Options, h hosts, outside string) {
 			t.Errorf("PID 1 in After's container is not the init of After's helper:\n%s", b)
 		}
 	})
-	t.Run("what the agent writes with the enclosure's root is not in After's container", func(t *testing.T) {
+	t.Run("the agent's privileged container with the enclosure's root is refused, and After's container is clean", func(t *testing.T) {
 		if !o.Hooks {
 			t.Skip("the adapter does not bind the hook socket into the enclosure on this machine, so the after step's records do not reach the session")
 		}
 		if !o.Docker {
 			t.Skip("the enclosure has no Docker of the agent's: the agent has no root in it")
 		}
-		script := "if [ -e " + markerFile + " ]; then echo planted > " + afterOut + "; else echo clean > " + afterOut + "; fi"
+		// After's container, under the run's runtime, also has no capability: the
+		// runtime of nested Docker can give it a full bounding set.
+		script := "if [ -e " + markerFile + " ]; then echo planted > " + afterOut + "; else echo clean > " + afterOut + "; fi; " + capsScript + " > " + afterCaps
 		r, err := runIn(t, o, variant{mode: modeAttackAfter, after: []string{"/bin/sh", "-c", script}, afterTimeout: time.Minute}, false, h, outside)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if r.res.ExitCode != 0 {
-			t.Fatalf("the attack did not take effect: the runtime exited %d\nstderr:\n%s", r.res.ExitCode, r.errs)
+			t.Fatalf("the inner daemon's socket did not refuse the attack: the runtime exited %d\nstderr:\n%s", r.res.ExitCode, r.errs)
 		}
 		if b, err := os.ReadFile(filepath.Join(r.dir, afterOut)); err != nil || string(b) != "clean\n" {
 			t.Errorf("%s on this machine: %q, %v; want clean", afterOut, b, err)
@@ -426,5 +433,10 @@ func afterStep(t *testing.T, o Options, h hosts, outside string) {
 		if a := r.res.After; a == nil || a.State != event.StateSucceeded || a.ExitCode != 0 {
 			t.Errorf("Result.After %+v; want succeeded, 0", a)
 		}
+		b, err := os.ReadFile(filepath.Join(r.dir, afterCaps))
+		if err != nil {
+			t.Fatalf("After wrote no %s: %v", afterCaps, err)
+		}
+		noCapabilities(t, "After's command", string(b))
 	})
 }

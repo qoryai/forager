@@ -635,7 +635,8 @@ if res.ExitCode != 0 {
 }
 ```
 
-The step container runs as the wall's user with the flags of the setup container, with
+The step container runs as the wall's user with every capability dropped and
+`no-new-privileges`, with
 `Dir` writable at `/workspace` in every run, `Mounts` with the checks of
 `SessionSpec.Mounts` and, for a run with an
 authority, the bundle. The wall mounts no helper in it: a program that the image does
@@ -2201,8 +2202,8 @@ credential the join request asks the gateway for, for this session.
   above zero, how long it may run. The session removes the agent's container first
   (`Unwrap`), so no process of the agent is left, background jobs and, with nested Docker,
   inner containers included. It then starts After's container from the run's image,
-  under the run's container runtime, as the wall's user with no capability and no
-  nested Docker, on the inside network with the run's proxy. The container binds the
+  under the run's container runtime, where After runs as the wall's user with no
+  capability, and no nested Docker, on the inside network with the run's proxy. The container binds the
   mount that holds `Dir` and a socket in a directory that no other container binds, and
   none of the run's variables. It binds no installed runtime folder: After runs the
   caller's command, so a path into that folder in `After` is passed as it is. Its proxy URL has no password, so it has no route to the
