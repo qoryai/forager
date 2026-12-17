@@ -120,7 +120,8 @@ func Decides(code string) bool {
 }
 
 // ImageWithoutDocker is a join that asks for a Docker daemon, session.SessionSpec.Docker,
-// in a run whose image has no Docker: its name is the run's image. Forager decides it
+// or a start of the app container, session.Run.StartApp, in a run whose image has no
+// Docker: its name is the run's image. Forager decides it
 // before the join request and writes nothing, so it is in no event and is not one of
 // [Decides].
 const ImageWithoutDocker = "image_without_docker"

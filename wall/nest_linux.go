@@ -22,11 +22,12 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// nest becomes the agent when daemon is false. Otherwise it starts the daemon and the
-// filter, filter the command line that runs it, and then the launch as the agent, and
-// exits with the launch's status once the filter handed back what the containers the
-// agent left running wrote: see [Nest].
-func nest(daemon bool, user string, argv, filter []string) error {
+// nest becomes the agent when n.daemon is false. For the app container, n.hold set, it
+// starts the daemon with no filter, pulls, waits for the hold and becomes the agent.
+// Otherwise it starts the daemon and the filter, filter the command line that runs it,
+// and then the launch as the agent, and exits with the launch's status once the filter
+// handed back what the containers the agent left running wrote: see [Nest].
+func nest(n nestArgs, filter []string) error {
 	uidMap, err := os.ReadFile("/proc/self/uid_map")
 	if err != nil {
 		return fmt.Errorf("nest: %w", err)
@@ -37,23 +38,26 @@ func nest(daemon bool, user string, argv, filter []string) error {
 	if os.Getuid() != 0 {
 		return fmt.Errorf("nest: the enclosure starts as uid %d, not as its root; the wall starts it as 0:0 under a runtime that maps it to a user of the machine's", os.Getuid())
 	}
-	uid, gid, err := nestIDs(user, passwd)
+	uid, gid, err := nestIDs(n.user, passwd)
 	if err != nil {
 		return err
 	}
-	command, err := exec.LookPath(argv[0])
-	if err != nil {
-		return fmt.Errorf("nest: the launch: %w", accesskey.ShownError(err))
+	if n.hold != "" {
+		return nestAppLaunch(n, uid, gid)
 	}
-	if !daemon {
-		return nestExec(uid, gid, command, argv, os.Environ())
+	command, err := nestLookPath(n.argv[0])
+	if err != nil {
+		return err
+	}
+	if !n.daemon {
+		return nestExec(uid, gid, command, n.argv, os.Environ())
 	}
 	env, filterCmd, filterDone, err := startDaemon(uid, gid, filter)
 	if err != nil {
 		return err
 	}
 
-	launch := &exec.Cmd{Path: command, Args: argv, Env: env, Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr}
+	launch := &exec.Cmd{Path: command, Args: n.argv, Env: env, Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr}
 	// The launch runs in a separate process group, as docker-init starts it. On a
 	// terminal whose foreground group is nest's, that group becomes the launch's: the
 	// terminal's signals reach the launch alone, and the ones docker-init passes on reach
@@ -81,6 +85,63 @@ func nest(daemon bool, user string, argv, filter []string) error {
 	<-filterDone
 	os.Exit(nestExitCode(status))
 	return nil
+}
+
+// nestLookPath is the path of the launch's command.
+func nestLookPath(name string) (string, error) {
+	command, err := exec.LookPath(name)
+	if err != nil {
+		return "", fmt.Errorf("nest: the launch: %w", accesskey.ShownError(err))
+	}
+	return command, nil
+}
+
+// nestAppLaunch is nest in the app container, for the agent's user uid and group gid: it
+// starts the daemon with no filter, [nestApp] pulls, starts it again and waits for the
+// hold, and then it executes the launch as the agent, with no capability.
+func nestAppLaunch(n nestArgs, uid, gid int) error {
+	dockerd, err := findDaemon(daemonDirs)
+	if err != nil {
+		return err
+	}
+	bundle := ""
+	if info, err := os.Stat(BundlePath); err == nil && info.Mode().IsRegular() {
+		bundle = BundlePath
+	}
+	d, err := startAppDaemon(dockerd, gid, bundle)
+	if err != nil {
+		return err
+	}
+	pull := func(images []string) []AppPull { return nestPulls(nestClient(), images) }
+	restart := func() error {
+		if err := stopDaemon(d, func() []int { return processesNamed("containerd") }); err != nil {
+			return err
+		}
+		_, err := startAppDaemon(dockerd, gid, bundle)
+		return err
+	}
+	if err := nestApp(n, pull, restart, appPulled, nestOwner{uid, gid}); err != nil {
+		return err
+	}
+	// The app's command may be one of its files, which arrive during the hold.
+	command, err := nestLookPath(n.argv[0])
+	if err != nil {
+		return err
+	}
+	env, err := nestAgentEnv(os.Environ(), func() (bool, error) {
+		config, err := nestProxies(os.Getenv, net.LookupHost)
+		if err != nil || config == nil {
+			return false, err
+		}
+		if err := writeNestConfig(nestConfig, config, nestOwner{0, 0}, nestOwner{uid, gid}); err != nil {
+			return false, fmt.Errorf("nest: the agent's docker configuration: %w", err)
+		}
+		return true, nil
+	})
+	if err != nil {
+		return err
+	}
+	return nestExec(uid, gid, command, n.argv, env)
 }
 
 // nestForward passes each signal from signals on to the started launch until it exits,
@@ -270,8 +331,8 @@ func nestExec(uid, gid int, command string, argv, env []string) error {
 	return fmt.Errorf("nest: exec %s: %w", accesskey.ShownValue(command, false), syscall.Exec(command, argv, env))
 }
 
-// nestAnswers waits until the daemon answers through the filter on [NestSocket], or the
-// daemon or the filter exits, or the time runs out.
+// nestAnswers waits until the daemon answers on [NestSocket], through the filter or, in
+// the app container, itself, or the daemon or the filter exits, or the time runs out.
 func nestAnswers(exited <-chan error) error {
 	client := &http.Client{Timeout: 2 * time.Second, Transport: &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
@@ -334,4 +395,87 @@ func nestListen(gid int) (*os.File, error) {
 		return nil, err
 	}
 	return ln.File()
+}
+
+// daemonProc is a dockerd that nest started: exited gets its end.
+type daemonProc struct {
+	cmd    *exec.Cmd
+	exited chan error
+}
+
+// startAppDaemon starts the app container's dockerd on [NestSocket] alone, with no
+// filter, in a session of its own, with its socket in the group gid and [daemonEnv]'s
+// environment, and returns once it answers.
+func startAppDaemon(dockerd string, gid int, bundle string) (*daemonProc, error) {
+	log, err := os.OpenFile(NestLog, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("nest: the daemon's log: %w", err)
+	}
+	daemon := exec.Command(dockerd, "--host=unix://"+NestSocket, "--group", strconv.Itoa(gid))
+	daemon.Dir, daemon.Stdout, daemon.Stderr = "/", log, log
+	daemon.Env = daemonEnv(os.Getenv, bundle)
+	daemon.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	err = daemon.Start()
+	log.Close()
+	if err != nil {
+		return nil, fmt.Errorf("nest: dockerd: %w", err)
+	}
+	d := &daemonProc{cmd: daemon, exited: make(chan error, 1)}
+	go func() { d.exited <- fmt.Errorf("dockerd exited: %v", daemon.Wait()) }()
+	if err := nestAnswers(d.exited); err != nil {
+		tail, _ := os.ReadFile(NestLog)
+		if len(tail) > 2048 {
+			tail = tail[len(tail)-2048:]
+		}
+		return nil, fmt.Errorf("%w; the daemon said:\n%s", err, accesskey.ShownValue(string(bytes.TrimSpace(tail)), false))
+	}
+	return d, nil
+}
+
+// daemonStopWait is how long dockerd has to end after SIGTERM, and its containerd after
+// dockerd, before SIGKILL.
+var daemonStopWait = 30 * time.Second
+
+// stopDaemon ends d with SIGTERM, then SIGKILL after daemonStopWait, and then every
+// containerd process left in the container, which dockerd started: left lists them.
+func stopDaemon(d *daemonProc, left func() []int) error {
+	d.cmd.Process.Signal(syscall.SIGTERM)
+	select {
+	case <-d.exited:
+	case <-time.After(daemonStopWait):
+		d.cmd.Process.Kill()
+		<-d.exited
+	}
+	deadline := time.Now().Add(daemonStopWait)
+	for {
+		left := left()
+		if len(left) == 0 {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			for _, pid := range left {
+				syscall.Kill(pid, syscall.SIGKILL)
+			}
+		}
+		if time.Now().After(deadline.Add(5 * time.Second)) {
+			return fmt.Errorf("nest: containerd still runs as process %d after dockerd stopped", left[0])
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+// processesNamed lists the processes whose command name, /proc/<pid>/comm, is name.
+func processesNamed(name string) []int {
+	entries, _ := os.ReadDir("/proc")
+	var out []int
+	for _, e := range entries {
+		pid, err := strconv.Atoi(e.Name())
+		if err != nil {
+			continue
+		}
+		if comm, err := os.ReadFile("/proc/" + e.Name() + "/comm"); err == nil && strings.TrimSpace(string(comm)) == name {
+			out = append(out, pid)
+		}
+	}
+	return out
 }

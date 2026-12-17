@@ -26,10 +26,19 @@ const modeRegistryFront = "registry-front"
 // RegistryFrontArgs are the arguments that make the helper the front of a registry,
 // [Registry]'s Push: given the registry's http:// URL after them, it answers HTTPS on
 // [RegistryFrontPort] with a certificate of the suite's authority for its own
-// addresses, as a recorder does, and passes every request on to the registry. It
+// addresses, as a recorder does, and passes every request with the bearer token
+// [registryToken] on to the registry, and answers 401 to any other. It
 // starts with [RecorderEnv] and prints [RecorderReady] once it listens, so
 // [AwaitRecorder] waits for it.
 var RegistryFrontArgs = []string{modeRegistryFront}
+
+// modeRegistryOpen is the program of a registry's front that asks for no token,
+// [serveRegistryFront] with open.
+const modeRegistryOpen = "registry-open"
+
+// RegistryOpenArgs are as [RegistryFrontArgs], for [Registry]'s Open: a front that
+// passes every request on, with no token.
+var RegistryOpenArgs = []string{modeRegistryOpen}
 
 // RegistryFrontPort is the port a registry's front listens on.
 const RegistryFrontPort = recorderTLS
@@ -46,11 +55,16 @@ type Registry struct {
 	// Base is a repository and tag of the registry's, an image with a shell at sh,
 	// which the build join's image starts from.
 	Base string
+	// Open is the host:port of a second front of the registry, [RegistryOpenArgs], at
+	// another IPv4 address: a registry that asks for no token.
+	Open string
 }
 
-// serveRegistryFront is a registry's front: it passes every request on to the
-// registry at its argument, over HTTPS on [RegistryFrontPort] with [ownCertificate].
-func serveRegistryFront(args []string) int {
+// serveRegistryFront is a registry's front: it passes every request with the bearer
+// token [registryToken] on to the registry at its argument, and answers 401 to any
+// other, over HTTPS on [RegistryFrontPort] with [ownCertificate]. An open front passes
+// every request on.
+func serveRegistryFront(args []string, open bool) int {
 	fail := func(err error) int {
 		fmt.Fprintln(os.Stderr, "registry front:", err)
 		return 1
@@ -71,7 +85,14 @@ func serveRegistryFront(args []string) int {
 		return fail(err)
 	}
 	fmt.Println(RecorderReady)
-	return fail(http.Serve(ln, httputil.NewSingleHostReverseProxy(target)))
+	pass := httputil.NewSingleHostReverseProxy(target)
+	return fail(http.Serve(ln, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !open && r.Header.Get("Authorization") != "Bearer "+registryToken {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		pass.ServeHTTP(w, r)
+	})))
 }
 
 // builtDockerfile is the build join's Dockerfile after its FROM line: a RUN step
@@ -82,11 +103,12 @@ USER 1000:1000
 `
 
 // The credential the run holds for the registry's front, which makes the run's proxy
-// answer that host with the run's authority: a token in the suite's own environment.
-// The registry takes pushes without a login and ignores it.
+// answer that host with the run's authority: a token in the suite's own environment,
+// which the front needs on every request.
 const (
 	registryCred     = "registry"
 	registryTokenVar = "QORY_WALLTEST_REGISTRY_TOKEN"
+	registryToken    = "walltest-registry-token"
 )
 
 // buildPushes checks, with nested Docker, the build join of a run that builds its
@@ -133,7 +155,7 @@ func buildPush(t *testing.T, o Options) {
 	}
 	front, _, _ := strings.Cut(o.Registry.Push, ":")
 	pullHost, _, _ := strings.Cut(o.Registry.Pull, ":")
-	t.Setenv(registryTokenVar, "walltest-registry-token")
+	t.Setenv(registryTokenVar, registryToken)
 	runID := event.NewRunID()
 	tag := "walltest/built:" + runID
 	g, closeGateway := startGateway(t, gateway.Config{Version: "walltest", Server: variablesServer(t, nil),

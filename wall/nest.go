@@ -82,6 +82,24 @@ const nestWait = 2 * 60
 // --owner and the agent's uid:gid, so the arguments the binary passes to Nest are the
 // last of its command line.
 //
+// The app container, session.Run.StartApp's, starts it with neither --dir nor
+// --no-daemon, and with more arguments before --: --hold, the file it waits for before
+// the launch; --own, the folder it gives to the agent's user then, without following a
+// link; and --pull, once per image. It starts dockerd on [NestSocket] itself, in the
+// agent's group with mode 0660, with no filter, since the container holds no place of
+// the machine's but read-only ones. It pulls each image through the daemon, stops the
+// daemon and its containerd and starts the daemon again, so no process keeps a
+// registry's token, writes the pulls' results to /run/qory/app/pulled, and waits for the
+// --hold file. It then drops every capability, becomes the agent's user and executes the
+// launch, as with --no-daemon, but with the agent's docker configuration. Four
+// more forms serve the host's docker exec into that container, each the whole argument
+// list: --wait file prints the file once it exists; --dial host:port returns once a
+// connection to that address opens; --pull image, once per image, pulls each
+// through the daemon that runs and prints the results as --wait prints the pulls'; and
+// --copy folder writes the tar on its standard input into that folder, which exists:
+// folders, files and links, each link as a link, and nothing outside the folder. Each
+// of the four exits 0 on success.
+//
 // Experimental: see contracts/forager/v1/README.md §The wall.
 func Nest(args []string) error {
 	if len(args) == 5 && args[0] == "--filter" && args[1] == "--dir" && args[3] == "--owner" {
@@ -97,19 +115,28 @@ func Nest(args []string) error {
 		}
 		return nestServe(dir, nestOwner{uid, gid})
 	}
-	daemon, dir, user, argv, err := parseNest(args)
+	n, err := parseNest(args)
 	if err != nil {
 		return err
 	}
-	if !daemon {
-		return nest(false, user, argv, nil)
+	switch {
+	case n.wait != "":
+		return nestWaitFile(n.wait)
+	case n.dial != "":
+		return nestDial(n.dial)
+	case n.pullOnly:
+		return nestPullNow(n.pull)
+	case n.copy != "":
+		return nestCopy(n.copy)
+	case !n.daemon || n.hold != "":
+		return nest(n, nil)
 	}
-	n := len(os.Args) - len(args)
-	if n < 1 || !slices.Equal(os.Args[n:], args) {
+	k := len(os.Args) - len(args)
+	if k < 1 || !slices.Equal(os.Args[k:], args) {
 		return errors.New("nest: its arguments are not the last of the command line, so it cannot start the filter")
 	}
-	filter := append(slices.Clone(os.Args[:n]), "--filter", "--dir", dir)
-	return nest(true, user, argv, filter)
+	filter := append(slices.Clone(os.Args[:k]), "--filter", "--dir", n.dir)
+	return nest(n, filter)
 }
 
 // nestForwarded are the signals nest passes on to the launch: those docker-init passes
@@ -131,26 +158,88 @@ func nestExitCode(ws syscall.WaitStatus) int {
 // noDaemon is the argument that makes [Nest] start no daemon.
 const noDaemon = "--no-daemon"
 
-// parseNest reads Nest's arguments: whether to start the daemon, the working folder when
-// it does, the user and the launch.
-func parseNest(args []string) (bool, string, string, []string, error) {
-	daemon, dir := true, ""
+// nestArgs are Nest's arguments, read.
+type nestArgs struct {
+	// daemon is false with --no-daemon; dir is --dir, the working folder.
+	daemon bool
+	dir    string
+	// user is --user, argv the launch after --.
+	user string
+	argv []string
+	// hold, own and pull are the app container's: see [Nest].
+	hold, own string
+	pull      []string
+	// wait, dial and copy are three forms of the host's docker exec; pullOnly is the
+	// fourth, with the images in pull.
+	wait, dial, copy string
+	pullOnly         bool
+}
+
+// errNestArgs is the error of arguments Nest does not take.
+var errNestArgs = errors.New("nest: want --dir folder or --no-daemon, then --user uid:gid -- command [args]; --user uid:gid --hold file --own dir [--pull image]... -- command [args]; --wait file; --dial host:port; --copy folder; or --pull image [--pull image]...")
+
+// parseNest reads Nest's arguments.
+func parseNest(args []string) (nestArgs, error) {
+	n := nestArgs{daemon: true}
+	if len(args) == 2 && args[1] != "" {
+		switch args[0] {
+		case "--wait":
+			n.wait = args[1]
+			return n, nil
+		case "--dial":
+			n.dial = args[1]
+			return n, nil
+		case "--copy":
+			dir, err := workingFolder(args[1])
+			if err != nil {
+				return nestArgs{}, err
+			}
+			n.copy = dir
+			return n, nil
+		}
+	}
 	switch {
 	case len(args) > 0 && args[0] == noDaemon:
-		daemon, args = false, args[1:]
+		n.daemon, args = false, args[1:]
 	case len(args) > 1 && args[0] == "--dir":
-		var err error
-		if dir, err = workingFolder(args[1]); err != nil {
-			return false, "", "", nil, err
+		dir, err := workingFolder(args[1])
+		if err != nil {
+			return nestArgs{}, err
 		}
-		args = args[2:]
-	default:
-		args = nil
+		n.dir, args = dir, args[2:]
 	}
-	if len(args) < 4 || args[0] != "--user" || args[2] != "--" || args[3] == "" {
-		return false, "", "", nil, errors.New("nest: want --dir folder or --no-daemon, then --user uid:gid -- command [args]")
+	// The app container's form alone has neither the working folder nor --no-daemon.
+	app := n.daemon && n.dir == ""
+	for i := 0; i < len(args); i += 2 {
+		if args[i] == "--" {
+			if n.user == "" || i+1 >= len(args) || args[i+1] == "" || (n.hold == "") != (n.own == "") || len(n.pull) > 0 && n.hold == "" || app != (n.hold != "") {
+				return nestArgs{}, errNestArgs
+			}
+			n.argv = args[i+1:]
+			return n, nil
+		}
+		if i+1 >= len(args) || args[i+1] == "" {
+			return nestArgs{}, errNestArgs
+		}
+		v := args[i+1]
+		switch {
+		case args[i] == "--user" && n.user == "":
+			n.user = v
+		case args[i] == "--hold" && n.hold == "":
+			n.hold = v
+		case args[i] == "--own" && n.own == "":
+			n.own = v
+		case args[i] == "--pull":
+			n.pull = append(n.pull, v)
+		default:
+			return nestArgs{}, errNestArgs
+		}
 	}
-	return daemon, dir, args[1], args[3:], nil
+	if app && n.user == "" && n.hold == "" && n.own == "" && len(n.pull) > 0 {
+		n.pullOnly = true
+		return n, nil
+	}
+	return nestArgs{}, errNestArgs
 }
 
 // workingFolder checks the working folder: an absolute, clean path that is not /.

@@ -198,6 +198,9 @@ type Run struct {
 	// setupPlaces are the places that the setup container in setupUp binds, as its
 	// plan lists them.
 	setupPlaces []bindSource
+	// appUp is the run's app container from the call of CreateApp until [Run.RemoveApp]
+	// or [Run.StartApp] removes it, nil otherwise.
+	appUp appContainer
 	// further are the run's setups with a name, [SetupSpec.Name], kept after their
 	// removal, and wrote the places that its joins, setups and steps bound writable,
 	// apart from those setups' folders.

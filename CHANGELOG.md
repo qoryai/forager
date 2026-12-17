@@ -474,6 +474,17 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Added
 
+- `Run.StartApp` and `Run.RemoveApp`, experimental: the app container, which runs the
+  app of a pass in a run whose image has Docker, between sessions, at `qory-app:<port>`
+  for the steps. Before the app's files are copied in, its daemon pulls the images of
+  `AppSpec.Pull` on the hosts of the run's credentials with those credentials, then
+  starts again; the relay starts again too, and the daemon pulls the other images with
+  the unprivileged mark, as a step does. The start is one step of the new kind `app`. A join,
+  a setup without `Unprivileged` and a switch of the image are refused while the app
+  container runs, and `StartApp` is refused while a setup container runs. `wall.Nest`
+  takes `--hold`, `--own` and `--pull` in place of `--dir` or `--no-daemon`, for the app
+  container, whose daemon has no filter, and `--wait`, `--dial` and `--pull` alone for
+  the wall's `docker exec`.
 - `SessionSpec.AfterResultExit`: an exit status of After that ends the after step
   `succeeded`, such as the status of a test suite whose tests fail. `exit_code` keeps
   the status. It is 1 to 255 but 125, 126 and 127, and only with After; 0 means none.

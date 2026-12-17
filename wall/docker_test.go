@@ -93,16 +93,31 @@ type recorder struct {
 	setupStopped bool
 	// dirs are the paths the image has, for a docker cp that checks one, each a directory
 	// owned by root of mode 0755, and heads the paths with another first tar header;
-	// copied is the tar of the last docker cp into a container.
+	// copied is the tar of the last command that read one on its standard input, a
+	// docker cp into a container or a docker exec of nest's --copy, and copies are the
+	// tars of all of them, in order.
 	dirs   map[string]bool
 	heads  map[string]tar.Header
 	copied []byte
+	copies [][]byte
+	// inputUnread makes a command that reads its standard input and fails read none of it.
+	inputUnread bool
 	// rms, when set, are what each docker rm prints, in place of fail and failOut, in
 	// order, the last one again once the others are used: an empty output succeeds, any
 	// other fails with exit status 1.
 	rms []string
-	// agentAddrs is what the inspect of the agent's container's addresses prints.
+	// agentAddrs is what the inspect of the agent's container's addresses prints, and of
+	// the app container's.
 	agentAddrs string
+	// appPulled is what the docker exec that waits for the app container's pulls prints.
+	// appStates are what the inspects of the app container's state print in turn, the
+	// last one again once the others are used, running when empty; that exec fails as
+	// the engine fails it until an inspect printed running.
+	appPulled  string
+	appStates  []string
+	appRunning bool
+	// appLater is what the docker exec of nest's --pull alone prints.
+	appLater string
 	// stepState is what the inspect of the step container's state prints, "exited 0
 	// false" when empty.
 	stepState string
@@ -144,10 +159,18 @@ func headTar(h tar.Header) []byte {
 	return b.Bytes()
 }
 
-func (r *recorder) input(_ context.Context, argv, env []string, stdin []byte) ([]byte, error) {
+func (r *recorder) input(_ context.Context, argv, env []string, stdin io.Reader) ([]byte, error) {
 	line := words(argv)
 	r.lines, r.envs = append(r.lines, line), append(r.envs, env)
-	r.copied = slices.Clone(stdin)
+	if r.inputUnread && r.fails(line) {
+		return []byte("Error response from daemon: told to fail"), errors.New("exit status 1")
+	}
+	b, err := io.ReadAll(stdin)
+	if err != nil {
+		return nil, err
+	}
+	r.copied = b
+	r.copies = append(r.copies, b)
 	if r.fails(line) {
 		return []byte("Error response from daemon: told to fail"), errors.New("exit status 1")
 	}
@@ -249,6 +272,16 @@ func (r *recorder) run(_ context.Context, argv, env []string) ([]byte, error) {
 			return []byte("false\n"), nil
 		}
 		return []byte("true\n"), nil
+	case strings.Contains(line, "{{.State.Status}}") && strings.HasSuffix(line, "-app"):
+		state := "running"
+		if len(r.appStates) > 0 {
+			state = r.appStates[0]
+			if len(r.appStates) > 1 {
+				r.appStates = r.appStates[1:]
+			}
+		}
+		r.appRunning = r.appRunning || state == "running"
+		return []byte(state + "\n"), nil
 	case strings.Contains(line, " inspect --format {{.State"):
 		return []byte("true\n"), nil
 	case strings.Contains(line, "{{.State.Status}}") && r.stepState != "":
@@ -257,6 +290,12 @@ func (r *recorder) run(_ context.Context, argv, env []string) ([]byte, error) {
 		return []byte("exited 0 false\n"), nil
 	case strings.Contains(line, ".NetworkSettings.Networks"):
 		return []byte(r.agentAddrs), nil
+	case strings.Contains(line, " --wait "+appPulled) && !r.appRunning:
+		return []byte("Error response from daemon: container " + strings.Fields(line)[4] + " is not running"), errors.New("exit status 1")
+	case strings.Contains(line, " --wait "+appPulled):
+		return []byte(r.appPulled + "\n"), nil
+	case strings.Contains(line, " nest --pull "):
+		return []byte(r.appLater + "\n"), nil
 	case strings.Contains(line, " logs ") && strings.HasSuffix(line, "-setup"):
 		return []byte("hold: told to stop\n"), nil
 	case strings.Contains(line, " logs "):

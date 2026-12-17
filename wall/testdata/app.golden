@@ -1,0 +1,26 @@
+docker create --rm --name qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-app --label dev.qory.run=0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f --network qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-in --network-alias qory-app --runtime sysbox-runc --user 0:0 --security-opt no-new-privileges --init --mount type=volume,dst=/var/lib/docker --no-healthcheck --memory 2g --env-file RELAYENVFILE --workdir /workspace --mount type=bind,src=/opt/qory/qory-linux,dst=/qory/qory,readonly --mount type=bind,src=PRIVATEDIR/ca-bundle.pem,dst=/qory/ca-bundle.pem,readonly --mount type=bind,src=PRIVATEDIR/app-passwd,dst=/etc/passwd,readonly --mount type=bind,src=PRIVATEDIR/app-group,dst=/etc/group,readonly --entrypoint /qory/qory example.com/agent:1-docker run nest --user 1000:1000 --own /workspace --hold /run/qory/app/start --pull redis:7 --pull example.com/db@sha256:bb -- sh -c 'npm start'
+docker inspect --type container --format '{{.State.Status}}' qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-app
+docker inspect --type container --format '{{.State.Status}}' qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-app
+docker exec --user 0:0 qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-app /qory/qory run nest --wait /run/qory/app/pulled
+docker exec --user 0:0 qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-app /qory/qory run nest --pull example.com/web:3 --pull busybox
+docker exec --interactive --user 0:0 qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-app /qory/qory run nest --copy /workspace
+docker exec --interactive --user 0:0 qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-app /qory/qory run nest --copy /run/qory/app
+docker inspect --type container --format '{{json (index .NetworkSettings.Networks "qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-in")}}' qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-app
+docker exec --user 1000:1000 qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-app /qory/qory run nest --dial 10.89.0.5:8080
+docker rm --force --volumes qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-app
+
+app environment:
+APP_MODE=test
+HTTP_PROXY=http://qory-proxy:3128
+http_proxy=http://qory-proxy:3128
+HTTPS_PROXY=http://qory-proxy:3128
+https_proxy=http://qory-proxy:3128
+NO_PROXY=localhost,127.0.0.1,::1
+no_proxy=localhost,127.0.0.1,::1
+NODE_USE_ENV_PROXY=1
+SSL_CERT_FILE=/qory/ca-bundle.pem
+GIT_SSL_CAINFO=/qory/ca-bundle.pem
+NODE_EXTRA_CA_CERTS=/qory/ca-bundle.pem
+REQUESTS_CA_BUNDLE=/qory/ca-bundle.pem
+CURL_CA_BUNDLE=/qory/ca-bundle.pem
+AWS_CA_BUNDLE=/qory/ca-bundle.pem

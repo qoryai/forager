@@ -79,8 +79,8 @@ func (e *dockerEnclosure) step() string { return e.base + "-step" }
 // mounts at their paths or their Targets, the working directory, with l.CA the bundle,
 // and the launch's limits; the helper is not mounted, since nothing in the step
 // container runs it. Its environment, through a file, is l.Env, the proxy variables, set
-// to the relay's address with no password, and, with l.CA, the variables that point at
-// the bundle. It has no --rm, so UnwrapStep reads its exit before it removes it, and no
+// to the relay's address with no password, with [AppAlias] in NO_PROXY and no_proxy while
+// the app container may run, and, with l.CA, the variables that point at the bundle. It has no --rm, so UnwrapStep reads its exit before it removes it, and no
 // hook socket. With nested Docker it has no root, no daemon, no store volume and no IPv6
 // sysctl. It pins the engine's built-in seccomp profile. The entrypoint is l.Command.
 // Before anything starts, it refuses an engine on which a step could mount,
@@ -108,7 +108,13 @@ func (e *dockerEnclosure) WrapStep(ctx context.Context, l Launch) (Launch, error
 		return Launch{}, err
 	}
 	env := append([]string(nil), l.Env...)
-	env = append(env, link.ProxyEnv(relayURL(""))...)
+	proxy := link.ProxyEnv(relayURL(""))
+	if e.appUp {
+		// The step reaches the app container directly on the inside network: the
+		// gateway's proxy does not reach that network.
+		proxy = appNoProxy(proxy)
+	}
+	env = append(env, proxy...)
 	if len(l.CA) > 0 {
 		for _, n := range e.d.SetsWithAuthority() {
 			env = append(env, n+"="+BundlePath)

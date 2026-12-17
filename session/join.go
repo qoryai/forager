@@ -142,6 +142,9 @@ func (r *Run) join(ctx context.Context, spec SessionSpec) (*Result, error) {
 	if r.setupUp != nil && r.setupUnprivileged {
 		return nil, errors.New("Call RemoveSetup before the join: the setup container runs with Unprivileged.")
 	}
+	if r.appUp != nil {
+		return nil, errors.New("Call RemoveApp before the join: the app container runs without credentials.")
+	}
 	// A wall whose removal failed may still run, with the places its entry lists: a
 	// join would rewrite that entry with the join's places alone.
 	if err := r.wallKept(); err != nil {

@@ -1,30 +1,57 @@
 package wall
 
 import (
+	"archive/tar"
+	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 )
 
 // TestNestReadsItsArguments pins the shapes Nest takes: the working folder or
-// --no-daemon, the user, then the launch after --. The working folder is an absolute,
-// clean path below /.
+// --no-daemon, the user, then the launch after --; the app container's --hold, --own and
+// --pull before --, with neither the working folder nor --no-daemon; and the three whole
+// forms of the host's docker exec, --wait, --dial and --pull alone. The working folder is
+// an absolute, clean path below /.
 func TestNestReadsItsArguments(t *testing.T) {
-	daemon, dir, user, argv, err := parseNest([]string{"--dir", "/workspace", "--user", "1000:1000", "--", "claude", "-p", "hi"})
-	if err != nil || !daemon || dir != "/workspace" || user != "1000:1000" || len(argv) != 3 || argv[0] != "claude" {
-		t.Errorf("got %v %q %q %v %v", daemon, dir, user, argv, err)
+	n, err := parseNest([]string{"--dir", "/workspace", "--user", "1000:1000", "--", "claude", "-p", "hi"})
+	if err != nil || !n.daemon || n.dir != "/workspace" || n.user != "1000:1000" || !slices.Equal(n.argv, []string{"claude", "-p", "hi"}) || n.hold != "" {
+		t.Errorf("got %+v %v", n, err)
 	}
-	daemon, dir, user, argv, err = parseNest([]string{"--no-daemon", "--user", "1000:1000", "--", "sh", "-c", "id"})
-	if err != nil || daemon || dir != "" || user != "1000:1000" || len(argv) != 3 || argv[0] != "sh" {
-		t.Errorf("with --no-daemon: got %v %q %q %v %v", daemon, dir, user, argv, err)
+	n, err = parseNest([]string{"--no-daemon", "--user", "1000:1000", "--", "sh", "-c", "id"})
+	if err != nil || n.daemon || n.dir != "" || n.user != "1000:1000" || !slices.Equal(n.argv, []string{"sh", "-c", "id"}) {
+		t.Errorf("with --no-daemon: got %+v %v", n, err)
+	}
+	n, err = parseNest([]string{"--user", "1000:1000", "--own", "/workspace", "--hold", "/run/qory/app/start", "--pull", "redis:7", "--pull", "example.com/db@sha256:00", "--", "sh", "-c", "--pull x"})
+	if err != nil || !n.daemon || n.dir != "" || n.own != "/workspace" || n.hold != "/run/qory/app/start" || !slices.Equal(n.pull, []string{"redis:7", "example.com/db@sha256:00"}) || !slices.Equal(n.argv, []string{"sh", "-c", "--pull x"}) {
+		t.Errorf("the app container's: got %+v %v", n, err)
+	}
+	if n, err := parseNest([]string{"--wait", "/run/qory/app/pulled"}); err != nil || n.wait != "/run/qory/app/pulled" {
+		t.Errorf("--wait: got %+v %v", n, err)
+	}
+	if n, err := parseNest([]string{"--dial", "172.25.0.4:8080"}); err != nil || n.dial != "172.25.0.4:8080" {
+		t.Errorf("--dial: got %+v %v", n, err)
+	}
+	if n, err := parseNest([]string{"--pull", "redis:7", "--pull", "example.com/db:2"}); err != nil || !n.pullOnly || !slices.Equal(n.pull, []string{"redis:7", "example.com/db:2"}) {
+		t.Errorf("--pull alone: got %+v %v", n, err)
+	}
+	if n, err := parseNest([]string{"--copy", "/workspace"}); err != nil || n.copy != "/workspace" {
+		t.Errorf("--copy: got %+v %v", n, err)
 	}
 	for _, args := range [][]string{
+		{"--copy", ""}, {"--copy", "workspace"}, {"--copy", "/"}, {"--copy", "/w/../etc"}, {"--copy", "/w", "--", "sh"},
 		nil, {"--user", "1000", "--", "claude"}, {"--dir", "/w", "--user", "1000"}, {"--dir", "/w", "--user", "1000", "claude"},
 		{"--dir", "/w", "--user", "1000", "--"}, {"--dir", "/w", "--user", "1000", "--", ""}, {"--dir", "/w", "-u", "1000", "--", "claude"},
 		{"--dir", "w", "--user", "1000", "--", "claude"}, {"--dir", "/", "--user", "1000", "--", "claude"},
@@ -34,10 +61,263 @@ func TestNestReadsItsArguments(t *testing.T) {
 		{"--no-daemon", "--user", "1000", "--", ""}, {"--no-daemon", "-u", "1000", "--", "claude"}, {"--user", "1000", "--no-daemon", "--", "claude"},
 		{"--no-daemon", "--no-daemon", "--user", "1000", "--", "claude"}, {"--no-daemon", "--dir", "/w", "--user", "1000", "--", "claude"},
 		{"--dir", "/w", "--no-daemon", "--user", "1000", "--", "claude"},
+		{"--dir", "/w", "--user", "1000", "--user", "1001", "--", "sh"}, {"--hold", "/f", "--own", "/w", "--", "sh"},
+		{"--user", "1000", "--hold", "/f", "--", "sh"}, {"--user", "1000", "--own", "/w", "--", "sh"},
+		{"--user", "1000", "--pull", "redis", "--", "sh"}, {"--user", "1000", "--pull", "", "--hold", "/f", "--own", "/w", "--", "sh"},
+		{"--wait", ""}, {"--dial", ""}, {"--wait", "/f", "--", "sh"},
+		{"--pull"}, {"--pull", ""}, {"--pull", "redis", "--hold", "/f"}, {"--pull", "redis", "--wait", "/f"},
+		{"--dir", "/w", "--user", "1000", "--own", "/w", "--hold", "/f", "--", "sh"},
+		{"--no-daemon", "--user", "1000", "--own", "/w", "--hold", "/f", "--", "sh"},
+		{"--no-daemon", "--user", "1000", "--pull", "redis", "--", "sh"},
+		{"--dir", "/w", "--pull", "redis"}, {"--no-daemon", "--pull", "redis"}, {"--no-daemon", "--wait", "/f"},
 	} {
-		if _, _, _, _, err := parseNest(args); err == nil {
-			t.Errorf("%q was read", args)
+		if n, err := parseNest(args); err == nil {
+			t.Errorf("%q was read: %+v", args, n)
 		}
+	}
+}
+
+// TestNestPullsThroughTheDaemonsAPI pins the app container's pulls: a name with no tag
+// gets latest, a tag or a digest is kept, the digest is the one the daemon reports, a
+// pull's error in the stream or in the answer's status is the image's error, and the
+// first failure ends the pulls.
+func TestNestPullsThroughTheDaemonsAPI(t *testing.T) {
+	var asked []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		from := r.URL.Query().Get("fromImage")
+		asked = append(asked, r.Method+" "+r.URL.Path+" "+from)
+		switch from {
+		case "localhost:5000/denied:latest":
+			w.WriteHeader(http.StatusForbidden)
+			io.WriteString(w, `{"message":"Get https://localhost:5000/v2/: Forbidden"}`)
+		case "example.com/missing:1":
+			io.WriteString(w, `{"status":"Pulling from missing"}`+"\n"+`{"errorDetail":{"message":"manifest unknown"},"error":"manifest unknown"}`+"\n")
+		default:
+			io.WriteString(w, `{"status":"Pulling from x"}`+"\n"+`{"status":"Digest: sha256:aa"}`+"\n"+`{"status":"Status: Downloaded newer image"}`+"\n")
+		}
+	}))
+	defer srv.Close()
+	c := &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		var d net.Dialer
+		return d.DialContext(ctx, "tcp", srv.Listener.Addr().String())
+	}}}
+	got := nestPulls(c, []string{"redis", "localhost:5000/db:2", "example.com/db@sha256:bb", "example.com/missing:1", "redis:7"})
+	want := []AppPull{{Image: "redis", Digest: "sha256:aa"}, {Image: "localhost:5000/db:2", Digest: "sha256:aa"},
+		{Image: "example.com/db@sha256:bb", Digest: "sha256:aa"}, {Image: "example.com/missing:1", Error: "manifest unknown"}}
+	if !slices.Equal(got, want) {
+		t.Errorf("got %+v\nwant %+v", got, want)
+	}
+	if want := []string{"POST /images/create redis:latest", "POST /images/create localhost:5000/db:2", "POST /images/create example.com/db@sha256:bb", "POST /images/create example.com/missing:1"}; !slices.Equal(asked, want) {
+		t.Errorf("asked %q", asked)
+	}
+	if got := nestPulls(c, []string{"localhost:5000/denied"}); len(got) != 1 || got[0].Error != "403 Forbidden: Get https://localhost:5000/v2/: Forbidden" {
+		t.Errorf("a refused pull: %+v", got)
+	}
+}
+
+// TestNestWritesThePullsAllAtOnce pins the results file: a JSON list, an empty one for no
+// pulls, in a folder of mode 0700 and a file of mode 0600, which waitFile reads once it
+// exists.
+func TestNestWritesThePullsAllAtOnce(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "app", "pulled")
+	done := make(chan []byte)
+	go func() {
+		b, _ := waitFile(file, time.Millisecond)
+		done <- b
+	}()
+	if err := writeAppPulled(file, nil); err != nil {
+		t.Fatal(err)
+	}
+	if b := <-done; string(b) != "[]" {
+		t.Errorf("waitFile read %q", b)
+	}
+	if err := writeAppPulled(file, []AppPull{{Image: "redis", Digest: "sha256:aa"}}); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(file)
+	var got []AppPull
+	if err := json.Unmarshal(b, &got); err != nil || len(got) != 1 || got[0].Digest != "sha256:aa" {
+		t.Errorf("the file %s: %v", b, err)
+	}
+	for p, mode := range map[string]fs.FileMode{filepath.Dir(file): 0o700, file: 0o600} {
+		if info, err := os.Stat(p); err != nil || info.Mode().Perm() != mode {
+			t.Errorf("%s: %v %v, want %v", p, info.Mode(), err, mode)
+		}
+	}
+}
+
+// TestNestAppRestartsTheDaemonAfterThePulls pins the order of the app container's part
+// of nest: with images to pull, the daemon starts again after the pulls and before the
+// results are written, so the wall copies no file in while a process may hold a token;
+// with none, it does not start again; and a restart that fails writes no results.
+func TestNestAppRestartsTheDaemonAfterThePulls(t *testing.T) {
+	agent := nestOwner{os.Getuid(), os.Getgid()}
+	for _, c := range []struct {
+		name       string
+		pull       []string
+		restartErr error
+		calls      string
+		results    string
+	}{
+		{"pulls", []string{"redis:7"}, nil, "pull restart", `[{"image":"redis:7","digest":"sha256:aa"}]`},
+		{"no pulls", nil, nil, "pull", "[]"},
+		{"a failed restart", []string{"redis:7"}, errors.New("nest: dockerd: told to fail"), "pull restart", ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			pulled, hold, own := filepath.Join(dir, "app", "pulled"), filepath.Join(dir, "start"), filepath.Join(dir, "workspace")
+			if err := errors.Join(os.WriteFile(hold, nil, 0o600), os.Mkdir(own, 0o755)); err != nil {
+				t.Fatal(err)
+			}
+			var calls []string
+			pull := func(images []string) []AppPull {
+				calls = append(calls, "pull")
+				var out []AppPull
+				for _, i := range images {
+					out = append(out, AppPull{Image: i, Digest: "sha256:aa"})
+				}
+				return out
+			}
+			restart := func() error {
+				calls = append(calls, "restart")
+				if _, err := os.Stat(pulled); err == nil {
+					t.Error("the results were written before the restart")
+				}
+				return c.restartErr
+			}
+			err := nestApp(nestArgs{pull: c.pull, hold: hold, own: own}, pull, restart, pulled, agent)
+			if !errors.Is(err, c.restartErr) || strings.Join(calls, " ") != c.calls {
+				t.Errorf("got %v after %q", err, calls)
+			}
+			b, _ := os.ReadFile(pulled)
+			if string(b) != c.results {
+				t.Errorf("the results %q, want %q", b, c.results)
+			}
+		})
+	}
+}
+
+// TestNestOwnsTheTreeWithoutFollowingLinks pins --own: every entry under the folder is
+// changed, a link itself and not its target, and nothing through a linked folder.
+func TestNestOwnsTheTreeWithoutFollowingLinks(t *testing.T) {
+	if os.Getuid() != 0 {
+		t.Skip("changing a file's owner needs root")
+	}
+	dir, outside := t.TempDir(), t.TempDir()
+	os.WriteFile(filepath.Join(outside, "f"), nil, 0o644)
+	os.Mkdir(filepath.Join(dir, "sub"), 0o755)
+	os.WriteFile(filepath.Join(dir, "sub", "f"), nil, 0o644)
+	os.Symlink(outside, filepath.Join(dir, "out"))
+	if err := ownTree(dir, 4321, 4321); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{dir, filepath.Join(dir, "sub"), filepath.Join(dir, "sub", "f"), filepath.Join(dir, "out")} {
+		if info, err := os.Lstat(p); err != nil || info.Sys().(*syscall.Stat_t).Uid != 4321 {
+			t.Errorf("%s is not 4321's", p)
+		}
+	}
+	if info, _ := os.Stat(filepath.Join(outside, "f")); info.Sys().(*syscall.Stat_t).Uid == 4321 {
+		t.Error("the link's target changed its owner")
+	}
+}
+
+// TestNestCopiesATreeIntoItsFolder pins --copy: folders, files and links with the tar's
+// modes and times, a link written as a link and not followed, a file or a link of the
+// folder replaced rather than written through, and a name or a link that leads out of
+// the folder refused.
+func TestNestCopiesATreeIntoItsFolder(t *testing.T) {
+	tarOf := func(hs ...tar.Header) io.Reader {
+		var b bytes.Buffer
+		w := tar.NewWriter(&b)
+		for _, h := range hs {
+			w.WriteHeader(&h)
+			if h.Typeflag == tar.TypeReg {
+				w.Write(make([]byte, h.Size))
+			}
+		}
+		w.Close()
+		return &b
+	}
+	when := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	dir, outside := t.TempDir(), t.TempDir()
+	os.WriteFile(filepath.Join(outside, "f"), []byte("kept"), 0o644)
+	os.Symlink(filepath.Join(outside, "f"), filepath.Join(dir, "was-a-link"))
+	err := copyTree(tarOf(
+		tar.Header{Name: "./", Typeflag: tar.TypeDir, Mode: 0o755},
+		tar.Header{Name: "src/", Typeflag: tar.TypeDir, Mode: 0o750, ModTime: when},
+		tar.Header{Name: "src/main.js", Typeflag: tar.TypeReg, Mode: 0o640, Size: 3, ModTime: when},
+		tar.Header{Name: "out", Typeflag: tar.TypeSymlink, Linkname: filepath.Join(outside, "f")},
+		tar.Header{Name: "was-a-link", Typeflag: tar.TypeReg, Mode: 0o600, Size: 1},
+	), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name string
+		mode fs.FileMode
+	}{{"src", fs.ModeDir | 0o750}, {"src/main.js", 0o640}, {"was-a-link", 0o600}} {
+		info, err := os.Lstat(filepath.Join(dir, c.name))
+		if err != nil || info.Mode() != c.mode {
+			t.Errorf("%s: %v %v, want %v", c.name, info.Mode(), err, c.mode)
+		} else if c.name != "was-a-link" && !info.ModTime().Equal(when) {
+			t.Errorf("%s: the time %v, want %v", c.name, info.ModTime(), when)
+		}
+	}
+	if link, err := os.Readlink(filepath.Join(dir, "out")); err != nil || link != filepath.Join(outside, "f") {
+		t.Errorf("the link: %q %v", link, err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(outside, "f")); string(b) != "kept" {
+		t.Errorf("a link of the folder was written through: %q", b)
+	}
+	for _, h := range []tar.Header{
+		{Name: "../escape", Typeflag: tar.TypeReg, Mode: 0o644},
+		{Name: "/etc/escape", Typeflag: tar.TypeReg, Mode: 0o644},
+		{Name: "out/escape", Typeflag: tar.TypeReg, Mode: 0o644},
+		{Name: "src", Typeflag: tar.TypeReg, Mode: 0o644},
+		{Name: "fifo", Typeflag: tar.TypeFifo, Mode: 0o644},
+	} {
+		if err := copyTree(tarOf(h), dir); err == nil {
+			t.Errorf("%s was copied", h.Name)
+		}
+	}
+	if entries, _ := os.ReadDir(outside); len(entries) != 1 {
+		t.Errorf("the copy wrote outside its folder: %v", entries)
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "fifo")); err == nil {
+		t.Error("a fifo was copied")
+	}
+}
+
+// TestNestDialsUntilThePortOpens pins --dial's wait: it returns once a listener takes the
+// connection.
+func TestNestDialsUntilThePortOpens(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := ln.Addr().String()
+	ln.Close()
+	done := make(chan struct{})
+	go func() { dialUntil(addr, time.Millisecond); close(done) }()
+	select {
+	case <-done:
+		t.Fatal("dialUntil returned before the port opened")
+	case <-time.After(50 * time.Millisecond):
+	}
+	ln, err = net.Listen("tcp", addr)
+	if err != nil {
+		t.Skip("the port was taken again:", err)
+	}
+	defer ln.Close()
+	go func() {
+		if c, err := ln.Accept(); err == nil {
+			c.Close()
+		}
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("dialUntil did not return once the port opened")
 	}
 }
 

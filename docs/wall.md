@@ -1420,6 +1420,44 @@ and hands back their binds before the agent's container exits. The launch and th
 hand-back share the session's stop time, 10 seconds by default; what the wall removes
 after it, with `docker rm --force`, is not handed back.
 
+## The app container
+
+*Experimental.* `Run.StartApp` runs the app that a pass checks in a container of the
+run's image, which must have Docker, between sessions. Steps reach it at
+`qory-app:<port>`.
+
+1. The window of unprivileged containers ends: the relay starts again with a new token.
+2. The app container starts, and its daemon pulls each image of `AppSpec.Pull` whose
+   registry is on a host of the run's credentials, through the run's proxy. The gateway
+   sets the run's credential for the registry, as for a session. The app's files are
+   not in the container yet. To have an image pulled here with a registry credential,
+   list the registry's host in that credential: `registry-1.docker.io` for Docker Hub,
+   not `docker.io`. An image on any other host is pulled in step 5.
+3. If the daemon pulled any, the daemon and its `containerd` stop and the daemon starts
+   again, so no process keeps a token of the pulls.
+4. The window opens again and the relay starts again with another token, so no
+   connection of the pulls stays.
+5. The daemon pulls the other images of `AppSpec.Pull` with the unprivileged mark, as a
+   step does: no credential, but one with `steps: read` on a `GET` or `HEAD`. A registry
+   that the run has no credential for cannot send the daemon to one that it has.
+6. A `docker exec` of the helper copies `AppSpec.CopyDir` into `/workspace`, links as
+   links. The app changes only this copy.
+7. The app's command starts as the wall's user in `/workspace`.
+8. `StartApp` returns once the port opens on the container's address on the inside
+   network.
+
+What to know:
+
+- An app that listens on `127.0.0.1` alone does not start: listen on all addresses.
+- An image gets the run's credential only when it is in `AppSpec.Pull` and the
+  credential lists the image's registry host: `registry-1.docker.io` for a Docker Hub
+  name. An image the app pulls later gets none.
+- The app reaches its daemon directly, with no filter: the container holds no place of
+  the machine but the helper, the bundle and the copies of `/etc/passwd` and `/etc/group`.
+- A step container has `qory-app` in `NO_PROXY` and `no_proxy` while the app runs.
+- `StartApp` is refused while a setup container runs. While the app runs, `Join`, a
+  setup without `Unprivileged` and `SwitchImage` are refused: call `RemoveApp` first.
+
 ## The details
 
 What every wall guarantees, what crosses it, and its limits: the contract's

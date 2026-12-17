@@ -181,6 +181,7 @@ var (
 	errCheckAfterSetup = errors.New("Call SetRunAPICheck before Setup: the setup started.")
 	errCheckAfterJoin  = errors.New("Call SetRunAPICheck before the first numbered Join: a session joined the run.")
 	errCheckAfterStep  = errors.New("Call SetRunAPICheck before the first step: a step container ran.")
+	errCheckAfterApp   = errors.New("Call SetRunAPICheck before StartApp: the app container started.")
 	errCheckClosedRun  = errors.New("Open another run to check its run API: the run is closed.")
 )
 

@@ -166,9 +166,9 @@ type system interface {
 	// and stderr as they come, and returns its exit status; env is as for run. An error
 	// is a command that did not start or a signal that ended it.
 	stream(ctx context.Context, argv, env []string, stdout, stderr io.Writer) (int, error)
-	// input runs a command with stdin as its standard input and returns its output,
-	// standard error included; env is as for run.
-	input(ctx context.Context, argv, env []string, stdin []byte) ([]byte, error)
+	// input runs a command with what stdin holds as its standard input and returns its
+	// output, standard error included; env is as for run.
+	input(ctx context.Context, argv, env []string, stdin io.Reader) ([]byte, error)
 }
 
 // Sets lists the variables the enclosure's environment receives from the adapter
@@ -517,6 +517,8 @@ type dockerEnclosure struct {
 	// true then: the enclosure's image does not change.
 	config     *imageConf
 	configRead bool
+	// appUp is true from CreateApp until RemoveApp removed the app container.
+	appUp bool
 }
 
 // setupPlace is where a setup container's commands run: its working directory and the
@@ -2757,7 +2759,7 @@ func (e *dockerEnclosure) copyDirs(ctx context.Context, p *transcriptPlace) erro
 	ctx, cancel := context.WithTimeout(ctx, copyWait)
 	defer cancel()
 	argv := []string{e.command(), "cp", "-", e.agent() + ":/"}
-	if out, err := e.sys.input(ctx, argv, e.env, b.Bytes()); err != nil {
+	if out, err := e.sys.input(ctx, argv, e.env, &b); err != nil {
 		return fmt.Errorf("wall docker: the directory %s beside the transcript bind: %w: %s", accesskey.ShownValue(p.mk[0], true), accesskey.ShownError(err), accesskey.ShownValue(string(bytes.TrimSpace(out)), false))
 	}
 	return nil
@@ -3197,9 +3199,9 @@ func (hostSystem) stdout(ctx context.Context, argv, env []string) (io.ReadCloser
 	return &piped{r: out, cmd: cmd, cancel: cancel}, nil
 }
 
-func (hostSystem) input(ctx context.Context, argv, env []string, stdin []byte) ([]byte, error) {
+func (hostSystem) input(ctx context.Context, argv, env []string, stdin io.Reader) ([]byte, error) {
 	cmd := selectedCommand(ctx, argv, env)
-	cmd.Stdin = bytes.NewReader(stdin)
+	cmd.Stdin = stdin
 	return cmd.CombinedOutput()
 }
 

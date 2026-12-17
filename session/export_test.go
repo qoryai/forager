@@ -12,6 +12,18 @@ import (
 // SetCgroupRoot sets where [Exec] reads the enclosure's cgroup v2 files.
 func SetCgroupRoot(root string) { cgroupRoot = root }
 
+// Marking says whether the run's walled forwarder marks the connections it accepts
+// unprivileged.
+func Marking(r *Run) bool {
+	f := r.wallFwd
+	if f == nil {
+		return false
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.marking
+}
+
 // SetExecHooks sets what [Exec] calls just before it starts the program and once it
 // has reaped it; nil for nothing.
 func SetExecHooks(before, after func()) { beforeStart, afterWait = before, after }

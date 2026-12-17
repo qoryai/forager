@@ -895,6 +895,55 @@ below to Forager's maintainers", with the stack, and the next batch is sent. Nei
 report nor any log contains the panic's value, which may contain a request's header or
 a credential.
 
+### The app container
+
+*Experimental.* `(*session.Run).StartApp(ctx, spec)` starts the app a pass checks in the
+app container, a container of the run's image, which must have Docker, between sessions.
+Steps reach it at `res.Address`, `qory-app:<port>`:
+
+```go
+env, err := run.SetupEnv(sessionSpec)
+if err != nil {
+	return err
+}
+res, err := run.StartApp(ctx, session.AppSpec{
+	Name:    "app start/first",
+	CopyDir: passCopy,
+	Command: []string{"sh", "-c", "docker compose up -d && npm start"},
+	Port:    8080,
+	Timeout: 5 * time.Minute,
+	Env:     env,
+	Pull:    []string{"postgres:16", "registry.example/org/api:2"},
+})
+var appErr *session.AppError
+if errors.As(err, &appErr) {
+	fmt.Printf("the app did not start (step %d):\n%s", appErr.Step, appErr.Output)
+}
+```
+
+The container gets `/workspace`, a copy of `CopyDir` with links kept as links, and no
+other place of the machine: remove `CopyDir` once `StartApp` returns. Its daemon pulls `Pull`
+with the run's credentials before the copy, then starts again; an image the app pulls
+later gets no credential. `Env` is values only, refused as `SetupSpec.Env` is. The app
+listens on all addresses: one on `127.0.0.1` alone ends at `Timeout`.
+
+`StartApp` writes one step of kind `app`, whose lines are the container's output until
+the port opens:
+
+| The start | `step_exited` | `StartApp` returns |
+|---|---|---|
+| the port opens | `succeeded`, -1 | `AppResult` with `Address`, `Pulled` and `Output` |
+| an image does not pull | `failed`, -1 | `*AppError` with `PullFailed` |
+| the command exits with N first | `failed`, N | `*AppError` with `ExitCode` N; for N from 129 to 192, `Signal` N-128 |
+| the port does not open in `Timeout` | `cancelled`, reason `timeout` | `*AppError` with `TimedOut` |
+
+After a failure the container is removed. `StartApp` is refused while a setup container
+runs, during a host step, and in a run whose image has no Docker,
+`image_without_docker`. While the app container runs, `Join`, `Setup` without
+`Unprivileged` and `SwitchImage` are refused: call `(*session.Run).RemoveApp(ctx)` first.
+`RunStep` runs beside it. `RemoveApp` writes a `wall` step, `remove the app container`;
+after a removal that fails, joins stay refused until a `RemoveApp` succeeds.
+
 ### The push proxy
 
 `(*session.Run).PushProxy` starts a forwarder of the same kind for qory's push of the
