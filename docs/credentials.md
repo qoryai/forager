@@ -722,9 +722,10 @@ gateway:
   allows with a `GET`, on the credential's hosts and paths.
 - Give every `apply` item `paths`, and leave the host's login path out of them. A path
   is matched without the query string.
-- For a container registry, list its token host and token path too: a step's token
-  request gets the credential only when each scope in its query is a pull of one
-  repository, such as `scope=repository:app:pull`. A push, `*`, `registry:catalog:*`,
+- For a container registry, give the credential `basic` auth on its token host, with
+  `paths` that cover only the token path, such as `/token`. A step's token request
+  gets the credential only when each scope in its query is a pull of one repository,
+  such as `scope=repository:app:pull`. A push, `*`, `registry:catalog:*`,
   an empty scope or `offline_token` gets no credential, and the registry answers `401`.
 - A step, or a setup container started with `Unprivileged`, gets the value only on a
   `GET` or `HEAD`, written exactly so, to the credential's hosts and paths, and only

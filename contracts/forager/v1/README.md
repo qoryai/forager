@@ -1802,11 +1802,13 @@ only GET or HEAD here, with no method-override header.` A `TRACE` or `TRACK` get
 (§Credentials, The answer). Sessions, host work and the setup without `Unprivileged` get
 the credential as without `steps`.
 
-A step's `GET` or `HEAD` whose query has a parameter whose name starts with `scope`, in
-any case, gets the credential only when each scope it asks for is a pull of one
-repository, `repository:<name>:pull`, and several scopes may be separated by spaces. A
-registry's token request has this form, so a step can get a pull token and nothing
-more. A step's request with another scope, such as `repository:app:push`,
+A step's `GET` or `HEAD` with a query parameter named `scope`, in any case and with any
+suffix, such as `scope[]`, gets the credential only when each scope is
+`repository:<name>:pull`. Scopes may be separated by spaces. A registry's token
+request has this form, so a step can get a pull token and nothing more. For a
+registry, give the credential `basic` auth on its token host, with `paths` that cover
+only the token path, such as `/token`: on `/v2/*` it would replace the step's bearer
+token. A step's request with another scope, such as `repository:app:push`,
 `repository:app:*` or `registry:catalog:*`, an empty one, or with `offline_token`,
 passes with no credential, and the registry answers `401`.
 
