@@ -413,8 +413,8 @@ type ImagePrefix struct {
 // check refuses an image table that cannot be one: a definition that cannot be one, a
 // name defined twice, an entry of Allow or Prefixes that cannot be one
 // ([policy.CheckImagePrefix]), an entry of Prefixes with Docker and no runtime, a
-// prefix listed twice, in one list or in both, either list without a default, and a
-// Start that names no definition, image_unknown.
+// prefix of Prefixes that is in Allow or twice in Prefixes, either list without a
+// default, and a Start that names no definition, image_unknown.
 func (im Images) check() error {
 	for _, d := range im.Defined {
 		if err := d.Check(); err != nil {
@@ -429,7 +429,13 @@ func (im Images) check() error {
 		seen[d.Name] = true
 	}
 	listed := map[string]bool{}
-	for _, entry := range im.prefixes() {
+	for _, entry := range im.Allow {
+		if err := policy.CheckImagePrefix(entry); err != nil {
+			return err
+		}
+		listed[entry] = true
+	}
+	for _, entry := range im.Prefixes {
 		if err := policy.CheckImagePrefix(entry.Prefix); err != nil {
 			return err
 		}

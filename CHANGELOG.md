@@ -451,7 +451,8 @@ release may change what an existing document does, and says so under Upgrading.
   true}`. `ImagesAllow` and `images.allow` keep their type. The longest entry of either
   list that covers a reference decides; an entry with no runtime starts its images under
   the default's runtime with no nested Docker, as before. Open refuses `docker` without a
-  runtime, a prefix listed twice, in one list or in both, and a list without a default.
+  runtime, a prefix of `ImagePrefixes` that is in `ImagesAllow` or twice in
+  `ImagePrefixes`, and a list without a default.
   `Run.SwitchImage` now takes a switched image with nested Docker.
 - `Run.SessionEnvPath()`: each join writes the runtime's environment to one JSON
   file of strings, mode `0600`, before the runtime starts. Behind a wall it is

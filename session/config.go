@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
-	"slices"
 
 	"github.com/qoryai/forager/accesskey"
 	"github.com/qoryai/forager/policy"
@@ -182,8 +181,9 @@ type ImagePrefix struct {
 // request is sent: a definition that cannot be one, a Docker of the agent's own without
 // a runtime among them, a name defined twice, an entry of ImagesAllow or ImagePrefixes
 // that cannot be one, an empty one, *, or one that is not the start of a reference in
-// lower case, an entry of ImagePrefixes with Docker and no runtime, a prefix listed
-// twice, in one list or in both, and either list without a default Image. The gateway resolves the policy's selection
+// lower case, an entry of ImagePrefixes with Docker and no runtime, a prefix of
+// ImagePrefixes that is in ImagesAllow or twice in ImagePrefixes, and either list
+// without a default Image. The gateway resolves the policy's selection
 // against the table; these checks have no code. A StartImage that names none of Images
 // is image_unknown, the gateway's code for it.
 func checkImages(spec OpenSpec) error {
@@ -199,12 +199,14 @@ func checkImages(spec OpenSpec) error {
 		}
 		seen[d.Name] = true
 	}
-	entries := slices.Clone(spec.ImagePrefixes)
-	for _, p := range spec.ImagesAllow {
-		entries = append(entries, ImagePrefix{Prefix: p})
-	}
 	listed := map[string]bool{}
-	for _, entry := range entries {
+	for _, entry := range spec.ImagesAllow {
+		if err := policy.CheckImagePrefix(entry); err != nil {
+			return err
+		}
+		listed[entry] = true
+	}
+	for _, entry := range spec.ImagePrefixes {
 		if err := policy.CheckImagePrefix(entry.Prefix); err != nil {
 			return err
 		}
@@ -216,7 +218,7 @@ func checkImages(spec OpenSpec) error {
 		}
 		listed[entry.Prefix] = true
 	}
-	if len(entries) > 0 && spec.Image == "" {
+	if len(listed) > 0 && spec.Image == "" {
 		return errors.New("images.allow needs a default image, whose runtime an image by reference starts under")
 	}
 	if spec.StartImage != "" && !seen[spec.StartImage] {

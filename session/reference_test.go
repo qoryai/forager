@@ -148,7 +148,7 @@ func TestARunInAnImageByReference(t *testing.T) {
 
 // TestARunInAnImageUnderADockerPrefix pins a run whose policy names its image by a
 // reference under an entry of OpenSpec.ImagePrefixes with Docker: the run request
-// carries the entries, and the gateway's answer's runtime and Docker reach the wall's
+// carries the entries, a prefix twice in ImagesAllow alone opens as before, and the gateway's answer's runtime and Docker reach the wall's
 // fetch and start and session.started.
 func TestARunInAnImageUnderADockerPrefix(t *testing.T) {
 	w := &targetWall{}
@@ -161,7 +161,7 @@ func TestARunInAnImageUnderADockerPrefix(t *testing.T) {
 		return linktest.Reply{Status: 200, Body: a}
 	})
 	prefixes := []session.ImagePrefix{{Prefix: "registry.example/agents/", Runtime: "sysbox-runc", Docker: true}}
-	sp.Wall, sp.Image, sp.Images, sp.ImagesAllow, sp.ImagePrefixes = w, "base", images, []string{"registry.example/other/"}, prefixes
+	sp.Wall, sp.Image, sp.Images, sp.ImagesAllow, sp.ImagePrefixes = w, "base", images, []string{"registry.example/other/", "registry.example/other/"}, prefixes
 	res, err := run(context.Background(), sp)
 	if err != nil {
 		t.Fatal(err)

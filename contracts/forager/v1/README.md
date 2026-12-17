@@ -3379,7 +3379,8 @@ A restart). The local link writes none of them.
 
 - `request.json`: the members of the run request that set the run's wall, narrowing
   and images, written as the run opens: `version`, `wall`, and the session's
-  `narrowing` and `images` when the request has them, `images.start` included, each
+  `narrowing` and `images` when the request has them, `images.start` and
+  `images.prefixes` included, each
   image reference without its user information (§The gateway's link, the run request's
   `images`). A reopened run so starts in the image its open started in.
 - `ca.pem` and `ca.key`: the certificate and the private key of the run's certificate
@@ -7505,8 +7506,9 @@ that names none of its images, a selection or a start image without a wall, an i
 defined twice, a daemon without a runtime; an empty entry of
 `images.allow` or `images.prefixes`, `*`, an entry that is not the start of a
 reference, an entry of `images.prefixes` with `docker: true` and no runtime, a prefix
-listed twice, in one list or in both, and either list on a machine with no default
-image, whose runtime an image by reference starts under. A
+of `images.prefixes` that is in `images.allow` or twice in `images.prefixes`, and either
+list on a machine with no default image, whose runtime an image by reference starts
+under. A
 reference that is not pinned by digest, one with a tag, without a digest or in upper
 case, is `run_configuration_invalid`, in a node's policy file and in a run configuration
 alike. A reference under none of the machine's prefixes is `image_not_allowed`, with the

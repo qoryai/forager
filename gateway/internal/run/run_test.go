@@ -1109,8 +1109,9 @@ func TestAnImageByReferenceIsOneTheMachineAllows(t *testing.T) {
 // entry with a runtime starts under that runtime, with the entry's Docker; under one
 // with no runtime it starts as under an entry of images.allow; the longest entry of
 // either list that covers the reference decides; and an entry with Docker and no
-// runtime, a prefix listed twice, in one list or in both, a bad entry and a list with no
-// default are refused before anything is decided.
+// runtime, a prefix of images.prefixes that is in images.allow or twice in
+// images.prefixes, a bad entry and a list with no default are refused before anything
+// is decided; a prefix twice in images.allow alone passes, as before.
 func TestAPrefixGivesItsImagesARuntimeAndDocker(t *testing.T) {
 	defined := []run.Image{{Name: "base", Ref: "example.com/agent:1", Runtime: "runsc"}}
 	decide := func(im run.Images) (*run.Run, error) {
@@ -1127,6 +1128,7 @@ func TestAPrefixGivesItsImagesARuntimeAndDocker(t *testing.T) {
 		"an entry with neither":   {run.Images{Default: "base", Defined: defined, Prefixes: []run.ImagePrefix{{Prefix: "registry.example/"}}}, run.Image{Ref: pinned, Runtime: "runsc", Reference: true}},
 		"a longer prefix wins":    {run.Images{Default: "base", Defined: defined, Allow: []string{"registry.example/"}, Prefixes: []run.ImagePrefix{docker}}, run.Image{Ref: pinned, Runtime: "sysbox-runc", Docker: true, Reference: true}},
 		"a longer allow wins":     {run.Images{Default: "base", Defined: defined, Allow: []string{"registry.example/agents/app@"}, Prefixes: []run.ImagePrefix{docker}}, run.Image{Ref: pinned, Runtime: "runsc", Reference: true}},
+		"a prefix twice in allow": {run.Images{Default: "base", Defined: defined, Allow: []string{"registry.example/", "registry.example/"}}, run.Image{Ref: pinned, Runtime: "runsc", Reference: true}},
 		"another prefix's image":  {run.Images{Default: "base", Defined: defined, Allow: []string{"registry.example/agents/"}, Prefixes: []run.ImagePrefix{{Prefix: "registry.example/other/", Runtime: "sysbox-runc", Docker: true}}}, run.Image{Ref: pinned, Runtime: "runsc", Reference: true}},
 	} {
 		r, err := decide(c.im)

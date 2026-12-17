@@ -50,13 +50,14 @@ type OpenSpec struct {
 	// Image is the agent's image under a Wall when the policy selects none and
 	// StartImage is empty: the name of one of Images, or a reference. It is the
 	// machine's default: an image by reference, the image of a switch included
-	// ([Run.SwitchImage]), starts under its runtime, and the relay starts from it.
+	// ([Run.SwitchImage]), starts under its runtime unless an entry of ImagePrefixes
+	// gives it one, and the relay starts from it.
 	Image string
 	// StartImage, when set, is the image the run starts in when its policy selects none,
 	// in place of Image: the name of one of Images, never a reference. qory sets it for
 	// a building run to its machine's build image, so the run opens with nested Docker
-	// while the image it switches to still starts under Image's runtime. It needs a
-	// Wall; a name Images does not define is image_unknown, both refused at Open before
+	// while the image it switches to still starts as any image by reference does. It
+	// needs a Wall; a name Images does not define is image_unknown, both refused at Open before
 	// the run request. A policy that selects an image wins over it.
 	StartImage string
 	// Images are the images this machine defines; the run's policy selects among them
@@ -84,8 +85,8 @@ type OpenSpec struct {
 	// image under it starts with, in place of the default's runtime and no Docker. The
 	// longest entry of either list that covers a reference decides. An entry with no
 	// Runtime starts its images as an entry of ImagesAllow does; Docker needs a
-	// Runtime. A prefix listed twice, in one list or in both, is refused before the run
-	// request, and so is a list without an Image.
+	// Runtime. A prefix that is in ImagesAllow or twice in ImagePrefixes is refused
+	// before the run request, and so is a list without an Image.
 	ImagePrefixes []ImagePrefix
 	// RunsDir holds the run directories; empty means .qory/runs in the working
 	// directory. It is one of Forager's files, so a walled run needs one outside the
