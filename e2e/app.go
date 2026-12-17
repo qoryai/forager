@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -57,7 +58,8 @@ func appGet(args []string) int {
 	return 0
 }
 
-// appScript is the app's start command: it prints whether /workspace/link is a link,
+// appScript is the app's start command: it prints its own Uid, Gid, capability and
+// NoNewPrivs lines of /proc/<pid>/status, whether /workspace/link is a link,
 // whether the step's folder is there, whether the app's user owns the copied files and
 // can write in /workspace, whether its daemon started again after the pull of image,
 // as its events contain no pull of it, and whether they contain the pull of later;
@@ -65,6 +67,7 @@ func appGet(args []string) int {
 // that publishes the service at port 8081, and serves appLine at setupServicePort.
 func appScript(o Options, image, later, stepDir string) string {
 	return `set -e
+grep -E '^(Uid|Gid|Cap(Inh|Prm|Eff|Bnd|Amb)|NoNewPrivs):' /proc/$$/status
 cd /workspace
 if [ -L link ]; then echo link; else echo no-link; fi
 if [ -e ` + stepDir + ` ]; then echo seen; else echo unseen; fi
@@ -182,6 +185,17 @@ func appContainer(t *testing.T, o Options) {
 	}
 	if want := "link\nunseen\nowned\nrestarted\npulled-later\nno-pull\n"; !strings.Contains(string(res.Output), want) {
 		t.Errorf("the app's output:\n%s\nwant it to have:\n%s", res.Output, want)
+	}
+	// The suite's walls name no User, so the wall's user is this process's uid:gid.
+	noCapabilities(t, "the app's command", string(res.Output))
+	for _, id := range []struct {
+		name string
+		want int
+	}{{"Uid:", os.Getuid()}, {"Gid:", os.Getgid()}} {
+		want := strings.Repeat(" "+strconv.Itoa(id.want), 4)
+		if !slices.ContainsFunc(strings.Split(string(res.Output), "\n"), func(l string) bool { return strings.Join(strings.Fields(l), " ") == id.name+want }) {
+			t.Errorf("the app's command has no line %q, the wall's user:\n%s", id.name+want, res.Output)
+		}
 	}
 	if _, err := r.Join(ctx, session.SessionSpec{Command: "sh", Args: []string{"-c", "true"}, Dir: dir, Exec: o.Exec, Stdin: strings.NewReader("")}); err == nil || !strings.HasPrefix(err.Error(), "Call RemoveApp before the join") {
 		t.Errorf("a join while the app runs: %v", err)
