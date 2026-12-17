@@ -272,7 +272,7 @@ func (r *Run) StartApp(ctx context.Context, spec AppSpec) (res *AppResult, err e
 		defer cancel()
 	}
 	out := &limitedBuffer{limit: stepOutputLimit}
-	stdout, stderr := r.stepLines("stdout", step.n, out, nil), r.stepLines("stderr", step.n, out, nil)
+	stdout, stderr := r.stepLines("stdout", step.n, out, nil, nil), r.stepLines("stderr", step.n, out, nil, nil)
 	var cmd *exec.Cmd
 	exited := make(chan error, 1)
 	// running is true while the docker command attached to the container runs.

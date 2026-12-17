@@ -17,13 +17,15 @@ import (
 	"time"
 
 	"github.com/qoryai/forager/event"
+	"github.com/qoryai/forager/internal/linktest"
+	"github.com/qoryai/forager/server"
 	"github.com/qoryai/forager/session"
 	"github.com/qoryai/forager/wall"
 )
 
 // stepWall is a setupWall whose enclosure runs step containers: WrapStep notes its
 // launch and returns wrapErr, or a launch that runs the step's command on this machine
-// through [fakeStep], until the command ends or UnwrapStep creates the step's stop file,
+// with the launch's variables through [fakeStep], until the command ends or UnwrapStep creates the step's stop file,
 // which kills its process group.
 // UnwrapStep returns exit and unwrapErr, Kept returns kept, and Unwrap removes nothing.
 type stepWall struct {
@@ -102,7 +104,13 @@ func (w *stepWall) WrapStep(_ context.Context, l wall.Launch) (wall.Launch, erro
 	if err != nil {
 		return wall.Launch{}, err
 	}
-	return wall.Launch{Command: exe, Args: append([]string{"fake-step", stop, l.Command}, l.Args...)}, nil
+	// The step's variables reach its command, as docker create gives them to the step
+	// container.
+	var env []string
+	if len(l.Env) > 0 {
+		env = append(os.Environ(), l.Env...)
+	}
+	return wall.Launch{Command: exe, Args: append([]string{"fake-step", stop, l.Command}, l.Args...), Env: env}, nil
 }
 
 func (w *stepWall) UnwrapStep(context.Context, time.Duration) (wall.StepExit, error) {
@@ -1351,5 +1359,122 @@ func TestRunStepRefusesAHarnessItCannotRead(t *testing.T) {
 	}
 	if w.started() != 0 {
 		t.Errorf("a refused step made %d step containers", w.started())
+	}
+}
+
+// stepValue is a long value of a step's variable, in no other text of the tests.
+const stepValue = "not-a-real-step-value-2c9e"
+
+// TestRunStepGivesItsVariablesAndMasksThem pins StepSpec.Env: the step's command gets
+// each value, and the step's lines and Output have *** in place of each, a short one
+// such as "en" too.
+func TestRunStepGivesItsVariablesAndMasksThem(t *testing.T) {
+	w := newStepWall(t)
+	w.exit = wall.StepExit{Started: true}
+	sp, r := openStepRun(t, w)
+	env := []string{"LANG_CODE=en", "DEMO_TOKEN=" + stepValue}
+	script := `test "$LANG_CODE" = en && test "$DEMO_TOKEN" = ` + stepValue + ` && echo ok; echo "lang $LANG_CODE"; echo "key $DEMO_TOKEN" >&2`
+	res, err := r.RunStep(context.Background(), session.StepSpec{Name: "demo", Command: []string{"/bin/sh", "-c", script}, Dir: sp.Dir, Env: env})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(w.steps[0].Env, env) {
+		t.Errorf("the step container's variables %q, want %q", w.steps[0].Env, env)
+	}
+	for _, want := range []string{"ok\n", "lang ***\n", "key ***\n"} {
+		if !strings.Contains(string(res.Output), want) {
+			t.Errorf("Output %q has no %q", res.Output, want)
+		}
+	}
+	lines := stepOrder(events(t, &session.Result{Dir: r.Dir()}))
+	for _, want := range []string{"log <nil> 1 ok", "log <nil> 1 lang ***", "log <nil> 1 key ***"} {
+		if !slices.Contains(lines, want) {
+			t.Errorf("the record has no %q:\n%q", want, lines)
+		}
+	}
+	for _, l := range lines {
+		if strings.Contains(l, stepValue) {
+			t.Errorf("the record has %q", l)
+		}
+	}
+}
+
+// TestAStepWithVariablesWhoseWrapFails pins the failure of a step with StepSpec.Env:
+// its error and its line on stderr have *** in place of the value, and, in a run whose
+// harness is hidden, [harness text: <path>] in place of the harness's lines too.
+func TestAStepWithVariablesWhoseWrapFails(t *testing.T) {
+	for _, hidden := range []bool{false, true} {
+		t.Run(fmt.Sprint("hidden harness ", hidden), func(t *testing.T) {
+			w := newStepWall(t)
+			w.wrapErr = errors.New("the value " + stepValue)
+			spec := session.StepSpec{Name: "demo", Command: []string{"true"}, Env: []string{"DEMO_TOKEN=" + stepValue}}
+			var sp runSpec
+			var r *session.Run
+			if hidden {
+				w.wrapErr = errors.New(implementSkill + "the value " + stepValue)
+				sp, r = openHarnessStepRun(t, w, true)
+				spec.HarnessHome = harnessHome(t)
+			} else {
+				sp, r = openStepRun(t, w)
+			}
+			spec.Dir = sp.Dir
+			res, err := r.RunStep(context.Background(), spec)
+			if err == nil {
+				t.Fatal("RunStep: no error")
+			}
+			var stderr strings.Builder
+			for _, e := range ofType(events(t, &session.Result{Dir: r.Dir()}), event.RunLog) {
+				if d := data(e); d["step"] == float64(res.Step) && d["stream"] == "stderr" {
+					b, _ := base64.StdEncoding.DecodeString(d["bytes"].(string))
+					stderr.Write(b)
+				}
+			}
+			for name, text := range map[string]string{"the error": err.Error(), "the stderr line": stderr.String()} {
+				if strings.Contains(text, stepValue) || !strings.Contains(text, "the value ***") {
+					t.Errorf("%s: %q", name, text)
+				}
+				if hidden && (!strings.Contains(text, implementPut) || strings.Contains(text, harnessLines[0])) {
+					t.Errorf("%s: %q", name, text)
+				}
+			}
+		})
+	}
+}
+
+// TestRunStepRefusesItsVariables pins the checks of StepSpec.Env, which are Setup's:
+// a QORY_ name, a name of denied-variables.json, a value for one of the run's
+// placeholders, and a value too long to mask are refused before the step starts.
+func TestRunStepRefusesItsVariables(t *testing.T) {
+	ctx := context.Background()
+	sp, g := specGateway(t, "FAKE_EXIT=0")
+	g.OnRun(func(req server.LinkRunRequest) linktest.Reply {
+		a := linktest.RunAnswer(req)
+		a["placeholders"] = []string{"TOOL_TOKEN"}
+		return linktest.Reply{Status: 200, Body: a}
+	})
+	w := newStepWall(t)
+	sp.Wall, sp.Image = w, "example.com/agent:1"
+	sp.RunID = event.NewRunID()
+	r, err := session.Open(ctx, opened(sp))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { r.Close(ctx, session.Outcome{State: event.StateSucceeded}) })
+	for _, c := range []struct{ env, want string }{
+		{"QORY_EXAMPLE=x", "Leave QORY_EXAMPLE out of the step's variables: the QORY_ names are Forager's."},
+		{"LD_PRELOAD=/x", "Leave LD_PRELOAD out of the step's variables: denied-variables.json lists it."},
+		{"TOOL_TOKEN=x", "Leave TOOL_TOKEN out of the step's variables: the run's placeholder takes its place."},
+		{"LONG_VALUE=" + strings.Repeat("v", 4097), "Leave LONG_VALUE out of the step's variables: its value cannot be masked ("},
+	} {
+		_, err := r.RunStep(ctx, session.StepSpec{Name: "demo", Command: []string{"true"}, Dir: sp.Dir, Env: []string{"DEMO_LANG=en", c.env}})
+		if err == nil || !strings.HasPrefix(err.Error(), c.want) {
+			t.Errorf("%.20s: %v, want %q", c.env, err, c.want)
+		}
+	}
+	if w.started() != 0 {
+		t.Errorf("a refused step made %d step containers", w.started())
+	}
+	if started := ofType(events(t, &session.Result{Dir: r.Dir()}), event.StepStarted); len(started) != 0 {
+		t.Errorf("a refused step wrote %d steps", len(started))
 	}
 }

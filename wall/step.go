@@ -78,12 +78,16 @@ func (e *dockerEnclosure) step() string { return e.base + "-step" }
 // runtime, as the wall's user with no capability and none to gain, with the launch's
 // mounts at their paths or their Targets, the working directory, with l.CA the bundle,
 // and the launch's limits; the helper is not mounted, since nothing in the step
-// container runs it. Its environment, through a file, is l.Env, the proxy variables, set
-// to the relay's address with no password, with [AppAlias] in NO_PROXY and no_proxy while
-// the app container may run, and, with l.CA, the variables that point at the bundle. It has no --rm, so UnwrapStep reads its exit before it removes it, and no
-// hook socket. With nested Docker it has no root, no daemon, no store volume and no IPv6
-// sysctl. It pins the engine's built-in seccomp profile. The entrypoint is l.Command.
-// Before anything starts, it refuses an engine on which a step could mount,
+// container runs it. Its environment is the proxy variables, set to the relay's address
+// with no password, with [AppAlias] in NO_PROXY and no_proxy while the app container may
+// run, and, with l.CA, the variables that point at the bundle, through a file, and then
+// l.Env. Each name of l.Env is an --env NAME of docker create, and its value is in the
+// environment docker create runs with, so no value of l.Env is in a file or an argument.
+// An entry of l.Env that is not NAME=value is refused. It has no --rm, so UnwrapStep
+// reads its exit before it removes it, and no hook socket. With nested Docker it has no
+// root, no daemon, no store volume and no IPv6 sysctl. It pins the engine's built-in
+// seccomp profile. The entrypoint is l.Command. Before anything starts, it refuses an
+// engine on which a step could mount,
 // [dockerEnclosure.stepEngine], and a mount whose Target goes through a symbolic link in
 // the image, [dockerEnclosure.targetLinks], as Wrap does. It starts the relay and runs
 // the run's first use of the enclosure when neither ran, and binds the copies of
@@ -107,7 +111,17 @@ func (e *dockerEnclosure) WrapStep(ctx context.Context, l Launch) (Launch, error
 	if err != nil {
 		return Launch{}, err
 	}
-	env := append([]string(nil), l.Env...)
+	// A bare name in --env would give the step the value of docker create's variable of
+	// that name, this machine's.
+	var names []string
+	for _, kv := range l.Env {
+		name, _, _ := strings.Cut(kv, "=")
+		if !envShape.MatchString(kv) {
+			return Launch{}, fmt.Errorf("wall docker: the environment entry %s is not NAME=value", accesskey.ShownName(name, true))
+		}
+		names = append(names, "--env", name)
+	}
+	var env []string
 	proxy := link.ProxyEnv(relayURL(""))
 	if e.appUp {
 		// The step reaches the app container directly on the inside network: the
@@ -148,7 +162,9 @@ func (e *dockerEnclosure) WrapStep(ctx context.Context, l Launch) (Launch, error
 		create = append(create, "--sysctl", "net.ipv6.conf.default.disable_ipv6=1")
 	}
 	create = append(create, limits...)
-	create = append(create, "--env-file", envFile, "--workdir", l.Dir)
+	create = append(create, "--env-file", envFile)
+	create = append(create, names...)
+	create = append(create, "--workdir", l.Dir)
 	for _, m := range mounts {
 		create = append(create, "--mount", m)
 	}
@@ -164,15 +180,21 @@ func (e *dockerEnclosure) WrapStep(ctx context.Context, l Launch) (Launch, error
 	if rm := []string{"rm", "--force", "--volumes", e.step()}; !slices.ContainsFunc(e.made, func(c []string) bool { return slices.Equal(c, rm) }) {
 		e.made = append(e.made, rm)
 	}
-	made, cancel := context.WithTimeout(ctx, relayWait)
-	out, err := e.docker(made, create...)
-	cancel()
-	if err != nil {
-		return Launch{}, e.unpulled(e.req.Image, out, err)
-	}
 	cli := accesskey.WithoutVariables(os.Environ())
 	if e.env != nil {
 		cli = withSelection(cli, e.env)
+	}
+	made, cancel := context.WithTimeout(ctx, relayWait)
+	var out []byte
+	if len(l.Env) == 0 {
+		out, err = e.docker(made, create...)
+	} else {
+		// The values of l.Env come after this machine's variables of the same names.
+		out, err = e.dockerWith(made, slices.Concat(cli, l.Env), create...)
+	}
+	cancel()
+	if err != nil {
+		return Launch{}, e.unpulled(e.req.Image, out, err)
 	}
 	return Launch{Command: e.command(), Args: []string{"start", "--attach", e.step()}, Env: cli, Dir: dir}, nil
 }

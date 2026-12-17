@@ -642,8 +642,16 @@ The step container runs as the wall's user with every capability dropped and
 authority, the bundle. The wall mounts no helper in it: a program that the image does
 not have comes in a read-only mount of `Mounts`. `Image` is empty or the run's image by
 its name or reference: the node's policy sets the image, so any other is refused. Its environment
-has the relay's proxy variables and the bundle's variables: no run secret, no
-placeholder and no `QORY_RUN_API`. It has no nested Docker daemon and no hook socket.
+has the relay's proxy variables, the bundle's variables and then `Env`: no placeholder
+and no `QORY_RUN_API`. It has no nested Docker daemon and no hook socket.
+
+Set `Env` to the values of `Run.SetupEnv` that the step's command needs, `NAME=value`.
+`RunStep` refuses them as `Setup` refuses `SetupSpec.Env`, with "step" in place of
+"setup", before the step starts, and refuses a value of more than 4096 bytes. It masks
+each value that is not empty, a short one too, with `***` in the step's lines, `Output`
+and error, after the run's secrets. It does not mask the files that the step writes. The
+Docker wall gives `docker create` each name as `--env NAME` and the value in its
+environment, so no value is in an argument or in a file.
 The Docker wall pins the engine's built-in seccomp profile on it and refuses a step on an
 engine where a step could mount ([the wall's docs](wall.md#step-containers-and-the-engine)).
 

@@ -86,6 +86,67 @@ func TestDockerStepCommandLines(t *testing.T) {
 	golden(t, "step", lines+"\n\nstep environment:\n"+string(env))
 }
 
+// TestDockerStepVariablesByName pins l.Env of a step: docker create gets each name as
+// --env NAME after the environment file, and each value in its environment, after this
+// machine's variables; no value is in an argument or in a file of the enclosure. An
+// entry that is not NAME=value is refused before docker create.
+func TestDockerStepVariablesByName(t *testing.T) {
+	const value = "not-a-real-step-value-2c9e"
+	rec := &recorder{t: t, gateway: "172.30.0.1", local_: true, uid: 1000, stepState: "exited 0 false"}
+	d := &Docker{Helper: "/opt/qory/qory-linux", RelayArgs: []string{"run", "relay"}, sys: rec}
+	enc, err := d.Prepare(context.Background(), Request{RunID: runID, Image: "example.com/agent:1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := enc.(*dockerEnclosure)
+	ctx := context.Background()
+	l := stepLaunch()
+	l.Env = []string{"DEMO_TOKEN=" + value, "LANG_CODE=en"}
+	if _, err := e.WrapStep(ctx, l); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { e.Close(ctx) })
+	file, err := os.ReadFile(filepath.Join(e.temp, "step-env"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	create := ""
+	for _, line := range rec.lines {
+		if strings.HasPrefix(line, "docker create --name qory-"+runID+"-step ") {
+			create = line
+		}
+	}
+	if !strings.Contains(create, "--env-file RELAYENVFILE --env DEMO_TOKEN --env LANG_CODE --workdir /work") || strings.Contains(create, value) || strings.Contains(create, "=en") {
+		t.Errorf("the docker create %q", create)
+	}
+	if strings.Contains(string(file), value) || strings.Contains(string(file), "LANG_CODE") || !strings.Contains(string(file), "HTTPS_PROXY=http://qory-proxy:3128\n") {
+		t.Errorf("the environment file:\n%s", file)
+	}
+	if !slices.ContainsFunc(rec.envs, func(env []string) bool { return len(env) > 2 && slices.Equal(env[len(env)-2:], l.Env) }) {
+		t.Errorf("no docker command ran with the step's values last")
+	}
+	for _, line := range rec.lines {
+		if strings.Contains(line, value) {
+			t.Errorf("the docker command %q has the value", line)
+		}
+	}
+	filepath.WalkDir(e.temp, func(p string, d os.DirEntry, err error) error {
+		if b, _ := os.ReadFile(p); err == nil && !d.IsDir() && strings.Contains(string(b), value) {
+			t.Errorf("the file %s has the value", p)
+		}
+		return nil
+	})
+
+	l.Env = []string{"DEMO_TOKEN"}
+	rec.lines = nil
+	if _, err := e.WrapStep(ctx, l); err == nil || !strings.Contains(err.Error(), "is not NAME=value") {
+		t.Errorf("a bare name: %v", err)
+	}
+	if slices.ContainsFunc(rec.lines, func(line string) bool { return strings.HasPrefix(line, "docker create ") }) {
+		t.Errorf("a bare name ran docker create:\n%s", strings.Join(rec.lines, "\n"))
+	}
+}
+
 // TestDockerStepInASysboxRun pins a step in a run whose image starts nested Docker
 // under sysbox-runc: the step container runs under the engine's default runtime, runc,
 // as the wall's user, with no IPv6 sysctl and no store volume.
