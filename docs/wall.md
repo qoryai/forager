@@ -1385,8 +1385,10 @@ It refuses:
 
 - a privileged container or `docker exec --privileged`;
 - `--pid`, `--network`, `--ipc`, `--uts`, `--userns` or `--cgroupns` set to `host`;
-- `--cap-add`, `--device`, `--gpus`, `--device-cgroup-rule`, `--security-opt`, a
-  `--runtime` other than `runc`, and `MaskedPaths` or `ReadonlyPaths` in the API;
+- `--cap-add`, `--device`, `--gpus`, `--device-cgroup-rule`, a `--runtime` other
+  than `runc`, and `MaskedPaths` or `ReadonlyPaths` in the API;
+- `--security-opt`, except `--security-opt no-new-privileges`, also written
+  `no-new-privileges=true` or `no-new-privileges:true`;
 - a bind outside the working folder, a bind with `bind-recursive=disabled`, and a
   read-write bind of a path that is read-only or holds a read-only path; bind such a
   path with `:ro` or `readonly`;

@@ -8390,9 +8390,11 @@ as `qory: --privileged is not allowed in this session`:
 - a privileged container or exec;
 - the host's PID, network, IPC, UTS, user or cgroup namespace, which are the
   enclosure's;
-- added capabilities, devices, GPUs, device cgroup rules, security options, a runtime
-  other than `runc`, and `MaskedPaths` or `ReadonlyPaths`, which
-  `--security-opt systempaths=unconfined` sets;
+- added capabilities, devices, GPUs, device cgroup rules, a runtime other than `runc`,
+  and `MaskedPaths` or `ReadonlyPaths`, which `--security-opt systempaths=unconfined`
+  sets;
+- every security option except `no-new-privileges`, written exactly as
+  `no-new-privileges`, `no-new-privileges=true` or `no-new-privileges:true`;
 - a bind whose source lies outside the working folder, `Launch.Dir`; a bind with
   `bind-recursive=disabled`; a read-write bind of a path that is read-only or holds a
   read-only path; a mount type other than bind, volume and tmpfs; a volume driver other

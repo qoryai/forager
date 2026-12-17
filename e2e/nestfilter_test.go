@@ -194,8 +194,8 @@ echo "check mounts ` + p + `: $(grep -c ' ` + p + `/hooks.json ' /proc/self/moun
 
 // filterPassesNormalUse runs, in an enclosure with nested Docker, what the agent does
 // with the docker command in a normal session: a container with the working folder
-// bound read-write, a named volume, a build, two containers on a network, and a bind of
-// a missing folder, which is created as the agent's. It then has containers write in a
+// bound read-write, a named volume, a build, two containers on a network, a bind of a
+// missing folder, which is created as the agent's, and --security-opt no-new-privileges. It then has containers write in a
 // folder of the working folder as root and as uid 999, a link to / included, and
 // requires that, as soon as docker run returns, every entry there is the agent's, that
 // what the links point to is unchanged, and that the agent deletes the folder. Last, a
@@ -225,6 +225,7 @@ echo "agent: $(id -u):$(id -g)"
 find "$W/own" -exec stat -c 'owner %u:%g %n' {} \;
 echo "targets: $(stat -c '%u:%g' /) $(stat -c '%u:%g' /etc)"
 rm -rf "$W/own" && echo deleted`, "deleted\n"},
+		{"no new privileges", run + ` --security-opt no-new-privileges walltest-inner echo restricted`, "restricted\n"},
 		{"a container left running", `mkdir "$W/left" && echo agent > "$W/left/by-agent" &&
 docker run -d --network none -v "$W/left":/d walltest-inner sh -c 'mkdir /d/sub && echo r > /d/sub/f && echo r > /d/root-file && sleep 600' >/dev/null &&
 for i in $(seq 50); do [ -e "$W/left/root-file" ] && break; sleep 0.2; done && stat -c 'running, root-file of %u' "$W/left/root-file"`, "running, root-file of 0\n"},
