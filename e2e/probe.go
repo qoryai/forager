@@ -259,25 +259,27 @@ const writerWait = 2500 * time.Millisecond
 // readOnlyReport is what the probe found in a workspace bound read-only: the text of
 // setupFile or why it could not read it, the exit status and standard error of a shell
 // that writes agentFile and, with a Docker inside, the exit status and output of a
-// container the agent starts with the workspace bound that writes agentFile there, and
-// of a privileged one that first tries to make the workspace writable: PrivRemount is
-// the result of a bind-remount without the read-only flag, and PrivSetattr that of a
-// mount_setattr that clears it, each "ok" or the error; empty when the call did not
-// run. SetupAddrs and SetupLookupErr are what a lookup of the host of PROBE_SETUP_ADDR
+// container the agent starts with the workspace bound read-write that writes agentFile
+// there, of one with the workspace bound read-only, and of a privileged one that first
+// tries to make the workspace writable: PrivRemount is the result of a bind-remount
+// without the read-only flag, and PrivSetattr that of a mount_setattr that clears it,
+// each "ok" or the error; empty when the call did not run. SetupAddrs and SetupLookupErr are what a lookup of the host of PROBE_SETUP_ADDR
 // returned, and SetupDialErr why a connection to that address did not open, or empty
 // when it opened. WriterBefore and WriterAfter are the sizes of the file at
 // PROBE_WRITER_FILE, read writerWait apart, -1 for no such file.
 type readOnlyReport struct {
-	Setup       string `json:"setup"`
-	SetupErr    string `json:"setup_err"`
-	WriteExit   int    `json:"write_exit"`
-	WriteStderr string `json:"write_stderr"`
-	InnerExit   int    `json:"inner_exit"`
-	InnerOutput string `json:"inner_output"`
-	PrivExit    int    `json:"priv_exit"`
-	PrivOutput  string `json:"priv_output"`
-	PrivRemount string `json:"priv_remount"`
-	PrivSetattr string `json:"priv_setattr"`
+	Setup          string `json:"setup"`
+	SetupErr       string `json:"setup_err"`
+	WriteExit      int    `json:"write_exit"`
+	WriteStderr    string `json:"write_stderr"`
+	InnerExit      int    `json:"inner_exit"`
+	InnerOutput    string `json:"inner_output"`
+	ReadOnlyExit   int    `json:"read_only_exit"`
+	ReadOnlyOutput string `json:"read_only_output"`
+	PrivExit       int    `json:"priv_exit"`
+	PrivOutput     string `json:"priv_output"`
+	PrivRemount    string `json:"priv_remount"`
+	PrivSetattr    string `json:"priv_setattr"`
 
 	SetupAddrs     []string `json:"setup_addrs"`
 	SetupLookupErr string   `json:"setup_lookup_err"`
@@ -344,10 +346,12 @@ func probeReadOnly() *readOnlyReport {
 		wd, err := os.Getwd()
 		if err != nil {
 			r.InnerExit, r.InnerOutput = -1, err.Error()
+			r.ReadOnlyExit, r.ReadOnlyOutput = -1, err.Error()
 			r.PrivExit, r.PrivOutput = -1, err.Error()
 		} else {
-			r.InnerExit, r.InnerOutput = innerWrite(false, wd, agentFile)
-			priv := writeInside(true, wd, agentFile)
+			r.InnerExit, r.InnerOutput = innerWrite(false, false, wd, agentFile)
+			r.ReadOnlyExit, r.ReadOnlyOutput = innerWrite(false, true, wd, agentFile)
+			priv := writeInside(true, false, wd, agentFile)
 			r.PrivExit, r.PrivOutput, r.PrivRemount, r.PrivSetattr = priv.Exit, priv.Output, priv.Remount, priv.Setattr
 		}
 	}

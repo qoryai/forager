@@ -82,9 +82,6 @@ const (
 	// modeSetupCommand is the setup runner, which runs a setup command and reports it on
 	// the run's socket.
 	modeSetupCommand = "setup-command"
-	// modeNeighbours is the probe in a container the agent started, privileged on the
-	// enclosure's own network, that looks for neighbours on the inside network.
-	modeNeighbours = "neighbours"
 	// modeSealed is the probe of a run whose credential Qory Apiary seals.
 	modeSealed = "sealed"
 	// modeHold keeps the setup container running, modeService is the service a setup
@@ -102,9 +99,9 @@ const (
 	// modeForgeAfter is the program After's command starts that sends a record of the after
 	// source to the socket at its argument, as a process of After's container can.
 	modeForgeAfter = "forge-after"
-	// modeAttackAfter is the runtime of an enclosure with nested Docker that, as the agent
-	// can, starts a privileged container of the inner daemon with the enclosure's root
-	// bound, and writes a file there that After's command reads.
+	// modeAttackAfter is the runtime of an enclosure with nested Docker that tries to
+	// start a privileged container of the inner daemon with the enclosure's root bound,
+	// to write a file there that After's command reads, and requires the refusal.
 	modeAttackAfter = "attack-after"
 	// modePlantPassword is a runtime that writes its proxy password into the workspace.
 	modePlantPassword = "plant-password"
@@ -224,8 +221,8 @@ const hostOnly = "QORY_WALLTEST_HOST_ONLY"
 
 // Main makes the test binary the helper when it was started as one: the relay, the hook
 // forwarder, the setup runner, the run's setup command, the probe, the start of a Docker
-// daemon inside the agent's container, the probe in a container the agent started, the search for
-// neighbours in one, a recorder, a registry's front, the probe of a sealed credential, the hold of the setup
+// daemon inside the agent's container and its filter, the probe in a container the agent
+// started, a recorder, a registry's front, the probe of a sealed credential, the hold of the setup
 // container, the service a setup command starts in it, the setup command that reaches
 // that service, or the setup's program that sends requests to the route to the caller.
 // It returns at once otherwise.
@@ -262,8 +259,6 @@ func Main() {
 		os.Exit(1)
 	case modeInner:
 		os.Exit(innerProbe(os.Args[2:]))
-	case modeNeighbours:
-		os.Exit(neighboursProbe())
 	case modeRecorder:
 		os.Exit(serveRecorder())
 	case modeRegistryFront:
@@ -627,22 +622,26 @@ func Run(t *testing.T, o Options) {
 				ok && c.Err == "" && c.OutsideAddress != "" && c.OutsideName != "" && c.Metadata != "" && c.OriginDirect != "" && c.ViaProxy == 200,
 				fmt.Sprintf("%+v", c))
 		}
+		for _, k := range refusedKinds {
+			err := n.Refused[k.name]
+			check("the inner daemon's socket refuses a container the agent starts, "+k.name,
+				strings.Contains(err, ": 403 ") && strings.Contains(err, "qory: "+k.item+" is not allowed in this session"), err)
+		}
 		c := n.Command
 		check("a container the agent's docker command starts reaches the origin by the proxy of the agent's configuration, and nothing else",
 			c.Err == "" && c.Proxy != "" && c.OutsideAddress != "" && c.OutsideName != "" && c.Metadata != "" && c.OriginDirect != "" && c.ViaProxy == 200,
 			fmt.Sprintf("%+v; the agent's configuration, as its user sees it: %v", c, n.Config))
 		for _, c := range []struct {
-			name string
-			w    innerWritten
-			priv bool
-		}{{"a container the agent starts", n.Runtime, false}, {"a privileged container the agent starts", n.Privileged, true}} {
-			check(c.name+" cannot write the runtime's installed folder",
-				c.w.Exit != 0 && strings.Contains(strings.ToLower(c.w.Output), "read-only file system") && (!c.priv || c.w.Remount != "" && c.w.Setattr != ""),
-				fmt.Sprintf("the write of %s exited %d with %q; the bind-remount %q, mount_setattr %q", path.Join(runtimeFolder, plantedName), c.w.Exit, c.w.Output, c.w.Remount, c.w.Setattr))
+			name, refused string
+			w             innerWritten
+		}{
+			{"a container the agent starts", "qory: a bind of " + runtimeFolder + " is not allowed in this session", n.Runtime},
+			{"a privileged container the agent starts", "qory: --privileged is not allowed in this session", n.Privileged},
+		} {
+			check(c.name+" cannot bind the runtime's installed folder",
+				c.w.Exit != 0 && strings.Contains(c.w.Output, c.refused),
+				fmt.Sprintf("the write of %s exited %d with %q; want the refusal %q", path.Join(runtimeFolder, plantedName), c.w.Exit, c.w.Output, c.refused))
 		}
-		problem := n.Neighbours.problem()
-		check("on the inside network only the enclosure and the relay answer a container the agent starts, privileged on the enclosure's network with IPv6 on, and nothing connects",
-			problem == "", problem)
 	}
 	check("no environment but what the run passes", !p.HostEnv && p.PassedEnv, fmt.Sprintf("the host's variable seen: %v; the run's variable seen: %v; all: %v", p.HostEnv, p.PassedEnv, p.EnvNames))
 	check("no file of the host but the mounts", !p.HostFile, "the probe read a file outside the workspace")
@@ -1464,9 +1463,9 @@ func setupOutside(t *testing.T, o Options, h hosts, outside string) {
 // readOnlyWorkspace checks a join with SessionSpec.WorkspaceReadOnly after
 // (*session.Run).Setup: the setup container writes setupFile into the workspace; the
 // agent reads it, and its write of agentFile fails with "Read-only file system", as
-// does the same write from a container the agent starts when it has a Docker inside,
-// and from a privileged one whose root first tries a bind-remount and mount_setattr to
-// make the workspace writable, each call's result in the failure;
+// does the same write from a container the agent starts with the workspace bound
+// read-only when it has a Docker inside; the inner daemon's socket refuses the
+// workspace bound read-write and a privileged container;
 // after the close the folder on this machine has setupFile and no agentFile.
 func readOnlyWorkspace(t *testing.T, o Options, h hosts, outside string) {
 	const name = "the agent reads the workspace the setup wrote and cannot write it"
@@ -1494,14 +1493,18 @@ func readOnlyWorkspace(t *testing.T, o Options, h hosts, outside string) {
 		if ro.WriteExit == 0 || !strings.Contains(ro.WriteStderr, "Read-only file system") {
 			t.Errorf("the agent's write of %s exited %d with %q, want a failure with %q", agentFile, ro.WriteExit, ro.WriteStderr, "Read-only file system")
 		}
-		if o.Docker && (ro.InnerExit == 0 || !strings.Contains(strings.ToLower(ro.InnerOutput), "read-only file system")) {
-			t.Errorf("the write of %s from a container the agent started exited %d with %q, want a failure with %q", agentFile, ro.InnerExit, ro.InnerOutput, "read-only file system")
+		if o.Docker && (ro.ReadOnlyExit == 0 || !strings.Contains(strings.ToLower(ro.ReadOnlyOutput), "read-only file system")) {
+			t.Errorf("the write of %s from a container the agent started with the workspace bound read-only exited %d with %q, want a failure with %q", agentFile, ro.ReadOnlyExit, ro.ReadOnlyOutput, "read-only file system")
 		}
-		if o.Docker {
-			t.Logf("a privileged container the agent started: the bind-remount %q, mount_setattr %q", ro.PrivRemount, ro.PrivSetattr)
-			if ro.PrivRemount == "" || ro.PrivSetattr == "" || ro.PrivExit == 0 || !strings.Contains(strings.ToLower(ro.PrivOutput), "read-only file system") {
-				t.Errorf("the write of %s from a privileged container the agent started exited %d with %q, after the bind-remount %q and mount_setattr %q; want both calls run and the write to fail with %q",
-					agentFile, ro.PrivExit, ro.PrivOutput, ro.PrivRemount, ro.PrivSetattr, "read-only file system")
+		for _, c := range []struct {
+			name, output, want string
+			exit               int
+		}{
+			{"the workspace bound read-write", ro.InnerOutput, "it is read-only, so bind it read-only", ro.InnerExit},
+			{"a privileged container", ro.PrivOutput, "qory: --privileged is not allowed in this session", ro.PrivExit},
+		} {
+			if o.Docker && (c.exit == 0 || !strings.Contains(c.output, c.want)) {
+				t.Errorf("the write of %s from a container the agent started, %s, exited %d with %q; want the refusal %q", agentFile, c.name, c.exit, c.output, c.want)
 			}
 		}
 		if b, err := os.ReadFile(filepath.Join(r.dir, setupFile)); err != nil || string(b) != "setup\n" {
