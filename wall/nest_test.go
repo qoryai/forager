@@ -12,15 +12,21 @@ import (
 	"testing"
 )
 
-// TestNestReadsItsArguments pins the one shape Nest takes: the user, then the launch
-// after --.
+// TestNestReadsItsArguments pins the one shape Nest takes: the working folder, the user,
+// then the launch after --. The working folder is an absolute, clean path below /.
 func TestNestReadsItsArguments(t *testing.T) {
-	user, argv, err := parseNest([]string{"--user", "1000:1000", "--", "claude", "-p", "hi"})
-	if err != nil || user != "1000:1000" || len(argv) != 3 || argv[0] != "claude" {
-		t.Errorf("got %q %v %v", user, argv, err)
+	dir, user, argv, err := parseNest([]string{"--dir", "/workspace", "--user", "1000:1000", "--", "claude", "-p", "hi"})
+	if err != nil || dir != "/workspace" || user != "1000:1000" || len(argv) != 3 || argv[0] != "claude" {
+		t.Errorf("got %q %q %v %v", dir, user, argv, err)
 	}
-	for _, args := range [][]string{nil, {"--user", "1000"}, {"--user", "1000", "claude"}, {"--user", "1000", "--"}, {"--user", "1000", "--", ""}, {"-u", "1000", "--", "claude"}} {
-		if _, _, err := parseNest(args); err == nil {
+	for _, args := range [][]string{
+		nil, {"--user", "1000", "--", "claude"}, {"--dir", "/w", "--user", "1000"}, {"--dir", "/w", "--user", "1000", "claude"},
+		{"--dir", "/w", "--user", "1000", "--"}, {"--dir", "/w", "--user", "1000", "--", ""}, {"--dir", "/w", "-u", "1000", "--", "claude"},
+		{"--dir", "w", "--user", "1000", "--", "claude"}, {"--dir", "/", "--user", "1000", "--", "claude"},
+		{"--dir", "/w/../etc", "--user", "1000", "--", "claude"}, {"--dir", "/w/", "--user", "1000", "--", "claude"},
+		{"--dir", "", "--user", "1000", "--", "claude"},
+	} {
+		if _, _, _, err := parseNest(args); err == nil {
 			t.Errorf("%q was read", args)
 		}
 	}

@@ -95,8 +95,9 @@ type Docker struct {
 	// them.
 	RelayArgs []string
 	// NestArgs are the arguments that make Helper run [Nest], for an image with a Docker
-	// of the agent's own; the user and the launch follow them. Without them such an
-	// image is refused. Experimental: see contracts/forager/v1/README.md §The wall.
+	// of the agent's own; the working folder, the user and the launch follow them.
+	// Without them such an image is refused. Experimental: see
+	// contracts/forager/v1/README.md §The wall.
 	NestArgs []string
 	// HoldArgs are the arguments that make Helper run [Hold], the entrypoint of a run's
 	// setup container, which keeps the container running until it is removed. Without
@@ -1473,7 +1474,7 @@ func (e *dockerEnclosure) Wrap(ctx context.Context, l Launch) (Launch, error) {
 	if l.Nest {
 		run = append(run, "--entrypoint", HelperPath, e.req.Image)
 		run = append(run, e.d.NestArgs...)
-		run = append(run, "--user", e.user, "--", l.Command)
+		run = append(run, "--dir", l.Dir, "--user", e.user, "--", l.Command)
 	} else {
 		run = append(run, "--entrypoint", l.Command, e.req.Image)
 	}

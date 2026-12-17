@@ -5,10 +5,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net"
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -19,8 +21,9 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// nest starts the daemon and becomes the agent: see [Nest].
-func nest(user string, argv []string) error {
+// nest starts the daemon and the filter, filter the command line that runs it, and
+// becomes the agent: see [Nest].
+func nest(user string, argv, filter []string) error {
 	uidMap, err := os.ReadFile("/proc/self/uid_map")
 	if err != nil {
 		return fmt.Errorf("nest: %w", err)
@@ -51,7 +54,40 @@ func nest(user string, argv []string) error {
 	if info, err := os.Stat(BundlePath); err == nil && info.Mode().IsRegular() {
 		bundle = BundlePath
 	}
-	daemon := exec.Command(dockerd, "--host=unix://"+NestSocket, "--group", strconv.Itoa(gid))
+	root := nestOwner{0, 0}
+	if err := os.MkdirAll("/run", 0o755); err != nil {
+		return fmt.Errorf("nest: %w", err)
+	}
+	for _, d := range []struct {
+		path string
+		mode os.FileMode
+	}{{filepath.Dir(nestDaemonDir), 0o755}, {nestDaemonDir, 0o700}, {nestBinds, 0o700}} {
+		if err := nestDir(d.path, d.mode, root); err != nil {
+			return fmt.Errorf("nest: the daemon's directory: %w", err)
+		}
+	}
+	if err := writeRootFile(nestDaemonConfig, nestDaemonSettings); err != nil {
+		return fmt.Errorf("nest: the daemon's configuration: %w", err)
+	}
+	socket, err := nestListen(gid)
+	if err != nil {
+		return fmt.Errorf("nest: the filter's socket: %w", err)
+	}
+	filterCmd := exec.Command("/proc/self/exe")
+	filterCmd.Args = filter
+	filterCmd.Dir, filterCmd.Stdout, filterCmd.Stderr = "/", log, log
+	filterCmd.Env = []string{"PATH=" + strings.Join(daemonDirs, ":")}
+	filterCmd.ExtraFiles = []*os.File{socket}
+	filterCmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	err = filterCmd.Start()
+	socket.Close()
+	if err != nil {
+		return fmt.Errorf("nest: the filter: %w", err)
+	}
+	exited := make(chan error, 2)
+	go func() { exited <- fmt.Errorf("the filter exited: %v", filterCmd.Wait()) }()
+
+	daemon := exec.Command(dockerd, "--host=unix://"+nestDaemonSocket, "--config-file="+nestDaemonConfig)
 	daemon.Dir, daemon.Stdout, daemon.Stderr = "/", log, log
 	daemon.Env = daemonEnv(os.Getenv, bundle)
 	daemon.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
@@ -59,8 +95,7 @@ func nest(user string, argv []string) error {
 		return fmt.Errorf("nest: dockerd: %w", err)
 	}
 	log.Close()
-	exited := make(chan error, 1)
-	go func() { exited <- daemon.Wait() }()
+	go func() { exited <- fmt.Errorf("dockerd exited: %v", daemon.Wait()) }()
 	if err := nestAnswers(exited); err != nil {
 		tail, _ := os.ReadFile(NestLog)
 		if len(tail) > 2048 {
@@ -74,7 +109,7 @@ func nest(user string, argv []string) error {
 		if err != nil || config == nil {
 			return false, err
 		}
-		if err := writeNestConfig(nestConfig, config, nestOwner{0, 0}, nestOwner{uid, gid}); err != nil {
+		if err := writeNestConfig(nestConfig, config, root, nestOwner{uid, gid}); err != nil {
 			return false, fmt.Errorf("nest: the agent's docker configuration: %w", err)
 		}
 		return true, nil
@@ -120,8 +155,8 @@ func nest(user string, argv []string) error {
 	return fmt.Errorf("nest: exec %s: %w", accesskey.ShownValue(command, false), syscall.Exec(command, argv, env))
 }
 
-// nestAnswers waits until the daemon answers on its socket, or exits, or the time runs
-// out.
+// nestAnswers waits until the daemon answers through the filter on [NestSocket], or the
+// daemon or the filter exits, or the time runs out.
 func nestAnswers(exited <-chan error) error {
 	client := &http.Client{Timeout: 2 * time.Second, Transport: &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
@@ -139,11 +174,49 @@ func nestAnswers(exited <-chan error) error {
 		}
 		select {
 		case err := <-exited:
-			return fmt.Errorf("nest: dockerd exited: %v", err)
+			return fmt.Errorf("nest: %v", err)
 		case <-time.After(100 * time.Millisecond):
 		}
 		if time.Now().After(deadline) {
 			return fmt.Errorf("nest: dockerd did not answer on %s within %d seconds", NestSocket, nestWait)
 		}
 	}
+}
+
+// writeRootFile writes data to the file p anew, root's with mode 0600. A link at p is
+// removed, not followed.
+func writeRootFile(p string, data []byte) error {
+	if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(data)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	return err
+}
+
+// nestListen makes the filter's socket, [NestSocket], in the group gid with mode 0660,
+// and returns it as a file for the filter. The agent starts after it is made.
+func nestListen(gid int) (*os.File, error) {
+	if err := os.Remove(NestSocket); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: NestSocket, Net: "unix"})
+	if err != nil {
+		return nil, err
+	}
+	ln.SetUnlinkOnClose(false)
+	defer ln.Close()
+	if err := os.Chown(NestSocket, 0, gid); err != nil {
+		return nil, err
+	}
+	if err := os.Chmod(NestSocket, 0o660); err != nil {
+		return nil, err
+	}
+	return ln.File()
 }

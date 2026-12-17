@@ -43,35 +43,69 @@ const nestWait = 2 * 60
 
 // Nest is the program that starts an enclosure with a Docker of the agent's own. It
 // runs as the enclosure's root, which the runtime maps to a user of the machine's that
-// is not root: it starts dockerd on [NestSocket] alone, in a session of its own so the
-// terminal's signals do not reach it, with its socket in the agent's group and none of
-// the run's environment but the proxy; waits until the daemon answers; writes the
-// agent's docker configuration, which sets the proxy for the containers the agent
-// starts by its address, since they do not resolve its name; then drops every
-// capability, the bounding set included, becomes the agent's user and executes the
-// launch with the run's environment. The session starts every walled launch through
-// the helper's exec, session.Exec, so the process that waits for the runtime and
-// measures the enclosure runs as the agent's user, with no capability. It returns
-// only on an error.
+// is not root: it starts dockerd on a socket of root's alone, in a session of its own so
+// the terminal's signals do not reach it, with none of the run's environment but the
+// proxy, and with BuildKit granting no build the host's network; starts the filter on
+// [NestSocket], the only socket the agent reaches, in the agent's group with mode 0660;
+// waits until the daemon answers through the filter; writes the agent's docker
+// configuration, which sets the proxy for the containers the agent starts by its
+// address, since they do not resolve its name; then drops every capability, the
+// bounding set included, becomes the agent's user and executes the launch with the run's
+// environment. The session starts every walled launch through the helper's exec,
+// session.Exec, so the process that waits for the runtime and measures the enclosure
+// runs as the agent's user, with no capability. It returns only on an error.
 //
-// Its arguments are --user, uid:gid or a name of the image's, then -- and the launch.
-// The caller's binary runs it in a hidden mode, as it runs [Relay].
+// The filter passes a request on to the daemon only when the session allows it: no
+// privileged container or exec, no namespace of the host's, no added capability, device,
+// security option or other runtime, and no bind but of a path in the working folder,
+// read-only when it is or holds a read-only path. The filter binds each such path itself,
+// opened without following a symbolic link, and the daemon gets that bind in its place.
+//
+// Its arguments are --dir, the working folder, --user, uid:gid or a name of the image's,
+// then -- and the launch. The caller's binary runs it in a hidden mode, as it runs
+// [Relay]; Nest starts the filter by running the same binary again, with the arguments
+// before Nest's and then --filter --dir and the working folder, so the arguments the
+// binary passes to Nest are the last of its command line.
 //
 // Experimental: see contracts/forager/v1/README.md §The wall.
 func Nest(args []string) error {
-	user, argv, err := parseNest(args)
+	if len(args) == 3 && args[0] == "--filter" && args[1] == "--dir" {
+		dir, err := workingFolder(args[2])
+		if err != nil {
+			return err
+		}
+		return nestServe(dir)
+	}
+	dir, user, argv, err := parseNest(args)
 	if err != nil {
 		return err
 	}
-	return nest(user, argv)
+	n := len(os.Args) - len(args)
+	if n < 1 || !slices.Equal(os.Args[n:], args) {
+		return errors.New("nest: its arguments are not the last of the command line, so it cannot start the filter")
+	}
+	filter := append(slices.Clone(os.Args[:n]), "--filter", "--dir", dir)
+	return nest(user, argv, filter)
 }
 
 // parseNest reads Nest's arguments.
-func parseNest(args []string) (string, []string, error) {
-	if len(args) < 4 || args[0] != "--user" || args[2] != "--" || args[3] == "" {
-		return "", nil, errors.New("nest: want --user uid:gid -- command [args]")
+func parseNest(args []string) (string, string, []string, error) {
+	if len(args) < 6 || args[0] != "--dir" || args[2] != "--user" || args[4] != "--" || args[5] == "" {
+		return "", "", nil, errors.New("nest: want --dir folder --user uid:gid -- command [args]")
 	}
-	return args[1], args[3:], nil
+	dir, err := workingFolder(args[1])
+	if err != nil {
+		return "", "", nil, err
+	}
+	return dir, args[3], args[5:], nil
+}
+
+// workingFolder checks the working folder: an absolute, clean path that is not /.
+func workingFolder(dir string) (string, error) {
+	if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir || dir == "/" {
+		return "", fmt.Errorf("nest: the working folder %s is not an absolute path below /", accesskey.ShownValue(dir, false))
+	}
+	return dir, nil
 }
 
 // userNamespaced reports whether a uid_map, /proc/self/uid_map's content, maps the

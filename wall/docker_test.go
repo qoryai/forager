@@ -723,7 +723,7 @@ func TestDockerNestedCommandLine(t *testing.T) {
 	}{
 		{"nested", true, []string{
 			"--runtime sysbox-runc --user 0:0 --security-opt no-new-privileges --init --mount type=volume,dst=/var/lib/docker",
-			"--entrypoint /qory/qory example.com/agent:1-docker run nest --user 1000:1000 -- claude --settings",
+			"--entrypoint /qory/qory example.com/agent:1-docker run nest --dir /work --user 1000:1000 -- claude --settings",
 		}, []string{"--cap-drop", "--privileged"}},
 		{"nested-off", false, []string{
 			"--runtime sysbox-runc --user 1000:1000 --cap-drop ALL --security-opt no-new-privileges --init --no-healthcheck",
