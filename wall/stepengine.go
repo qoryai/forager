@@ -22,18 +22,26 @@ import (
 var stepRuntimesJSON []byte
 
 // StepRuntimes are the runtimes a step container may run under, step-runtimes.json's
-// default_runtimes, which the session checks a run's runtime against too.
+// default_runtimes. A step runs under the engine's default runtime, which the wall
+// checks against them.
 func StepRuntimes() []string { return slices.Clone(stepRuntimes) }
 
-// stepRuntimes are the names of step-runtimes.json's default_runtimes.
-var stepRuntimes = func() []string {
+// StepRunRuntimes are the runtimes a run's image may set for a run with steps:
+// [StepRuntimes] and step-runtimes.json's run_runtimes, such as sysbox-runc. The
+// session and the wall refuse a step in a run under any other runtime.
+func StepRunRuntimes() []string { return slices.Clone(stepRunRuntimes) }
+
+// stepRuntimes are the names of step-runtimes.json's default_runtimes, and
+// stepRunRuntimes those and its run_runtimes.
+var stepRuntimes, stepRunRuntimes = func() ([]string, []string) {
 	var f struct {
 		DefaultRuntimes []string `json:"default_runtimes"`
+		RunRuntimes     []string `json:"run_runtimes"`
 	}
 	if err := json.Unmarshal(stepRuntimesJSON, &f); err != nil || len(f.DefaultRuntimes) == 0 {
 		panic("wall: step-runtimes.json has no default_runtimes")
 	}
-	return f.DefaultRuntimes
+	return f.DefaultRuntimes, append(slices.Clone(f.DefaultRuntimes), f.RunRuntimes...)
 }()
 
 // stepEngineFix is the first line of the refusals of [dockerEnclosure.stepEngine] that
@@ -48,9 +56,9 @@ const stepEngineInfo = `{{json .SecurityOptions}}{{"\n"}}{{.DefaultRuntime}}{{"\
 // stepEngine refuses an engine on which a step could mount over its read-only places:
 // a command other than docker, whose engine information is not checked yet; a Docker
 // engine that reports no seccomp, where the pinned profile does not apply; and one whose
-// runtime for the step, the run's or else the engine's default, step-runtimes.json does
-// not list. It asks the engine once per run, and runs before anything of the step is
-// made.
+// default runtime, under which the step runs, step-runtimes.json does not list. It also
+// refuses a run's runtime that [StepRunRuntimes] does not list, such as runsc. It asks
+// the engine once per run, and runs before anything of the step is made.
 func (e *dockerEnclosure) stepEngine(ctx context.Context) error {
 	if e.stepEngineOK {
 		return nil
@@ -78,12 +86,13 @@ func (e *dockerEnclosure) stepEngine(ctx context.Context) error {
 	if !seccomp {
 		return fmt.Errorf("%s\nThe engine reports no seccomp, so a step could mount over its read-only places.", stepEngineFix)
 	}
-	which := "The engine's default runtime"
-	if runtime = strings.TrimSpace(runtime); e.req.Runtime != "" {
-		which, runtime = "The run's runtime", e.req.Runtime
+	if e.req.Runtime != "" && !slices.Contains(stepRunRuntimes, e.req.Runtime) {
+		return fmt.Errorf("Run steps in an image with a runtime that steps support.\n"+
+			"The run's runtime is %s. Steps run in an image that sets no runtime or one of %s.",
+			accesskey.ShownValue(e.req.Runtime, true), strings.Join(stepRunRuntimes, ", "))
 	}
-	if !slices.Contains(stepRuntimes, runtime) {
-		return fmt.Errorf("%s\n%s is %s; steps run only under %s.", stepEngineFix, which,
+	if runtime = strings.TrimSpace(runtime); !slices.Contains(stepRuntimes, runtime) {
+		return fmt.Errorf("%s\nThe engine's default runtime is %s; steps run only under %s.", stepEngineFix,
 			accesskey.ShownValue(runtime, true), strings.Join(stepRuntimes, ", "))
 	}
 	e.stepEngineOK = true

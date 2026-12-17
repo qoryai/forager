@@ -23,11 +23,12 @@ func stepLaunch() Launch {
 }
 
 // TestDockerStepCommandLines pins WrapStep and UnwrapStep: the step container is created
-// on the inside network with the hardening flags, the limits, the mounts and the bundle,
-// no helper, no --rm, no hook socket, no nested Docker and no token, its environment
-// file has the proxy variables with no password and the bundle's variables; the launch
-// is docker start --attach; UnwrapStep stops it with the grace, reads its state and
-// removes it, and Close does not remove it again.
+// on the inside network under the engine's default runtime, not the run's, with the
+// hardening flags, the limits, the mounts and the bundle, no helper, no --rm, no hook
+// socket, no nested Docker and no token, its environment file has the proxy variables
+// with no password and the bundle's variables; the launch is docker start --attach;
+// UnwrapStep stops it with the grace, reads its state and removes it, and Close does not
+// remove it again.
 func TestDockerStepCommandLines(t *testing.T) {
 	rec := &recorder{t: t, gateway: "172.30.0.1", local_: true, uid: 1000, stepState: "exited 2 false"}
 	d := &Docker{Helper: "/opt/qory/qory-linux", RelayArgs: []string{"run", "relay"}, sys: rec}
@@ -66,12 +67,12 @@ func TestDockerStepCommandLines(t *testing.T) {
 			create = strings.ReplaceAll(l, temp, "PRIVATEDIR")
 		}
 	}
-	for _, want := range []string{"--network qory-" + runID + "-in", "--runtime crun", "--cap-drop ALL", "--security-opt no-new-privileges", "--security-opt seccomp=builtin", "--memory 1g", "type=bind,src=/data,dst=/data,readonly", "--entrypoint /bin/sh example.com/agent:1 -c 'make test'"} {
+	for _, want := range []string{"--network qory-" + runID + "-in", "--cap-drop ALL", "--security-opt no-new-privileges", "--security-opt seccomp=builtin", "--memory 1g", "type=bind,src=/data,dst=/data,readonly", "--entrypoint /bin/sh example.com/agent:1 -c 'make test'"} {
 		if !strings.Contains(create, want) {
 			t.Errorf("the docker create %q has no %q", create, want)
 		}
 	}
-	for _, not := range []string{"--rm", "--interactive", "/qory/hooks", "--user 0:0", "type=volume", "not-a-real-token"} {
+	for _, not := range []string{"--runtime", "--rm", "--interactive", "/qory/hooks", "--user 0:0", "type=volume", "not-a-real-token"} {
 		if strings.Contains(create, not) {
 			t.Errorf("the docker create %q has %q", create, not)
 		}
@@ -83,6 +84,42 @@ func TestDockerStepCommandLines(t *testing.T) {
 		t.Errorf("the step container was removed %d times, want once:\n%s", n, lines)
 	}
 	golden(t, "step", lines+"\n\nstep environment:\n"+string(env))
+}
+
+// TestDockerStepInASysboxRun pins a step in a run whose image starts nested Docker
+// under sysbox-runc: the step container runs under the engine's default runtime, runc,
+// as the wall's user, with no IPv6 sysctl and no store volume.
+func TestDockerStepInASysboxRun(t *testing.T) {
+	rec := &recorder{t: t, gateway: "172.30.0.1", local_: true, uid: 1000, stepState: "exited 0 false"}
+	d := &Docker{Helper: "/h", RelayArgs: []string{"relay"}, NestArgs: []string{"nest"}, sys: rec}
+	enc, err := d.Prepare(context.Background(), Request{RunID: runID, Image: "example.com/agent:1", Runtime: "sysbox-runc", Docker: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer enc.Close(context.Background())
+	e := enc.(*dockerEnclosure)
+	if _, err := e.WrapStep(context.Background(), stepLaunch()); err != nil {
+		t.Fatal(err)
+	}
+	create := ""
+	for _, l := range rec.lines {
+		if strings.HasPrefix(l, "docker create --name qory-"+runID+"-step ") {
+			create = l
+		}
+	}
+	if create == "" {
+		t.Fatalf("no step container was created:\n%s", strings.Join(rec.lines, "\n"))
+	}
+	for _, want := range []string{"--user " + e.user, "--security-opt seccomp=builtin"} {
+		if !strings.Contains(create, want) {
+			t.Errorf("the docker create %q has no %q", create, want)
+		}
+	}
+	for _, not := range []string{"--runtime", "sysbox-runc", "--user 0:0", "type=volume", "--sysctl"} {
+		if strings.Contains(create, not) {
+			t.Errorf("the docker create %q has %q", create, not)
+		}
+	}
 }
 
 // TestStepExit pins how docker inspect's state of the step container is read: a
@@ -275,24 +312,26 @@ func TestShellWord(t *testing.T) {
 
 // TestAStepRefusesAnEngineThatAllowsMounts pins WrapStep's check of the engine before
 // anything of the step is made: a command other than docker, a Docker engine that
-// reports no seccomp, and a runtime for the step that step-runtimes.json does not list,
-// the run's or else the engine's default, are refused with the fix first; seccomp with
-// a listed runtime passes, and the engine is asked once per run.
+// reports no seccomp, an engine's default runtime that step-runtimes.json does not list,
+// and a run's runtime that StepRunRuntimes does not list are refused with the fix first;
+// seccomp with a listed default runtime passes, under a run's runtime that
+// StepRunRuntimes lists, and the engine is asked once per run.
 func TestAStepRefusesAnEngineThatAllowsMounts(t *testing.T) {
 	const fix = "Run steps on an engine with seccomp on and a default runtime that steps support.\n"
 	const seccomp = `["name=apparmor","name=seccomp,profile=unconfined"]`
 	for name, c := range map[string]struct {
 		command, runtime, info, want string
 	}{
-		"runc":                      {"", "", seccomp + "\nrunc\n", ""},
-		"containerd's runc":         {"", "", seccomp + "\nio.containerd.runc.v2\n", ""},
-		"crun":                      {"", "", seccomp + "\ncrun\n", ""},
-		"the run's runtime, listed": {"", "crun", seccomp + "\nsysbox-runc\n", ""},
-		"no seccomp":                {"", "", `["name=cgroupns"]` + "\nrunc\n", fix + "The engine reports no seccomp, so a step could mount over its read-only places."},
-		"another default runtime":   {"", "", seccomp + "\nsysbox-runc\n", fix + `The engine's default runtime is "sysbox-runc"; steps run only under runc, io.containerd.runc.v2, crun.`},
-		"the run's runtime":         {"", "runsc", seccomp + "\nrunc\n", fix + `The run's runtime is "runsc"; steps run only under runc, io.containerd.runc.v2, crun.`},
-		"podman":                    {"/usr/bin/podman", "", "", "Use the docker command for a run with steps: the wall's command is podman."},
-		"nerdctl":                   {"nerdctl", "", "", "Use the docker command for a run with steps: the wall's command is nerdctl."},
+		"runc":                              {"", "", seccomp + "\nrunc\n", ""},
+		"containerd's runc":                 {"", "", seccomp + "\nio.containerd.runc.v2\n", ""},
+		"crun":                              {"", "", seccomp + "\ncrun\n", ""},
+		"crun run on a sysbox-runc default": {"", "crun", seccomp + "\nsysbox-runc\n", fix + `The engine's default runtime is "sysbox-runc"; steps run only under runc, io.containerd.runc.v2, crun.`},
+		"sysbox-runc run on a runc default": {"", "sysbox-runc", seccomp + "\nrunc\n", ""},
+		"no seccomp":                        {"", "", `["name=cgroupns"]` + "\nrunc\n", fix + "The engine reports no seccomp, so a step could mount over its read-only places."},
+		"another default runtime":           {"", "", seccomp + "\nsysbox-runc\n", fix + `The engine's default runtime is "sysbox-runc"; steps run only under runc, io.containerd.runc.v2, crun.`},
+		"runsc run on a runc default":       {"", "runsc", seccomp + "\nrunc\n", "Run steps in an image with a runtime that steps support.\n" + `The run's runtime is "runsc". Steps run in an image that sets no runtime or one of runc, io.containerd.runc.v2, crun, sysbox-runc.`},
+		"podman":                            {"/usr/bin/podman", "", "", "Use the docker command for a run with steps: the wall's command is podman."},
+		"nerdctl":                           {"nerdctl", "", "", "Use the docker command for a run with steps: the wall's command is nerdctl."},
 	} {
 		t.Run(name, func(t *testing.T) {
 			rec := &recorder{t: t, gateway: "172.30.0.1", uid: 1000, info: c.info}
