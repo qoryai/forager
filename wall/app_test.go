@@ -233,18 +233,24 @@ func TestDockerRemoveAppKeepsAFailedRemoval(t *testing.T) {
 }
 
 // TestDockerAppCopyStartsNothingAfterAFailure pins CopyApp's order: no start file after
-// a copy of the files that failed, or after a folder that cannot be copied.
+// a copy of the files that failed, with its error whether or not it read the tar, or
+// after a folder that cannot be copied.
 func TestDockerAppCopyStartsNothingAfterAFailure(t *testing.T) {
 	work := t.TempDir()
 	os.WriteFile(filepath.Join(work, "main.js"), nil, 0o644)
-	rec := &recorder{t: t, gateway: "172.30.0.1", local_: true, uid: 1000, fail: "--copy /workspace"}
-	if err := appRun(t, rec).CopyApp(context.Background(), work); err == nil || !strings.Contains(err.Error(), "told to fail") {
-		t.Errorf("a failed copy: %v", err)
+	// A copy that fails before it read the tar shows its own error.
+	big := make([]byte, 1<<20)
+	os.WriteFile(filepath.Join(work, "big"), big, 0o644)
+	for _, unread := range []bool{false, true} {
+		rec := &recorder{t: t, gateway: "172.30.0.1", local_: true, uid: 1000, fail: "--copy /workspace", inputUnread: unread}
+		if err := appRun(t, rec).CopyApp(context.Background(), work); err == nil || !strings.Contains(err.Error(), "told to fail") {
+			t.Errorf("a failed copy, unread %v: %v", unread, err)
+		}
+		if slices.ContainsFunc(rec.lines, func(l string) bool { return strings.Contains(l, "--copy /run/qory/app") }) {
+			t.Errorf("the start file went after a failed copy, unread %v", unread)
+		}
 	}
-	if slices.ContainsFunc(rec.lines, func(l string) bool { return strings.Contains(l, "--copy /run/qory/app") }) {
-		t.Error("the start file went after a failed copy")
-	}
-	rec = &recorder{t: t, gateway: "172.30.0.1", local_: true, uid: 1000}
+	rec := &recorder{t: t, gateway: "172.30.0.1", local_: true, uid: 1000}
 	if err := appRun(t, rec).CopyApp(context.Background(), filepath.Join(work, "gone")); err == nil {
 		t.Error("a folder that is gone was copied")
 	}

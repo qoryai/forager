@@ -197,7 +197,9 @@ func (e *dockerEnclosure) CopyApp(ctx context.Context, dir string) error {
 		written <- err
 	}()
 	_, err := e.appCopy(ctx, appWorkspace, pr)
-	pr.CloseWithError(errors.New("the copy ended"))
+	// A copy that ended before it read the whole tar leaves the writer with
+	// io.ErrClosedPipe, and its own error is the one to show.
+	pr.Close()
 	if werr := <-written; werr != nil && !errors.Is(werr, io.ErrClosedPipe) {
 		return fmt.Errorf("wall docker: the app's files: %w", accesskey.ShownError(werr))
 	}

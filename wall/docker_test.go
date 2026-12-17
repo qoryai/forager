@@ -100,6 +100,8 @@ type recorder struct {
 	heads  map[string]tar.Header
 	copied []byte
 	copies [][]byte
+	// inputUnread makes a command that reads its standard input and fails read none of it.
+	inputUnread bool
 	// rms, when set, are what each docker rm prints, in place of fail and failOut, in
 	// order, the last one again once the others are used: an empty output succeeds, any
 	// other fails with exit status 1.
@@ -160,6 +162,9 @@ func headTar(h tar.Header) []byte {
 func (r *recorder) input(_ context.Context, argv, env []string, stdin io.Reader) ([]byte, error) {
 	line := words(argv)
 	r.lines, r.envs = append(r.lines, line), append(r.envs, env)
+	if r.inputUnread && r.fails(line) {
+		return []byte("Error response from daemon: told to fail"), errors.New("exit status 1")
+	}
 	b, err := io.ReadAll(stdin)
 	if err != nil {
 		return nil, err
