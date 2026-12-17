@@ -8245,8 +8245,9 @@ the container ends, and with it every process After left.
 
 The helper reports After on `QORY_RUN_SOCKET` in After's container as records of the
 `after` source (§The local socket), and the session writes them as the session's `after`
-step (§The events, Steps): `succeeded` on 0, `failed` otherwise, `cancelled` with
-`reason` `timeout` at `AfterTimeout`, and `failed` with `out_of_memory` when `oom_kill`
+step (§The events, Steps): `succeeded` on 0, and on `SessionSpec.AfterResultExit` when
+it is set, with that status as `exit_code`; `failed` otherwise; `cancelled` with
+`reason` `timeout` at `AfterTimeout`; and `failed` with `out_of_memory` when `oom_kill`
 in the cgroup's `memory.events` rose while After ran. The session writes the step's
 start itself, before it removes the agent's container, so a failure to remove it or to
 start After's container is in the step: `failed` with `-1` and the reason as its line.

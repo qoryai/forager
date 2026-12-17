@@ -624,6 +624,10 @@ type SessionSpec struct {
 	After []string
 	// AfterTimeout is how long After may run: above zero with After, unused without.
 	AfterTimeout time.Duration
+	// AfterResultExit is an exit status of After that ends its step succeeded, with that
+	// status as its exit code: 1 to 255 but 125, 126 and 127, and only with After. Zero
+	// means none.
+	AfterResultExit int
 	// Timeout is how long the runtime may run, the session's setup commands included; zero
 	// means no limit. At the limit the runtime is stopped the way the context ending
 	// stops it, and dev.qory.session.exited contains the reason. qory passes the time
@@ -895,8 +899,8 @@ type AfterResult struct {
 	// Step is the step's number in the run.
 	Step int
 	// State is the state of the step's dev.qory.run.step_exited: succeeded when the
-	// command exited 0, cancelled at AfterTimeout or at a stop from outside, and failed
-	// otherwise.
+	// command exited 0 or SessionSpec.AfterResultExit, cancelled at AfterTimeout or at a
+	// stop from outside, and failed otherwise.
 	State string
 	// ExitCode is the command's exit status, 128 and the signal's number for a command a
 	// signal ended, 127 for a program Exec did not find, 126 for one it could not start

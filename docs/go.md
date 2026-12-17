@@ -2177,7 +2177,9 @@ credential the join request asks the gateway for, for this session.
   records over one connection that it opens before After starts, and the session reads
   that connection alone, so a process After starts cannot write the step. It is the
   session's `after` step, with its output as the step's lines, before
-  `dev.qory.session.exited`, which keeps the runtime's status. At `AfterTimeout` the step
+  `dev.qory.session.exited`, which keeps the runtime's status. The step ends `succeeded`
+  on 0, and on `AfterResultExit` when it is set: 1 to 255 but 125, 126 and 127, and only
+  with `After`; its exit code stays that status. At `AfterTimeout` the step
   ends `cancelled` with reason `timeout`; when the kernel kills a process of the
   container for lack of memory, `failed` with `out_of_memory`. A runtime stopped at
   `Timeout`, and a pause, still get After. When the caller's context ends, After still
@@ -2398,12 +2400,13 @@ credential the join request asks the gateway for, for this session.
   `dev.qory.session.started`, so the wall's start and the setup commands are in it, and
   ends once the runtime exited and `After`, when the spec has one, ended.
 - `After`, for a spec with `After`, the after step's outcome: `Step`, its number;
-  `State`, `succeeded`, `failed` or `cancelled`; `ExitCode`, the command's status,
-  `127` for a program the helper did not find, `126` for one it could not start or
-  that does not run, and `-1` when the step ended with no status, such as when the agent's
-  container could not be removed or After's container did not start; and `Reason`,
-  `timeout`, `out_of_memory` or empty. It is nil only for a spec with no `After`, and for a run
-  closed before After starts. A caller that set `After` treats nil as a failure.
+  `State`, `succeeded`, `failed` or `cancelled`; `succeeded` also on `AfterResultExit`;
+  `ExitCode`, the command's status, `127` for a program the helper did not find, `126`
+  for one it could not start or that does not run, and `-1` when the step ended with no
+  status, such as when the agent's container could not be removed or After's container
+  did not start; and `Reason`, `timeout`, `out_of_memory` or empty. It is nil only for a
+  spec with no `After`, and for a run closed before After starts. A caller that set
+  `After` treats nil as a failure.
 
 `(*session.Run).Close` takes a `session.Outcome`, the `State`, `Reason` and `ExitCode`
 of the run's `dev.qory.run.exited`, and writes that event once. A run no session joined,

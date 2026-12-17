@@ -732,6 +732,57 @@ func TestAfterFailsOnAProcessKilledForLackOfMemory(t *testing.T) {
 	}
 }
 
+// TestAfterResultExitEndsTheStepSucceeded pins SessionSpec.AfterResultExit: After's exit
+// with that status ends the step succeeded with the status as its exit code, any other
+// non-zero status ends it failed, and timeout and out_of_memory keep their states.
+func TestAfterResultExitEndsTheStepSucceeded(t *testing.T) {
+	root := t.TempDir()
+	memory := filepath.Join(root, "memory.events")
+	if err := os.WriteFile(memory, []byte("oom 0\noom_kill 0\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct {
+		after   []string
+		reserve int
+		timeout time.Duration
+		cgroup  string
+		want    session.AfterResult
+	}{
+		"the reserved status": {[]string{"/bin/sh", "-c", "exit 4"}, 4, 0, "", session.AfterResult{State: event.StateSucceeded, ExitCode: 4}},
+		"the top bound":       {[]string{"/bin/sh", "-c", "exit 255"}, 255, 0, "", session.AfterResult{State: event.StateSucceeded, ExitCode: 255}},
+		"another status":      {[]string{"/bin/sh", "-c", "exit 5"}, 4, 0, "", session.AfterResult{State: event.StateFailed, ExitCode: 5}},
+		"a timeout":           {[]string{"/bin/sh", "-c", "exec sleep 30"}, 143, 300 * time.Millisecond, "", session.AfterResult{State: event.StateCancelled, ExitCode: 143, Reason: event.ReasonTimeout}},
+		"out of memory":       {[]string{"/bin/sh", "-c", `printf 'oom 1\noom_kill 1\n' > "$1"; exit 4`, "after", memory}, 4, 0, root, session.AfterResult{State: event.StateFailed, ExitCode: 4, Reason: event.ReasonOutOfMemory}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			sp, _ := afterSpec(t, "exit 0", c.after...)
+			sp.AfterResultExit = c.reserve
+			if c.timeout > 0 {
+				sp.AfterTimeout = c.timeout
+			}
+			if c.cgroup != "" {
+				t.Setenv("FAKE_CGROUP_ROOT", c.cgroup)
+			}
+			res, err := run(context.Background(), sp)
+			if err != nil {
+				t.Fatal(err)
+			}
+			all := steps(t, events(t, res))
+			last := all[len(all)-1]
+			if last.started["kind"] != event.StepAfter || last.exited["state"] != c.want.State || last.exited["exit_code"] != float64(c.want.ExitCode) {
+				t.Errorf("the last step %+v; want %s with %d", last, c.want.State, c.want.ExitCode)
+			}
+			c.want.Step = int(last.started["step"].(float64))
+			if res.After == nil || *res.After != c.want {
+				t.Errorf("Result.After %+v, want %+v", res.After, c.want)
+			}
+			if res.State != event.StateSucceeded || res.ExitCode != 0 {
+				t.Errorf("result %+v; want the runtime's exit 0", res)
+			}
+		})
+	}
+}
+
 // TestNoAfterIsNoAfterStep pins a session with no After: no after step, and no
 // Result.After.
 func TestNoAfterIsNoAfterStep(t *testing.T) {
@@ -773,6 +824,29 @@ func TestAfterNeedsAWallExecAndATimeout(t *testing.T) {
 				sp.Exec = nil
 			}
 			sp.After, sp.AfterTimeout = c.after, c.timeout
+			if _, err := run(context.Background(), sp); err == nil || err.Error() != c.want {
+				t.Errorf("error %v, want %q", err, c.want)
+			}
+			if _, err := os.Stat(filepath.Join(sp.Dir, "runtime-ran")); err == nil {
+				t.Error("the runtime started")
+			}
+		})
+	}
+	for name, c := range map[string]struct {
+		after   []string
+		reserve int
+		want    string
+	}{
+		"no After": {nil, 4, "Set SessionSpec.AfterResultExit only with SessionSpec.After: it is an exit status of After."},
+		"negative": {[]string{"true"}, -1, "Set SessionSpec.AfterResultExit from 1 to 255, but not 125, 126 or 127: -1 is not one.\nExec exits with 125, 126 and 127 when After cannot run."},
+		"over 255": {[]string{"true"}, 256, "Set SessionSpec.AfterResultExit from 1 to 255, but not 125, 126 or 127: 256 is not one.\nExec exits with 125, 126 and 127 when After cannot run."},
+		"125":      {[]string{"true"}, 125, "Set SessionSpec.AfterResultExit from 1 to 255, but not 125, 126 or 127: 125 is not one.\nExec exits with 125, 126 and 127 when After cannot run."},
+		"126":      {[]string{"true"}, 126, "Set SessionSpec.AfterResultExit from 1 to 255, but not 125, 126 or 127: 126 is not one.\nExec exits with 125, 126 and 127 when After cannot run."},
+		"127":      {[]string{"true"}, 127, "Set SessionSpec.AfterResultExit from 1 to 255, but not 125, 126 or 127: 127 is not one.\nExec exits with 125, 126 and 127 when After cannot run."},
+	} {
+		t.Run(name, func(t *testing.T) {
+			sp := preparedSpec(t, "touch runtime-ran")
+			sp.After, sp.AfterTimeout, sp.AfterResultExit = c.after, time.Second, c.reserve
 			if _, err := run(context.Background(), sp); err == nil || err.Error() != c.want {
 				t.Errorf("error %v, want %q", err, c.want)
 			}
