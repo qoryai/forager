@@ -307,9 +307,10 @@ func namedSchema(s map[string]*jsonschema.Schema, f string) string {
 // model_key_switch, and with model_key_unauthorized and failed, a batch answer with
 // each of those two stops, a batch of two session.transcript chunks, a batch of a
 // session.resume of each state, restored, not_restored and not_asked, a batch of a
-// run.exited with a member that its schema does not define, and refusals from the
-// gateway, two internal ones among them, one whose message spans lines, two 410s with
-// the state and the reason of the run's end, and from apiary.
+// run.exited with a member that its schema does not define, a batch of a run.exited
+// with outputs_invalid and its outputs, and refusals from the gateway, two internal
+// ones among them, one whose message spans lines, three 410s with the state and the
+// reason of the run's end, one with its outputs too, and from apiary.
 func TestLinkFixturesValidate(t *testing.T) {
 	s := compile(t, linkDiscovery, linkRunRequest, linkRunAnswer, linkReload, linkBatch, linkRefusal,
 		linkJoinReq, linkJoinAnswer, linkBatchAns, linkSwitchReq, linkSwitchAns)
@@ -430,7 +431,9 @@ const beyondLinkSchema = "-beyond-schema-"
 // without its duration, a run.exited with no_session and succeeded, a run.exited
 // without state, with a state other than the four, with a reason that is not a code,
 // with gateway_lost and a state other than failed, with quiet and no quiet_seconds or
-// with quiet_seconds and another reason, a run.refused with a code outside the list and
+// with quiet_seconds and another reason, with outputs and another reason, with outputs
+// empty, with a name twice, with a name that is no artifact type's name or with 33
+// names, a run.refused with a code outside the list and
 // no status, a descriptor with an expression, a descriptor rule that maps a member of
 // session, or whose sum sets summary, has no over or fields or an over that is no
 // dotted path, a descriptor whose model section has a format outside the list, a place
@@ -462,11 +465,13 @@ const beyondLinkSchema = "-beyond-schema-"
 // does not define, the old model_credential among them, or with a name of the form
 // <name>=<value> in passes, a link join answer without its session or numbered 0, and a
 // link refusal without from, with a control character other than tab and newline in its
-// message, C0, DEL or C1, with a state other than the three, paused among them, or with
-// a retry_after of 0 or over 31 days, a run outcome and a batch answer's end paused,
-// and an API format outside the list, in upper case or as an object; and, for several
-// model keys and a resume, a run configuration whose API credential has a pause_for_s
-// of 0 or over a week or a resets_at that is no time, with seven API credentials, a
+// message, C0, DEL or C1, with a state other than the three, paused among them, with
+// a retry_after of 0 or over 31 days, or with outputs and another reason, a run outcome
+// and a batch answer's end paused, a run outcome with outputs and no reason, a batch
+// answer's end with outputs and another reason, and an API format outside the list, in
+// upper case or as an object; and, for several model keys and a resume, a run
+// configuration whose API credential has a pause_for_s of 0 or over a week or a
+// resets_at that is no time, with seven API credentials, a
 // host credential with pause_for_s or with use_up_to_percent and use_up_to_windows, an
 // API credential with a use_up_to_percent of 0 or 100, without use_up_to_windows, or
 // with use_up_to_windows alone, empty, of 12 windows, with a window twice or a window

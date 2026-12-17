@@ -1049,12 +1049,19 @@ func (r *Run) setApplied(m map[string]any) {
 // returned, and Close may be called again. The run's masker replaces the run's secrets
 // in the error's text.
 func (r *Run) Close(ctx context.Context, out Outcome) (*Closed, error) {
-	res, err := r.close(ctx, out)
+	return r.CloseWithOutputs(ctx, out, nil)
+}
+
+// CloseWithOutputs is [Run.Close] that also writes outputs, the names of the outputs
+// that failed qory's check, as dev.qory.run.exited's outputs, only with the Reason
+// outputs_invalid; nil writes none.
+func (r *Run) CloseWithOutputs(ctx context.Context, out Outcome, outputs []string) (*Closed, error) {
+	res, err := r.close(ctx, out, outputs)
 	return res, maskError(r.masker, err)
 }
 
-// close is Close with its error unmasked.
-func (r *Run) close(ctx context.Context, out Outcome) (*Closed, error) {
+// close is CloseWithOutputs with its error unmasked.
+func (r *Run) close(ctx context.Context, out Outcome, outputs []string) (*Closed, error) {
 	check := func() error {
 		if r.closed {
 			return errors.New("the run is closed already")
@@ -1099,6 +1106,9 @@ func (r *Run) close(ctx context.Context, out Outcome) (*Closed, error) {
 	exited := map[string]any{"state": res.State, "exit_code": res.ExitCode, "duration_ms": time.Since(r.startedAt).Milliseconds()}
 	if res.Reason != "" {
 		exited["reason"] = res.Reason
+	}
+	if !closed && len(outputs) > 0 {
+		exited["outputs"] = outputs
 	}
 	if closed {
 		// The end of the run at the gateway is in its stream already: the session

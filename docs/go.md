@@ -1413,7 +1413,7 @@ sessions". Every run there opens by its run key: the gateway refuses one with
 attaches the run, writes the record's `dev.qory.run.registered` from the run key and the
 attach's answer, and gives a run answer with no labels and no proxy secret. When the
 server's answer to a batch carries the outcome the run's starter gave, it ends the run
-`stopped` with that state and reason, as a direct node's gateway does. A gateway that
+`stopped` with that state, reason and outputs, as a direct node's gateway does. A gateway that
 starts again attaches again a run whose session never got its run answer.
 
 `Close` of a separate gateway keeps its runs: it stops every open and reopen in flight,
@@ -2425,8 +2425,11 @@ the gateway numbered a join of it. When qory knows the cause, it closes a failed
 with one of its end codes, listed in `$defs/end_codes` of integrations'
 `contracts/run/v1/outcome.schema.json`, whether or not a session joined it. The gateway
 accepts such a code only `failed`; otherwise it ends the run `failed` with
-`batch_refused`. `Close` refuses an outcome the contract refuses, and a close while a
-`Join` runs. `session.Closed` is what the run came to:
+`batch_refused`. Close a run that failed qory's check of its outputs, `failed` with
+`outputs_invalid`, through `(*session.Run).CloseWithOutputs(ctx, out, names)`: it
+closes the run as `Close` does and writes the names in `outputs`. `Close` refuses an
+outcome the contract refuses, and a close while a `Join` runs. `session.Closed` is what
+the run came to:
 
 - `RunID` and `Dir`, the run directory with the record.
 - `State`, `Reason` and `ExitCode`, those of the run's `dev.qory.run.exited`.
