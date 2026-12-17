@@ -59,7 +59,7 @@ func appGet(args []string) int {
 
 // appScript is the app's start command: it prints whether /workspace/link is a link,
 // whether the step's folder is there, whether the registry's token is in a file the
-// app's user can read, and whether its daemon pulls the image again; then it starts a
+// app's user can read, by a pattern that does not match its own text, and whether its daemon pulls the image again; then it starts a
 // container of the pulled image that publishes the service at port 8081, and serves
 // appLine at setupServicePort.
 func appScript(o Options, image, stepDir string) string {
@@ -67,7 +67,7 @@ func appScript(o Options, image, stepDir string) string {
 cd /workspace
 if [ -L link ]; then echo link; else echo no-link; fi
 if [ -e ` + stepDir + ` ]; then echo seen; else echo unseen; fi
-if grep -qs ` + registryToken + ` /proc/[0-9]*/environ /proc/[0-9]*/cmdline /run/qory/docker/config.json "$DOCKER_CONFIG/config.json"; then echo token; else echo no-token; fi
+if grep -qs '[` + registryToken[:1] + `]` + registryToken[1:] + `' /proc/[0-9]*/environ /proc/[0-9]*/cmdline /run/qory/docker/config.json "$DOCKER_CONFIG/config.json"; then echo token; else echo no-token; fi
 if docker pull ` + image + ` >/dev/null 2>&1; then echo pulled-again; else echo no-pull; fi
 docker run --detach --publish 8081:` + setupServicePort + ` --mount type=bind,src=` + o.Probe + `,dst=/probe,readonly --env ` + serviceLineVar + `='` + innerLine + `' --entrypoint /probe ` + image + ` ` + modeService + ` >/dev/null
 exec ` + o.Probe + ` ` + modeService
@@ -132,7 +132,7 @@ func appContainer(t *testing.T, o Options) {
 		}
 	}
 	image := o.Registry.Push + "/" + o.Registry.Base
-	start := func(spec session.AppSpec) (*session.AppResult, *session.AppError) {
+	start := func(t *testing.T, spec session.AppSpec) (*session.AppResult, *session.AppError) {
 		t.Helper()
 		spec.Name, spec.CopyDir = "app start/first", files
 		res, err := r.StartApp(ctx, spec)
@@ -144,26 +144,26 @@ func appContainer(t *testing.T, o Options) {
 	}
 
 	t.Run("an image on a host the policy refuses does not pull", func(t *testing.T) {
-		_, e := start(session.AppSpec{Command: []string{"sh", "-c", "exit 0"}, Port: 8080, Timeout: time.Minute, Pull: []string{"denied.example/app:1"}})
+		_, e := start(t, session.AppSpec{Command: []string{"sh", "-c", "exit 0"}, Port: 8080, Timeout: time.Minute, Pull: []string{"denied.example/app:1"}})
 		if e == nil || e.PullFailed != "denied.example/app:1" {
 			t.Errorf("the start: %+v", e)
 		}
 	})
 	t.Run("an app that exits before its port opens fails", func(t *testing.T) {
-		_, e := start(session.AppSpec{Command: []string{"sh", "-c", "echo starting; exit 3"}, Port: 8080, Timeout: time.Minute})
+		_, e := start(t, session.AppSpec{Command: []string{"sh", "-c", "echo starting; exit 3"}, Port: 8080, Timeout: time.Minute})
 		if e == nil || e.ExitCode != 3 || !strings.Contains(string(e.Output), "starting") {
 			t.Errorf("the start: %+v", e)
 		}
 	})
 	t.Run("an app that listens on loopback alone does not start", func(t *testing.T) {
-		_, e := start(session.AppSpec{Command: []string{o.Probe, modeService}, Port: 8080, Timeout: 20 * time.Second,
+		_, e := start(t, session.AppSpec{Command: []string{o.Probe, modeService}, Port: 8080, Timeout: 20 * time.Second,
 			Env: []string{serviceAddrVar + "=127.0.0.1:" + setupServicePort}})
 		if e == nil || !e.TimedOut {
 			t.Errorf("the start: %+v", e)
 		}
 	})
 
-	res, e := start(session.AppSpec{Command: []string{"sh", "-c", appScript(o, image, dir)}, Port: 8080, Timeout: 5 * time.Minute,
+	res, e := start(t, session.AppSpec{Command: []string{"sh", "-c", appScript(o, image, dir)}, Port: 8080, Timeout: 5 * time.Minute,
 		Env: []string{serviceLineVar + "=" + appLine}, Pull: []string{image}})
 	if e != nil {
 		t.Fatalf("the app did not start: %+v\n%s", e, e.Output)

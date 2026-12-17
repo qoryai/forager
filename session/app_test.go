@@ -38,6 +38,10 @@ type appWall struct {
 	removeErr error
 	removes   int
 	files     string
+	// run is the run the wall serves; markedAt notes, for each call of create and
+	// pulled, whether its forwarder marked connections then.
+	run      *session.Run
+	markedAt []bool
 }
 
 func newAppWall(t *testing.T) *appWall {
@@ -63,6 +67,7 @@ func (w *appWall) RestartRelay(ctx context.Context, l wall.Launch) error {
 
 func (w *appWall) CreateApp(_ context.Context, l wall.Launch, pull []string) (wall.Launch, error) {
 	w.note("create " + l.ProxyToken)
+	w.markedAt = append(w.markedAt, session.Marking(w.run))
 	w.app, w.pull = l, pull
 	os.Remove(filepath.Join(w.files, "start"))
 	os.Remove(filepath.Join(w.files, "stop"))
@@ -74,6 +79,7 @@ func (w *appWall) CreateApp(_ context.Context, l wall.Launch, pull []string) (wa
 
 func (w *appWall) AppPulled(ctx context.Context) ([]wall.AppPull, error) {
 	w.note("pulled")
+	w.markedAt = append(w.markedAt, session.Marking(w.run))
 	if err := w.await(ctx, "pulled"); err != nil {
 		return nil, err
 	}
@@ -151,6 +157,7 @@ func openAppRun(t *testing.T, w *appWall, masked ...string) (runSpec, *session.R
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { r.Close(ctx, session.Outcome{State: event.StateSucceeded}) })
+	w.run = r
 	return sp, r
 }
 
@@ -167,8 +174,10 @@ func appSpec(t *testing.T) session.AppSpec {
 // images; the relay starts again with another token after the pulls and before the copy
 // of the files, and the port's wait comes last. The result has qory-app:<port>, the
 // pulled images and the output until the port opened, masked; one step of kind app ends
-// succeeded. While the app runs a join is refused and a step runs; after RemoveApp,
-// with its wall step, the join ends the window with one more restart.
+// succeeded. The connections of the relay are not marked while the container is made
+// and pulls, and are marked once StartApp returns. While the app runs a join is refused
+// and a step runs; after RemoveApp, with its wall step, the join ends the window with
+// one more restart and the marking.
 func TestStartAppStartsTheAppContainer(t *testing.T) {
 	w := newAppWall(t)
 	w.exit = wall.StepExit{Started: true}
@@ -187,6 +196,9 @@ func TestStartAppStartsTheAppContainer(t *testing.T) {
 	want := []string{"restart A", "create A", "pulled", "restart B", "copy", "dial 10.89.0.5:8080"}
 	if got := w.called(); !slices.Equal(got, want) {
 		t.Errorf("the wall's calls %q, want %q", got, want)
+	}
+	if !slices.Equal(w.markedAt, []bool{false, false}) || !session.Marking(r) {
+		t.Errorf("marked at the create and the pulls %v, after the start %v; want unmarked, then marked", w.markedAt, session.Marking(r))
 	}
 	if res.Address != "qory-app:8080" || res.Step != 2 || !slices.Equal(res.Pulled, []session.PulledImage{{Image: "redis:7", Digest: "sha256:aa"}, {Image: "example.com/db:2", Digest: "sha256:bb"}}) || res.Ended.Before(res.Started) {
 		t.Errorf("the result %+v", res)
@@ -216,8 +228,8 @@ func TestStartAppStartsTheAppContainer(t *testing.T) {
 	if _, err := r.Join(ctx, sp.SessionSpec); err != nil {
 		t.Fatal(err)
 	}
-	if got := w.called(); len(got) != 8 || got[6] != "remove" || got[7] != "restart C" {
-		t.Errorf("after the app: %q", got)
+	if got := w.called(); len(got) != 8 || got[6] != "remove" || got[7] != "restart C" || session.Marking(r) {
+		t.Errorf("after the app: %q, marked %v", got, session.Marking(r))
 	}
 	evs := events(t, &session.Result{Dir: r.Dir()})
 	got := stepOrder(evs)
