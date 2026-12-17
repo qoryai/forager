@@ -18,6 +18,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 )
 
 // Where the inner daemon keeps what is root's alone, inside an enclosure with nested
@@ -120,10 +122,16 @@ func nestRoute(method, p, raw string, query url.Values, contentType string) (int
 // nestFilter checks the requests of the agent's docker command. dir is the working
 // folder, the only place a container the agent creates may bind. bind makes the bind of
 // rel, a path inside dir, and returns the source the daemon gets in its place and the
-// function that removes the bind; an error is a refusal.
+// function that removes the bind; an error is a refusal. handBack gives the agent what
+// is in a bind the filter made, target, once the container that had it ends.
 type nestFilter struct {
-	dir  string
-	bind func(rel string, readOnly bool) (string, func(), error)
+	dir      string
+	bind     func(rel string, readOnly bool) (target string, remove func(), err error)
+	handBack func(target string)
+
+	mu sync.Mutex
+	// containers are the binds the filter made for each container, by its ID.
+	containers map[string][]string
 }
 
 // hostConfig is what the filter checks of a container's HostConfig, decoded as the
@@ -240,19 +248,34 @@ func (f *nestFilter) source(src string) (string, error) {
 	return "", nestRefusal(fmt.Sprintf("qory: a bind of %s is not allowed in this session; bind a path in %s", src, f.dir))
 }
 
-// bindSource makes the bind of src and returns the source the daemon gets, adding the
-// function that removes the bind to undo.
-func (f *nestFilter) bindSource(src string, readOnly bool, undo *[]func()) (string, error) {
+// bindsMade are the binds a create's check made: the paths the daemon gets, and the
+// functions that remove them.
+type bindsMade struct {
+	targets []string
+	removes []func()
+}
+
+// remove removes the binds.
+func (b *bindsMade) remove() {
+	for _, r := range b.removes {
+		r()
+	}
+}
+
+// bindSource makes the bind of src and returns the source the daemon gets, adding it
+// to made.
+func (f *nestFilter) bindSource(src string, readOnly bool, made *bindsMade) (string, error) {
 	rel, err := f.source(src)
 	if err != nil {
 		return "", err
 	}
-	made, remove, err := f.bind(rel, readOnly)
+	target, remove, err := f.bind(rel, readOnly)
 	if err != nil {
 		return "", err
 	}
-	*undo = append(*undo, remove)
-	return made, nil
+	made.targets = append(made.targets, target)
+	made.removes = append(made.removes, remove)
+	return target, nil
 }
 
 // readOnlyMode reports whether a bind's mode, the third part of a Binds entry, makes
@@ -267,20 +290,15 @@ func readOnlyMode(mode string) bool {
 }
 
 // checkCreate checks the body of a container's create. It returns the body to pass on,
-// with each bind's source replaced by the one the filter made, and the function that
-// removes those binds when the create fails. The objects it checks, the body, its
+// with each bind's source replaced by the one the filter made, and those binds, nil for
+// none, which the filter removes when the create fails. The objects it checks, the body, its
 // HostConfig and each mount, are passed on as it decoded them, each key once, so the
 // daemon reads what the filter checked.
-func (f *nestFilter) checkCreate(body []byte) (out []byte, undo func(), err error) {
-	var made []func()
-	removeAll := func() {
-		for _, u := range made {
-			u()
-		}
-	}
+func (f *nestFilter) checkCreate(body []byte) (out []byte, binds *bindsMade, err error) {
+	made := &bindsMade{}
 	defer func() {
 		if err != nil {
-			removeAll()
+			made.remove()
 		}
 	}()
 	top, err := object(body)
@@ -288,22 +306,22 @@ func (f *nestFilter) checkCreate(body []byte) (out []byte, undo func(), err erro
 		return nil, nil, err
 	}
 	if hk := key(top, "HostConfig"); hk != "" && set(top[hk]) {
-		if top[hk], err = f.checkHostConfig(top[hk], &made); err != nil {
+		if top[hk], err = f.checkHostConfig(top[hk], made); err != nil {
 			return nil, nil, err
 		}
 	}
 	if out, err = json.Marshal(top); err != nil {
 		return nil, nil, err
 	}
-	if len(made) == 0 {
+	if len(made.targets) == 0 {
 		return out, nil, nil
 	}
-	return out, removeAll, nil
+	return out, made, nil
 }
 
 // checkHostConfig checks a container's HostConfig and returns it to pass on, adding the
-// function that removes each bind it made to made.
-func (f *nestFilter) checkHostConfig(raw json.RawMessage, made *[]func()) (json.RawMessage, error) {
+// binds it made to made.
+func (f *nestFilter) checkHostConfig(raw json.RawMessage, made *bindsMade) (json.RawMessage, error) {
 	host, err := object(raw)
 	if err != nil {
 		return nil, err
@@ -359,7 +377,7 @@ func (f *nestFilter) checkHostConfig(raw json.RawMessage, made *[]func()) (json.
 }
 
 // checkMount checks an entry of HostConfig.Mounts and returns it to pass on.
-func (f *nestFilter) checkMount(raw json.RawMessage, made *[]func()) (json.RawMessage, error) {
+func (f *nestFilter) checkMount(raw json.RawMessage, made *bindsMade) (json.RawMessage, error) {
 	m, err := object(raw)
 	if err != nil {
 		return nil, err
@@ -435,9 +453,8 @@ func checkVolume(body []byte) error {
 }
 
 // check checks one request. It returns the body to pass on in place of the request's,
-// nil to pass the request's on, and the function that undoes what the check made when
-// the daemon refuses the request.
-func (f *nestFilter) check(r *http.Request) ([]byte, func(), error) {
+// nil to pass the request's on, and the binds a create's check made, nil for none.
+func (f *nestFilter) check(r *http.Request) ([]byte, *bindsMade, error) {
 	kind, err := nestRoute(r.Method, r.URL.Path, r.URL.RawPath, r.URL.Query(), r.Header.Get("Content-Type"))
 	if err != nil || kind == bodyNone {
 		return nil, nil, err
@@ -459,17 +476,95 @@ func (f *nestFilter) check(r *http.Request) ([]byte, func(), error) {
 	}
 }
 
-// undoKey carries, in a request's context, the function that undoes its check's binds.
-type undoKey struct{}
+// bindsKey carries, in a create's context, the binds its check made.
+type bindsKey struct{}
+
+// created records the binds of the container a create made, by the ID in the daemon's
+// answer, resp, whose body it reads and puts back.
+func (f *nestFilter) created(resp *http.Response, made *bindsMade) error {
+	body, err := io.ReadAll(io.LimitReader(resp.Body, nestBodyLimit))
+	resp.Body.Close()
+	resp.Body = io.NopCloser(bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	var c struct{ ID string }
+	if err := json.Unmarshal(body, &c); err != nil || c.ID == "" {
+		return fmt.Errorf("the daemon's answer to a create holds no ID: %s", bytes.TrimSpace(body))
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.containers == nil {
+		f.containers = map[string][]string{}
+	}
+	f.containers[c.ID] = made.targets
+	return nil
+}
+
+// ended hands back to the agent what a container that ended left in the binds the
+// filter made for it, with handBack.
+func (f *nestFilter) ended(id string) {
+	if f.handBack == nil {
+		return
+	}
+	f.mu.Lock()
+	targets := f.containers[id]
+	f.mu.Unlock()
+	for _, t := range targets {
+		f.handBack(t)
+	}
+}
+
+// watch follows the daemon's events, from since on, and calls ended for each container
+// that dies, whether it exited or was stopped. It dials the daemon again when the
+// stream ends, from the last event on, and returns only when stop is closed.
+func (f *nestFilter) watch(daemon string, since time.Time, logger *log.Logger, stop <-chan struct{}) {
+	client := &http.Client{Transport: &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			var d net.Dialer
+			return d.DialContext(ctx, "unix", daemon)
+		},
+	}}
+	filters := url.QueryEscape(`{"type":["container"],"event":["die"]}`)
+	from := since.UnixNano()
+	for {
+		u := fmt.Sprintf("http://docker/events?filters=%s&since=%d.%09d", filters, from/1e9, from%1e9)
+		if resp, err := client.Get(u); err == nil {
+			dec := json.NewDecoder(resp.Body)
+			for {
+				var e struct {
+					ID       string `json:"id"`
+					Actor    struct{ ID string }
+					TimeNano int64 `json:"timeNano"`
+				}
+				if err := dec.Decode(&e); err != nil {
+					break
+				}
+				if e.Actor.ID == "" {
+					e.Actor.ID = e.ID
+				}
+				if e.TimeNano > from {
+					from = e.TimeNano
+				}
+				go f.ended(e.Actor.ID)
+			}
+			resp.Body.Close()
+		}
+		select {
+		case <-stop:
+			return
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+}
 
 // handler is the filter's HTTP handler: it refuses a request with 403 and a message,
 // and passes on every other to the daemon's socket, the upgraded streams of attach,
 // exec, build sessions and gRPC included.
 func (f *nestFilter) handler(daemon string, logger *log.Logger) http.Handler {
-	undo := func(r *http.Request) {
-		if u, ok := r.Context().Value(undoKey{}).(func()); ok {
-			u()
-		}
+	made := func(r *http.Request) *bindsMade {
+		m, _ := r.Context().Value(bindsKey{}).(*bindsMade)
+		return m
 	}
 	proxy := &httputil.ReverseProxy{
 		Rewrite: func(r *httputil.ProxyRequest) {
@@ -484,20 +579,29 @@ func (f *nestFilter) handler(daemon string, logger *log.Logger) http.Handler {
 		},
 		FlushInterval: -1,
 		ModifyResponse: func(resp *http.Response) error {
-			if resp.StatusCode >= 300 {
-				undo(resp.Request)
+			m := made(resp.Request)
+			switch {
+			case m == nil:
+			case resp.StatusCode >= 300:
+				m.remove()
+			default:
+				if err := f.created(resp, m); err != nil {
+					logger.Printf("%s %s: %v", resp.Request.Method, resp.Request.URL.Path, err)
+				}
 			}
 			return nil
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
-			undo(r)
+			if m := made(r); m != nil {
+				m.remove()
+			}
 			logger.Printf("%s %s: %v", r.Method, r.URL.Path, err)
 			w.WriteHeader(http.StatusBadGateway)
 		},
 		ErrorLog: logger,
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, u, err := f.check(r)
+		body, m, err := f.check(r)
 		if err != nil {
 			status, message := http.StatusForbidden, err.Error()
 			var no nestRefusal
@@ -513,8 +617,8 @@ func (f *nestFilter) handler(daemon string, logger *log.Logger) http.Handler {
 		if body != nil {
 			r.Body, r.ContentLength, r.TransferEncoding = io.NopCloser(bytes.NewReader(body)), int64(len(body)), nil
 		}
-		if u != nil {
-			r = r.WithContext(context.WithValue(r.Context(), undoKey{}, u))
+		if m != nil {
+			r = r.WithContext(context.WithValue(r.Context(), bindsKey{}, m))
 		}
 		proxy.ServeHTTP(w, r)
 	})

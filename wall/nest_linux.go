@@ -74,7 +74,7 @@ func nest(user string, argv, filter []string) error {
 		return fmt.Errorf("nest: the filter's socket: %w", err)
 	}
 	filterCmd := exec.Command("/proc/self/exe")
-	filterCmd.Args = filter
+	filterCmd.Args = append(filter, "--owner", strconv.Itoa(uid)+":"+strconv.Itoa(gid))
 	filterCmd.Dir, filterCmd.Stdout, filterCmd.Stderr = "/", log, log
 	filterCmd.Env = []string{"PATH=" + strings.Join(daemonDirs, ":")}
 	filterCmd.ExtraFiles = []*os.File{socket}

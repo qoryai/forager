@@ -11,14 +11,17 @@ import (
 	"path/filepath"
 	"strconv"
 	"sync/atomic"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
 
 // nestServe is the filter, which [Nest] starts as the enclosure's root with its socket
 // as the file descriptor 3: it serves the agent's docker command on that socket for the
-// working folder dir, and returns only on an error.
-func nestServe(dir string) error {
+// working folder dir, gives agent what the containers it started leave in their binds,
+// and returns only on an error.
+func nestServe(dir string, agent nestOwner) error {
+	start := time.Now()
 	logger := log.New(os.Stderr, "qory filter: ", log.LstdFlags)
 	socket := os.NewFile(3, NestSocket)
 	if socket == nil {
@@ -39,7 +42,14 @@ func nestServe(dir string) error {
 		return fmt.Errorf("nest: the filter opens the working folder %s: %w", dir, err)
 	}
 	b := &nestBinder{dir: dir, fd: fd, root: nestBinds}
-	f := &nestFilter{dir: dir, bind: b.bind}
+	f := &nestFilter{dir: dir, bind: b.bind, handBack: func(target string) {
+		if err := handBack(target, agent); err != nil {
+			logger.Printf("giving the agent what a container left in %s: %v", target, err)
+		}
+	}}
+	stop := make(chan struct{})
+	defer close(stop)
+	go f.watch(nestDaemonSocket, start, logger, stop)
 	srv := &http.Server{Handler: f.handler(nestDaemonSocket, logger), ErrorLog: logger}
 	return fmt.Errorf("nest: the filter: %w", srv.Serve(ln))
 }
@@ -108,4 +118,66 @@ func (b *nestBinder) bind(rel string, readOnly bool) (string, func(), error) {
 		}
 	}
 	return target, remove, nil
+}
+
+// handBack gives agent every entry under target, the bind the filter made, that another
+// user or group owns: what a container left there as root or as a user of its image.
+// It opens each entry by its name in the directory opened before it, without following
+// a symbolic link and without entering another mount, and changes the owner of what it
+// opened, a link itself included. A link the container left is the agent's afterwards,
+// and what it points to is unchanged. It goes on past an entry it cannot change, such
+// as one on a read-only mount, and returns the first error.
+func handBack(target string, agent nestOwner) error {
+	fd, err := unix.Openat2(unix.AT_FDCWD, target, &unix.OpenHow{
+		Flags:   unix.O_PATH | unix.O_NOFOLLOW | unix.O_CLOEXEC,
+		Resolve: unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_MAGICLINKS,
+	})
+	if err != nil {
+		return err
+	}
+	return handBackAt(fd, agent)
+}
+
+// handBackAt is [handBack] of what fd, opened with O_PATH, refers to; it closes fd.
+func handBackAt(fd int, agent nestOwner) error {
+	defer unix.Close(fd)
+	var st unix.Stat_t
+	if err := unix.Fstat(fd, &st); err != nil {
+		return err
+	}
+	var first error
+	if int(st.Uid) != agent.uid || int(st.Gid) != agent.gid {
+		first = unix.Fchownat(fd, "", agent.uid, agent.gid, unix.AT_EMPTY_PATH|unix.AT_SYMLINK_NOFOLLOW)
+	}
+	if st.Mode&unix.S_IFMT != unix.S_IFDIR {
+		return first
+	}
+	dir, err := unix.Openat(fd, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return errors.Join(first, err)
+	}
+	f := os.NewFile(uintptr(dir), "")
+	names, err := f.Readdirnames(-1)
+	if err != nil {
+		f.Close()
+		return errors.Join(first, err)
+	}
+	for _, name := range names {
+		child, err := unix.Openat2(int(f.Fd()), name, &unix.OpenHow{
+			Flags:   unix.O_PATH | unix.O_NOFOLLOW | unix.O_CLOEXEC,
+			Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_MAGICLINKS | unix.RESOLVE_NO_XDEV,
+		})
+		if errors.Is(err, unix.EXDEV) || errors.Is(err, unix.ENOENT) {
+			// Another mount, or an entry removed since the directory was read.
+			continue
+		}
+		if err == nil {
+			err = handBackAt(child, agent)
+		}
+		if first == nil {
+			first = err
+		}
+	}
+	f.Close()
+	return first
 }

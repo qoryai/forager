@@ -10,6 +10,6 @@ func nest(string, []string, []string) error {
 }
 
 // nestServe runs only in a Linux enclosure.
-func nestServe(string) error {
+func nestServe(string, nestOwner) error {
 	return errors.New("nest: the filter runs only inside a Linux enclosure")
 }

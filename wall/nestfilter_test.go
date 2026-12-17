@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // TestNestFilterRoutes pins the endpoints the filter passes on, with and without the
@@ -264,7 +265,8 @@ func TestNestFilterReadsMountinfo(t *testing.T) {
 // TestNestFilterPassesOnAndRefuses runs the filter's handler in front of a daemon of
 // the test's: a refusal is a 403 with the message, an allowed request reaches the daemon
 // with the body the filter passes on, a create the daemon refuses removes its binds, and
-// an upgraded stream carries both ways, each closed on its own.
+// an upgraded stream carries both ways, each closed on its own. When the daemon's events
+// say a container died, what the filter bound for it is handed back.
 func TestNestFilterPassesOnAndRefuses(t *testing.T) {
 	dir, err := os.MkdirTemp("/tmp", "qory-filter-")
 	if err != nil {
@@ -299,6 +301,13 @@ func TestNestFilterPassesOnAndRefuses(t *testing.T) {
 		rw.WriteString("got " + string(in))
 		rw.Flush()
 	})
+	daemon.HandleFunc("/events", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("since") == "" || r.URL.Query().Get("filters") != `{"type":["container"],"event":["die"]}` {
+			t.Errorf("the events' query: %s", r.URL.RawQuery)
+		}
+		io.WriteString(w, `{"status":"die","id":"other","Type":"container","Action":"die","Actor":{"ID":"other"},"timeNano":1700000000000000001}`+"\n")
+		io.WriteString(w, `{"status":"die","id":"abc","Type":"container","Action":"die","Actor":{"ID":"abc"},"timeNano":1700000000000000002}`+"\n")
+	})
 	dl, err := net.Listen("unix", daemonSocket)
 	if err != nil {
 		t.Fatal(err)
@@ -307,7 +316,8 @@ func TestNestFilterPassesOnAndRefuses(t *testing.T) {
 	t.Cleanup(func() { dl.Close() })
 
 	b := &fakeBinds{}
-	f := &nestFilter{dir: "/workspace", bind: b.bind}
+	handedBack := make(chan string, 10)
+	f := &nestFilter{dir: "/workspace", bind: b.bind, handBack: func(target string) { handedBack <- target }}
 	fl, err := net.Listen("unix", filterSocket)
 	if err != nil {
 		t.Fatal(err)
@@ -340,6 +350,13 @@ func TestNestFilterPassesOnAndRefuses(t *testing.T) {
 	if status != http.StatusBadRequest || strings.Join(b.removed, " ") != "src" {
 		t.Errorf("the failed create: %d; removed %q, want src", status, b.removed)
 	}
+
+	stop := make(chan struct{})
+	go f.watch(daemonSocket, time.Now(), log.New(io.Discard, "", 0), stop)
+	if got := <-handedBack; got != "/run/qory/dockerd/binds/.-rw" {
+		t.Errorf("handed back %s when abc ended, want its bind", got)
+	}
+	close(stop)
 
 	conn, err := net.Dial("unix", filterSocket)
 	if err != nil {

@@ -60,21 +60,30 @@ const nestWait = 2 * 60
 // security option or other runtime, and no bind but of a path in the working folder,
 // read-only when it is or holds a read-only path. The filter binds each such path itself,
 // opened without following a symbolic link, and the daemon gets that bind in its place.
+// When a container the agent started ends, the filter gives the agent's user and group
+// every entry in those binds that another user or group owns.
 //
 // Its arguments are --dir, the working folder, --user, uid:gid or a name of the image's,
 // then -- and the launch. The caller's binary runs it in a hidden mode, as it runs
 // [Relay]; Nest starts the filter by running the same binary again, with the arguments
-// before Nest's and then --filter --dir and the working folder, so the arguments the
-// binary passes to Nest are the last of its command line.
+// before Nest's and then --filter, --dir and the working folder, and --owner and the
+// agent's uid:gid, so the arguments the binary passes to Nest are the last of its
+// command line.
 //
 // Experimental: see contracts/forager/v1/README.md §The wall.
 func Nest(args []string) error {
-	if len(args) == 3 && args[0] == "--filter" && args[1] == "--dir" {
+	if len(args) == 5 && args[0] == "--filter" && args[1] == "--dir" && args[3] == "--owner" {
 		dir, err := workingFolder(args[2])
 		if err != nil {
 			return err
 		}
-		return nestServe(dir)
+		u, g, ok := strings.Cut(args[4], ":")
+		uid, err1 := strconv.Atoi(u)
+		gid, err2 := strconv.Atoi(g)
+		if !ok || err1 != nil || err2 != nil || uid <= 0 || gid <= 0 {
+			return fmt.Errorf("nest: the filter's owner %s is not uid:gid of a user that is not root", accesskey.ShownValue(args[4], false))
+		}
+		return nestServe(dir, nestOwner{uid, gid})
 	}
 	dir, user, argv, err := parseNest(args)
 	if err != nil {
