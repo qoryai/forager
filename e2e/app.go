@@ -65,6 +65,8 @@ func appGet(args []string) int {
 // as its events contain no pull of it, and whether they contain the pull of later;
 // whether its daemon pulls image again; then it starts a container of the pulled image
 // that publishes the service at port 8081, and serves appLine at setupServicePort.
+// The events end a second after the script reads the time, as --until takes whole
+// seconds and the pull of later may be in the current one.
 func appScript(o Options, image, later, stepDir string) string {
 	return `set -e
 grep -E '^(Uid|Gid|Cap(Inh|Prm|Eff|Bnd|Amb)|NoNewPrivs):' /proc/$$/status
@@ -72,11 +74,11 @@ cd /workspace
 if [ -L link ]; then echo link; else echo no-link; fi
 if [ -e ` + stepDir + ` ]; then echo seen; else echo unseen; fi
 if [ -O index ] && : > written 2>/dev/null; then echo owned; else echo not-owned; fi
-pulls=$(docker events --since 1h --until "$(date +%s)" --filter type=image --filter event=pull --format '{{.Actor.ID}}')
+pulls=$(docker events --since 1h --until "$(($(date +%s) + 1))" --filter type=image --filter event=pull --format '{{.Actor.ID}}')
 case "$pulls" in *'` + image + `'*) echo same-daemon;; *) echo restarted;; esac
 case "$pulls" in *'` + later + `'*) echo pulled-later;; *) echo not-pulled-later;; esac
 if docker pull ` + image + ` >/dev/null 2>&1; then echo pulled-again; else echo no-pull; fi
-docker run --detach --publish 8081:` + setupServicePort + ` --mount type=bind,src=` + o.Probe + `,dst=/probe,readonly --env ` + serviceLineVar + `='` + innerLine + `' --entrypoint /probe ` + image + ` ` + modeService + ` >/dev/null
+docker run --detach --publish 8081:` + setupServicePort + ` --mount type=bind,src=` + o.Probe + `,dst=/probe,readonly --env ` + serviceLineVar + `="` + innerLine + `" --entrypoint /probe ` + image + ` ` + modeService + ` >/dev/null
 exec ` + o.Probe + ` ` + modeService
 }
 
