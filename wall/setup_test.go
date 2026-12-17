@@ -611,7 +611,7 @@ func TestDockerAfterCommandLines(t *testing.T) {
 		t.Errorf("the launch %+v", got)
 	}
 	run := words(got.Args)
-	for _, want := range []string{"--network qory-" + runID + "-in", "--runtime sysbox-runc", "--user 0:0 --cap-drop ALL --cap-add SETPCAP --cap-add SETUID --cap-add SETGID --security-opt no-new-privileges", "--entrypoint /qory/qory example.com/agent:1 run nest --no-daemon --user 1000:1000 -- /opt/qory/qory-linux exec --after-only"} {
+	for _, want := range []string{"--network qory-" + runID + "-in", "--runtime sysbox-runc", "--user 0:0 --cap-drop ALL --security-opt no-new-privileges", "--entrypoint /qory/qory example.com/agent:1 run nest --no-daemon --user 1000:1000 -- /opt/qory/qory-linux exec --after-only"} {
 		if !strings.Contains(run, want) {
 			t.Errorf("the docker run %q has no %q", run, want)
 		}
@@ -1019,6 +1019,82 @@ func TestDockerRemoveFurtherSetupKeepsNoContainerForItsRelay(t *testing.T) {
 			}
 			if !slices.Contains(rec.lines[before:], c.fail) {
 				t.Errorf("Close did not run %s again:\n%s", c.fail, strings.Join(rec.lines[before:], "\n"))
+			}
+		})
+	}
+}
+
+// TestUnderSysboxEveryContainerDropsItsCapabilities pins the containers of a run under
+// sysbox-runc without Docker, which gives a container every capability whatever
+// --cap-drop asks: the setup container, each setup command's docker exec, the agent's
+// container and After's start as the enclosure's root through nest with --no-daemon,
+// which drops them and becomes the wall's user. Under another runtime each starts as the
+// wall's user.
+func TestUnderSysboxEveryContainerDropsItsCapabilities(t *testing.T) {
+	for _, c := range []struct {
+		runtime string
+		want    []string
+	}{
+		{"sysbox-runc", []string{
+			"run --detach --name qory-" + runID + "-setup",
+			"--runtime sysbox-runc --user 0:0 --cap-drop ALL --security-opt no-new-privileges --init --env HOME=/ --no-healthcheck",
+			"--entrypoint /qory/qory example.com/agent:1 nest --no-daemon --user 1000:1000 -- /qory/qory run hold",
+			"exec --user 0:0 --workdir /work --env-file SETUPENVFILE qory-" + runID + "-setup /qory/qory nest --no-daemon --user 1000:1000 -- make deps",
+			"--entrypoint /qory/qory example.com/agent:1 nest --no-daemon --user 1000:1000 -- claude --settings",
+			"--entrypoint /qory/qory example.com/agent:1 nest --no-daemon --user 1000:1000 -- /opt/qory/qory-linux exec --after-only",
+		}},
+		{"runsc", []string{
+			"--runtime runsc --user 1000:1000 --cap-drop ALL --security-opt no-new-privileges --init --no-healthcheck",
+			"--entrypoint /qory/qory example.com/agent:1 run hold",
+			"exec --user 1000:1000 --workdir /work --env-file SETUPENVFILE qory-" + runID + "-setup make deps",
+			"--entrypoint claude example.com/agent:1 --settings",
+			"--entrypoint /opt/qory/qory-linux example.com/agent:1 exec --after-only",
+		}},
+	} {
+		t.Run(c.runtime, func(t *testing.T) {
+			rec := &recorder{t: t, gateway: "172.30.0.1", local_: true, uid: 1000}
+			d := &Docker{Helper: "/opt/qory/qory-linux", RelayArgs: []string{"run", "relay"}, NestArgs: []string{"nest"}, HoldArgs: []string{"run", "hold"}, sys: rec}
+			enc, err := d.Prepare(context.Background(), Request{RunID: runID, Image: "example.com/agent:1", Runtime: c.runtime})
+			if err != nil {
+				t.Fatal(err)
+			}
+			e := enc.(*dockerEnclosure)
+			ctx := context.Background()
+			l := setupLaunch()
+			l.Proxy = "172.30.0.1:50123"
+			if err := e.StartRelay(ctx, l); err != nil {
+				t.Fatal(err)
+			}
+			if err := e.StartSetup(ctx, l); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := e.ExecSetup(ctx, "", []string{"make", "deps"}, io.Discard, io.Discard); err != nil {
+				t.Fatal(err)
+			}
+			agent := launch()
+			agent.Proxy = l.Proxy
+			wrapped, err := e.Wrap(ctx, agent)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := e.Unwrap(ctx); err != nil {
+				t.Fatal(err)
+			}
+			after, err := e.WrapAfter(ctx, Launch{Command: "/opt/qory/qory-linux", Args: []string{"exec", "--after-only"}, Dir: "/work", Proxy: l.Proxy, Mounts: []Mount{{Path: "/work"}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := strings.ReplaceAll(strings.Join(rec.lines, "\n")+"\n"+words(wrapped.Args)+"\n"+words(after.Args), e.temp, "PRIVATEDIR")
+			if err := e.Close(ctx); err != nil {
+				t.Fatal(err)
+			}
+			for _, want := range c.want {
+				if !strings.Contains(got, want) {
+					t.Errorf("the commands lack %q:\n%s", want, got)
+				}
+			}
+			if n := strings.Count(got, "--user 0:0"); (c.runtime == "sysbox-runc") != (n == 4) {
+				t.Errorf("%d commands start as 0:0:\n%s", n, got)
 			}
 		})
 	}

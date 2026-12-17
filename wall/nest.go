@@ -56,8 +56,8 @@ const nestWait = 2 * 60
 //
 // With --no-daemon it starts no daemon and writes no docker configuration: it only
 // drops every capability, becomes the agent's user and executes the launch. The wall
-// starts every other container of a run with nested Docker that way, since such a
-// runtime can give a container a full bounding set whatever the engine asks.
+// starts each container of a run under sysbox-runc that has no daemon that way, since
+// that runtime gives a container the full bounding set whatever the engine asks.
 //
 // Its arguments are --no-daemon or none, --user, uid:gid or a name of the image's, then
 // -- and the launch. The caller's binary runs it in a hidden mode, as it runs [Relay].

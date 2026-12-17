@@ -713,9 +713,8 @@ func TestDockerReapsWhatARunLeft(t *testing.T) {
 // starts as the enclosure's root with the helper as its entry point. With Nest the
 // helper starts the daemon and then the launch as the run's user. Without Nest it
 // starts no daemon: with --no-daemon it drops every capability, the bounding set
-// included, and starts the launch as the run's user, in a container with only the
-// capabilities that needs, no daemon store and HOME as the run's user gets it. The
-// relay is the same as for any image.
+// included, and starts the launch as the run's user, in a container with no daemon store
+// and HOME as the run's user gets it. The relay is the same as for any image.
 func TestDockerNestedCommandLine(t *testing.T) {
 	for _, c := range []struct {
 		golden string
@@ -728,7 +727,7 @@ func TestDockerNestedCommandLine(t *testing.T) {
 			"--entrypoint /qory/qory example.com/agent:1-docker run nest --user 1000:1000 -- claude --settings",
 		}, []string{"--cap-drop", "--privileged", "--no-daemon", "--env HOME"}},
 		{"nested-off", false, []string{
-			"--runtime sysbox-runc --user 0:0 --cap-drop ALL --cap-add SETPCAP --cap-add SETUID --cap-add SETGID --security-opt no-new-privileges --init --env HOME=/ --no-healthcheck",
+			"--runtime sysbox-runc --user 0:0 --cap-drop ALL --security-opt no-new-privileges --init --env HOME=/ --no-healthcheck",
 			"--entrypoint /qory/qory example.com/agent:1-docker run nest --no-daemon --user 1000:1000 -- claude --settings",
 		}, []string{"--user 1000:1000 --cap-drop", "/var/lib/docker", "--privileged"}},
 	} {

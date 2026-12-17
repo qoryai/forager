@@ -635,7 +635,8 @@ if res.ExitCode != 0 {
 }
 ```
 
-The step container runs as the wall's user with the flags of the setup container, with
+The step container runs as the wall's user with every capability dropped and
+`no-new-privileges`, with
 `Dir` writable at `/workspace` in every run, `Mounts` with the checks of
 `SessionSpec.Mounts` and, for a run with an
 authority, the bundle. The wall mounts no helper in it: a program that the image does

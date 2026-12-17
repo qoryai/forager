@@ -1237,7 +1237,7 @@ if err := run.RemoveSetup(ctx); err != nil {
 - `Setup` writes the `image` step when no step fetched the image yet, the `wall` step
   `start the setup container`, and a `setup` step for each command, with its output and
   exit status.
-- The setup container runs as the wall's user, with no capability, and reaches only the
+- The setup container's commands run as the wall's user, with no capability, and it reaches only the
   relay. It gets the working folder, writable, and the helper and the run's bundle,
   read-only: no home, run directory, hook socket or engine socket. It gets no host
   proxy's URL or password.
@@ -1323,13 +1323,13 @@ whose image has no Docker is refused before its join request with
 - The enclosure's root is then a user of the machine's that is not root.
 - The agent is not root.
 - `wall.Nest` refuses a runtime that maps the enclosure's root to the machine's.
-- The agent's container of a session without `Docker`, and After's container, start
+- Under `sysbox-runc`, with or without Docker, the agent's container of a session
+  without `Docker`, After's container, the setup container and each setup command start
   as the enclosure's root, since `sysbox-runc` gives a container the full bounding set
-  whatever `--cap-drop ALL` asks. The wall asks the engine for no capability but
-  `SETPCAP`, `SETUID` and `SETGID`, which `wall.Nest` needs.
-  `wall.Nest` with `--no-daemon` drops every capability, the bounding set included,
-  becomes the wall's user and starts the launch, with no daemon. `HOME` is the one the
-  wall's user gets.
+  whatever `--cap-drop ALL` asks. `wall.Nest` with `--no-daemon` drops every
+  capability, the bounding set included, becomes the wall's user and starts the
+  command, with no daemon. `HOME` is the one the wall's user gets. A Docker wall under
+  `sysbox-runc` needs `NestArgs`, also without Docker.
 - `wall.Nest` starts `dockerd`, and the daemon starts `containerd`, `runc` and
   `iptables`, from the image's system directories, `/usr/local/sbin`, `/usr/local/bin`,
   `/usr/sbin`, `/usr/bin`, `/sbin` and `/bin`: these are the daemon's `PATH`.

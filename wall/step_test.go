@@ -335,7 +335,7 @@ func TestAStepRefusesAnEngineThatAllowsMounts(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			rec := &recorder{t: t, gateway: "172.30.0.1", uid: 1000, info: c.info}
-			d := &Docker{Command: c.command, Helper: "/opt/qory/qory-linux", RelayArgs: []string{"relay"}, sys: rec}
+			d := &Docker{Command: c.command, Helper: "/opt/qory/qory-linux", RelayArgs: []string{"relay"}, NestArgs: []string{"nest"}, sys: rec}
 			enc, err := d.Prepare(context.Background(), Request{RunID: runID, Image: "example.com/agent:1", Runtime: c.runtime})
 			if err != nil {
 				t.Fatal(err)

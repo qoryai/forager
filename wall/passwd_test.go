@@ -324,7 +324,7 @@ func TestEachContainerGetsTheLineWithItsHome(t *testing.T) {
 
 // TestAContainerThroughNestGetsTheWallsUsersHome pins HOME of a container that starts
 // as the enclosure's root through Nest with --no-daemon, the agent's without Nest and
-// After's in a run whose image has Docker: the HOME the wall's user gets, set with
+// After's in a run under sysbox-runc: the HOME the wall's user gets, set with
 // --env when the launch sets none, since the engine would set root's. A launch with
 // Nest keeps root's HOME.
 func TestAContainerThroughNestGetsTheWallsUsersHome(t *testing.T) {

@@ -8048,8 +8048,9 @@ steps follow the run's last step (§The events, Steps): the image step when the 
 image is a reference no step fetched yet; the wall step, `start the setup container`;
 and a `setup` step for each command, with the command's name, its standard output and
 standard error as the step's lines, with no `session`, and its exit status as the
-step's `exit_code`. The setup container runs as the agent's container does in an image
-without Docker: as the wall's user, with no capability and none to gain, under `--init`,
+step's `exit_code`. The setup container runs as the agent's container of a session
+without Docker does: its commands run as the wall's user, with no capability and none
+to gain, under `--init`,
 with no health check of the image's and no IPv6 address but loopback's, and with the
 limit flags the agent's container gets, for `SetupSpec.Limits`. It gets the working
 folder, writable, at `/workspace` for an image by reference (§Images), with a
@@ -8181,10 +8182,9 @@ exec in its `--after-only` mode, and no program of the agent's has run in it.
 
 After's container is a new container of the run's image, under the run's container
 runtime, with no capability and none to gain, with no nested Docker, daemon or store
-volume, on the inside network. In a run whose image has Docker it starts as the agent's
-container of a session without Docker does, through the wall's helper, which drops every
-capability and becomes the wall's user (§The wall, nested Docker); in any other run it
-starts as the wall's user. It binds the mount that holds
+volume, on the inside network. Under `sysbox-runc` it starts through the wall's helper,
+which drops every capability and becomes the wall's user (§The wall, nested Docker);
+under any other runtime it starts as the wall's user. It binds the mount that holds
 the working directory, as the agent had it, a directory with After's socket at
 `/qory/hooks`, the helper and the bundle, and none of the agent's other mounts, the
 agent's hook socket or its transcript. Its environment is the image's, the proxy
@@ -8296,12 +8296,14 @@ machine's, for each session that asks for one with `SessionSpec.Docker`. The dae
 the session's: it starts in that session's agent's container and ends with it, and the
 next session gets a new one only when it asks too. A session that does not ask gets
 none: its agent's container, under the image's runtime, starts no daemon and has no
-daemon socket, and the agent has no capability. Such a runtime can give a container the
-full bounding set whatever `--cap-drop ALL` asks, so the container starts as the
-enclosure's root, with `no-new-privileges`, and the wall asks the engine for no
-capability but `SETPCAP`, `SETUID` and `SETGID`, which the helper needs. The wall's
-helper drops every capability, the bounding set included, becomes the wall's user,
-clears the inheritable and ambient sets, and starts the launch. A join that asks for
+daemon socket, and the agent has no capability. `sysbox-runc` gives a container the full
+bounding set whatever `--cap-drop ALL` asks. So under it, with or without Docker, the
+agent's container of a session without Docker, After's container, the setup container
+and each setup command's `docker exec` start as the enclosure's root, with `--cap-drop
+ALL` and `no-new-privileges`. The wall's helper drops every capability, the bounding
+set included, becomes the wall's user, clears the inheritable and ambient sets, and
+starts the command, with no daemon. Under any other runtime they start as the wall's
+user. A join that asks for
 one in a run whose image has no Docker is refused before its join request,
 `image_without_docker` with the image as its name, and writes nothing. The daemon needs
 a runtime that runs a daemon in a container without privileges: `sysbox-runc`, whose
