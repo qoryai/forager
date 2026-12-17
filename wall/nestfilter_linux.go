@@ -10,6 +10,7 @@ import (
 	"path"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -41,7 +42,7 @@ func nestServe(dir string, agent nestOwner) error {
 	if err != nil {
 		return fmt.Errorf("nest: the filter opens the working folder %s: %w", dir, err)
 	}
-	b := &nestBinder{dir: dir, fd: fd, root: nestBinds}
+	b := &nestBinder{dir: dir, fd: fd, root: nestBinds, agent: agent}
 	f := &nestFilter{dir: dir, bind: b.bind, handBack: func(target string) {
 		if err := handBack(target, agent); err != nil {
 			logger.Printf("giving the agent what a container left in %s: %v", target, err)
@@ -55,28 +56,35 @@ func nestServe(dir string, agent nestOwner) error {
 }
 
 // nestBinder makes the binds of the containers the agent creates: each in root, of a
-// path the binder opens in the working folder, dir, opened as fd.
+// path the binder opens in the working folder, dir, opened as fd. The folders it
+// creates for a bind are agent's.
 type nestBinder struct {
-	dir  string
-	fd   int
-	root string
-	n    atomic.Int64
+	dir   string
+	fd    int
+	root  string
+	agent nestOwner
+	n     atomic.Int64
 }
 
 // bind opens rel in the working folder without following a symbolic link or leaving
-// the folder, binds what it opened, recursively, at a new path in b.root, and returns
+// the folder, first creating it and the folders above it that are missing, as Docker
+// does, binds what it opened, recursively, at a new path in b.root, and returns
 // that path and the function that removes the bind. A read-write bind that is or holds
 // a read-only path is removed and refused. What the daemon mounts is what was opened and
 // checked: a link the agent puts at rel afterwards changes nothing.
 func (b *nestBinder) bind(rel string, readOnly bool) (string, func(), error) {
 	src := path.Join(b.dir, rel)
+	if err := mkdirBeneath(b.fd, rel, b.agent); err != nil {
+		if errors.Is(err, unix.ELOOP) {
+			return "", nil, nestRefusal(fmt.Sprintf("qory: a bind of %s is not allowed in this session; its path has a symbolic link", src))
+		}
+		return "", nil, nestRefusal(fmt.Sprintf("qory: %s cannot be bound: %v", src, err))
+	}
 	fd, err := unix.Openat2(b.fd, rel, &unix.OpenHow{
 		Flags:   unix.O_PATH | unix.O_CLOEXEC,
 		Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_MAGICLINKS,
 	})
 	switch {
-	case errors.Is(err, unix.ENOENT):
-		return "", nil, nestRefusal(fmt.Sprintf("qory: %s does not exist; create it, then bind it", src))
 	case errors.Is(err, unix.ELOOP):
 		return "", nil, nestRefusal(fmt.Sprintf("qory: a bind of %s is not allowed in this session; its path has a symbolic link", src))
 	case err != nil:
@@ -180,4 +188,50 @@ func handBackAt(fd int, agent nestOwner) error {
 	}
 	f.Close()
 	return first
+}
+
+// mkdirBeneath creates the folders of rel, a path in the folder dirfd refers to, that are
+// missing, each owned by agent with mode 0755 under the umask, as Docker creates a bind's
+// missing source. It goes down one name at a time from dirfd, creating each folder by
+// the folder above it and opening it without following a symbolic link, so it creates
+// nothing outside dirfd's folder. A name that exists is left as it is.
+func mkdirBeneath(dirfd int, rel string, agent nestOwner) error {
+	cur := dirfd
+	defer func() {
+		if cur != dirfd {
+			unix.Close(cur)
+		}
+	}()
+	for _, name := range strings.Split(path.Clean(rel), "/") {
+		if name == "" || name == "." {
+			continue
+		}
+		open := func() (int, error) {
+			return unix.Openat2(cur, name, &unix.OpenHow{
+				Flags:   unix.O_PATH | unix.O_CLOEXEC,
+				Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_MAGICLINKS,
+			})
+		}
+		next, err := open()
+		if errors.Is(err, unix.ENOENT) {
+			if err := unix.Mkdirat(cur, name, 0o755); err != nil && !errors.Is(err, unix.EEXIST) {
+				return err
+			}
+			if next, err = open(); err == nil {
+				err = unix.Fchownat(next, "", agent.uid, agent.gid, unix.AT_EMPTY_PATH|unix.AT_SYMLINK_NOFOLLOW)
+			}
+		}
+		if cur != dirfd {
+			unix.Close(cur)
+		}
+		cur = next
+		if err != nil {
+			if next >= 0 {
+				unix.Close(next)
+			}
+			cur = dirfd
+			return err
+		}
+	}
+	return nil
 }

@@ -1356,8 +1356,8 @@ the mounts the run lists as the machine's root. It has not been verified. So:
 The agent reaches the daemon only through a filter that `wall.Nest` starts on
 `/var/run/docker.sock` as the enclosure's root. The daemon listens on
 `/run/qory/dockerd/docker.sock`, which only that root reaches, and reads its
-configuration from `/run/qory/dockerd/daemon.json`, not the image's
-`/etc/docker/daemon.json`. The filter refuses what would let a container the agent
+configuration from `/run/qory/dockerd/daemon.json`. The daemon does not read the
+image's `/etc/docker/daemon.json`. The filter refuses what would let a container the agent
 starts undo the wall's read-only places, with `403` and one line that the docker command
 prints:
 
@@ -1375,14 +1375,13 @@ It refuses:
 - a bind outside the working folder, a bind with `bind-recursive=disabled`, and a
   read-write bind of a path that is read-only or holds a read-only path; bind such a
   path with `:ro` or `readonly`;
-- a bind of a path that does not exist yet: create it first;
 - a `--mount` type other than `bind`, `volume` and `tmpfs`, a volume driver other than
   `local`, and any volume option;
 - `docker build --network=host`; BuildKit grants no build the host's network either;
 - the plugin, swarm, service, node, task, secret and config endpoints.
 
 The filter opens each bind's source in the working folder without following a symbolic
-link and binds what it opened, so a link put in the source's place after the check
+link, creating a missing one as the agent's, as Docker does, and binds what it opened, so a link put in the source's place after the check
 changes nothing. When a container the agent started ends, the filter gives the agent's
 user and group every entry in its binds that another user or group owns, such as files
 written as root, so the agent can change and delete them.

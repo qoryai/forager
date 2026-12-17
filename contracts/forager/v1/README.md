@@ -8298,7 +8298,8 @@ set of capabilities the runtime grants it inside its user namespace, which the d
 needs; the wall's helper, not the image, starts it: `dockerd` on a Unix socket alone,
 `/run/qory/dockerd/docker.sock`, which only the enclosure's root reaches, never a port
 of the enclosure's network, with its configuration in `/run/qory/dockerd/daemon.json`,
-not the image's `/etc/docker/daemon.json`, and the daemon's output in a separate file.
+and the daemon's output in a separate file. The daemon does not read the image's
+`/etc/docker/daemon.json`.
 The agent reaches the daemon only through the helper's filter on
 `/var/run/docker.sock`, in the agent's group with mode 0660 (The filter, below). The
 daemon and what it starts run with the system directories §Images lists as their `PATH` and, of the run's environment, only the proxy, with no
@@ -8368,8 +8369,9 @@ as `qory: --privileged is not allowed in this session`:
 For each bind it allows, the filter opens the source in the working folder without
 following a symbolic link, binds what it opened under `/run/qory/dockerd/binds`, and
 gives the daemon that path, so a link put in the source's place after the check changes
-nothing. A source that does not exist is refused, where Docker would create it. The
-binds stay until the session ends, but those of a create the daemon refuses. When a
+nothing. The filter creates a missing source and the folders above it in the working
+folder, as Docker does, owned by the agent's user and group, without following a link.
+The binds stay until the session ends, but those of a create the daemon refuses. When a
 container the agent started ends, the filter gives the agent's user and group every
 entry in its binds that another user or group owns, such as files written as root or as
 a user of the container's image: it changes the owner of a link and never of what the

@@ -79,8 +79,8 @@ func TestNestFilterHandsBackWhatAContainerLeft(t *testing.T) {
 }
 
 // TestNestFilterBindsWhatItOpened pins the binds the filter makes: of a path in the
-// working folder, opened without following a link; a link, a missing path or a path
-// outside refused; a read-write bind that is or holds a read-only path refused; and the
+// working folder, opened without following a link, its missing folders created as the
+// agent's; a link or a path outside refused; a read-write bind that is or holds a read-only path refused; and the
 // bind kept on what was opened when a link takes the path's place later. It needs root
 // and the right to mount.
 func TestNestFilterBindsWhatItOpened(t *testing.T) {
@@ -111,12 +111,13 @@ func TestNestFilterBindsWhatItOpened(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b := &nestBinder{dir: dir, fd: fd, root: binds}
+	b := &nestBinder{dir: dir, fd: fd, root: binds, agent: nestOwner{1234, 1234}}
 
 	for rel, want := range map[string]string{
 		"link":          "its path has a symbolic link",
 		"link/etc":      "its path has a symbolic link",
-		"missing":       "does not exist",
+		"link/new":      "its path has a symbolic link",
+		"sub/f/new":     "not a directory",
 		"../":           "cannot be bound",
 		"parent":        "it holds a read-only path, so bind it read-only",
 		"parent/ro":     "it is read-only, so bind it read-only",
@@ -130,7 +131,24 @@ func TestNestFilterBindsWhatItOpened(t *testing.T) {
 			}
 		}
 	}
-	target, remove, err := b.bind("parent", true)
+	if _, err := os.Lstat("/new"); err == nil {
+		t.Errorf("a bind of link/new made /new")
+	}
+	target, remove, err := b.bind("data/deeper", false)
+	if err != nil {
+		t.Fatalf("a missing data/deeper: %v", err)
+	}
+	remove()
+	for _, d := range []string{"data", "data/deeper"} {
+		info, err := os.Lstat(filepath.Join(dir, d))
+		if err != nil || !info.IsDir() {
+			t.Fatalf("%s: %v, want a folder", d, err)
+		}
+		if st := info.Sys().(*syscall.Stat_t); st.Uid != 1234 || st.Gid != 1234 {
+			t.Errorf("%s is %d:%d, want the agent's, 1234:1234", d, st.Uid, st.Gid)
+		}
+	}
+	target, remove, err = b.bind("parent", true)
 	if err != nil {
 		t.Fatalf("parent, read-only: %v", err)
 	}

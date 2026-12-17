@@ -17,9 +17,10 @@ release may change what an existing document does, and says so under Upgrading.
   same command line with `--filter`, `--dir` and `--owner` in place of them.
 - Expect a container the agent starts with nested Docker to be refused when it is
   privileged, joins a namespace of the enclosure's, adds a capability, device or security
-  option, names a runtime other than `runc`, or binds a path outside the working folder
-  or one that does not exist yet; see Security. Create a bind's source before the
-  container. The inner daemon no longer reads the image's `/etc/docker/daemon.json`.
+  option, names a runtime other than `runc`, or binds a path outside the working folder;
+  see Security. A bind's missing source in the working folder is created as the agent's
+  user and group, as Docker creates it. The inner daemon no longer reads the image's
+  `/etc/docker/daemon.json`.
 - Set `SessionSpec.Docker` on each join that needs a Docker daemon, the build join
   included. Before this change every session in a run whose image has Docker got one;
   now a session without `Docker` gets none, also in such a run, and its agent's

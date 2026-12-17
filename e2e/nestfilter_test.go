@@ -185,7 +185,8 @@ echo "check mounts ` + p + `: $(grep -c ' ` + p + `/hooks.json ' /proc/self/moun
 
 // filterPassesNormalUse runs, in an enclosure with nested Docker, what the agent does
 // with the docker command in a normal session: a container with the working folder
-// bound read-write, a named volume, a build, and two containers on a network. It then
+// bound read-write, a named volume, a build, two containers on a network, and a bind of
+// a missing folder, which is created as the agent's. It then
 // has containers write in a folder of the working folder as root and as uid 999, a link
 // to / included, and requires that, once they ended, every entry there is the agent's,
 // that what the links point to is unchanged, and that the agent deletes the folder.
@@ -203,6 +204,8 @@ func filterPassesNormalUse(t *testing.T, command, helper, image, rt string) {
 docker run -d --name walltest-srv --network walltest-net walltest-inner /bin/busybox sh -c 'echo pong | /bin/busybox nc -l -p 9000' >/dev/null &&
 docker run --rm --network walltest-net walltest-inner /bin/busybox sh -c 'for i in 1 2 3 4 5 6 7 8 9 10; do /bin/busybox nc walltest-srv 9000 </dev/null && exit 0; sleep 1; done; exit 1'
 docker rm -f walltest-srv >/dev/null`, "pong\n"},
+		{"a bind of a missing folder", run + ` -v "$W/data/new":/d walltest-inner sh -c 'echo x > /d/f' &&
+[ "$(stat -c '%u:%g' "$W/data")" = "$(id -u):$(id -g)" ] && [ "$(stat -c '%u:%g' "$W/data/new")" = "$(id -u):$(id -g)" ] && echo "the folders are the agent's"`, "the folders are the agent's\n"},
 		{"files of root and of uid 999", `mkdir "$W/own" &&
 ` + run + ` -v "$W/own":/d walltest-inner sh -c 'mkdir /d/sub && echo r > /d/root-file && echo r > /d/sub/f && ln -s / /d/to-root && ln -s /etc /d/sub/to-etc && chmod 777 /d/sub' &&
 ` + run + ` --user 999:999 -v "$W/own":/d walltest-inner sh -c 'echo u > /d/sub/u999 && mkdir /d/sub/dir999 && echo u > /d/sub/dir999/f' &&
