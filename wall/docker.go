@@ -95,8 +95,9 @@ type Docker struct {
 	// them.
 	RelayArgs []string
 	// NestArgs are the arguments that make Helper run [Nest], for an image with a Docker
-	// of the agent's own; the user and the launch follow them. Without them such an
-	// image is refused. Experimental: see contracts/forager/v1/README.md §The wall.
+	// of the agent's own; --no-daemon or nothing, the user and the launch follow them.
+	// Without them such an image is refused. Experimental: see
+	// contracts/forager/v1/README.md §The wall.
 	NestArgs []string
 	// HoldArgs are the arguments that make Helper run [Hold], the entrypoint of a run's
 	// setup container, which keeps the container running until it is removed. Without
@@ -601,6 +602,42 @@ func (e *dockerEnclosure) ProxyAddr() string {
 // gain any, and an init that reaps and passes signals on.
 func (e *dockerEnclosure) hardening() []string {
 	return []string{"--user", e.user, "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--init"}
+}
+
+// helperHardening is what a container of a run with nested Docker runs with when it has
+// no daemon, the agent's without [Launch.Nest] and After's: the enclosure's root, with
+// the three capabilities [Nest] needs to drop the bounding set and become the wall's
+// user, no way to gain any, and an init. Such a runtime can give the container a full
+// bounding set whatever --cap-drop asks; [Nest] with --no-daemon drops it, then every
+// other set, before it executes the launch, under any runtime.
+func helperHardening() []string {
+	return []string{"--user", "0:0", "--cap-drop", "ALL", "--cap-add", "SETPCAP", "--cap-add", "SETUID", "--cap-add", "SETGID", "--security-opt", "no-new-privileges", "--init"}
+}
+
+// throughNest is the end of the docker run of a container that starts through [Nest]:
+// the helper as its entry point, the run's image, [Docker.NestArgs], --no-daemon unless
+// daemon, the wall's user, and the launch's command.
+func (e *dockerEnclosure) throughNest(daemon bool, command string) []string {
+	out := append([]string{"--entrypoint", HelperPath, e.req.Image}, e.d.NestArgs...)
+	if !daemon {
+		out = append(out, noDaemon)
+	}
+	return append(out, "--user", e.user, "--", command)
+}
+
+// helperHome is the --env flag that sets HOME in a container that starts as the
+// enclosure's root through [Nest] with --no-daemon, when env, the launch's environment,
+// sets none: the HOME the wall's user gets, [dockerEnclosure.home], which the engine
+// would set had it started the container as that user.
+func (e *dockerEnclosure) helperHome(ctx context.Context, env []string) ([]string, error) {
+	if slices.ContainsFunc(env, func(kv string) bool { return strings.HasPrefix(kv, "HOME=") }) {
+		return nil, nil
+	}
+	home, err := e.home(ctx, env, false)
+	if err != nil {
+		return nil, err
+	}
+	return []string{"--env", "HOME=" + home}, nil
 }
 
 // relayWait is how long the relay has to listen, the image's pull included, and how
@@ -1359,8 +1396,10 @@ func (e *dockerEnclosure) firstUse(ctx context.Context, ca []byte) (string, erro
 // for the wall's user are bound read-only, [dockerEnclosure.userMounts], and so is the
 // session's environment file at [SessionEnvPath], [dockerEnclosure.sessionEnv]. The
 // session calls it once for each session. With l.Nest the agent's container starts
-// the run's Docker daemon (Request.Docker); without it, the container starts as the
-// wall's user, with no capability and no daemon.
+// the run's Docker daemon (Request.Docker). Without it, in a run whose image has Docker,
+// the container starts through [Nest] with --no-daemon, which drops every capability
+// and becomes the wall's user, with HOME as the wall's user gets it; in any other run it
+// starts as the wall's user, with no capability and no daemon.
 func (e *dockerEnclosure) Wrap(ctx context.Context, l Launch) (Launch, error) {
 	if l.Nest && !e.req.Docker {
 		return Launch{}, errors.New("wall docker: a launch with Nest needs a run whose image has Docker")
@@ -1418,6 +1457,12 @@ func (e *dockerEnclosure) Wrap(ctx context.Context, l Launch) (Launch, error) {
 	if err != nil {
 		return Launch{}, err
 	}
+	var home []string
+	if e.req.Docker && !l.Nest {
+		if home, err = e.helperHome(ctx, env); err != nil {
+			return Launch{}, err
+		}
+	}
 
 	run := []string{"run", "--rm", "--interactive"}
 	if l.Interactive {
@@ -1435,6 +1480,9 @@ func (e *dockerEnclosure) Wrap(ctx context.Context, l Launch) (Launch, error) {
 		// user, with none. The daemon's store is a volume of the run's, removed with the
 		// container.
 		run = append(run, "--user", "0:0", "--security-opt", "no-new-privileges", "--init", "--mount", "type=volume,dst="+nestStore)
+	} else if e.req.Docker {
+		run = append(run, helperHardening()...)
+		run = append(run, home...)
 	} else {
 		run = append(run, e.hardening()...)
 	}
@@ -1470,10 +1518,8 @@ func (e *dockerEnclosure) Wrap(ctx context.Context, l Launch) (Launch, error) {
 		run = append(run, "--mount", m)
 	}
 	run = append(run, e.neverPull()...)
-	if l.Nest {
-		run = append(run, "--entrypoint", HelperPath, e.req.Image)
-		run = append(run, e.d.NestArgs...)
-		run = append(run, "--user", e.user, "--", l.Command)
+	if e.req.Docker {
+		run = append(run, e.throughNest(l.Nest, l.Command)...)
 	} else {
 		run = append(run, "--entrypoint", l.Command, e.req.Image)
 	}
@@ -1517,8 +1563,10 @@ func (e *dockerEnclosure) Wrap(ctx context.Context, l Launch) (Launch, error) {
 // and one with the agent's password 503, since that session ended: the route serves a
 // password and the agent's address only. The environment, through a file, is l.Env, the
 // proxy variables, the socket's and, with l.CA, the variables that point at the bundle.
-// With nested Docker the container runs under the same runtime, with no root, no daemon,
-// no store volume and no IPv6 sysctl, as Wrap sets none. The entrypoint is l.Command. It
+// With nested Docker the container runs under the same runtime and starts as the agent's
+// container without [Launch.Nest] does: through [Nest] with --no-daemon, which drops every
+// capability and becomes the wall's user, with no daemon, no store volume and no IPv6
+// sysctl, as Wrap sets none. Otherwise the entrypoint is l.Command. It
 // refuses a mount whose Target goes through a symbolic link in the image before anything
 // starts, [dockerEnclosure.targetLinks], as Wrap does. It starts the relay and runs the
 // run's first use of the enclosure when neither ran, and binds the copies of /etc/passwd
@@ -1570,7 +1618,16 @@ func (e *dockerEnclosure) WrapAfter(ctx context.Context, l Launch) (Launch, erro
 	if e.req.Runtime != "" {
 		run = append(run, "--runtime", e.req.Runtime)
 	}
-	run = append(run, e.hardening()...)
+	if e.req.Docker {
+		home, err := e.helperHome(ctx, env)
+		if err != nil {
+			return Launch{}, err
+		}
+		run = append(run, helperHardening()...)
+		run = append(run, home...)
+	} else {
+		run = append(run, e.hardening()...)
+	}
 	run = append(run, "--no-healthcheck")
 	if !e.req.Docker {
 		// Wrap leaves this flag out in a run whose image has Docker, whose runtime
@@ -1589,7 +1646,11 @@ func (e *dockerEnclosure) WrapAfter(ctx context.Context, l Launch) (Launch, erro
 		run = append(run, "--mount", m)
 	}
 	run = append(run, e.neverPull()...)
-	run = append(run, "--entrypoint", l.Command, e.req.Image)
+	if e.req.Docker {
+		run = append(run, e.throughNest(false, l.Command)...)
+	} else {
+		run = append(run, "--entrypoint", l.Command, e.req.Image)
+	}
 	run = append(run, l.Args...)
 	if rm := []string{"rm", "--force", "--volumes", e.after()}; !slices.ContainsFunc(e.made, func(c []string) bool { return slices.Equal(c, rm) }) {
 		e.made = append(e.made, rm)

@@ -8180,8 +8180,11 @@ daemon and every inner container. It then starts After's container with the help
 exec in its `--after-only` mode, and no program of the agent's has run in it.
 
 After's container is a new container of the run's image, under the run's container
-runtime, started as the wall's user with no capability and none to gain, with no nested
-Docker, daemon or store volume, on the inside network. It binds the mount that holds
+runtime, with no capability and none to gain, with no nested Docker, daemon or store
+volume, on the inside network. In a run whose image has Docker it starts as the agent's
+container of a session without Docker does, through the wall's helper, which drops every
+capability and becomes the wall's user (§The wall, nested Docker); in any other run it
+starts as the wall's user. It binds the mount that holds
 the working directory, as the agent had it, a directory with After's socket at
 `/qory/hooks`, the helper and the bundle, and none of the agent's other mounts, the
 agent's hook socket or its transcript. Its environment is the image's, the proxy
@@ -8292,8 +8295,12 @@ An image the machine defines with a daemon, or an image by reference under an
 machine's, for each session that asks for one with `SessionSpec.Docker`. The daemon is
 the session's: it starts in that session's agent's container and ends with it, and the
 next session gets a new one only when it asks too. A session that does not ask gets
-none: its agent's container starts as the wall's user, with no capability, no daemon
-and no daemon socket, under the image's runtime. A join that asks for
+none: its agent's container, under the image's runtime, starts no daemon and has no
+daemon socket, and the agent has no capability. Such a runtime can give a container the
+full bounding set whatever `--cap-drop ALL` asks, so the container starts as the
+enclosure's root with only `SETPCAP`, `SETUID` and `SETGID`, and `no-new-privileges`;
+the wall's helper drops every capability, the bounding set included, becomes the wall's
+user, clears the inheritable and ambient sets, and starts the launch. A join that asks for
 one in a run whose image has no Docker is refused before its join request,
 `image_without_docker` with the image as its name, and writes nothing. The daemon needs
 a runtime that runs a daemon in a container without privileges: `sysbox-runc`, whose

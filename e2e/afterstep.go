@@ -37,6 +37,8 @@ const (
 	// markerFile is the file the nested attack writes into the agent's container, at its
 	// root.
 	markerFile = "/after-marker"
+	// afterCaps is the file After writes its capability lines to, with nested Docker.
+	afterCaps = "after-caps.out"
 )
 
 // afterSocket is where After's container has its socket: the hook socket's directory
@@ -167,7 +169,8 @@ func afterStartTime(events []map[string]any) (time.Duration, error) {
 // write it again. A process of After's command that sends records to After's socket
 // changes none of the after step's, a process the agent left writes nothing into After's
 // output, since After's container has a separate PID namespace, and with nested Docker what
-// the agent writes with the enclosure's root is not in After's container. The after
+// the agent writes with the enclosure's root is not in After's container, and After's
+// command has no capability, the bounding set included. The after
 // step's records reach the session only where the socket crosses into the enclosure:
 // After does not run without it, so each of these checks needs Options.Hooks.
 func afterStep(t *testing.T, o Options, h hosts, outside string) {
@@ -412,7 +415,9 @@ func afterStep(t *testing.T, o Options, h hosts, outside string) {
 		if !o.Docker {
 			t.Skip("the enclosure has no Docker of the agent's: the agent has no root in it")
 		}
-		script := "if [ -e " + markerFile + " ]; then echo planted > " + afterOut + "; else echo clean > " + afterOut + "; fi"
+		// After's container, under the run's runtime, also has no capability: the
+		// runtime of nested Docker can give it a full bounding set.
+		script := "if [ -e " + markerFile + " ]; then echo planted > " + afterOut + "; else echo clean > " + afterOut + "; fi; " + capsScript + " > " + afterCaps
 		r, err := runIn(t, o, variant{mode: modeAttackAfter, after: []string{"/bin/sh", "-c", script}, afterTimeout: time.Minute}, false, h, outside)
 		if err != nil {
 			t.Fatal(err)
@@ -426,5 +431,10 @@ func afterStep(t *testing.T, o Options, h hosts, outside string) {
 		if a := r.res.After; a == nil || a.State != event.StateSucceeded || a.ExitCode != 0 {
 			t.Errorf("Result.After %+v; want succeeded, 0", a)
 		}
+		b, err := os.ReadFile(filepath.Join(r.dir, afterCaps))
+		if err != nil {
+			t.Fatalf("After wrote no %s: %v", afterCaps, err)
+		}
+		noCapabilities(t, "After's command", string(b))
 	})
 }

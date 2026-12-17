@@ -411,9 +411,9 @@ forwarder unanswered; one the forwarder took before the swap keeps its mark. Ste
 follow one another share one restart.
 
 The step container itself is a container of the run's image on the inside network, under
-the engine's default runtime, as the wall's user with the hardening of After's container,
-no hook socket, no nested Docker daemon and no token. In a run with nested Docker it has
-no root and no store volume. The Docker adapter creates it with `docker create`, attaches
+the engine's default runtime, as the wall's user with every capability dropped and
+`no-new-privileges`, no hook socket, no nested Docker daemon and no token. In a run with
+nested Docker it has no root and no store volume. The Docker adapter creates it with `docker create`, attaches
 with `docker start --attach`, stops it with `docker stop -t 5`, reads its exit status and
 `OOMKilled` with `docker inspect`, and removes it with `docker rm --force`.
 
@@ -1313,8 +1313,8 @@ err = run.RemoveFurtherSetup(ctx, "verify-3")
 *Experimental.* In an image with `Docker`, a session with `SessionSpec.Docker` gets
 nested Docker: a Docker daemon inside its agent's container, separate from the
 machine's. The daemon is the session's and ends with it. A session without `Docker`
-gets none, and its agent's container starts as the wall's user, with no capability,
-no daemon and no daemon socket. A join with `Docker` in a run
+gets none: its agent has no capability, no daemon and no daemon socket. A join with
+`Docker` in a run
 whose image has no Docker is refused before its join request with
 `image_without_docker`, and writes nothing.
 
@@ -1323,6 +1323,12 @@ whose image has no Docker is refused before its join request with
 - The enclosure's root is then a user of the machine's that is not root.
 - The agent is not root.
 - `wall.Nest` refuses a runtime that maps the enclosure's root to the machine's.
+- The agent's container of a session without `Docker`, and After's container, start
+  as the enclosure's root with only `SETPCAP`, `SETUID` and `SETGID`, since
+  `sysbox-runc` gives a container the full bounding set whatever `--cap-drop ALL` asks.
+  `wall.Nest` with `--no-daemon` drops every capability, the bounding set included,
+  becomes the wall's user and starts the launch, with no daemon. `HOME` is the one the
+  wall's user gets.
 - `wall.Nest` starts `dockerd`, and the daemon starts `containerd`, `runc` and
   `iptables`, from the image's system directories, `/usr/local/sbin`, `/usr/local/bin`,
   `/usr/sbin`, `/usr/bin`, `/sbin` and `/bin`: these are the daemon's `PATH`.

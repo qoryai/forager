@@ -567,10 +567,11 @@ func TestTheSetupContainerGetsTheLaunchsLimits(t *testing.T) {
 }
 
 // TestDockerAfterCommandLines pins After's container, from the agent's removal to Close:
-// docker run --rm on the internal network alone, under the run's container runtime and as
-// the wall's user with no capability, with the workspace's mount and the new socket's
-// directory alone, the helper and the bundle, no hook socket of the agent's, no nested
-// Docker volume, and the helper's command as its entrypoint; its environment file has the
+// docker run --rm on the internal network alone, under the run's container runtime,
+// started through the helper's nest with --no-daemon, which drops every capability and
+// starts the helper's command as the wall's user, with the workspace's mount and the new
+// socket's directory alone, the helper and the bundle, no hook socket of the agent's and
+// no nested Docker volume; its environment file has the
 // relay's proxy variables with no password, the socket's path and the bundle's variables
 // and none of the launch's. UnwrapAfter removes it by name, and Close does not run that
 // again.
@@ -610,12 +611,12 @@ func TestDockerAfterCommandLines(t *testing.T) {
 		t.Errorf("the launch %+v", got)
 	}
 	run := words(got.Args)
-	for _, want := range []string{"--network qory-" + runID + "-in", "--runtime sysbox-runc", "--cap-drop ALL", "--security-opt no-new-privileges", "--entrypoint /opt/qory/qory-linux example.com/agent:1 exec --after-only"} {
+	for _, want := range []string{"--network qory-" + runID + "-in", "--runtime sysbox-runc", "--user 0:0 --cap-drop ALL --cap-add SETPCAP --cap-add SETUID --cap-add SETGID --security-opt no-new-privileges", "--entrypoint /qory/qory example.com/agent:1 run nest --no-daemon --user 1000:1000 -- /opt/qory/qory-linux exec --after-only"} {
 		if !strings.Contains(run, want) {
 			t.Errorf("the docker run %q has no %q", run, want)
 		}
 	}
-	for _, not := range []string{"/qory/hooks/sock", "--user 0:0", "--volume", "type=volume", "/tmp/qory-run-1", "/home/dev"} {
+	for _, not := range []string{"/qory/hooks/sock", "--volume", "type=volume", "/tmp/qory-run-1", "/home/dev"} {
 		if strings.Contains(run, not) {
 			t.Errorf("the docker run %q has %q", run, not)
 		}

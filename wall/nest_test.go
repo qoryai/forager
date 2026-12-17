@@ -12,15 +12,19 @@ import (
 	"testing"
 )
 
-// TestNestReadsItsArguments pins the one shape Nest takes: the user, then the launch
-// after --.
+// TestNestReadsItsArguments pins the one shape Nest takes: --no-daemon or nothing, the
+// user, then the launch after --.
 func TestNestReadsItsArguments(t *testing.T) {
-	user, argv, err := parseNest([]string{"--user", "1000:1000", "--", "claude", "-p", "hi"})
-	if err != nil || user != "1000:1000" || len(argv) != 3 || argv[0] != "claude" {
-		t.Errorf("got %q %v %v", user, argv, err)
+	daemon, user, argv, err := parseNest([]string{"--user", "1000:1000", "--", "claude", "-p", "hi"})
+	if err != nil || !daemon || user != "1000:1000" || len(argv) != 3 || argv[0] != "claude" {
+		t.Errorf("got %v %q %v %v", daemon, user, argv, err)
 	}
-	for _, args := range [][]string{nil, {"--user", "1000"}, {"--user", "1000", "claude"}, {"--user", "1000", "--"}, {"--user", "1000", "--", ""}, {"-u", "1000", "--", "claude"}} {
-		if _, _, err := parseNest(args); err == nil {
+	daemon, user, argv, err = parseNest([]string{"--no-daemon", "--user", "1000:1000", "--", "sh", "-c", "id"})
+	if err != nil || daemon || user != "1000:1000" || len(argv) != 3 || argv[0] != "sh" {
+		t.Errorf("with --no-daemon: got %v %q %v %v", daemon, user, argv, err)
+	}
+	for _, args := range [][]string{nil, {"--no-daemon"}, {"--user", "1000"}, {"--user", "1000", "claude"}, {"--user", "1000", "--"}, {"--user", "1000", "--", ""}, {"-u", "1000", "--", "claude"}, {"--user", "1000", "--no-daemon", "--", "claude"}, {"--no-daemon", "--no-daemon", "--user", "1000", "--", "claude"}} {
+		if _, _, _, err := parseNest(args); err == nil {
 			t.Errorf("%q was read", args)
 		}
 	}
