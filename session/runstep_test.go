@@ -1058,28 +1058,19 @@ func TestAStepBindsItsPlacesUnderTheWorkspace(t *testing.T) {
 	}
 }
 
-// TestRunStepRefusesAnImageWithARuntime pins the refusal of a step in a run whose image
-// starts with nested Docker, or under a container runtime that wall.StepRuntimes does not
-// list: no step container starts and nothing is written. The run's default image, and
-// an image under a listed runtime, run the step.
-func TestRunStepRefusesAnImageWithARuntime(t *testing.T) {
-	const fix = "Run steps in an image with a runtime that steps support and no nested Docker.\n"
-	const supported = " Steps run under the engine's default runtime or runc, io.containerd.runc.v2, crun, with no nested Docker."
+// TestRunStepRunsInAnImageWithARuntime pins that a step runs whatever runtime the run's
+// image sets, with nested Docker too: the wall runs it under the engine's default.
+func TestRunStepRunsInAnImageWithARuntime(t *testing.T) {
 	defs := append(slices.Clone(images), session.Image{Name: "other-runtime", Ref: "example.com/agent:1-other", Runtime: "example-runc"},
 		session.Image{Name: "crun", Ref: "example.com/agent:1-crun", Runtime: "crun"})
-	for _, c := range []struct{ selected, want string }{
-		{"with-docker", fix + `The run's image example.com/agent:1-docker sets runtime sysbox-runc and nested Docker.` + supported},
-		{"other-runtime", fix + `The run's image example.com/agent:1-other sets runtime example-runc.` + supported},
-		{"crun", ""},
-		{"", ""},
-	} {
-		t.Run("image "+c.selected, func(t *testing.T) {
+	for _, selected := range []string{"with-docker", "other-runtime", "crun", ""} {
+		t.Run("image "+selected, func(t *testing.T) {
 			ctx := context.Background()
 			w := newStepWall(t)
 			w.exit = wall.StepExit{Started: true}
 			sp, g := specGateway(t, "FAKE_EXIT=0")
 			hasRunAPI(g)
-			selecting(g, c.selected)
+			selecting(g, selected)
 			sp.Wall, sp.Image, sp.Images = w, "base", defs
 			sp.RunID = event.NewRunID()
 			r, err := session.Open(ctx, opened(sp))
@@ -1087,16 +1078,8 @@ func TestRunStepRefusesAnImageWithARuntime(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer r.Close(ctx, session.Outcome{State: event.StateSucceeded})
-			before := len(stepOrder(events(t, &session.Result{Dir: r.Dir()})))
-			_, err = r.RunStep(ctx, session.StepSpec{Name: "x", Command: []string{"true"}, Dir: sp.Dir})
-			switch {
-			case c.want == "" && (err != nil || w.started() != 1):
-				t.Fatalf("a step in the default image: %v, %d step containers", err, w.started())
-			case c.want != "" && (err == nil || err.Error() != c.want || w.started() != 0):
-				t.Fatalf("RunStep: %v, %d step containers; want %q", err, w.started(), c.want)
-			}
-			if n := len(stepOrder(events(t, &session.Result{Dir: r.Dir()}))); c.want != "" && n != before {
-				t.Errorf("the refusal wrote %d lines of the record", n-before)
+			if _, err := r.RunStep(ctx, session.StepSpec{Name: "x", Command: []string{"true"}, Dir: sp.Dir}); err != nil || w.started() != 1 {
+				t.Fatalf("RunStep: %v, %d step containers", err, w.started())
 			}
 		})
 	}

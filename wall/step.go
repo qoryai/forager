@@ -74,15 +74,15 @@ type StepExit struct {
 func (e *dockerEnclosure) step() string { return e.base + "-step" }
 
 // WrapStep creates the step container with docker create, as WrapAfter's container
-// starts: on the inside network, from the run's image under the run's container
-// runtime, as the wall's user with no capability and none to gain, with the launch's
+// starts: on the inside network, from the run's image under the engine's default
+// runtime, whatever the run's, as the wall's user with no capability and none to gain, with the launch's
 // mounts at their paths or their Targets, the working directory, with l.CA the bundle,
 // and the launch's limits; the helper is not mounted, since nothing in the step
 // container runs it. Its environment, through a file, is l.Env, the
 // proxy variables, set to the relay's address with no password, and, with l.CA, the variables
 // that point at the bundle. It has no --rm, so UnwrapStep reads its exit before it
-// removes it, and no hook socket. With nested Docker it runs under the same runtime,
-// with no root, no daemon, no store volume and no IPv6 sysctl. It pins the engine's
+// removes it, and no hook socket. With nested Docker it has no root, no daemon and no
+// store volume. IPv6 is off in it. It pins the engine's
 // built-in seccomp profile. The entrypoint is l.Command. Before anything starts, it
 // refuses an engine on which a step could mount, [dockerEnclosure.stepEngine], and a
 // mount whose Target goes through a symbolic link in the image,
@@ -130,19 +130,16 @@ func (e *dockerEnclosure) WrapStep(ctx context.Context, l Launch) (Launch, error
 	if err != nil {
 		return Launch{}, err
 	}
+	// Under the engine's default runtime, which stepEngine checked, whatever the run's:
+	// a runtime such as sysbox-runc lets a process in the container mount.
 	create := []string{"create", "--name", e.step(), "--label", e.label(), "--network", e.inside()}
-	if e.req.Runtime != "" {
-		create = append(create, "--runtime", e.req.Runtime)
-	}
 	create = append(create, e.hardening()...)
 	// The engine's built-in seccomp profile, whatever profile the daemon sets for other
 	// containers: it refuses mount and unshare to a process with no capability, so the
-	// step cannot mount over its read-only places.
-	create = append(create, "--security-opt", "seccomp=builtin", "--no-healthcheck")
-	if !e.req.Docker {
-		// As After's container, which follows the agent's.
-		create = append(create, "--sysctl", "net.ipv6.conf.default.disable_ipv6=1")
-	}
+	// step cannot mount over its read-only places. IPv6 is off in the step container,
+	// also in a run with nested Docker, whose inside network has an IPv6 subnet.
+	create = append(create, "--security-opt", "seccomp=builtin", "--no-healthcheck",
+		"--sysctl", "net.ipv6.conf.default.disable_ipv6=1")
 	create = append(create, limits...)
 	create = append(create, "--env-file", envFile, "--workdir", l.Dir)
 	for _, m := range mounts {

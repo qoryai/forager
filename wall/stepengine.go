@@ -22,7 +22,8 @@ import (
 var stepRuntimesJSON []byte
 
 // StepRuntimes are the runtimes a step container may run under, step-runtimes.json's
-// default_runtimes, which the session checks a run's runtime against too.
+// default_runtimes. A step runs under the engine's default runtime, which the wall
+// checks against them.
 func StepRuntimes() []string { return slices.Clone(stepRuntimes) }
 
 // stepRuntimes are the names of step-runtimes.json's default_runtimes.
@@ -48,8 +49,7 @@ const stepEngineInfo = `{{json .SecurityOptions}}{{"\n"}}{{.DefaultRuntime}}{{"\
 // stepEngine refuses an engine on which a step could mount over its read-only places:
 // a command other than docker, whose engine information is not checked yet; a Docker
 // engine that reports no seccomp, where the pinned profile does not apply; and one whose
-// runtime for the step, the run's or else the engine's default, step-runtimes.json does
-// not list. It asks the engine once per run, and runs before anything of the step is
+// default runtime, under which the step runs, step-runtimes.json does not list. It asks the engine once per run, and runs before anything of the step is
 // made.
 func (e *dockerEnclosure) stepEngine(ctx context.Context) error {
 	if e.stepEngineOK {
@@ -78,12 +78,8 @@ func (e *dockerEnclosure) stepEngine(ctx context.Context) error {
 	if !seccomp {
 		return fmt.Errorf("%s\nThe engine reports no seccomp, so a step could mount over its read-only places.", stepEngineFix)
 	}
-	which := "The engine's default runtime"
-	if runtime = strings.TrimSpace(runtime); e.req.Runtime != "" {
-		which, runtime = "The run's runtime", e.req.Runtime
-	}
-	if !slices.Contains(stepRuntimes, runtime) {
-		return fmt.Errorf("%s\n%s is %s; steps run only under %s.", stepEngineFix, which,
+	if runtime = strings.TrimSpace(runtime); !slices.Contains(stepRuntimes, runtime) {
+		return fmt.Errorf("%s\nThe engine's default runtime is %s; steps run only under %s.", stepEngineFix,
 			accesskey.ShownValue(runtime, true), strings.Join(stepRuntimes, ", "))
 	}
 	e.stepEngineOK = true
