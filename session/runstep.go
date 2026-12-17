@@ -214,6 +214,8 @@ func (r *Run) RunStep(ctx context.Context, spec StepSpec) (res *StepResult, err 
 		return nil, fmt.Errorf("Open another run: setup step %d of this run failed, so no step runs in it.", r.setupFailed)
 	case r.setupUp != nil && !r.setupUnprivileged:
 		return nil, errors.New("Start the setup with Unprivileged to run steps: the setup container gets credentials.")
+	case r.furtherUp() != "":
+		return nil, fmt.Errorf("Call RemoveFurtherSetup for the setup %s before the step: the setup container gets credentials.", r.furtherUp())
 	case r.imageReady("the step") != nil:
 		return nil, r.imageReady("the step")
 	case r.ContainerKept():
@@ -297,6 +299,7 @@ func (r *Run) RunStep(ctx context.Context, spec StepSpec) (res *StepResult, err 
 		r.openBinds = all
 		r.setupBinds = withNew(r.setupBinds, slices.Concat(again.sources, binds))
 	}
+	r.addWrote(again.sources)
 	// Every connection of the relay is unprivileged from here until the next privileged
 	// container's start ends the window.
 	r.openWindow()

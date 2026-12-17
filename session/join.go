@@ -150,6 +150,18 @@ func (r *Run) join(ctx context.Context, spec SessionSpec) (*Result, error) {
 	if r.setupFailed > 0 {
 		return nil, fmt.Errorf("Open another run: setup step %d of this run failed, so no session can join it.", r.setupFailed)
 	}
+	// A join that names a setup reaches that setup alone, once all its commands exited 0.
+	if name := spec.SetupName; name != "" {
+		f := r.further[name]
+		switch {
+		case f == nil:
+			return nil, fmt.Errorf("Start the setup %s with Setup before a join that names it.", accesskey.ShownName(name, true))
+		case f.failed > 0:
+			return nil, fmt.Errorf("Start a setup with another name for the join: step %d of the setup %s failed.", f.failed, name)
+		case f.up == nil:
+			return nil, fmt.Errorf("Start a setup with another name for the join: the setup %s was removed.", name)
+		}
+	}
 	if err := r.checkBuild(spec, "the join"); err != nil {
 		return nil, err
 	}
@@ -634,6 +646,9 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 		return fail(err)
 	}
 	if err := r.sharedWithBuild(spec.SessionSpec); err != nil {
+		return fail(err)
+	}
+	if err := r.checkFurtherPlaces(plan.sources, "", spec.SetupName, spec.Dir); err != nil {
 		return fail(err)
 	}
 	if build {
@@ -1268,6 +1283,7 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 		if err := r.listed.update(slices.Concat(again.sources, binds, installBinds, r.wallOwn, r.setupBinds)); err != nil {
 			return fail(err)
 		}
+		r.addWrote(again.sources)
 		// No connection of a step container or an unprivileged setup container reaches
 		// the proxy unmarked once the agent's container can connect.
 		if err := r.endWindow(runCtx, "join"); err != nil {
@@ -1282,6 +1298,7 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 			ProxyToken: r.relayToken, ProxyPassword: walledPassword, ProxyPeer: r.relayPeer,
 			Transcript: transcriptAt.wallTranscript(),
 			Runtime:    runtimeFolder(spec, rt),
+			Setup:      spec.SetupName,
 		})
 		if err != nil {
 			return fail(accesskey.ShownError(err))

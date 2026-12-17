@@ -100,7 +100,7 @@ func (r *Run) runAfter(a afterRun) {
 	// one. The step comes before the after step, which is the one open at a time.
 	var setupErr error
 	if r.setupUp != nil {
-		setupErr = r.removeSetupContainer(ctx)
+		setupErr = r.removeSetupContainer(ctx, "")
 	}
 	steps.handle(runtimes.Record{Source: runtimes.SourceAfter, Record: map[string]any{"event": setupStarted}})
 	fail := func(text string) {

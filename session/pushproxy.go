@@ -60,6 +60,9 @@ func (r *Run) PushProxy() (HostProxy, error) {
 	if r.setupUp != nil {
 		return HostProxy{}, errPushSetupUp
 	}
+	if name := r.furtherUp(); name != "" {
+		return HostProxy{}, fmt.Errorf("Call RemoveFurtherSetup for the setup %s before PushProxy: that setup container can still write the run's binds.", name)
+	}
 	if r.bundleErr != nil {
 		return HostProxy{}, r.bundleErr
 	}

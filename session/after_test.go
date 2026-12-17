@@ -961,9 +961,9 @@ func (w *setupAfterWall) Prepare(ctx context.Context, req wall.Request) (wall.En
 	return w, nil
 }
 
-func (w *setupAfterWall) RemoveSetup(ctx context.Context) error {
+func (w *setupAfterWall) RemoveSetup(ctx context.Context, _ string) error {
 	w.aw.note("remove setup")
-	return w.setupWall.RemoveSetup(ctx)
+	return w.setupWall.RemoveSetup(ctx, "")
 }
 
 func (w *setupAfterWall) Unwrap(ctx context.Context) error { return w.aw.Unwrap(ctx) }
