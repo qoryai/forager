@@ -1756,6 +1756,10 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Fixed
 
+- A step container in a run with `HarnessHidden` masks the harness's text when the new
+  `StepSpec.HarnessHome` is set: in its lines, `StepResult.Output` and the error of
+  `RunStep`, as a session does. Before, a step that read the harness home, such as an
+  image resolver, showed the harness's text in all three.
 - `fmt` and `encoding/json` print `server.LinkRunAnswer` with the image's `ref` and
   `relay_image` without their user information. Before, a log of the run answer printed
   a registry's credentials in either.

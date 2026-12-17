@@ -764,6 +764,14 @@ nothing in the container, `RunStep` returns `Check the step's command and the ru
 image: the step container did not start.`, and the engine's message is in the step's
 lines and in `Output`.
 
+In a run with `HarnessHidden`, set `HarnessHome` to the harness's home when the step
+can read it, such as through `Mounts`. `RunStep` then reads the home's files before the
+step, as a join does, and masks their text in the step's lines, `Output` and error,
+after the run's secrets. When the home fails the join's checks, such as a link in it,
+`RunStep` returns the join's error and starts no step.
+`RunStep` refuses a `HarnessHome` that is not an absolute path, also without
+`HarnessHidden`.
+
 Before a step starts, `RunStep` adds up the disk space that the files in the step's
 writable places take, `Dir` and each writable mount: the baseline. Every 2 seconds while
 the step runs, it adds up that disk space again and adds the bytes in the step
@@ -2029,8 +2037,10 @@ of messages. These are not masked: the `command` and `args` of
 `dev.qory.session.started`; the failure line of a join that fails before the home is
 read; the setup steps of a run whose setup runs `outside`; the lines of the host's
 steps, which `Step.Log` writes with no session number; the copy of the runtime's
-output to `Stdout` and `Stderr`; and the error that `Join` returns. False, the
-default, masks no harness text. See [`mask.Harness`](../mask/harness.go) for the
+output to `Stdout` and `Stderr`; and the error that `Join` returns. A step
+container's lines, `Output` and error are masked when its `StepSpec.HarnessHome` is
+set; see [Step containers](#step-containers). False, the default, masks no harness
+text. See [`mask.Harness`](../mask/harness.go) for the
 matching.
 
 `session.SessionSpec` has each session's: the runtime and its command, the variables,
