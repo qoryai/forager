@@ -1,0 +1,204 @@
+package wall
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/qoryai/forager/accesskey"
+	"github.com/qoryai/forager/link"
+)
+
+// AppAlias is the name a step container reaches the app container by on the inside
+// network, such as qory-app:8080.
+const AppAlias = "qory-app"
+
+// appWorkspace is where the app container has the files [dockerEnclosure.CopyApp]
+// copies in, and its working directory.
+const appWorkspace = "/workspace"
+
+// app is the name of the run's app container.
+func (e *dockerEnclosure) app() string { return e.base + "-app" }
+
+// CreateApp creates the app container with docker create --rm and returns the docker
+// start --attach that starts it, on the pipes of whoever starts it, with no input. The
+// container is of the run's image, which must have Docker: under the run's runtime, as
+// the enclosure's root with no new privileges and an init, the daemon's store a volume
+// of the run's, on the inside network alone with the alias [AppAlias], with the helper,
+// with l.CA the bundle, and the copies of /etc/passwd and /etc/group; no other place of
+// this machine. Its environment, through a file, is l.Env, then the relay's proxy
+// variables with no password and, with l.CA, the variables that point at the bundle. Its
+// entrypoint is the helper with NestArgs: nest starts the daemon, pulls each of pull,
+// starts the daemon again, and waits for the start file that [dockerEnclosure.CopyApp]
+// copies in after the files; it then gives [appWorkspace] to the wall's user and runs
+// l.Command and l.Args as that user there. Only l.Command, l.Args, l.Env, l.CA, l.Limits,
+// l.Proxy, l.ProxyToken and l.ProxyPeer are read. It starts the relay and runs the run's
+// first use of the enclosure when neither ran. After an error the container may exist:
+// call RemoveApp. While the container may exist, WrapStep adds AppAlias to the step
+// container's NO_PROXY and no_proxy.
+func (e *dockerEnclosure) CreateApp(ctx context.Context, l Launch, pull []string) (Launch, error) {
+	if !e.req.Docker || len(e.d.NestArgs) == 0 {
+		return Launch{}, errors.New("wall docker: the app container needs a run whose image has Docker and the helper's NestArgs")
+	}
+	helper, err := mount(e.d.Helper, HelperPath, true)
+	if err != nil {
+		return Launch{}, err
+	}
+	limits, err := limits(l.Limits)
+	if err != nil {
+		return Launch{}, err
+	}
+	env := append([]string(nil), l.Env...)
+	env = append(env, link.ProxyEnv(relayURL(""))...)
+	if len(l.CA) > 0 {
+		for _, n := range e.d.SetsWithAuthority() {
+			env = append(env, n+"="+BundlePath)
+		}
+	}
+	envFile, err := e.envFile("app-env", env)
+	if err != nil {
+		return Launch{}, err
+	}
+	if err := e.StartRelay(ctx, l); err != nil {
+		return Launch{}, err
+	}
+	bundle, err := e.firstUse(ctx, l.CA)
+	if err != nil {
+		return Launch{}, err
+	}
+	users, err := e.userMounts(ctx, "app", l, true)
+	if err != nil {
+		return Launch{}, err
+	}
+	create := []string{"create", "--rm", "--name", e.app(), "--label", e.label(), "--network", e.inside(), "--network-alias", AppAlias}
+	if e.req.Runtime != "" {
+		create = append(create, "--runtime", e.req.Runtime)
+	}
+	// As the agent's container with nested Docker: the daemon needs the enclosure's root,
+	// and nest drops to the wall's user before the app's command.
+	create = append(create, "--user", "0:0", "--security-opt", "no-new-privileges", "--init", "--mount", "type=volume,dst="+nestStore, "--no-healthcheck")
+	create = append(create, limits...)
+	create = append(create, "--env-file", envFile, "--workdir", appWorkspace, "--mount", helper)
+	if bundle != "" {
+		create = append(create, "--mount", bundle)
+	}
+	for _, m := range users {
+		create = append(create, "--mount", m)
+	}
+	create = append(create, e.neverPull()...)
+	create = append(create, "--entrypoint", HelperPath, e.req.Image)
+	create = append(create, e.d.NestArgs...)
+	create = append(create, "--user", e.user, "--own", appWorkspace, "--hold", appStart)
+	for _, p := range pull {
+		create = append(create, "--pull", p)
+	}
+	create = append(create, "--", l.Command)
+	create = append(create, l.Args...)
+	if rm := []string{"rm", "--force", "--volumes", e.app()}; !slices.ContainsFunc(e.made, func(c []string) bool { return slices.Equal(c, rm) }) {
+		e.made = append(e.made, rm)
+	}
+	e.appUp = true
+	made, cancel := context.WithTimeout(ctx, relayWait)
+	out, err := e.docker(made, create...)
+	cancel()
+	if err != nil {
+		return Launch{}, e.unpulled(e.req.Image, out, err)
+	}
+	cli := accesskey.WithoutVariables(os.Environ())
+	if e.env != nil {
+		cli = withSelection(cli, e.env)
+	}
+	return Launch{Command: e.command(), Args: []string{"start", "--attach", e.app()}, Env: cli}, nil
+}
+
+// AppPulled waits, with docker exec as the enclosure's root, for the results nest writes
+// once it pulled the images and started the daemon again, and returns them. Call it after
+// the launch of CreateApp started, before CopyApp: no file of the app is in the
+// container yet.
+func (e *dockerEnclosure) AppPulled(ctx context.Context) ([]AppPull, error) {
+	argv := append([]string{"exec", "--user", "0:0", e.app(), HelperPath}, e.d.NestArgs...)
+	out, err := e.docker(ctx, append(argv, "--wait", appPulled)...)
+	if err != nil {
+		return nil, err
+	}
+	var pulls []AppPull
+	if err := json.Unmarshal([]byte(lastLine(out)), &pulls); err != nil {
+		return nil, fmt.Errorf("wall docker: the app container's pulls %s: %w", accesskey.ShownValue(lastLine(out), false), err)
+	}
+	return pulls, nil
+}
+
+// CopyApp copies what dir holds into [appWorkspace] of the app container with docker
+// cp, which keeps a link as a link, and then the start file, so nest starts the app's
+// command.
+func (e *dockerEnclosure) CopyApp(ctx context.Context, dir string) error {
+	if _, err := e.docker(ctx, "cp", filepath.Clean(dir)+string(filepath.Separator)+".", e.app()+":"+appWorkspace); err != nil {
+		return err
+	}
+	if err := e.makeTemp(); err != nil {
+		return err
+	}
+	start := filepath.Join(e.temp, "app-start")
+	if err := os.WriteFile(start, nil, 0o600); err != nil {
+		return err
+	}
+	_, err := e.docker(ctx, "cp", start, e.app()+":"+appStart)
+	return err
+}
+
+// AppAddr is the app container's IPv4 address on the inside network, read with docker
+// inspect.
+func (e *dockerEnclosure) AppAddr(ctx context.Context) (string, error) {
+	format := fmt.Sprintf("{{json (index .NetworkSettings.Networks %q)}}", e.inside())
+	out, err := e.docker(ctx, "inspect", "--type", "container", "--format", format, e.app())
+	if err != nil {
+		return "", err
+	}
+	var endpoint struct{ IPAddress string }
+	if err := json.Unmarshal([]byte(strings.TrimSpace(string(out))), &endpoint); err != nil || net.ParseIP(endpoint.IPAddress) == nil {
+		return "", fmt.Errorf("wall docker: the app container has no IPv4 address on the inside network: %s", accesskey.ShownValue(strings.TrimSpace(string(out)), false))
+	}
+	return endpoint.IPAddress, nil
+}
+
+// DialApp returns once a connection to addr:port opens from inside the app container:
+// a docker exec as the wall's user of nest's --dial, which ends with ctx.
+func (e *dockerEnclosure) DialApp(ctx context.Context, addr string, port int) error {
+	argv := append([]string{"exec", "--user", e.user, e.app(), HelperPath}, e.d.NestArgs...)
+	_, err := e.docker(ctx, append(argv, "--dial", net.JoinHostPort(addr, strconv.Itoa(port)))...)
+	return err
+}
+
+// RemoveApp removes the app container, within closeWait, as RemoveSetup removes the
+// setup container: a container that is gone is not an error, and any other failure
+// matches [ErrContainerKept] and keeps it for a later call or Close.
+func (e *dockerEnclosure) RemoveApp(ctx context.Context) error {
+	if err := e.removeContainer(ctx, e.app(), noSuchContainer); err != nil {
+		return err
+	}
+	e.appUp = false
+	return nil
+}
+
+// appNoProxy is env with [AppAlias] added to the value of each NO_PROXY and no_proxy.
+func appNoProxy(env []string) []string {
+	out := make([]string, len(env))
+	for i, kv := range env {
+		name, value, _ := strings.Cut(kv, "=")
+		if name == "NO_PROXY" || name == "no_proxy" {
+			kv += "," + AppAlias
+			if value == "" {
+				kv = name + "=" + AppAlias
+			}
+		}
+		out[i] = kv
+	}
+	return out
+}

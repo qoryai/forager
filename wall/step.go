@@ -108,7 +108,13 @@ func (e *dockerEnclosure) WrapStep(ctx context.Context, l Launch) (Launch, error
 		return Launch{}, err
 	}
 	env := append([]string(nil), l.Env...)
-	env = append(env, link.ProxyEnv(relayURL(""))...)
+	proxy := link.ProxyEnv(relayURL(""))
+	if e.appUp {
+		// The step reaches the app container directly on the inside network: the
+		// gateway's proxy does not reach that network.
+		proxy = appNoProxy(proxy)
+	}
+	env = append(env, proxy...)
 	if len(l.CA) > 0 {
 		for _, n := range e.d.SetsWithAuthority() {
 			env = append(env, n+"="+BundlePath)

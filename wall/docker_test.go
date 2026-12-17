@@ -101,8 +101,11 @@ type recorder struct {
 	// order, the last one again once the others are used: an empty output succeeds, any
 	// other fails with exit status 1.
 	rms []string
-	// agentAddrs is what the inspect of the agent's container's addresses prints.
+	// agentAddrs is what the inspect of the agent's container's addresses prints, and of
+	// the app container's.
 	agentAddrs string
+	// appPulled is what the docker exec that waits for the app container's pulls prints.
+	appPulled string
 	// stepState is what the inspect of the step container's state prints, "exited 0
 	// false" when empty.
 	stepState string
@@ -257,6 +260,8 @@ func (r *recorder) run(_ context.Context, argv, env []string) ([]byte, error) {
 		return []byte("exited 0 false\n"), nil
 	case strings.Contains(line, ".NetworkSettings.Networks"):
 		return []byte(r.agentAddrs), nil
+	case strings.Contains(line, " --wait "+appPulled):
+		return []byte(r.appPulled + "\n"), nil
 	case strings.Contains(line, " logs ") && strings.HasSuffix(line, "-setup"):
 		return []byte("hold: told to stop\n"), nil
 	case strings.Contains(line, " logs "):

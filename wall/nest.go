@@ -57,21 +57,85 @@ const nestWait = 2 * 60
 // Its arguments are --user, uid:gid or a name of the image's, then -- and the launch.
 // The caller's binary runs it in a hidden mode, as it runs [Relay].
 //
+// The app container, session.Run.StartApp's, starts it with more arguments before --:
+// --hold, the file it waits for before the launch; --own, the folder it gives to the
+// agent's user then, without following a link; and --pull, once per image. It pulls
+// each image through the daemon, stops the daemon and its containerd and starts the
+// daemon again, so no process keeps a registry's token, writes the pulls' results to
+// /run/qory/app/pulled, and waits for the --hold file before it starts the launch. Two
+// more forms serve the host's docker exec into that container, each the whole argument
+// list: --wait file prints the file once it exists, and --dial host:port returns once
+// a connection to that address opens. Each of the two exits 0 on success.
+//
 // Experimental: see contracts/forager/v1/README.md §The wall.
 func Nest(args []string) error {
-	user, argv, err := parseNest(args)
+	n, err := parseNest(args)
 	if err != nil {
 		return err
 	}
-	return nest(user, argv)
+	switch {
+	case n.wait != "":
+		return nestWaitFile(n.wait)
+	case n.dial != "":
+		return nestDial(n.dial)
+	}
+	return nest(n)
 }
 
+// nestArgs are Nest's arguments, read.
+type nestArgs struct {
+	// user is --user, argv the launch after --.
+	user string
+	argv []string
+	// hold, own and pull are the app container's: see [Nest].
+	hold, own string
+	pull      []string
+	// wait and dial are the two forms of the host's docker exec.
+	wait, dial string
+}
+
+// errNestArgs is the error of arguments Nest does not take.
+var errNestArgs = errors.New("nest: want --user uid:gid [--hold file --own dir [--pull image]...] -- command [args], --wait file or --dial host:port")
+
 // parseNest reads Nest's arguments.
-func parseNest(args []string) (string, []string, error) {
-	if len(args) < 4 || args[0] != "--user" || args[2] != "--" || args[3] == "" {
-		return "", nil, errors.New("nest: want --user uid:gid -- command [args]")
+func parseNest(args []string) (nestArgs, error) {
+	var n nestArgs
+	if len(args) == 2 && args[1] != "" {
+		switch args[0] {
+		case "--wait":
+			n.wait = args[1]
+			return n, nil
+		case "--dial":
+			n.dial = args[1]
+			return n, nil
+		}
 	}
-	return args[1], args[3:], nil
+	for i := 0; i < len(args); i += 2 {
+		if args[i] == "--" {
+			if n.user == "" || i+1 >= len(args) || args[i+1] == "" || (n.hold == "") != (n.own == "") || len(n.pull) > 0 && n.hold == "" {
+				return nestArgs{}, errNestArgs
+			}
+			n.argv = args[i+1:]
+			return n, nil
+		}
+		if i+1 >= len(args) || args[i+1] == "" {
+			return nestArgs{}, errNestArgs
+		}
+		v := args[i+1]
+		switch {
+		case args[i] == "--user" && n.user == "":
+			n.user = v
+		case args[i] == "--hold" && n.hold == "":
+			n.hold = v
+		case args[i] == "--own" && n.own == "":
+			n.own = v
+		case args[i] == "--pull":
+			n.pull = append(n.pull, v)
+		default:
+			return nestArgs{}, errNestArgs
+		}
+	}
+	return nestArgs{}, errNestArgs
 }
 
 // userNamespaced reports whether a uid_map, /proc/self/uid_map's content, maps the

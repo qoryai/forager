@@ -513,6 +513,8 @@ type dockerEnclosure struct {
 	// true then: the enclosure's image does not change.
 	config     *imageConf
 	configRead bool
+	// appUp is true from CreateApp until RemoveApp removed the app container.
+	appUp bool
 }
 
 // setupPlace is where a setup container's commands run: its working directory and the
