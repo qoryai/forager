@@ -216,9 +216,18 @@ func appContainer(t *testing.T, o Options) {
 	if err := r.RemoveApp(ctx); err != nil {
 		t.Fatal(err)
 	}
+	// The relay starts again after the pulls, and with it its anonymous volume: the
+	// suite's dind image declares VOLUME /var/lib/docker. So volumes are compared by
+	// count, and the rest by name.
 	if o.Leftovers != nil {
-		if after, err := o.Leftovers(runID); err != nil || !slices.Equal(after, before) {
-			t.Errorf("before the app the run had %q, and after its removal %q (%v)", before, after, err)
+		after, err := o.Leftovers(runID)
+		isVolume := func(s string) bool { return strings.HasPrefix(s, "volume ") }
+		named := func(l []string) []string {
+			return slices.Sorted(slices.Values(slices.DeleteFunc(slices.Clone(l), isVolume)))
+		}
+		volumes := func(l []string) int { return len(l) - len(named(l)) }
+		if err != nil || !slices.Equal(named(after), named(before)) || volumes(after) != volumes(before) {
+			t.Errorf("before the app the run had %q, and after its removal %q; want the same containers and networks, and as many volumes (%v)", before, after, err)
 		}
 	}
 	if _, err := r.Join(ctx, session.SessionSpec{Command: "sh", Args: []string{"-c", "true"}, Dir: dir, Exec: o.Exec, Stdin: strings.NewReader("")}); err != nil {

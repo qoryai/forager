@@ -208,7 +208,8 @@ func conform(t *testing.T, image, rt string, docker bool) {
 		Hooks: runtime.GOOS == "linux",
 		Leftovers: func(runID string) ([]string, error) {
 			var left []string
-			for _, list := range [][]string{{"ps", "--all", "--quiet"}, {"network", "ls", "--quiet"}} {
+			// By name: a container the run starts again, such as the relay, keeps it.
+			for _, list := range [][]string{{"ps", "--all", "--format", "{{.Names}}"}, {"network", "ls", "--format", "{{.Name}}"}} {
 				out, err := exec.Command(command, append(list, "--filter", "label=dev.qory.run="+runID)...).CombinedOutput()
 				if err != nil {
 					return nil, err
