@@ -922,8 +922,11 @@ The helper is the caller's binary:
 - It runs there as the hook forwarder.
 - It runs there as `session.Exec`, which starts the runtime and waits for it.
 - For a session with nested Docker, it also runs as `wall.Nest`. That starts the
-  daemon inside and the filter on its socket, then becomes the agent's user and
-  executes `session.Exec`.
+  daemon inside and the filter on its socket, then starts `session.Exec` as the
+  agent's user and stays its parent until it ends.
+- Under `sysbox-runc` without nested Docker, it runs as `wall.Nest` with
+  `--no-daemon`. That drops every capability, becomes the wall's user and executes
+  the launch.
 
 So the wall needs no separate image.
 
