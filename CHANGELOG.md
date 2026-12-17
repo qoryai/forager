@@ -477,8 +477,8 @@ release may change what an existing document does, and says so under Upgrading.
 - `StepSpec.Env`: the values of `Run.SetupEnv` that a step's command gets, `NAME=value`.
   `RunStep` refuses them as `Setup` refuses `SetupSpec.Env`, before the step starts, and
   masks each value that is not empty in the step's lines, `StepResult.Output` and the
-  error of `RunStep`. `wall.Docker` passes a step's `Launch.Env` to `docker create` as
-  `--env NAME`, with the value in the command's environment, not in its file.
+  error of `RunStep`. `wall.Docker` writes a step's `Launch.Env` into the step's
+  environment file after the proxy and bundle variables, as for the setup container.
 - `Run.StartApp` and `Run.RemoveApp`, experimental: the app container, which runs the
   app of a pass in a run whose image has Docker, between sessions, at `qory-app:<port>`
   for the steps. Before the app's files are copied in, its daemon pulls the images of

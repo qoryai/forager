@@ -86,11 +86,11 @@ func TestDockerStepCommandLines(t *testing.T) {
 	golden(t, "step", lines+"\n\nstep environment:\n"+string(env))
 }
 
-// TestDockerStepVariablesByName pins l.Env of a step: docker create gets each name as
-// --env NAME after the environment file, and each value in its environment, after this
-// machine's variables; no value is in an argument or in a file of the enclosure. An
-// entry that is not NAME=value is refused before docker create.
-func TestDockerStepVariablesByName(t *testing.T) {
+// TestDockerStepVariablesInTheEnvironmentFile pins l.Env of a step: the values are in
+// the step's environment file, mode 0600, after the proxy and bundle variables, and in
+// no argument of a docker command. An entry that is not NAME=value is refused before
+// docker create.
+func TestDockerStepVariablesInTheEnvironmentFile(t *testing.T) {
 	const value = "not-a-real-step-value-2c9e"
 	rec := &recorder{t: t, gateway: "172.30.0.1", local_: true, uid: 1000, stepState: "exited 0 false"}
 	d := &Docker{Helper: "/opt/qory/qory-linux", RelayArgs: []string{"run", "relay"}, sys: rec}
@@ -100,42 +100,30 @@ func TestDockerStepVariablesByName(t *testing.T) {
 	}
 	e := enc.(*dockerEnclosure)
 	ctx := context.Background()
+	t.Cleanup(func() { e.Close(ctx) })
 	l := stepLaunch()
 	l.Env = []string{"DEMO_TOKEN=" + value, "LANG_CODE=en"}
 	if _, err := e.WrapStep(ctx, l); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { e.Close(ctx) })
-	file, err := os.ReadFile(filepath.Join(e.temp, "step-env"))
+	path := filepath.Join(e.temp, "step-env")
+	file, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	create := ""
-	for _, line := range rec.lines {
-		if strings.HasPrefix(line, "docker create --name qory-"+runID+"-step ") {
-			create = line
-		}
+	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o600 {
+		t.Errorf("the environment file's mode: %v, %v", info.Mode(), err)
 	}
-	if !strings.Contains(create, "--env-file RELAYENVFILE --env DEMO_TOKEN --env LANG_CODE --workdir /work") || strings.Contains(create, value) || strings.Contains(create, "=en") {
-		t.Errorf("the docker create %q", create)
-	}
-	if strings.Contains(string(file), value) || strings.Contains(string(file), "LANG_CODE") || !strings.Contains(string(file), "HTTPS_PROXY=http://qory-proxy:3128\n") {
-		t.Errorf("the environment file:\n%s", file)
-	}
-	if !slices.ContainsFunc(rec.envs, func(env []string) bool { return len(env) > 2 && slices.Equal(env[len(env)-2:], l.Env) }) {
-		t.Errorf("no docker command ran with the step's values last")
+	text := string(file)
+	proxy, last := strings.Index(text, "HTTPS_PROXY=http://qory-proxy:3128\n"), "DEMO_TOKEN="+value+"\nLANG_CODE=en\n"
+	if proxy < 0 || !strings.HasSuffix(text, last) || strings.Index(text, last) < proxy {
+		t.Errorf("the environment file:\n%s", text)
 	}
 	for _, line := range rec.lines {
-		if strings.Contains(line, value) {
-			t.Errorf("the docker command %q has the value", line)
+		if strings.Contains(line, value) || strings.Contains(line, "LANG_CODE") || strings.Contains(line, "--env ") {
+			t.Errorf("the docker command %q has a variable of the step", line)
 		}
 	}
-	filepath.WalkDir(e.temp, func(p string, d os.DirEntry, err error) error {
-		if b, _ := os.ReadFile(p); err == nil && !d.IsDir() && strings.Contains(string(b), value) {
-			t.Errorf("the file %s has the value", p)
-		}
-		return nil
-	})
 
 	l.Env = []string{"DEMO_TOKEN"}
 	rec.lines = nil

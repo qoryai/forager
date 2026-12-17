@@ -650,8 +650,8 @@ Set `Env` to the values of `Run.SetupEnv` that the step's command needs, `NAME=v
 "setup", before the step starts, and refuses a value of more than 4096 bytes. It masks
 each value that is not empty, a short one too, with `***` in the step's lines, `Output`
 and error, after the run's secrets. It does not mask the files that the step writes. The
-Docker wall gives `docker create` each name as `--env NAME` and the value in its
-environment, so no value is in an argument or in a file.
+Docker wall writes the values into the step's environment file, which only the user
+running Forager reads, as for the setup container, and puts none on a command line.
 The Docker wall pins the engine's built-in seccomp profile on it and refuses a step on an
 engine where a step could mount ([the wall's docs](wall.md#step-containers-and-the-engine)).
 
