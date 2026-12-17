@@ -146,6 +146,40 @@ func TestARunInAnImageByReference(t *testing.T) {
 	}
 }
 
+// TestARunInAnImageUnderADockerPrefix pins a run whose policy names its image by a
+// reference under an entry of OpenSpec.ImagePrefixes with Docker: the run request
+// carries the entries, and the gateway's answer's runtime and Docker reach the wall's
+// fetch and start and session.started.
+func TestARunInAnImageUnderADockerPrefix(t *testing.T) {
+	w := &targetWall{}
+	sp, g := specGateway(t, "FAKE_EXIT=0")
+	g.OnRun(func(req server.LinkRunRequest) linktest.Reply {
+		a := linktest.RunAnswer(req)
+		a["image"] = map[string]any{"ref": pinned, "runtime": "sysbox-runc", "docker": true, "reference": true}
+		a["relay_image"] = "example.com/agent:1"
+		a["applied"].(map[string]any)["image"] = pinned
+		return linktest.Reply{Status: 200, Body: a}
+	})
+	prefixes := []session.ImagePrefix{{Prefix: "registry.example/agents/", Runtime: "sysbox-runc", Docker: true}}
+	sp.Wall, sp.Image, sp.Images, sp.ImagesAllow, sp.ImagePrefixes = w, "base", images, []string{"registry.example/other/"}, prefixes
+	res, err := run(context.Background(), sp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := wall.Request{RunID: res.RunID, Image: pinned, Runtime: "sysbox-runc", Docker: true, RelayImage: "example.com/agent:1", Pull: true}
+	if !reflect.DeepEqual(w.req, want) || len(w.pulls) != 1 || !reflect.DeepEqual(w.pulls[0], want) {
+		t.Errorf("the wall was asked for %+v and pulled %+v, want %+v", w.req, w.pulls, want)
+	}
+	wantPrefixes := []server.LinkImagePrefix{{Prefix: "registry.example/agents/", Runtime: "sysbox-runc", Docker: true}}
+	if req := g.Requests()[0]; !slices.Equal(req.Images.Allow, sp.ImagesAllow) || !slices.Equal(req.Images.Prefixes, wantPrefixes) {
+		t.Errorf("the run request's images %+v", req.Images)
+	}
+	started := data(ofType(events(t, res), "dev.qory.session.started")[0])
+	if started["image"] != pinned || started["container_runtime"] != "sysbox-runc" || started["docker"] != true {
+		t.Errorf("session.started %v", started)
+	}
+}
+
 // TestASettingsFileInTheWorkspaceIsJudgedOnThisMachine pins that a run whose workspace
 // is at /workspace inside judges the settings file by its path on this machine: one in
 // the workspace is refused, named by that path, before anything is written inside.

@@ -77,8 +77,16 @@ type OpenSpec struct {
 	// reference starts under the default's runtime, with no nested Docker,
 	// as the wall's user, its workspace at /workspace inside, and the wall fetches it,
 	// also when the engine holds it by that digest, and refuses one whose user is root,
-	// image_user_root. A reference no entry covers is no run, image_not_allowed.
+	// image_user_root. A reference no entry of ImagesAllow or ImagePrefixes covers is no
+	// run, image_not_allowed.
 	ImagesAllow []string
+	// ImagePrefixes are more such prefixes, each with the runtime and nested Docker an
+	// image under it starts with, in place of the default's runtime and no Docker. The
+	// longest entry of either list that covers a reference decides. An entry with no
+	// Runtime starts its images as an entry of ImagesAllow does; Docker needs a
+	// Runtime. A prefix listed twice, in one list or in both, is refused before the run
+	// request, and so is a list without an Image.
+	ImagePrefixes []ImagePrefix
 	// RunsDir holds the run directories; empty means .qory/runs in the working
 	// directory. It is one of Forager's files, so a walled run needs one outside the
 	// mounts and the Dir of each of its sessions.

@@ -243,6 +243,16 @@ func TestARunWhoseImageCannotHoldDoesNotStart(t *testing.T) {
 		"a start image by reference": {func(s *runSpec) { s.StartImage = "u:secret@example.com/agent@sha256:" + strings.Repeat("a", 64) }, nil,
 			`Set StartImage to the name of one of Images: "example.com/agent@sha256:` + strings.Repeat("a", 64) + `" is not one of their names: image_unknown: example.com/agent@sha256:`, false},
 		"a start image without a wall": {func(s *runSpec) { s.Wall, s.StartImage = nil, "with-docker" }, nil, "Set Wall or leave StartImage empty: a start image needs a wall", false},
+		"a Docker prefix with no runtime": {func(s *runSpec) {
+			s.ImagePrefixes = []session.ImagePrefix{{Prefix: "registry.example/agents/", Docker: true}}
+		}, nil, "images.allow holds registry.example/agents/ with nested Docker and no runtime", false},
+		"a prefix in both lists": {func(s *runSpec) {
+			s.ImagesAllow, s.ImagePrefixes = []string{"registry.example/agents/"}, []session.ImagePrefix{{Prefix: "registry.example/agents/", Runtime: "sysbox-runc"}}
+		}, nil, "images.allow holds registry.example/agents/ twice", false},
+		"a prefix that is none": {func(s *runSpec) { s.ImagePrefixes = []session.ImagePrefix{{Prefix: "*"}} }, nil, "every image", false},
+		"prefixes with no default": {func(s *runSpec) {
+			s.Image, s.ImagePrefixes = "", []session.ImagePrefix{{Prefix: "registry.example/agents/"}}
+		}, nil, "needs a default image", false},
 	} {
 		w := &failWall{}
 		sp, g := specGateway(t, "FAKE_EXIT=0")

@@ -202,6 +202,9 @@ func linkImages(spec OpenSpec) *server.LinkImages {
 	for _, d := range spec.Images {
 		out.Definitions = append(out.Definitions, server.LinkImage{Name: d.Name, Ref: d.Ref, Runtime: d.Runtime, Docker: d.Docker})
 	}
+	for _, p := range spec.ImagePrefixes {
+		out.Prefixes = append(out.Prefixes, server.LinkImagePrefix{Prefix: p.Prefix, Runtime: p.Runtime, Docker: p.Docker})
+	}
 	return out
 }
 
