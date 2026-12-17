@@ -1,0 +1,8 @@
+{
+  "error": "stopped",
+  "message": "the run has ended: failed, outputs invalid",
+  "from": "gateway",
+  "state": "failed",
+  "reason": "outputs_invalid",
+  "outputs": ["test-report", "build-log"]
+}

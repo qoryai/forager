@@ -19,6 +19,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -518,11 +519,11 @@ func TestAnAttachsBody(t *testing.T) {
 
 // TestPostOutcome pins the outcome: a POST to <run.url>/<run_id>/outcome; the zero
 // Outcome sends version and time alone, the time the clock's now, which the server reads
-// as cancelled with the reason stopped; a state and a reason are sent as given; a reason
-// without a state and an unknown state are refused before anything is sent; a signed
-// 409 outcome_given is its code, "outcome <run.url>/<run_id>: outcome_given (status
-// 409)", and a signed 404 not_found its code; and a 200 the schema refuses is a
-// DocumentError.
+// as cancelled with the reason stopped; a state, a reason and outputs are sent as
+// given; a reason without a state and an unknown state are refused before anything is
+// sent; a signed 409 outcome_given is its code, "outcome <run.url>/<run_id>:
+// outcome_given (status 409)", and a signed 404 not_found its code; and a 200 the
+// schema refuses is a DocumentError.
 func TestPostOutcome(t *testing.T) {
 	a := newApiary(t)
 	c := a.client()
@@ -544,6 +545,10 @@ func TestPostOutcome(t *testing.T) {
 	}
 	if err := c.PostOutcome(ctx, a.runURL(), gatewayRunID, server.Outcome{State: "failed", Reason: "tests_failed", Time: "2026-10-11T12:30:00Z"}); err != nil ||
 		string(a.body) != `{"version":1,"state":"failed","reason":"tests_failed","time":"2026-10-11T12:30:00Z"}` {
+		t.Errorf("sent %s, %v", a.body, err)
+	}
+	if err := c.PostOutcome(ctx, a.runURL(), gatewayRunID, server.Outcome{State: "failed", Reason: "outputs_invalid", Outputs: []string{"test-report"}, Time: "2026-10-11T12:30:00Z"}); err != nil ||
+		string(a.body) != `{"version":1,"state":"failed","reason":"outputs_invalid","outputs":["test-report"],"time":"2026-10-11T12:30:00Z"}` {
 		t.Errorf("sent %s, %v", a.body, err)
 	}
 	if err := c.PostOutcome(ctx, a.runURL(), gatewayRunID, server.Outcome{State: "cancelled", Time: "2026-10-11T12:30:00Z"}); err != nil ||
@@ -581,12 +586,12 @@ func TestPostOutcome(t *testing.T) {
 }
 
 // TestTheEndMember pins ReadEnd and the end of a delivery: a signed 2xx whose body
-// carries end gives its state and reason; a reason that is one of Forager's reserved
-// codes is dropped and the state kept; a body batch-answer.schema.json refuses, a
-// reason that is no code or not a string and a member beside state and reason among
-// them, an empty body, one without end, one that is not JSON and an end with an unknown
-// state are no end; and an answer that is not a signed 2xx carries none, whatever its
-// body.
+// carries end gives its state, reason and outputs; a reason that is one of Forager's
+// reserved codes is dropped and the state kept; a body batch-answer.schema.json
+// refuses, a reason that is no code or not a string, outputs with another reason or
+// empty, and a member beside state, reason and outputs among them, an empty body, one
+// without end, one that is not JSON and an end with an unknown state are no end; and
+// an answer that is not a signed 2xx carries none, whatever its body.
 func TestTheEndMember(t *testing.T) {
 	for body, want := range map[string]*server.ServerEnd{
 		`{"end":{"state":"succeeded","reason":"all_checks_passed"}}`: {State: "succeeded", Reason: "all_checks_passed"},
@@ -605,9 +610,13 @@ func TestTheEndMember(t *testing.T) {
 		`{"end":{"reason":"x"}}`:             nil,
 		`{"end":null}`:                       nil,
 		`{"end":{"state":"failed"},"end":1}`: nil,
+
+		`{"end":{"state":"failed","reason":"outputs_invalid","outputs":["test-report","build-log"]}}`: {State: "failed", Reason: "outputs_invalid", Outputs: []string{"test-report", "build-log"}},
+		`{"end":{"state":"failed","reason":"checks_failed","outputs":["test-report"]}}`:               nil,
+		`{"end":{"state":"failed","reason":"outputs_invalid","outputs":[]}}`:                          nil,
 	} {
 		got := server.ReadEnd([]byte(body))
-		if (got == nil) != (want == nil) || got != nil && *got != *want {
+		if !reflect.DeepEqual(got, want) {
 			t.Errorf("ReadEnd(%s) = %+v; want %+v", body, got, want)
 		}
 	}
@@ -616,7 +625,7 @@ func TestTheEndMember(t *testing.T) {
 	status, out := 202, `{"end":{"state":"succeeded","reason":"all_checks_passed"}}`
 	a.answer = func(*http.Request, []byte) (int, http.Header, string) { return status, nil, out }
 	d, err := c.Deliver(context.Background(), a.srv.URL+"/v1/events", "0192f0c1-7d4e-7a2b-8c3d-4e5f6a7b8c9e", []byte(`[]`), "")
-	if err != nil || d.ServerEnd == nil || *d.ServerEnd != (server.ServerEnd{State: "succeeded", Reason: "all_checks_passed"}) || d.Stop() || d.Closed() {
+	if err != nil || !reflect.DeepEqual(d.ServerEnd, &server.ServerEnd{State: "succeeded", Reason: "all_checks_passed"}) || d.Stop() || d.Closed() {
 		t.Errorf("signed 202 with end: %+v, %v", d, err)
 	}
 	a.unsigned = true
@@ -655,7 +664,7 @@ func TestPostOutcomeSendsQorysEndCodesUnchanged(t *testing.T) {
 			return 202, nil, `{"end":{"state":"failed","reason":"` + code + `"}}`
 		}
 		d, err := c.Deliver(ctx, a.srv.URL+"/v1/events", "0192f0c1-7d4e-7a2b-8c3d-4e5f6a7b8c9e", []byte(`[]`), "")
-		if err != nil || d.ServerEnd == nil || *d.ServerEnd != (server.ServerEnd{State: "failed", Reason: code}) {
+		if err != nil || !reflect.DeepEqual(d.ServerEnd, &server.ServerEnd{State: "failed", Reason: code}) {
 			t.Errorf("%s: the end member read as %+v, %v", code, d.ServerEnd, err)
 		}
 	}
@@ -675,7 +684,7 @@ func TestTheControlPlaneAppliesTheEndCodesStateRule(t *testing.T) {
 	if want := `{"version":1,"state":"succeeded","reason":"push_refused","time":"2026-10-11T12:30:00Z"}`; string(a.body) != want {
 		t.Errorf("sent %s; want %s", a.body, want)
 	}
-	if got := server.ReadEnd([]byte(`{"end":{"state":"succeeded","reason":"push_refused"}}`)); got == nil || *got != (server.ServerEnd{State: "succeeded", Reason: "push_refused"}) {
+	if got := server.ReadEnd([]byte(`{"end":{"state":"succeeded","reason":"push_refused"}}`)); !reflect.DeepEqual(got, &server.ServerEnd{State: "succeeded", Reason: "push_refused"}) {
 		t.Errorf("ReadEnd = %+v; want succeeded with push_refused", got)
 	}
 }

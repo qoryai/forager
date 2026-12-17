@@ -173,6 +173,8 @@ type ending struct {
 	// reason is the reason of the dev.qory.run.exited the gateway writes, empty for none,
 	// and state its state: succeeded, failed or cancelled.
 	reason, state string
+	// outputs are the outputs of that dev.qory.run.exited, nil for none.
+	outputs []string
 	// code and from are the 410 the session's later requests get.
 	code, from string
 	// closed says the run ended before its session ended it.
@@ -188,11 +190,12 @@ type ending struct {
 var gatewayClosed = ending{code: accesskey.CodeRunClosed, from: accesskey.FromGateway, keep: true}
 
 // runEnd is how a run ended at the gateway, as its later requests learn it: the code and
-// the from of its 410, and the state and the reason of the gateway's
+// the from of its 410, and the state, the reason and the outputs of the gateway's
 // dev.qory.run.exited of it, the state empty for an end that writes none, run_closed,
-// and the reason for one without a reason.
+// the reason for one without a reason, and the outputs nil for none.
 type runEnd struct {
 	code, from, state, reason string
+	outputs                   []string
 }
 
 // sessionLost ends a run whose session the gateway no longer hears: its later requests
@@ -208,20 +211,20 @@ var sessionGone = ending{code: event.ReasonSessionLost, from: accesskey.FromGate
 var batchRefused = ending{reason: event.ReasonBatchRefused, state: stateFailed, code: event.ReasonBatchRefused, from: accesskey.FromGateway, closed: true}
 
 // stoppedBy ends a run with the outcome its starter gave, as the server's end member
-// brings it: its record's dev.qory.run.exited has the outcome's state and reason, and
-// its later requests are a 410 stopped carrying them. An end cancelled with no reason,
-// the run's starter ending it with no outcome, has the reason stopped.
+// brings it: its record's dev.qory.run.exited has the outcome's state, reason and
+// outputs, and its later requests are a 410 stopped carrying them. An end cancelled
+// with no reason, the run's starter ending it with no outcome, has the reason stopped.
 func stoppedBy(end server.ServerEnd) ending {
 	reason := end.Reason
 	if end.State == event.StateCancelled && reason == "" {
 		reason = event.ReasonStopped
 	}
-	return ending{reason: reason, state: end.State, code: event.ReasonStopped, from: accesskey.FromGateway, closed: true}
+	return ending{reason: reason, state: end.State, outputs: end.Outputs, code: event.ReasonStopped, from: accesskey.FromGateway, closed: true}
 }
 
 // runEnd is how the ending answers the run's later requests.
 func (e ending) runEnd() runEnd {
-	return runEnd{code: e.code, from: e.from, state: e.state, reason: e.reason}
+	return runEnd{code: e.code, from: e.from, state: e.state, reason: e.reason, outputs: e.outputs}
 }
 
 // The states of the dev.qory.run.exited the gateway writes.
@@ -1378,7 +1381,8 @@ func (lr *linkRun) isSuspended() bool {
 
 // ended is the data of the gateway's dev.qory.run.exited of the ending e, or with a
 // session of 1 or more that of the session's dev.qory.session.exited: the ending's
-// state and reason, exit_code -1, and the milliseconds since from, 0 when from is zero.
+// state and reason, exit_code -1, and the milliseconds since from, 0 when from is zero;
+// the run.exited has the ending's outputs too.
 func ended(e ending, session int, from time.Time) map[string]any {
 	var ran int64
 	if !from.IsZero() {
@@ -1390,6 +1394,9 @@ func ended(e ending, session int, from time.Time) map[string]any {
 	}
 	if e.reason != "" {
 		data["reason"] = e.reason
+	}
+	if session == 0 && len(e.outputs) > 0 {
+		data["outputs"] = e.outputs
 	}
 	return data
 }
