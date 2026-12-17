@@ -8283,8 +8283,8 @@ An image the machine defines with a daemon, or an image by reference under an
 machine's, for each session that asks for one with `SessionSpec.Docker`. The daemon is
 the session's: it starts in that session's agent's container and ends with it, and the
 next session gets a new one only when it asks too. A session that does not ask gets
-none: its agent's container starts as in an image without Docker, as the wall's user
-with no capability and no daemon socket, under the image's runtime. A join that asks for
+none: its agent's container starts as the wall's user, with no capability, no daemon
+and no daemon socket, under the image's runtime. A join that asks for
 one in a run whose image has no Docker is refused before its join request,
 `image_without_docker` with the image as its name, and writes nothing. The daemon needs
 a runtime that runs a daemon in a container without privileges: `sysbox-runc`, whose

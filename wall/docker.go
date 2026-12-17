@@ -1359,7 +1359,8 @@ func (e *dockerEnclosure) firstUse(ctx context.Context, ca []byte) (string, erro
 // for the wall's user are bound read-only, [dockerEnclosure.userMounts], and so is the
 // session's environment file at [SessionEnvPath], [dockerEnclosure.sessionEnv]. The
 // session calls it once for each session. With l.Nest the agent's container starts
-// the run's Docker daemon (Request.Docker); without it, it starts as for any image.
+// the run's Docker daemon (Request.Docker); without it, the container starts as the
+// wall's user, with no capability and no daemon.
 func (e *dockerEnclosure) Wrap(ctx context.Context, l Launch) (Launch, error) {
 	if l.Nest && !e.req.Docker {
 		return Launch{}, errors.New("wall docker: a launch with Nest needs a run whose image has Docker")
@@ -1445,9 +1446,9 @@ func (e *dockerEnclosure) Wrap(ctx context.Context, l Launch) (Launch, error) {
 		// For any image the agent's container starts with no IPv6 address but
 		// loopback's: on the inside network, which has no IPv6 subnet, the engine leaves
 		// its interface without IPv6, and IPv6 is off by default for an interface made
-		// later. Loopback, there before, keeps ::1, which tools dial localhost by. With
-		// nested Docker its interface has an address in the inside network's IPv6
-		// subnet, and the enclosure's root sets the enclosure's own sysctls.
+		// later. Loopback, there before, keeps ::1, which tools dial localhost by. In a
+		// run whose image has Docker its interface has an address in the inside
+		// network's IPv6 subnet, and the run's runtime sets the container's sysctls.
 		run = append(run, "--sysctl", "net.ipv6.conf.default.disable_ipv6=1")
 	}
 	run = append(run, limits...)
@@ -1572,8 +1573,8 @@ func (e *dockerEnclosure) WrapAfter(ctx context.Context, l Launch) (Launch, erro
 	run = append(run, e.hardening()...)
 	run = append(run, "--no-healthcheck")
 	if !e.req.Docker {
-		// Wrap leaves this flag out for nested Docker, whose runtime sets the
-		// container's sysctls; After's container follows that rule.
+		// Wrap leaves this flag out in a run whose image has Docker, whose runtime
+		// sets the container's sysctls; After's container follows that rule.
 		run = append(run, "--sysctl", "net.ipv6.conf.default.disable_ipv6=1")
 	}
 	run = append(run, limits...)

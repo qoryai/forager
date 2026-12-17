@@ -1308,13 +1308,13 @@ err = run.RemoveFurtherSetup(ctx, "verify-3")
 *Experimental.* In an image with `Docker`, a session with `SessionSpec.Docker` gets
 nested Docker: a Docker daemon inside its agent's container, separate from the
 machine's. The daemon is the session's and ends with it. A session without `Docker`
-gets none, and its agent's container starts as in an image without Docker: as the
-wall's user, with no capability and no daemon socket. A join with `Docker` in a run
+gets none, and its agent's container starts as the wall's user, with no capability,
+no daemon and no daemon socket. A join with `Docker` in a run
 whose image has no Docker is refused before its join request with
 `image_without_docker`, and writes nothing.
 
-- The run's containers run under a runtime that runs a daemon without privileges:
-  `sysbox-runc`, for every session of the run.
+- The agent's containers run under a runtime that runs a daemon without privileges:
+  `sysbox-runc`, in every session of the run.
 - The enclosure's root is then a user of the machine's that is not root.
 - The agent is not root.
 - `wall.Nest` refuses a runtime that maps the enclosure's root to the machine's.

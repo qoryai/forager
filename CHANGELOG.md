@@ -2657,7 +2657,7 @@ release may change what an existing document does, and says so under Upgrading.
 - A wall outside Forager with nested Docker: start the daemon only for a launch with
   `Launch.Nest`, and in `CheckTranscript` work out the agent's home from
   `Transcript.Nest`. `Request.Docker` now says only that the image has `dockerd`; a
-  launch without `Nest` starts as for an image without Docker.
+  launch without `Nest` starts as the wall's user, with no capability and no daemon.
 - A wall outside Forager that is a `wall.Puller`: `Pull` takes a fifth argument,
   `token`, which gets the bearer token of the image's registry. Call it right before
   each pull and give the token to the engine, or ignore it to pull as before. A nil

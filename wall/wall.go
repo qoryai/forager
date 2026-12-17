@@ -267,7 +267,7 @@ type Launch struct {
 	// Nest, given to Wrap, starts a Docker daemon in the agent's container for this
 	// launch alone: the session's SessionSpec.Docker. It needs a run whose image has
 	// Docker (Request.Docker). Without it the agent's container of such a run starts
-	// as any other image's, as the wall's user with no capability.
+	// as the wall's user, with no capability and no daemon.
 	Nest bool
 }
 
