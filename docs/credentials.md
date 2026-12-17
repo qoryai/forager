@@ -727,6 +727,7 @@ gateway:
   gets the credential only when each scope in its query is a pull of one repository,
   such as `scope=repository:app:pull`. A push, `*`, `registry:catalog:*`,
   an empty scope or `offline_token` gets no credential, and the registry answers `401`.
+  Give steps a pull-only credential.
 - A step, or a setup container started with `Unprivileged`, gets the value only on a
   `GET` or `HEAD`, written exactly so, to the credential's hosts and paths, and only
   with no `X-HTTP-Method-Override`, `X-HTTP-Method` or `X-Method-Override` header. The

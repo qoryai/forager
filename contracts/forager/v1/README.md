@@ -1810,7 +1810,8 @@ registry, give the credential `basic` auth on its token host, with `paths` that 
 only the token path, such as `/token`: on `/v2/*` it would replace the step's bearer
 token. A step's request with another scope, such as `repository:app:push`,
 `repository:app:*` or `registry:catalog:*`, an empty one, or with `offline_token`,
-passes with no credential, and the registry answers `401`.
+passes with no credential, and the registry answers `401`. Give steps a pull-only
+credential.
 
 The token's scope is the limit: a step can do everything the token allows with a `GET`
 on the credential's hosts and paths. Store a token that can only read packages, and
