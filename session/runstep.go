@@ -442,7 +442,7 @@ func (r *Run) stepRuntime() error {
 		return nil
 	}
 	return fmt.Errorf("Run steps in an image with a runtime that steps support.\n"+
-		"The run's image %s sets runtime %s. Steps run in an image with no runtime or one of %s.",
+		"The run's image %s sets runtime %s. Steps run in an image that sets no runtime or one of %s.",
 		accesskey.ShownName(r.imageShown(), false), accesskey.ShownName(r.img.Runtime, false), strings.Join(allowed, ", "))
 }
 

@@ -329,7 +329,7 @@ func TestAStepRefusesAnEngineThatAllowsMounts(t *testing.T) {
 		"sysbox-runc run on a runc default": {"", "sysbox-runc", seccomp + "\nrunc\n", ""},
 		"no seccomp":                        {"", "", `["name=cgroupns"]` + "\nrunc\n", fix + "The engine reports no seccomp, so a step could mount over its read-only places."},
 		"another default runtime":           {"", "", seccomp + "\nsysbox-runc\n", fix + `The engine's default runtime is "sysbox-runc"; steps run only under runc, io.containerd.runc.v2, crun.`},
-		"runsc run on a runc default":       {"", "runsc", seccomp + "\nrunc\n", fix + `The run's runtime is "runsc"; steps run only under runc, io.containerd.runc.v2, crun.`},
+		"runsc run on a runc default":       {"", "runsc", seccomp + "\nrunc\n", "Run steps in an image with a runtime that steps support.\n" + `The run's runtime is "runsc". Steps run in an image that sets no runtime or one of runc, io.containerd.runc.v2, crun, sysbox-runc.`},
 		"podman":                            {"/usr/bin/podman", "", "", "Use the docker command for a run with steps: the wall's command is podman."},
 		"nerdctl":                           {"nerdctl", "", "", "Use the docker command for a run with steps: the wall's command is nerdctl."},
 	} {

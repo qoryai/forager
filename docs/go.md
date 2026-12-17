@@ -650,8 +650,8 @@ could mount over its read-only places. The wall refuses an engine whose default 
 `wall.StepRuntimes()` does not list. A run whose image sets a runtime that
 `wall.StepRunRuntimes()` does not list, such as `runsc`, runs no step: `RunStep` returns
 `Run steps in an image with a runtime that steps support.` and, on its second line,
-`The run's image <image> sets runtime <runtime>. Steps run in an image with no runtime
-or one of <the list>.` Both lists are in `wall/step-runtimes.json`.
+`The run's image <image> sets runtime <runtime>. Steps run in an image that sets no
+runtime or one of <the list>.` Both lists are in `wall/step-runtimes.json`.
 
 `Mounts` differ from a session's in one way: a mount with no `Target` whose path lies
 below `Dir` is bound over the bind it lies in, at its names below `/workspace`, read-only

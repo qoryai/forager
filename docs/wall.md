@@ -376,9 +376,12 @@ and the cause on a second line, when:
 - the engine's `DefaultRuntime`, under which every step runs, is not listed in
   `default_runtimes` of `wall/step-runtimes.json`: `runc`, `io.containerd.runc.v2` and
   `crun`. The second line lists them. A runtime that applies the seccomp profile as
-  these do joins the list there, with no code change;
-- the run's runtime, such as `runsc`, is in neither `default_runtimes` nor
-  `run_runtimes` (`sysbox-runc`). The session refuses such a run's step first.
+  these do joins the list there, with no code change.
+
+When the run's runtime, such as `runsc`, is in neither `default_runtimes` nor
+`run_runtimes` (`sysbox-runc`), the wall refuses the step with `Run steps in an image
+with a runtime that steps support.` and, on a second line, the runtimes of both lists.
+The session refuses such a run's step first.
 
 The same `docker info` reads `DockerRootDir`, the folder where the engine keeps the
 containers' writable layers. When it is a folder on this machine, `StepDataDir` returns

@@ -1065,7 +1065,7 @@ func TestAStepBindsItsPlacesUnderTheWorkspace(t *testing.T) {
 // step.
 func TestRunStepRefusesAnImageWithARuntime(t *testing.T) {
 	const fix = "Run steps in an image with a runtime that steps support.\n"
-	const supported = " Steps run in an image with no runtime or one of runc, io.containerd.runc.v2, crun, sysbox-runc."
+	const supported = " Steps run in an image that sets no runtime or one of runc, io.containerd.runc.v2, crun, sysbox-runc."
 	defs := append(slices.Clone(images), session.Image{Name: "runsc", Ref: "example.com/agent:1-runsc", Runtime: "runsc"},
 		session.Image{Name: "crun", Ref: "example.com/agent:1-crun", Runtime: "crun"})
 	for _, c := range []struct{ selected, want string }{

@@ -2840,9 +2840,11 @@ release may change what an existing document does, and says so under Upgrading.
   the wall's command is podman.` It refuses a Docker engine that reports no seccomp, an
   engine's default runtime, under which every step runs, that the data file
   `wall/step-runtimes.json` does not list (`runc`, `io.containerd.runc.v2`, `crun`),
-  and a run's runtime that `wall.StepRunRuntimes()` does not list, with `Run steps on
-  an engine with seccomp on and a default runtime that steps support.` and the cause on
-  a second line, which lists the runtimes for the latter two.
+  with `Run steps on an engine with seccomp on and a default runtime that steps
+  support.` and the cause on a second line, which lists those runtimes for the latter.
+  It refuses a run's runtime that `wall.StepRunRuntimes()` does not list, such as
+  `runsc`, with `Run steps in an image with a runtime that steps support.` and, on a
+  second line, the runtimes a run may have: those three and `sysbox-runc`.
 - The Docker wall checks each mount's `Target` in the image before it starts the setup
   container or After's container, as it does for the agent's container and a step
   container: a name on the way to it that is a symbolic link in the image is refused,

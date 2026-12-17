@@ -86,12 +86,13 @@ func (e *dockerEnclosure) stepEngine(ctx context.Context) error {
 	if !seccomp {
 		return fmt.Errorf("%s\nThe engine reports no seccomp, so a step could mount over its read-only places.", stepEngineFix)
 	}
-	which := "The engine's default runtime"
-	if runtime = strings.TrimSpace(runtime); e.req.Runtime != "" && !slices.Contains(stepRunRuntimes, e.req.Runtime) {
-		which, runtime = "The run's runtime", e.req.Runtime
+	if e.req.Runtime != "" && !slices.Contains(stepRunRuntimes, e.req.Runtime) {
+		return fmt.Errorf("Run steps in an image with a runtime that steps support.\n"+
+			"The run's runtime is %s. Steps run in an image that sets no runtime or one of %s.",
+			accesskey.ShownValue(e.req.Runtime, true), strings.Join(stepRunRuntimes, ", "))
 	}
-	if !slices.Contains(stepRuntimes, runtime) {
-		return fmt.Errorf("%s\n%s is %s; steps run only under %s.", stepEngineFix, which,
+	if runtime = strings.TrimSpace(runtime); !slices.Contains(stepRuntimes, runtime) {
+		return fmt.Errorf("%s\nThe engine's default runtime is %s; steps run only under %s.", stepEngineFix,
 			accesskey.ShownValue(runtime, true), strings.Join(stepRuntimes, ", "))
 	}
 	e.stepEngineOK = true
