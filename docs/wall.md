@@ -1378,7 +1378,8 @@ run's image, which must have Docker, between sessions. Steps reach it at
    again, so no process keeps a token of the pulls.
 4. The window opens again and the relay starts again with another token, so no
    connection of the pulls stays.
-5. The daemon pulls the other images of `AppSpec.Pull`, with no credential. A registry
+5. The daemon pulls the other images of `AppSpec.Pull` with the unprivileged mark, as a
+   step does: no credential, but one with `steps: read` on a `GET` or `HEAD`. A registry
    that the run has no credential for cannot send the daemon to one that it has.
 6. `docker cp` copies `AppSpec.CopyDir` into `/workspace`, links as links. The app
    changes only this copy.
@@ -1389,7 +1390,9 @@ run's image, which must have Docker, between sessions. Steps reach it at
 What to know:
 
 - An app that listens on `127.0.0.1` alone does not start: listen on all addresses.
-- An image the app pulls later gets no credential: list it in `AppSpec.Pull`.
+- An image gets the run's credential only when it is in `AppSpec.Pull` and the
+  credential lists the image's registry host: `registry-1.docker.io` for a Docker Hub
+  name. An image the app pulls later gets none.
 - A step container has `qory-app` in `NO_PROXY` and `no_proxy` while the app runs.
 - `StartApp` is refused while a setup container runs. While the app runs, `Join`, a
   setup without `Unprivileged` and `SwitchImage` are refused: call `RemoveApp` first.

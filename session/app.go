@@ -53,7 +53,9 @@ type AppSpec struct {
 	// copied in, each a name as docker pull takes it, on any host the run's allow list
 	// allows. An image whose registry is on a host of the run's credentials is pulled
 	// first, with the run's credential for that registry; every other one after the
-	// window opens, with no credential, as an image the app pulls later.
+	// window opens, as an image the app pulls later: with no credential but one with
+	// steps: read on a GET or HEAD. A Docker Hub name's registry is
+	// registry-1.docker.io.
 	Pull []string
 	// Limits are the resources the app container may use, as SetupSpec.Limits are the
 	// setup container's.
@@ -166,8 +168,9 @@ var errAppTimeout = errors.New("the app's start ran past its time limit")
 // is on a host of the run's credentials while the relay's connections get them. With
 // such images, it stops the daemon and starts it again, so no process keeps a token of
 // the pulls. It opens the window and restarts the relay, so no connection of the pulls
-// stays. The daemon then pulls the other images of spec.Pull with no credential, so a
-// registry the run holds no credential for cannot send the daemon to one that it does.
+// stays. The daemon then pulls the other images of spec.Pull with the mark on, as a step
+// container's requests, so a registry the run holds no credential for cannot send the
+// daemon to one that it does.
 // Only then does StartApp copy spec.CopyDir into /workspace and start spec.Command as
 // the wall's user there. It returns once a
 // connection to spec.Port opens on the container's address on the inside network.
