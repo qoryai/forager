@@ -16,6 +16,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -239,6 +240,26 @@ func (m *Masker) addPair(f, put []byte) {
 		m.fold.Clear()
 		m.fold = nil
 	}
+}
+
+// Clone returns a new masker with copies of m's finds and puts, its shapes and its
+// count of AddSecret's values: a value added to the clone, and a Clear of it, leave m as
+// it is, and a value added to m later is not in the clone. A nil m gives a masker with
+// no find and no shape.
+func (m *Masker) Clone() *Masker {
+	c := &Masker{}
+	if m == nil {
+		return c
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	c.pairs = make([]pair, len(m.pairs))
+	for i, p := range m.pairs {
+		c.pairs[i] = pair{find: bytes.Clone(p.find), put: bytes.Clone(p.put)}
+	}
+	c.longest, c.secrets = m.longest, m.secrets
+	c.shapes, c.shapeLongest = slices.Clone(m.shapes), m.shapeLongest
+	return c
 }
 
 // Finds is the masker's finds, in the order they were added. The slices are the

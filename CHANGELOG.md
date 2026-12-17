@@ -474,6 +474,15 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Added
 
+- `StepSpec.Env`: the values of `Run.SetupEnv` that a step's command gets, `NAME=value`.
+  Before the step starts, `RunStep` refuses them as `Setup` refuses `SetupSpec.Env`, and
+  also refuses an entry that is not `NAME=value`, a value with a line break, a value that
+  is not UTF-8 text, and a value it cannot mask: more than 4096 bytes, or past
+  `mask.MaxSecrets` values. It masks each value that is not empty in the step's lines,
+  `StepResult.Output` and the error of `RunStep`, with the run's secrets, so a value
+  that contains one is masked whole.
+- `mask.Masker.Clone`: a copy of a masker's finds and shapes, to which values can be
+  added without changing the masker.
 - `Run.StartApp` and `Run.RemoveApp`, experimental: the app container, which runs the
   app of a pass in a run whose image has Docker, between sessions, at `qory-app:<port>`
   for the steps. Before the app's files are copied in, its daemon pulls the images of
@@ -2959,6 +2968,9 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Changed
 
+- `wall.Docker` writes a step's `Launch.Env` into the step's environment file after the
+  proxy and bundle variables, as for the setup container. Before, `Launch.Env` came
+  first.
 - The Docker wall starts the nested daemon only for a launch with `Launch.Nest`. A launch
   without it, in a run whose image has Docker, starts as the wall's user with `--cap-drop
   ALL`, no daemon store and its command as entry point, under the run's runtime. Before,

@@ -712,14 +712,27 @@ func (r *Run) removeSetupContainer(ctx context.Context, name string) error {
 
 // setupEnv is the part of the setup container's environment that comes after the
 // wall's variables, and of the app container's, who: QORY_RUN_API for a run with a
-// control plane, unless unprivileged is true, the run's placeholders,
-// then env, which [checkSetupEnv] checks first, without the access key's variables and
-// QORY_RUN_KEY. A
-// value is refused when it contains, in a form the run's masker replaces, the password
-// of one of the run's forwarders or of OpenSpec.EngineProxy: the run's masker gets the
-// engine proxy's password only in the image step, which comes after this check. A value
-// that contains a value of OpenSpec.Masker or a server's variable value is not refused.
+// control plane, unless unprivileged is true, the run's placeholders, then env as
+// [Run.checkedEnv] keeps it.
 func (r *Run) setupEnv(env []string, unprivileged bool, who string) ([]string, error) {
+	kept, err := r.checkedEnv(env, who)
+	if err != nil {
+		return nil, err
+	}
+	var runAPI []string
+	if r.answer.RunAPI != "" && !unprivileged {
+		runAPI = []string{EnvRunAPI + "=" + r.answer.RunAPI}
+	}
+	return slices.Concat(runAPI, placeholders(r.answer.Placeholders, keyed{}), kept), nil
+}
+
+// checkedEnv is env of who, the setup, the app or a step, which [checkSetupEnv] checks
+// first, without the access key's variables and QORY_RUN_KEY. A value is refused when
+// it contains, in a form the run's masker replaces, the password of one of the run's
+// forwarders or of OpenSpec.EngineProxy: the run's masker gets the engine proxy's
+// password only in the image step, which comes after this check. A value that contains
+// a value of OpenSpec.Masker or a server's variable value is not refused.
+func (r *Run) checkedEnv(env []string, who string) ([]string, error) {
 	if err := checkSetupEnv(env, r.answer.Placeholders, r.reserved, who); err != nil {
 		return nil, err
 	}
@@ -734,14 +747,10 @@ func (r *Run) setupEnv(env []string, unprivileged bool, who string) ([]string, e
 			return nil, fmt.Errorf("Leave the host proxy's URL out of the %s's variables: %s contains its password, which the %s container never gets.", who, accesskey.ShownName(name, false), who)
 		}
 	}
-	var runAPI []string
-	if r.answer.RunAPI != "" && !unprivileged {
-		runAPI = []string{EnvRunAPI + "=" + r.answer.RunAPI}
-	}
-	return slices.Concat(runAPI, placeholders(r.answer.Placeholders, keyed{}), kept), nil
+	return kept, nil
 }
 
-// checkSetupEnv refuses a variable of env of who, the setup or the app, by the rules
+// checkSetupEnv refuses a variable of env of who, the setup, the app or a step, by the rules
 // that hold for every session of a walled run, each text starting with the fix. A QORY_ name, in any case,
 // is [refusal.VariableReserved], QORY_RUN_ID, QORY_SESSION and QORY_RUN_SOCKET among
 // them; only QORY_RUN_SYSTEM and QORY_RUN_REPOSITORIES, the server's names a setup

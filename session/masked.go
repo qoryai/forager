@@ -6,17 +6,22 @@ import (
 	"github.com/qoryai/forager/mask"
 )
 
-// texts masks the strings of a session's events: the run's masker replaces the run's
-// secrets first, the forwarders' passwords, OpenSpec.Masker's values and the server's
-// variable values, apart from QORY_RUN_SYSTEM's and QORY_RUN_REPOSITORIES', then the
-// harness masker the harness's text. Either is nil for none.
+// texts masks the strings of a session's events: a step's masker first, a copy of the
+// run's masker with the values of the step's StepSpec.Env; then the run's masker, which
+// replaces the run's secrets, the forwarders' passwords, OpenSpec.Masker's values and
+// the server's variable values, apart from QORY_RUN_SYSTEM's and
+// QORY_RUN_REPOSITORIES'; then the harness masker the harness's text. Each is nil for
+// none.
 type texts struct {
+	step    *mask.Masker
 	secrets *mask.Masker
 	harness *mask.Harness
 }
 
-// replace is s with both maskers' finds replaced, the run's secrets first.
-func (t texts) replace(s string) string { return t.harness.Replace(t.secrets.Replace(s)) }
+// replace is s with the maskers' finds replaced, in the order of texts.
+func (t texts) replace(s string) string {
+	return t.harness.Replace(t.secrets.Replace(t.step.Replace(s)))
+}
 
 // maskedRecord is the data of an event mapped from an output or hook record with every
 // string masked by t, map keys included: a printed environment in a tool's result
@@ -24,7 +29,7 @@ func (t texts) replace(s string) string { return t.harness.Replace(t.secrets.Rep
 // harness. With neither masker it returns data. The record's maps are left as they
 // are; what changes is a copy.
 func maskedRecord(t texts, data map[string]any) map[string]any {
-	if t.secrets == nil && t.harness == nil || data == nil {
+	if t.step == nil && t.secrets == nil && t.harness == nil || data == nil {
 		return data
 	}
 	return maskedValue(t, data).(map[string]any)

@@ -78,12 +78,15 @@ func (e *dockerEnclosure) step() string { return e.base + "-step" }
 // runtime, as the wall's user with no capability and none to gain, with the launch's
 // mounts at their paths or their Targets, the working directory, with l.CA the bundle,
 // and the launch's limits; the helper is not mounted, since nothing in the step
-// container runs it. Its environment, through a file, is l.Env, the proxy variables, set
-// to the relay's address with no password, with [AppAlias] in NO_PROXY and no_proxy while
-// the app container may run, and, with l.CA, the variables that point at the bundle. It has no --rm, so UnwrapStep reads its exit before it removes it, and no
-// hook socket. With nested Docker it has no root, no daemon, no store volume and no IPv6
-// sysctl. It pins the engine's built-in seccomp profile. The entrypoint is l.Command.
-// Before anything starts, it refuses an engine on which a step could mount,
+// container runs it. Its environment, through a file only this user reads, is the proxy
+// variables, set to the relay's address with no password, with [AppAlias] in NO_PROXY
+// and no_proxy while the app container may run, with l.CA the variables that point at
+// the bundle, and then l.Env. An entry of l.Env that is not NAME=value, or whose value
+// holds a line break, is refused before docker create. It has no --rm, so UnwrapStep
+// reads its exit before it removes it, and no hook socket. With nested Docker it has no
+// root, no daemon, no store volume and no IPv6 sysctl. It pins the engine's built-in
+// seccomp profile. The entrypoint is l.Command. Before anything starts, it refuses an
+// engine on which a step could mount,
 // [dockerEnclosure.stepEngine], and a mount whose Target goes through a symbolic link in
 // the image, [dockerEnclosure.targetLinks], as Wrap does. It starts the relay and runs
 // the run's first use of the enclosure when neither ran, and binds the copies of
@@ -107,7 +110,7 @@ func (e *dockerEnclosure) WrapStep(ctx context.Context, l Launch) (Launch, error
 	if err != nil {
 		return Launch{}, err
 	}
-	env := append([]string(nil), l.Env...)
+	var env []string
 	proxy := link.ProxyEnv(relayURL(""))
 	if e.appUp {
 		// The step reaches the app container directly on the inside network: the
@@ -120,7 +123,9 @@ func (e *dockerEnclosure) WrapStep(ctx context.Context, l Launch) (Launch, error
 			env = append(env, n+"="+BundlePath)
 		}
 	}
-	envFile, err := e.envFile("step-env", env)
+	// envFile refuses a bare name of l.Env, which would give the step this machine's
+	// value of that name.
+	envFile, err := e.envFile("step-env", append(env, l.Env...))
 	if err != nil {
 		return Launch{}, err
 	}
