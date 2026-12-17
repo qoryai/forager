@@ -25,8 +25,8 @@ import (
 
 // stepWall is a setupWall whose enclosure runs step containers: WrapStep notes its
 // launch and returns wrapErr, or a launch that runs the step's command on this machine
-// with the launch's variables through [fakeStep], until the command ends or UnwrapStep creates the step's stop file,
-// which kills its process group.
+// with the launch's variables through [fakeStep], until the command ends or UnwrapStep
+// creates the step's stop file, which kills its process group.
 // UnwrapStep returns exit and unwrapErr, Kept returns kept, and Unwrap removes nothing.
 type stepWall struct {
 	setupWall
@@ -1441,9 +1441,11 @@ func TestAStepWithVariablesWhoseWrapFails(t *testing.T) {
 	}
 }
 
-// TestRunStepRefusesItsVariables pins the checks of StepSpec.Env, which are Setup's:
-// a QORY_ name, a name of denied-variables.json, a value for one of the run's
-// placeholders, and a value too long to mask are refused before the step starts.
+// TestRunStepRefusesItsVariables pins the checks of StepSpec.Env before the step starts:
+// Setup's, a QORY_ name, a name of denied-variables.json and a value for one of the
+// run's placeholders, and the step's, an entry with no =, a name that is not a
+// variable's, a value with a line break, a value that is not UTF-8 text and a value too
+// long to mask. No text has the value.
 func TestRunStepRefusesItsVariables(t *testing.T) {
 	ctx := context.Background()
 	sp, g := specGateway(t, "FAKE_EXIT=0")
@@ -1464,11 +1466,15 @@ func TestRunStepRefusesItsVariables(t *testing.T) {
 		{"QORY_EXAMPLE=x", "Leave QORY_EXAMPLE out of the step's variables: the QORY_ names are Forager's."},
 		{"LD_PRELOAD=/x", "Leave LD_PRELOAD out of the step's variables: denied-variables.json lists it."},
 		{"TOOL_TOKEN=x", "Leave TOOL_TOKEN out of the step's variables: the run's placeholder takes its place."},
-		{"LONG_VALUE=" + strings.Repeat("v", 4097), "Leave LONG_VALUE out of the step's variables: its value cannot be masked ("},
+		{"LONG_VALUE=" + strings.Repeat("v", 4097), "Leave LONG_VALUE out of the step's variables: its value has over 4096 bytes to mask."},
+		{"NoEqualsSign" + stepValue, "Write entry 2 of the step's variables as NAME=value."},
+		{"1X=" + stepValue, `Rename "1X" in the step's variables: it is not a variable's name.`},
+		{"PEM_KEY=" + stepValue + "\nline two", "Leave PEM_KEY out of the step's variables: its value has a line break."},
+		{"BINARY=" + stepValue + "\xff", "Leave BINARY out of the step's variables: its value is not UTF-8 text."},
 	} {
 		_, err := r.RunStep(ctx, session.StepSpec{Name: "demo", Command: []string{"true"}, Dir: sp.Dir, Env: []string{"DEMO_LANG=en", c.env}})
-		if err == nil || !strings.HasPrefix(err.Error(), c.want) {
-			t.Errorf("%.20s: %v, want %q", c.env, err, c.want)
+		if err == nil || err.Error() != c.want {
+			t.Errorf("%.20q: %v, want %q", c.env, err, c.want)
 		}
 	}
 	if w.started() != 0 {
@@ -1476,5 +1482,69 @@ func TestRunStepRefusesItsVariables(t *testing.T) {
 	}
 	if started := ofType(events(t, &session.Result{Dir: r.Dir()}), event.StepStarted); len(started) != 0 {
 		t.Errorf("a refused step wrote %d steps", len(started))
+	}
+}
+
+// TestRunStepMasksAValueThatHoldsARunSecretWhole pins a value of StepSpec.Env that
+// contains a server's variable value, a URL with it as the password: the step's line and
+// Output have one *** in place of the URL, and the server's value alone is *** too.
+func TestRunStepMasksAValueThatHoldsARunSecretWhole(t *testing.T) {
+	const secret = "RunSecret12345"
+	login := "https://demo:" + secret + "@login.example.com"
+	sp, g := specGateway(t, "FAKE_EXIT=0")
+	g.OnRun(func(req server.LinkRunRequest) linktest.Reply {
+		a := linktest.RunAnswer(req)
+		a["variables"] = map[string]any{"EXAMPLE_SERVER": map[string]any{"value": secret}}
+		return linktest.Reply{Status: 200, Body: a}
+	})
+	w := newStepWall(t)
+	w.exit = wall.StepExit{Started: true}
+	sp.Wall, sp.Image = w, "example.com/agent:1"
+	sp.RunID = event.NewRunID()
+	ctx := context.Background()
+	r, err := session.Open(ctx, opened(sp))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { r.Close(ctx, session.Outcome{State: event.StateSucceeded}) })
+	script := `echo "url $DEMO_LOGIN_URL"; echo "alone ` + secret + `"`
+	res, err := r.RunStep(ctx, session.StepSpec{Name: "demo", Command: []string{"/bin/sh", "-c", script}, Dir: sp.Dir, Env: []string{"DEMO_LOGIN_URL=" + login}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out := string(res.Output); out != "url ***\nalone ***\n" {
+		t.Errorf("Output %q", out)
+	}
+	lines := stepOrder(events(t, &session.Result{Dir: r.Dir()}))
+	for _, want := range []string{"log <nil> 1 url ***", "log <nil> 1 alone ***"} {
+		if !slices.Contains(lines, want) {
+			t.Errorf("the record has no %q:\n%q", want, lines)
+		}
+	}
+}
+
+// TestRunStepRefusesAHostProxyPassword pins a value of StepSpec.Env that contains the
+// password of OpenSpec.EngineProxy in a proxy URL: it is refused before the step starts,
+// with the line of a host proxy's URL, as Setup refuses it.
+func TestRunStepRefusesAHostProxyPassword(t *testing.T) {
+	sp, g := specGateway(t, "FAKE_EXIT=0")
+	hasRunAPI(g)
+	w := newStepWall(t)
+	sp.Wall, sp.Image = w, "example.com/agent:1"
+	sp.RunID = event.NewRunID()
+	sp.EngineProxy = &session.EngineProxy{Addr: engineProxyAddr, Password: enginePassword}
+	ctx := context.Background()
+	r, err := session.Open(ctx, opened(sp))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { r.Close(ctx, session.Outcome{State: event.StateSucceeded}) })
+	_, err = r.RunStep(ctx, session.StepSpec{Name: "demo", Command: []string{"true"}, Dir: sp.Dir, Env: []string{"APP_URL=http://qory:" + enginePassword + "@" + engineProxyAddr}})
+	want := "Leave the host proxy's URL out of the step's variables: APP_URL contains its password, which the step container never gets."
+	if err == nil || err.Error() != want {
+		t.Errorf("got %v\nwant %s", err, want)
+	}
+	if w.started() != 0 || len(ofType(events(t, &session.Result{Dir: r.Dir()}), event.StepStarted)) != 0 {
+		t.Errorf("a refused step started %d step containers, with steps", w.started())
 	}
 }

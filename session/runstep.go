@@ -8,9 +8,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/qoryai/forager/accesskey"
 	"github.com/qoryai/forager/event"
@@ -89,10 +91,14 @@ type StepSpec struct {
 	// refused either way. RunStep does not bind it: list it in Mounts for the step.
 	HarnessHome string
 	// Env is the caller's pick of [Run.SetupEnv]'s values that the step's command gets,
-	// NAME=value. RunStep refuses it as Setup refuses SetupSpec.Env, before the step
-	// starts. It masks every value that is not empty in the step's lines, Output, failure
-	// lines and error, after the run's secrets and before a hidden harness's text. It does
-	// not mask the files that the step writes into Dir or Mounts.
+	// NAME=value. Before the step starts, RunStep refuses it as Setup refuses
+	// SetupSpec.Env, and also refuses an entry that is not NAME=value, a value with a
+	// line break, a value that is not UTF-8 text, and a value it cannot mask: one of more
+	// than 4096 bytes, or one past mask.MaxSecrets values in the run's masker. RunStep
+	// masks every value that is not empty in the step's lines, Output, failure lines and
+	// error, together with the run's secrets, so a value that contains one is masked
+	// whole, and before a hidden harness's text. It does not mask the files that the step
+	// writes into Dir or Mounts.
 	Env []string
 }
 
@@ -155,7 +161,9 @@ type runningStep struct {
 // RunStep writes one step, numbered on from the run's last step, of kind
 // event.StepContainer, with the run's masker applied to spec.Name, the command's output
 // as its lines on stdout and stderr, and its exit status. The values of spec.Env are
-// masked in the lines, the result's Output and the error, after the run's secrets. In a
+// masked in the lines, the result's Output and the error, together with the run's
+// secrets: by a copy of the run's masker that has them too, then by the run's masker,
+// for a value a reload adds during the step. In a
 // run with a hidden harness, the text of spec.HarnessHome's files is masked there too,
 // after the values of spec.Env; an error of reading the files is
 // returned before the step. It ends succeeded for exit
@@ -196,12 +204,13 @@ type runningStep struct {
 // run's masker replaces the run's secrets in the error, as in Open's.
 func (r *Run) RunStep(ctx context.Context, spec StepSpec) (res *StepResult, err error) {
 	// hidden masks the text of a hidden harness, once RunStep read its files; nil until
-	// then, and for a harness not hidden. values masks the values of spec.Env, once they
-	// passed their checks; nil until then. It is cleared once the error is masked.
+	// then, and for a harness not hidden. values is a copy of the run's masker with the
+	// values of spec.Env added, once they passed their checks; nil until then. It is
+	// cleared once the error is masked.
 	var hidden *mask.Harness
 	var values *mask.Masker
 	defer func() {
-		err = maskErrorBy(texts{secrets: r.masker, env: values, harness: hidden}.replace, err)
+		err = maskErrorBy(texts{step: values, secrets: r.masker, harness: hidden}.replace, err)
 		if values != nil {
 			values.Clear()
 		}
@@ -252,18 +261,26 @@ func (r *Run) RunStep(ctx context.Context, spec StepSpec) (res *StepResult, err 
 	case r.byReference && r.imageStep == 0:
 		return nil, errors.New("Call FetchImage before the step: the run's image is not on this machine yet.")
 	}
+	if err := checkStepEnv(spec.Env); err != nil {
+		return nil, err
+	}
 	env, err := r.checkedEnv(spec.Env, "step")
 	if err != nil {
 		return nil, err
 	}
-	values = &mask.Masker{}
+	// One masker holds the run's finds and the step's values, so a value that contains
+	// a run secret is masked whole, and a short value does not cut a run secret.
+	values = r.masker.Clone()
 	for _, kv := range env {
 		name, value, _ := strings.Cut(kv, "=")
+		if len(value) > mask.MaxSecretSize {
+			return nil, fmt.Errorf("Leave %s out of the step's variables: its value has over %d bytes to mask.", accesskey.ShownName(name, false), mask.MaxSecretSize)
+		}
 		b := []byte(value)
 		err := values.AddSecret(b)
 		clear(b)
 		if err != nil {
-			return nil, fmt.Errorf("Leave %s out of the step's variables: its value cannot be masked (%v).", accesskey.ShownName(name, false), err)
+			return nil, fmt.Errorf("Leave %s out of the step's variables: the run masks %d values already.", accesskey.ShownName(name, false), mask.MaxSecrets)
 		}
 	}
 	stepper, ok := r.enclosure.(wall.StepWrapper)
@@ -566,22 +583,45 @@ func (r *Run) keptError() error {
 	return errors.New("Close the run: a container of the run could not be removed and may still run.")
 }
 
-// stepFailure writes err's failure line as a line of the step on stderr, with the run's
-// secrets, then the values of env and then, when hidden is not nil, the harness's text
-// replaced.
-func (r *Run) stepFailure(step int, err error, env *mask.Masker, hidden *mask.Harness) {
-	if hidden == nil && env.Empty() {
+// stepEnvName is the shape of a variable's name in StepSpec.Env.
+var stepEnvName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// checkStepEnv refuses an entry of StepSpec.Env that the step container's environment
+// file cannot hold as it is: one with no =, by its place in env, since it may be a
+// value; one whose name is not a variable's name; a value with a line break; and a value
+// that is not UTF-8 text. No text has a value.
+func checkStepEnv(env []string) error {
+	for i, kv := range env {
+		name, value, ok := strings.Cut(kv, "=")
+		switch {
+		case !ok:
+			return fmt.Errorf("Write entry %d of the step's variables as NAME=value.", i+1)
+		case !stepEnvName.MatchString(name):
+			return fmt.Errorf("Rename %s in the step's variables: it is not a variable's name.", accesskey.ShownName(name, true))
+		case strings.ContainsAny(value, "\n\r"):
+			return fmt.Errorf("Leave %s out of the step's variables: its value has a line break.", accesskey.ShownName(name, false))
+		case !utf8.ValidString(value):
+			return fmt.Errorf("Leave %s out of the step's variables: its value is not UTF-8 text.", accesskey.ShownName(name, false))
+		}
+	}
+	return nil
+}
+
+// stepFailure writes err's failure line as a line of the step on stderr, with the step's
+// masker, the run's masker and then, when hidden is not nil, the harness's text replaced.
+func (r *Run) stepFailure(step int, err error, values *mask.Masker, hidden *mask.Harness) {
+	if hidden == nil && values.Empty() {
 		r.writeLog("stderr", 0, step, failureLine(err))
 		return
 	}
-	r.writeMasked("stderr", 0, step, []byte(texts{secrets: r.masker, env: env, harness: hidden}.replace(string(failureLine(err)))))
+	r.writeMasked("stderr", 0, step, []byte(texts{step: values, secrets: r.masker, harness: hidden}.replace(string(failureLine(err)))))
 }
 
-// stepLines is what writes one stream of the step's output: through the run's masker,
-// once, then through env's writer when env is not empty, then through hidden's writer
-// when hidden is not nil, then into the step's log lines and into out, which both
-// streams share.
-func (r *Run) stepLines(stream string, step int, out io.Writer, env *mask.Masker, hidden *mask.Harness) *stepStream {
+// stepLines is what writes one stream of the step's output: through values, the step's
+// masker, when it is not empty, then through the run's masker, for a value a reload adds
+// during the step, then through hidden's writer when hidden is not nil, then into the
+// step's log lines and into out, which both streams share.
+func (r *Run) stepLines(stream string, step int, out io.Writer, values *mask.Masker, hidden *mask.Harness) *stepStream {
 	masker := r.masker
 	if masker.Empty() {
 		masker = nil
@@ -593,11 +633,12 @@ func (r *Run) stepLines(stream string, step int, out io.Writer, env *mask.Masker
 		s.harness = hidden.Writer(next)
 		next = s.harness
 	}
-	if !env.Empty() {
-		s.env = mask.NewWriter(next, env)
-		next = s.env
-	}
 	s.masked = mask.NewWriter(next, masker)
+	s.first = s.masked
+	if !values.Empty() {
+		s.step = mask.NewWriter(s.masked, values)
+		s.first = s.step
+	}
 	return s
 }
 
@@ -605,19 +646,22 @@ func (r *Run) stepLines(stream string, step int, out io.Writer, env *mask.Masker
 type stepStream struct {
 	chunks  *chunk.Writer
 	harness *mask.HarnessWriter
-	env     *mask.Writer
 	masked  *mask.Writer
+	// step is the writer of the step's masker, nil without one; first is the writer the
+	// stream's bytes go to first: step, else masked.
+	step  *mask.Writer
+	first *mask.Writer
 }
 
-func (s *stepStream) Write(p []byte) (int, error) { return s.masked.Write(p) }
+func (s *stepStream) Write(p []byte) (int, error) { return s.first.Write(p) }
 
-// flush writes what the run's masker, then the step's values' masker, then the harness
-// writer, then the chunks hold back, once the stream ended.
+// flush writes what the step's masker, then the run's masker, then the harness writer,
+// then the chunks hold back, once the stream ended.
 func (s *stepStream) flush() {
-	s.masked.Flush()
-	if s.env != nil {
-		s.env.Flush()
+	if s.step != nil {
+		s.step.Flush()
 	}
+	s.masked.Flush()
 	if s.harness != nil {
 		s.harness.Flush()
 	}

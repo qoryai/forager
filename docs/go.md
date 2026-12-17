@@ -644,16 +644,20 @@ not have comes in a read-only mount of `Mounts`. `Image` is empty or the run's i
 its name or reference: the node's policy sets the image, so any other is refused. Its environment
 has the relay's proxy variables, the bundle's variables and then `Env`: no placeholder
 and no `QORY_RUN_API`. It has no nested Docker daemon and no hook socket.
-
-Set `Env` to the values of `Run.SetupEnv` that the step's command needs, `NAME=value`.
-`RunStep` refuses them as `Setup` refuses `SetupSpec.Env`, with "step" in place of
-"setup", before the step starts, and refuses a value of more than 4096 bytes. It masks
-each value that is not empty, a short one too, with `***` in the step's lines, `Output`
-and error, after the run's secrets. It does not mask the files that the step writes. The
-Docker wall writes the values into the step's environment file, which only the user
-running Forager reads, as for the setup container, and puts none on a command line.
 The Docker wall pins the engine's built-in seccomp profile on it and refuses a step on an
 engine where a step could mount ([the wall's docs](wall.md#step-containers-and-the-engine)).
+
+Set `Env` to the values of `Run.SetupEnv` that the step's command needs, `NAME=value`.
+Before the step starts, `RunStep` refuses them as `Setup` refuses `SetupSpec.Env`, with
+"step" in place of "setup". It also refuses an entry that is not `NAME=value`, a value
+with a line break, a value that is not UTF-8 text, and a value that it cannot mask: one
+of more than 4096 bytes, or one past `mask.MaxSecrets` values in the run's masker. It
+masks each value that is not empty, a short one too, with `***` in the step's lines,
+`Output` and error, with the same masker as the run's secrets, so a value that contains
+a run secret, such as a URL with a password, is one `***`. It does not mask the files
+that the step writes. The Docker wall writes the values into the step's environment
+file, which only the user running Forager reads, as for the setup container, and puts
+none on a command line.
 
 A step runs under the engine's default runtime, never under the run's, also in a run
 with nested Docker: a runtime such as `sysbox-runc` lets a process mount, so a step

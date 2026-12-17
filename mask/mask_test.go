@@ -92,6 +92,47 @@ func TestClearOverwritesEveryFind(t *testing.T) {
 	}
 }
 
+// TestCloneCopiesTheFinds pins Clone: the clone masks m's values and its shapes, a value
+// that contains one of m's values is masked whole once added to the clone, and a value
+// added to the clone, or a Clear of the clone, leaves m as it is; a value added to m
+// later is not in the clone.
+func TestCloneCopiesTheFinds(t *testing.T) {
+	const secret, url = "RunSecret12345", "https://demo:RunSecret12345@login.example.com"
+	m := mask.New()
+	if err := m.AddSecret([]byte(secret)); err != nil {
+		t.Fatal(err)
+	}
+	c := m.Clone()
+	if err := c.AddSecret([]byte(url)); err != nil {
+		t.Fatal(err)
+	}
+	if got := c.Replace("go to " + url); got != "go to ***" {
+		t.Errorf("the clone: %q", got)
+	}
+	if got := m.Replace(url); got != "https://demo:***@login.example.com" {
+		t.Errorf("m after the clone's AddSecret: %q", got)
+	}
+	if err := m.AddSecret([]byte("LaterSecret6789")); err != nil {
+		t.Fatal(err)
+	}
+	if got := c.Replace("LaterSecret6789"); got != "LaterSecret6789" {
+		t.Errorf("the clone has m's later value: %q", got)
+	}
+	c.Clear()
+	if got := m.Replace(secret); got != "***" {
+		t.Errorf("m after the clone's Clear: %q", got)
+	}
+	if c.Empty() || c.Replace(secret) != secret {
+		t.Errorf("the clone after Clear: empty %v, %q", c.Empty(), c.Replace(secret))
+	}
+	if n := mask.New().Clone(); n.Empty() {
+		t.Error("a clone of New has no shapes")
+	}
+	if n := (*mask.Masker)(nil).Clone(); !n.Empty() {
+		t.Error("a clone of nil is not empty")
+	}
+}
+
 // TestAProxyPasswordIsMaskedAsAURLPrintsIt pins a proxy password with the bytes a URL
 // escapes, @ / : % ? and #: as it is, in a proxy URL's userinfo, by url.QueryEscape, by
 // url.PathEscape and percent-encoded, each form is the placeholder, in Replace and in a
