@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -781,6 +782,73 @@ func TestNestFilterHoldsTheWait(t *testing.T) {
 		case target := <-started:
 			t.Errorf("%s: handed back %s twice", c.id, target)
 		case <-time.After(20 * time.Millisecond):
+		}
+	}
+}
+
+// TestNestFilterStopsWhatStillRuns pins the filter's end: it stops every container that
+// still runs, with nestStopTime, and returns only once the binds of every container it
+// made binds for are handed back, also when the daemon does not answer a stop.
+func TestNestFilterStopsWhatStillRuns(t *testing.T) {
+	for _, hang := range []bool{false, true} {
+		dir, err := os.MkdirTemp("/tmp", "qory-filter-")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { os.RemoveAll(dir) })
+		daemonSocket := filepath.Join(dir, "d.sock")
+		var mu sync.Mutex
+		var stops []string
+		unblock := make(chan struct{})
+		daemon := http.NewServeMux()
+		daemon.HandleFunc("GET /containers/json", func(w http.ResponseWriter, r *http.Request) {
+			io.WriteString(w, `[{"Id":"abc"},{"Id":"nobinds"}]`)
+		})
+		daemon.HandleFunc("POST /containers/{id}/stop", func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			stops = append(stops, r.PathValue("id")+" t="+r.URL.Query().Get("t"))
+			mu.Unlock()
+			if hang {
+				<-unblock
+			}
+			w.WriteHeader(http.StatusNoContent)
+		})
+		dl, err := net.Listen("unix", daemonSocket)
+		if err != nil {
+			t.Fatal(err)
+		}
+		go http.Serve(dl, daemon)
+		t.Cleanup(func() { close(unblock); dl.Close() })
+
+		h := &handBacks{}
+		f := &nestFilter{dir: "/workspace", bind: (&fakeBinds{}).bind, handBack: h.handBack}
+		createIn(t, f, "abc", "app")
+		f.started("abc")
+		createIn(t, f, "done", "data")
+		f.started("done")
+		if done := f.ended("done"); done != nil {
+			<-done
+		}
+		h.take()
+
+		finished := make(chan struct{})
+		go func() {
+			f.stopAll(daemonClient(daemonSocket, 300*time.Millisecond), log.New(io.Discard, "", 0))
+			close(finished)
+		}()
+		select {
+		case <-finished:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("hang %v: stopAll did not return", hang)
+		}
+		mu.Lock()
+		slices.Sort(stops)
+		if got, want := strings.Join(stops, ", "), "abc t=3, nobinds t=3"; got != want {
+			t.Errorf("hang %v: stopped %s, want %s", hang, got, want)
+		}
+		mu.Unlock()
+		if got := h.take(); got != "app-rw skip " {
+			t.Errorf("hang %v: handed back %q, want the bind of app alone", hang, got)
 		}
 	}
 }

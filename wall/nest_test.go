@@ -436,3 +436,16 @@ func TestNestSetsOneDockerConfigForTheAgent(t *testing.T) {
 		}
 	}
 }
+
+// TestNestExitsWithTheLaunchsStatus pins the status nest exits with: the launch's exit
+// code, or 128 and the signal that ended it.
+func TestNestExitsWithTheLaunchsStatus(t *testing.T) {
+	for _, c := range []struct {
+		ws   syscall.WaitStatus
+		want int
+	}{{0, 0}, {3 << 8, 3}, {syscall.WaitStatus(syscall.SIGTERM), 143}, {syscall.WaitStatus(syscall.SIGKILL), 137}} {
+		if got := nestExitCode(c.ws); got != c.want {
+			t.Errorf("%#x: exits %d, want %d", uint32(c.ws), got, c.want)
+		}
+	}
+}

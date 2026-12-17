@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -191,7 +192,10 @@ echo "check mounts ` + p + `: $(grep -c ' ` + p + `/hooks.json ' /proc/self/moun
 // a missing folder, which is created as the agent's. It then has containers write in a
 // folder of the working folder as root and as uid 999, a link to / included, and
 // requires that, as soon as docker run returns, every entry there is the agent's, that
-// what the links point to is unchanged, and that the agent deletes the folder.
+// what the links point to is unchanged, and that the agent deletes the folder. Last, a
+// container started with docker run -d writes as root in a folder of the working folder
+// and still runs when the session ends: on this machine everything it wrote is then the
+// agent's, as a file the agent wrote there is.
 func filterPassesNormalUse(t *testing.T, command, helper, image, rt string) {
 	dir := t.TempDir()
 	if err := os.Chmod(dir, 0o777); err != nil {
@@ -215,6 +219,9 @@ echo "agent: $(id -u):$(id -g)"
 find "$W/own" -exec stat -c 'owner %u:%g %n' {} \;
 echo "targets: $(stat -c '%u:%g' /) $(stat -c '%u:%g' /etc)"
 rm -rf "$W/own" && echo deleted`, "deleted\n"},
+		{"a container left running", `mkdir "$W/left" && echo agent > "$W/left/by-agent" &&
+docker run -d --network none -v "$W/left":/d walltest-inner sh -c 'mkdir /d/sub && echo r > /d/sub/f && echo r > /d/root-file && sleep 600' >/dev/null &&
+for i in $(seq 50); do [ -e "$W/left/root-file" ] && break; sleep 0.2; done && stat -c 'running, root-file of %u' "$W/left/root-file"`, "running, root-file of 0\n"},
 	}
 	got, _ := runFilterCases(t, command, helper, image, rt, dir, []wall.Mount{{Path: dir}}, cases, "")
 	for _, c := range cases {
@@ -242,5 +249,19 @@ rm -rf "$W/own" && echo deleted`, "deleted\n"},
 	}
 	if _, err := os.Stat(filepath.Join(dir, "own")); !os.IsNotExist(err) {
 		t.Errorf("the folder the containers wrote in is still on this machine: %v", err)
+	}
+	owner := func(name string) string {
+		info, err := os.Lstat(filepath.Join(dir, "left", name))
+		if err != nil {
+			return err.Error()
+		}
+		st := info.Sys().(*syscall.Stat_t)
+		return fmt.Sprintf("%d:%d", st.Uid, st.Gid)
+	}
+	agentOwner := owner("by-agent")
+	for _, name := range []string{"sub", "sub/f", "root-file"} {
+		if got := owner(name); got != agentOwner {
+			t.Errorf("left/%s, written by a container that ran when the session ended, is %s on this machine, not the agent's %s", name, got, agentOwner)
+		}
 	}
 }

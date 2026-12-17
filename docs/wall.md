@@ -1397,8 +1397,11 @@ and group every entry in its binds that another user or group owns, such as file
 written as root or copied in with `docker cp`, so the agent can change and delete them
 once `docker run` returns. It leaves out what a container that still runs binds or
 takes with `--volumes-from`, such as a database's folder, until the last container that
-uses it ends. A container that still runs when
-the session ends is not handed back.
+uses it ends. When the launch ends, the filter stops the containers that still run,
+such as after `docker compose up -d`, each with 3 seconds before the daemon kills it,
+and hands back their binds before the agent's container exits. The launch and this
+hand-back share the session's stop time, 10 seconds by default; what the wall removes
+after it, with `docker rm --force`, is not handed back.
 
 ## The details
 

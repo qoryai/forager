@@ -8401,9 +8401,14 @@ and enters no other mount. It leaves out what a container that still runs binds 
 with `--volumes-from`, which is handed back when the last container that uses it ends,
 so a database that another container runs keeps its files. The answer to the agent's
 wait for the container, which `docker run` sends, comes after this hand-back, so the
-agent can change and delete those entries once `docker run` returns. A container that
-still runs when the session ends is not handed back. gVisor breaks the list: its daemon
-inside starts only with every capability added.
+agent can change and delete those entries once `docker run` returns. When the launch
+ends, the filter stops the containers that still run, each with 3 seconds before the
+daemon kills it, and hands back their binds before the agent's container exits: `nest`
+stays the launch's parent, as the enclosure's root, passes on the signals docker-init
+passes on, and exits with the launch's status after the hand-back. The launch and this
+hand-back share the session's stop time; what the wall removes after it, with
+`docker rm --force`, is not handed back. gVisor breaks the list: its daemon inside
+starts only with every capability added.
 
 **One conformance suite**, the `e2e` package, checks the list from inside the
 enclosure with a real session behind the adapter, and an adapter ships when the suite

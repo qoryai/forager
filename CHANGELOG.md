@@ -1806,7 +1806,10 @@ release may change what an existing document does, and says so under Upgrading.
   its binds that another user or group owns, a link itself and never what it points
   to, before it passes on the answer to the agent's wait for the container. It leaves
   out what a container that still runs binds or takes with `--volumes-from` until the
-  last such container ends.
+  last such container ends. When the launch ends, the filter stops the containers that
+  still run, each with 3 seconds before the daemon kills it, and hands back their binds
+  before the agent's container exits: `wall.Nest` stays the launch's parent, as the
+  enclosure's root, and exits with the launch's status after the hand-back.
 - `denied-variables.json` lists `IS_SANDBOX` and `CLAUDE_CODE_BUBBLEWRAP`: either one
   lets Claude Code started as root run in its `bypassPermissions` mode, which asks
   before no tool call. A value of the server's, the run's, the machine's or the

@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -21,8 +22,9 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// nest starts the daemon and the filter, filter the command line that runs it, and
-// becomes the agent: see [Nest].
+// nest starts the daemon and the filter, filter the command line that runs it, and then
+// the launch as the agent, and exits with the launch's status once the filter handed back
+// what the containers the agent left running wrote: see [Nest].
 func nest(user string, argv, filter []string) error {
 	uidMap, err := os.ReadFile("/proc/self/uid_map")
 	if err != nil {
@@ -84,8 +86,12 @@ func nest(user string, argv, filter []string) error {
 	if err != nil {
 		return fmt.Errorf("nest: the filter: %w", err)
 	}
-	exited := make(chan error, 2)
-	go func() { exited <- fmt.Errorf("the filter exited: %v", filterCmd.Wait()) }()
+	exited, filterDone := make(chan error, 2), make(chan struct{})
+	go func() {
+		err := filterCmd.Wait()
+		close(filterDone)
+		exited <- fmt.Errorf("the filter exited: %v", err)
+	}()
 
 	daemon := exec.Command(dockerd, "--host=unix://"+nestDaemonSocket, "--config-file="+nestDaemonConfig)
 	daemon.Dir, daemon.Stdout, daemon.Stderr = "/", log, log
@@ -118,41 +124,88 @@ func nest(user string, argv, filter []string) error {
 		return err
 	}
 
-	// Capabilities belong to a thread: the bounding set is dropped on the thread that
-	// executes the launch. Changing the user drops the permitted and effective sets, on
-	// every thread; the inheritable and ambient sets are cleared after it.
-	runtime.LockOSThread()
-	last := 63
-	if b, err := os.ReadFile("/proc/sys/kernel/cap_last_cap"); err == nil {
-		if n, err := strconv.Atoi(strings.TrimSpace(string(b))); err == nil {
-			last = n
+	launch := &exec.Cmd{Path: command, Args: argv, Env: env, Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr}
+	// The launch runs in a separate process group, as docker-init starts it. On a
+	// terminal whose foreground group is nest's, that group becomes the launch's: the
+	// terminal's signals reach the launch alone, and the ones docker-init passes on reach
+	// it through nest, once each.
+	launch.SysProcAttr = &syscall.SysProcAttr{
+		Credential: &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid), Groups: []uint32{uint32(gid)}},
+		Setpgid:    true,
+	}
+	if pgrp, err := unix.IoctlGetInt(0, unix.TIOCGPGRP); err == nil && pgrp == syscall.Getpgrp() {
+		launch.SysProcAttr.Foreground, launch.SysProcAttr.Ctty = true, 0
+	}
+	signals := make(chan os.Signal, 32)
+	for _, sig := range nestForwarded {
+		if !signal.Ignored(sig) {
+			signal.Notify(signals, sig)
 		}
 	}
-	for c := 0; c <= last; c++ {
-		if err := unix.Prctl(unix.PR_CAPBSET_DROP, uintptr(c), 0, 0, 0); err != nil && !errors.Is(err, unix.EINVAL) {
-			return fmt.Errorf("nest: dropping capability %d: %w", c, err)
+	if err := nestStart(launch); err != nil {
+		return fmt.Errorf("nest: start %s: %w", accesskey.ShownValue(command, false), err)
+	}
+	waited := make(chan struct{})
+	go func() {
+		launch.Wait()
+		close(waited)
+	}()
+	for ended := false; !ended; {
+		select {
+		case sig := <-signals:
+			launch.Process.Signal(sig)
+		case <-waited:
+			ended = true
 		}
 	}
-	if err := syscall.Setgroups([]int{gid}); err != nil {
-		return fmt.Errorf("nest: setgroups: %w", err)
-	}
-	if err := syscall.Setgid(gid); err != nil {
-		return fmt.Errorf("nest: setgid: %w", err)
-	}
-	if err := syscall.Setuid(uid); err != nil {
-		return fmt.Errorf("nest: setuid: %w", err)
-	}
-	// Changing the user clears the permitted, effective and ambient sets, not the
-	// inheritable one: it is cleared here, and the ambient set with it, on the thread
-	// that executes the launch.
-	var none [2]unix.CapUserData
-	if err := unix.Capset(&unix.CapUserHeader{Version: unix.LINUX_CAPABILITY_VERSION_3}, &none[0]); err != nil {
-		return fmt.Errorf("nest: clearing the inheritable capabilities: %w", err)
-	}
-	if err := unix.Prctl(unix.PR_CAP_AMBIENT, unix.PR_CAP_AMBIENT_CLEAR_ALL, 0, 0, 0); err != nil && !errors.Is(err, unix.EINVAL) {
-		return fmt.Errorf("nest: clearing the ambient capabilities: %w", err)
-	}
-	return fmt.Errorf("nest: exec %s: %w", accesskey.ShownValue(command, false), syscall.Exec(command, argv, env))
+	// The containers the agent left running are stopped, and their binds handed back,
+	// before the enclosure ends: the filter does it on SIGTERM and then exits.
+	filterCmd.Process.Signal(syscall.SIGTERM)
+	<-filterDone
+	os.Exit(nestExitCode(launch.ProcessState.Sys().(syscall.WaitStatus)))
+	return nil
+}
+
+// nestStart starts the launch, whose SysProcAttr sets the agent's user, with no
+// capability. The bounding set belongs to a thread, and a child gets the sets of the
+// thread that forks it: the launch is forked from a thread whose bounding, inheritable and
+// ambient sets are cleared, and Go runs nothing more on that thread. Changing the user,
+// in the child, clears the permitted, effective and ambient sets. nest's other threads
+// keep their capabilities.
+func nestStart(launch *exec.Cmd) error {
+	started := make(chan error, 1)
+	go func() {
+		// The goroutine ends locked to its thread, so Go ends the thread, or parks it for
+		// good when it is the main thread.
+		runtime.LockOSThread()
+		started <- func() error {
+			last := 63
+			if b, err := os.ReadFile("/proc/sys/kernel/cap_last_cap"); err == nil {
+				if n, err := strconv.Atoi(strings.TrimSpace(string(b))); err == nil {
+					last = n
+				}
+			}
+			for c := 0; c <= last; c++ {
+				if err := unix.Prctl(unix.PR_CAPBSET_DROP, uintptr(c), 0, 0, 0); err != nil && !errors.Is(err, unix.EINVAL) {
+					return fmt.Errorf("dropping capability %d: %w", c, err)
+				}
+			}
+			header := unix.CapUserHeader{Version: unix.LINUX_CAPABILITY_VERSION_3}
+			var sets [2]unix.CapUserData
+			if err := unix.Capget(&header, &sets[0]); err != nil {
+				return fmt.Errorf("reading the capabilities: %w", err)
+			}
+			sets[0].Inheritable, sets[1].Inheritable = 0, 0
+			if err := unix.Capset(&header, &sets[0]); err != nil {
+				return fmt.Errorf("clearing the inheritable capabilities: %w", err)
+			}
+			if err := unix.Prctl(unix.PR_CAP_AMBIENT, unix.PR_CAP_AMBIENT_CLEAR_ALL, 0, 0, 0); err != nil && !errors.Is(err, unix.EINVAL) {
+				return fmt.Errorf("clearing the ambient capabilities: %w", err)
+			}
+			return launch.Start()
+		}()
+	}()
+	return <-started
 }
 
 // nestAnswers waits until the daemon answers through the filter on [NestSocket], or the

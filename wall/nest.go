@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/qoryai/forager/accesskey"
 )
@@ -49,9 +50,12 @@ const nestWait = 2 * 60
 // [NestSocket], the only socket the agent reaches, in the agent's group with mode 0660;
 // waits until the daemon answers through the filter; writes the agent's docker
 // configuration, which sets the proxy for the containers the agent starts by its
-// address, since they do not resolve its name; then drops every capability, the
-// bounding set included, becomes the agent's user and executes the launch with the run's
-// environment. The session starts every walled launch through the helper's exec,
+// address, since they do not resolve its name; then starts the launch as the agent's
+// user, with the run's environment and no capability, the bounding set included. Nest
+// stays the launch's parent, as root, which the agent cannot signal or trace: it passes
+// on the signals docker-init passes on, and when the launch ends it has the filter stop
+// the containers the agent left running and hand back their binds, then exits with the
+// launch's status. The session starts every walled launch through the helper's exec,
 // session.Exec, so the process that waits for the runtime and measures the enclosure
 // runs as the agent's user, with no capability. It returns only on an error.
 //
@@ -61,7 +65,9 @@ const nestWait = 2 * 60
 // read-only when it is or holds a read-only path. The filter binds each such path itself,
 // opened without following a symbolic link, and the daemon gets that bind in its place.
 // When a container the agent started ends, the filter gives the agent's user and group
-// every entry in those binds that another user or group owns.
+// every entry in those binds that another user or group owns. When the launch ends, the
+// filter stops the containers that still run, each with 3 seconds before the daemon kills
+// it, and hands back their binds before the enclosure ends.
 //
 // Its arguments are --dir, the working folder, --user, uid:gid or a name of the image's,
 // then -- and the launch. The caller's binary runs it in a hidden mode, as it runs
@@ -95,6 +101,22 @@ func Nest(args []string) error {
 	}
 	filter := append(slices.Clone(os.Args[:n]), "--filter", "--dir", dir)
 	return nest(user, argv, filter)
+}
+
+// nestForwarded are the signals nest passes on to the launch: those docker-init passes
+// on, as session.Exec does.
+var nestForwarded = []os.Signal{
+	syscall.SIGHUP, syscall.SIGINT, syscall.SIGQUIT, syscall.SIGABRT, syscall.SIGUSR1, syscall.SIGUSR2, syscall.SIGALRM,
+	syscall.SIGTERM, syscall.SIGCONT, syscall.SIGTSTP, syscall.SIGTTIN, syscall.SIGTTOU, syscall.SIGWINCH,
+}
+
+// nestExitCode is the status nest exits with for the launch's, ws: the launch's exit
+// code, or 128 and the signal that ended it, as docker-init gives.
+func nestExitCode(ws syscall.WaitStatus) int {
+	if ws.Signaled() {
+		return 128 + int(ws.Signal())
+	}
+	return ws.ExitStatus()
 }
 
 // parseNest reads Nest's arguments.

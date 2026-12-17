@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"mime"
 	"net"
 	"net/http"
@@ -822,12 +823,7 @@ func (f *nestFilter) event(action, id string) {
 // daemon again when the stream ends, from the last event on, and returns only when stop
 // is closed.
 func (f *nestFilter) watch(daemon string, since time.Time, logger *log.Logger, stop <-chan struct{}) {
-	client := &http.Client{Transport: &http.Transport{
-		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			var d net.Dialer
-			return d.DialContext(ctx, "unix", daemon)
-		},
-	}}
+	client := daemonClient(daemon, 0)
 	filters := url.QueryEscape(`{"type":["container"],"event":["start","die","destroy"]}`)
 	from := since.UnixNano()
 	// failed is the last failure logged, so a daemon that is not up yet is logged once.
@@ -876,6 +872,67 @@ func (f *nestFilter) watch(daemon string, since time.Time, logger *log.Logger, s
 		case <-stop:
 			return
 		case <-time.After(100 * time.Millisecond):
+		}
+	}
+}
+
+// daemonClient is a client of the daemon's socket, daemon, whose requests end after
+// timeout, or never when it is 0.
+func daemonClient(daemon string, timeout time.Duration) *http.Client {
+	return &http.Client{Timeout: timeout, Transport: &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			var d net.Dialer
+			return d.DialContext(ctx, "unix", daemon)
+		},
+	}}
+}
+
+// nestStopTime is how long, in seconds, a container the agent left running gets to stop
+// as the session ends, before the daemon kills it: the hand-back after it has to fit in
+// the session's stop time, 10 seconds unless the session names another.
+const nestStopTime = 3
+
+// stopAll stops, through the daemon's socket with client, every container that still
+// runs, all at once, each with [nestStopTime] seconds before the daemon kills it. It
+// returns once the hand-back after the end of every container the filter made binds for
+// is done. A request to the daemon that fails is logged, and the binds are handed back
+// all the same.
+func (f *nestFilter) stopAll(client *http.Client, logger *log.Logger) {
+	var running []struct{ ID string }
+	resp, err := client.Get("http://docker/containers/json")
+	if err == nil {
+		if resp.StatusCode != http.StatusOK {
+			err = fmt.Errorf("status %s", resp.Status)
+		} else {
+			err = json.NewDecoder(io.LimitReader(resp.Body, nestBodyLimit)).Decode(&running)
+		}
+		resp.Body.Close()
+	}
+	if err != nil {
+		logger.Printf("listing the containers that still run: %v", err)
+	}
+	var wg sync.WaitGroup
+	for _, c := range running {
+		wg.Go(func() {
+			resp, err := client.Post("http://docker/containers/"+url.PathEscape(c.ID)+"/stop?t="+strconv.Itoa(nestStopTime), "", nil)
+			if err == nil {
+				resp.Body.Close()
+				if resp.StatusCode >= 300 && resp.StatusCode != http.StatusNotModified {
+					err = fmt.Errorf("status %s", resp.Status)
+				}
+			}
+			if err != nil {
+				logger.Printf("stopping the container %s: %v", c.ID, err)
+			}
+		})
+	}
+	wg.Wait()
+	f.mu.Lock()
+	ids := slices.Collect(maps.Keys(f.containers))
+	f.mu.Unlock()
+	for _, id := range ids {
+		if done := f.ended(id); done != nil {
+			<-done
 		}
 	}
 }

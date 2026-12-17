@@ -7,11 +7,13 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/signal"
 	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -19,11 +21,15 @@ import (
 
 // nestServe is the filter, which [Nest] starts as the enclosure's root with its socket
 // as the file descriptor 3: it serves the agent's docker command on that socket for the
-// working folder dir, gives agent what the containers it started leave in their binds,
-// and returns only on an error.
+// working folder dir and gives agent what the containers it started leave in their
+// binds. On SIGTERM, which Nest sends once the launch ended, it stops serving, stops the
+// containers that still run and returns nil once their binds are handed back,
+// [nestFilter.stopAll]. Otherwise it returns only on an error.
 func nestServe(dir string, agent nestOwner) error {
 	start := time.Now()
 	logger := log.New(os.Stderr, "qory filter: ", log.LstdFlags)
+	term := make(chan os.Signal, 1)
+	signal.Notify(term, syscall.SIGTERM)
 	socket := os.NewFile(3, NestSocket)
 	if socket == nil {
 		return errors.New("nest: the filter has no socket")
@@ -51,8 +57,23 @@ func nestServe(dir string, agent nestOwner) error {
 	stop := make(chan struct{})
 	defer close(stop)
 	go f.watch(nestDaemonSocket, start, logger, stop)
+	stopping, stopped := make(chan struct{}), make(chan struct{})
+	go func() {
+		<-term
+		close(stopping)
+		ln.Close()
+		f.stopAll(daemonClient(nestDaemonSocket, (nestStopTime+10)*time.Second), logger)
+		close(stopped)
+	}()
 	srv := &http.Server{Handler: f.handler(nestDaemonSocket, logger), ErrorLog: logger}
-	return fmt.Errorf("nest: the filter: %w", srv.Serve(ln))
+	err = srv.Serve(ln)
+	select {
+	case <-stopping:
+		<-stopped
+		return nil
+	default:
+		return fmt.Errorf("nest: the filter: %w", err)
+	}
 }
 
 // nestBinder makes the binds of the containers the agent creates: each in root, of a
