@@ -445,6 +445,12 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Added
 
+- `Run.SessionEnvPath()`: each join writes the runtime's environment to one JSON
+  file of strings, mode `0600`, before the runtime starts. Behind a wall it is
+  `/qory/session-env.json`, read-only, with the image's `ENV`. Without a wall it is
+  `session-env.json` in the run directory, which the close removes.
+  `wall.Launch.Unset` names the variables the helper unsets, and the file leaves them
+  out.
 - Start a further setup after a join with `session.SetupSpec.Name`, join it with `SessionSpec.SetupName` and remove it with `Run.RemoveFurtherSetup`; limit any setup with `SetupSpec.Timeout`.
 - `outputs` on `dev.qory.run.exited`, only with the reason `outputs_invalid`: the names
   of the outputs that failed qory's check, 1 to 32. The close writes them when its

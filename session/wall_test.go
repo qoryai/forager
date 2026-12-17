@@ -214,6 +214,39 @@ func (w *relayWall) Close(ctx context.Context) error {
 	return w.openWall.Close(ctx)
 }
 
+// TestAWalledRunsSessionEnvironmentFileIsInside pins the session's environment file of a
+// walled run: SessionEnvPath is the path inside, and the wall gets as Launch.Unset the
+// names the helper's exec unsets, which it leaves out of the file.
+func TestAWalledRunsSessionEnvironmentFileIsInside(t *testing.T) {
+	t.Setenv("QORY_TEST_HOST_ONLY", "1")
+	w := &openWall{}
+	sp := spec(t, "FAKE_EXIT=0")
+	sp.Wall, sp.Image, sp.Mounts = w, "example.com/agent:1", []wall.Mount{{Path: sp.Dir}}
+	ctx := context.Background()
+	r, err := session.Open(ctx, opened(sp))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := r.SessionEnvPath(); got != wall.SessionEnvPath {
+		t.Errorf("SessionEnvPath is %s; want %s", got, wall.SessionEnvPath)
+	}
+	if _, err := r.Join(ctx, sp.SessionSpec); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Close(ctx, session.Outcome{State: "succeeded"}); err != nil {
+		t.Fatal(err)
+	}
+	var unset []string
+	for i, a := range w.got.Args {
+		if a == "--unset" && i+1 < len(w.got.Args) {
+			unset = append(unset, w.got.Args[i+1])
+		}
+	}
+	if len(unset) == 0 || !slices.Equal(w.got.Unset, unset) {
+		t.Errorf("Launch.Unset is %q; want the names the exec unsets, %q", w.got.Unset, unset)
+	}
+}
+
 // TestWallWrapsTheLaunch pins what crosses to a wall and what does not: the enclosure
 // is asked where the forwarder listens and told where it does, it gets the socket,
 // the settings the session wrote and the run's environment without the proxy

@@ -73,9 +73,9 @@ func TestTheTranscriptDirectoryIsBoundWritableAtTheHome(t *testing.T) {
 	}
 }
 
-// TestALaunchWithNoTranscriptDirectoryBindsNone pins a launch without one: no bind, and
-// no read of the image's home. The image has lines for the wall's uid and gid, so no
-// line is added to its /etc/passwd or /etc/group and no home is read for one.
+// TestALaunchWithNoTranscriptDirectoryBindsNone pins a launch without one: no bind. The
+// image has lines for the wall's uid and gid, so no line is added to its /etc/passwd or
+// /etc/group.
 func TestALaunchWithNoTranscriptDirectoryBindsNone(t *testing.T) {
 	rec := &recorder{t: t, gateway: "172.30.0.1", uid: 1000, user: `"1000"`,
 		heads: map[string]tar.Header{passwdFile: {Typeflag: tar.TypeReg}, groupFile: {Typeflag: tar.TypeReg}},
@@ -90,8 +90,7 @@ func TestALaunchWithNoTranscriptDirectoryBindsNone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(strings.Join(wrapped.Args, " "), "transcripts") || strings.Contains(strings.Join(wrapped.Args, " "), "/etc/") ||
-		slices.ContainsFunc(rec.lines, func(l string) bool { return strings.Contains(l, "image inspect") }) {
+	if strings.Contains(strings.Join(wrapped.Args, " "), "transcripts") || strings.Contains(strings.Join(wrapped.Args, " "), "/etc/") {
 		t.Errorf("commands %q, the agent's docker run %q", rec.lines, wrapped.Args)
 	}
 }

@@ -942,6 +942,9 @@ func TestDockerFurtherSetupCommandLines(t *testing.T) {
 	if args := strings.Join(wrapped.Args, " "); strings.Count(args, "--network ") != 1 || !strings.Contains(args, "--network qory-"+runID+"-in-verify-3 ") {
 		t.Errorf("the agent's container of a join that names verify-3 is not on its network alone: %s", args)
 	}
+	if args := strings.Join(wrapped.Args, " "); !strings.Contains(args, ",dst="+SessionEnvPath+",readonly ") {
+		t.Errorf("the agent's container of a join that names verify-3 has no session's environment file: %s", args)
+	}
 	if _, err := e.AgentAddrs(ctx); err != nil {
 		t.Fatal(err)
 	}

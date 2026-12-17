@@ -12,6 +12,7 @@ import (
 
 	"github.com/qoryai/forager/event"
 	"github.com/qoryai/forager/session"
+	"github.com/qoryai/forager/wall"
 )
 
 // serviceLineVar, when set, is what the service of modeService answers in place of
@@ -24,7 +25,8 @@ const furtherLine = "the further setup"
 // furtherSetup checks a further setup, (*session.Run).Setup with a Name, after a
 // session: on a fresh folder it starts a service with another answer; a session
 // with no runtime that names it reaches that service by the names qory-setup and its
-// name, does not reach the first setup's address, and does not see the first workspace;
+// name, does not reach the first setup's address, does not see the first workspace,
+// and reads the session's environment file;
 // a request of each setup container to the run API gets 403, as no session sent it;
 // RemoveFurtherSetup removes its container, relay and network; and a later join reaches the
 // first setup again.
@@ -100,8 +102,8 @@ func furtherSetup(t *testing.T, o Options, h hosts, outside string) {
 			if first == "" || further == "" {
 				return
 			}
-			got := bare(run, fresh, "verify-3", get("qory-setup")+"; "+get("verify-3")+"; "+get(further)+"; "+get(first)+"; test -e "+workspace+" && echo seen || echo unseen")
-			want := furtherLine + "\n" + furtherLine + "\n" + furtherLine + "\nunreached\nunseen\n"
+			got := bare(run, fresh, "verify-3", get("qory-setup")+"; "+get("verify-3")+"; "+get(further)+"; "+get(first)+"; test -e "+workspace+" && echo seen || echo unseen; test -r "+wall.SessionEnvPath+" && echo env || echo no env")
+			want := furtherLine + "\n" + furtherLine + "\n" + furtherLine + "\nunreached\nunseen\nenv\n"
 			if got != want {
 				t.Errorf("the join that names verify-3 got:\n%s\nwant:\n%s", got, want)
 			}

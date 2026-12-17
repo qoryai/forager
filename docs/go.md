@@ -151,7 +151,11 @@ At each `Join` the session:
    no step fetched yet (`FetchImage`), around the check of the image's manifest at its
    registry, the image's fetch and the check of its user, and the wall step, `start the wall`, around the wall's start up to the
    runtime's start;
-5. starts the runtime, in no step, records `dev.qory.session.exited` when it exits, and
+5. writes the session's environment file at `Run.SessionEnvPath()`: the runtime's
+   whole environment, one JSON object of strings, mode `0600`. Behind a wall it is
+   `/qory/session-env.json` inside, read-only, with the image's `ENV`; without one it is
+   `session-env.json` in the run directory. `Close` removes it;
+6. starts the runtime, in no step, records `dev.qory.session.exited` when it exits, and
    returns once the gateway accepted that batch, or the run ended. A session with no
    runtime that joins during a `copy` step runs while that step is open.
 

@@ -70,3 +70,18 @@ func writeBundle(dir string, names []string, ca []byte) ([]string, error) {
 	}
 	return out, nil
 }
+
+// SessionEnvFile is the file, in the run directory, that holds the environment of a
+// session of a run without a wall, as its runtime starts with it ([wall.SessionEnv]):
+// each join writes it before the runtime starts, and the close removes it.
+const SessionEnvFile = "session-env.json"
+
+// SessionEnvPath is the path of the session's environment file as the session sees it:
+// [wall.SessionEnvPath] inside a wall, and [SessionEnvFile] in the run directory
+// without one. Each join writes it before its runtime starts.
+func (r *Run) SessionEnvPath() string {
+	if r.open.Wall != nil {
+		return wall.SessionEnvPath
+	}
+	return filepath.Join(r.dir, SessionEnvFile)
+}

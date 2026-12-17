@@ -16,7 +16,9 @@ package wall
 
 import (
 	"context"
+	"encoding/json"
 	"net/netip"
+	"strings"
 )
 
 // Wall is one way of building an enclosure: one implementation per container
@@ -252,11 +254,27 @@ type Launch struct {
 	// Runtime is the folder a runtime was installed in, which the enclosure binds
 	// read-only; the zero value binds none.
 	Runtime RuntimeFolder
+	// Unset are the names the launch's Command removes from its environment before it
+	// starts the runtime: the session's Exec. Wrap leaves them out of the session's
+	// environment file.
+	Unset []string
 	// Setup is the name of a further setup container (session.SetupSpec.Name). Given to
 	// StartSetup, it starts that setup on the network qory-<RunID>-in-<name>; given to Wrap, the
 	// agent's container is on that setup's network alone. Empty is the run's inside
 	// network and its first setup.
 	Setup string
+}
+
+// SessionEnv is the session's environment file: one JSON object of env's NAME=value
+// entries, each value a string, where the last entry of a name wins.
+func SessionEnv(env []string) []byte {
+	m := make(map[string]string, len(env))
+	for _, kv := range env {
+		name, value, _ := strings.Cut(kv, "=")
+		m[name] = value
+	}
+	b, _ := json.Marshal(m)
+	return b
 }
 
 // RuntimeFolder is a folder of this machine that holds a runtime's installed program.

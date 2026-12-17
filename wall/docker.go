@@ -44,6 +44,9 @@ const (
 	// BundlePath is where the enclosure finds the authorities it trusts when the run has
 	// one of its own: the image's bundle and the run's certificate, in one file.
 	BundlePath = "/qory/ca-bundle.pem"
+	// SessionEnvPath is the session's environment file inside, read-only: the agent's
+	// environment as the runtime starts with it, [SessionEnv].
+	SessionEnvPath = "/qory/session-env.json"
 	// RuntimeDir holds the installed runtimes' folders, read-only:
 	// /qory/runtime/<runtime>, [Launch.Runtime].
 	RuntimeDir = "/qory/runtime"
@@ -509,6 +512,10 @@ type dockerEnclosure struct {
 	// etc is what [dockerEnclosure.imageEtc] read of the image's /etc/passwd and
 	// /etc/group, by path, nil until it reads them.
 	etc map[string]etcFile
+	// config is the image's Config once [dockerEnclosure.imageConfig] read it, configRead
+	// true then: the enclosure's image does not change.
+	config     *imageConf
+	configRead bool
 }
 
 // setupPlace is where a setup container's commands run: its working directory and the
@@ -1049,8 +1056,11 @@ type imageConf struct {
 
 // imageConfig is the Config of the run's image, nil when it has none. It is the whole
 // Config, since an image that sets no user has no User in it, which a template of
-// .Config.User fails on; no Config at all is no user either.
+// .Config.User fails on; no Config at all is no user either. It is read once.
 func (e *dockerEnclosure) imageConfig(ctx context.Context) (*imageConf, error) {
+	if e.configRead {
+		return e.config, nil
+	}
 	argv := []string{e.command(), "image", "inspect", "--format", "{{json .Config}}", e.req.Image}
 	out, err := e.sys.output(ctx, argv, e.env)
 	if err != nil {
@@ -1060,6 +1070,7 @@ func (e *dockerEnclosure) imageConfig(ctx context.Context) (*imageConf, error) {
 	if err := json.Unmarshal(bytes.TrimSpace(out), &config); err != nil {
 		return nil, fmt.Errorf("wall docker: the image's user: %w", err)
 	}
+	e.config, e.configRead = config, true
 	return config, nil
 }
 
@@ -1348,8 +1359,9 @@ func (e *dockerEnclosure) firstUse(ctx context.Context, ca []byte) (string, erro
 // transcript directory it creates the agent's container, makes the bind's parents in
 // it, [dockerEnclosure.copyDirs], and returns the docker start that attaches to it in
 // place of the docker run. Copies of the image's /etc/passwd and /etc/group with a line
-// for the wall's user are bound read-only, [dockerEnclosure.userMounts]. The session
-// calls it once for each session.
+// for the wall's user are bound read-only, [dockerEnclosure.userMounts], and so is the
+// session's environment file at [SessionEnvPath], [dockerEnclosure.sessionEnv]. The
+// session calls it once for each session.
 func (e *dockerEnclosure) Wrap(ctx context.Context, l Launch) (Launch, error) {
 	mounts, dir, err := e.mounts(l)
 	if err != nil {
@@ -1400,6 +1412,10 @@ func (e *dockerEnclosure) Wrap(ctx context.Context, l Launch) (Launch, error) {
 	if err != nil {
 		return Launch{}, err
 	}
+	sessionEnv, err := e.sessionEnv(ctx, env, l.Unset, l.Interactive)
+	if err != nil {
+		return Launch{}, err
+	}
 
 	run := []string{"run", "--rm", "--interactive"}
 	if l.Interactive {
@@ -1441,6 +1457,7 @@ func (e *dockerEnclosure) Wrap(ctx context.Context, l Launch) (Launch, error) {
 	if bundle != "" {
 		run = append(run, "--mount", bundle)
 	}
+	run = append(run, "--mount", sessionEnv)
 	if runtimeMount != "" {
 		run = append(run, "--mount", runtimeMount)
 	}
@@ -1960,6 +1977,58 @@ func (e *dockerEnclosure) bundle(ctx context.Context, ca []byte) (string, error)
 		return "", accesskey.ShownError(err)
 	}
 	return mount(file, BundlePath, true)
+}
+
+// sessionEnv writes the session's environment file, mode 0600, and returns its mount at
+// [SessionEnvPath]: the agent's environment, as the engine, [Nest] and the helper's exec
+// give it, but HOSTNAME. That is the image's ENV, then env, the launch's, without the
+// names of unset. When neither sets HOME, it is the HOME the process gets,
+// [dockerEnclosure.home]; on a terminal TERM is xterm when neither sets it; with nested
+// Docker DOCKER_CONFIG is [nestConfig] when neither sets one that is not empty.
+func (e *dockerEnclosure) sessionEnv(ctx context.Context, env, unset []string, terminal bool) (string, error) {
+	config, err := e.imageConfig(ctx)
+	if err != nil {
+		return "", err
+	}
+	var all []string
+	if config != nil {
+		all = slices.Clone(config.Env)
+	}
+	all = append(all, env...)
+	last := func(name string) string {
+		v := ""
+		for _, kv := range all {
+			if value, ok := strings.CutPrefix(kv, name+"="); ok {
+				v = value
+			}
+		}
+		return v
+	}
+	if !slices.ContainsFunc(all, func(kv string) bool { return strings.HasPrefix(kv, "HOME=") }) {
+		home, err := e.home(ctx, all, e.req.Docker)
+		if err != nil {
+			return "", err
+		}
+		all = append(all, "HOME="+home)
+	}
+	if terminal && !slices.ContainsFunc(all, func(kv string) bool { return strings.HasPrefix(kv, "TERM=") }) {
+		all = append(all, "TERM=xterm")
+	}
+	if e.req.Docker && last("DOCKER_CONFIG") == "" {
+		all = append(all, "DOCKER_CONFIG="+nestConfig)
+	}
+	all = slices.DeleteFunc(all, func(kv string) bool {
+		name, _, _ := strings.Cut(kv, "=")
+		return slices.Contains(unset, name)
+	})
+	if err := e.makeTemp(); err != nil {
+		return "", err
+	}
+	file := filepath.Join(e.temp, "session-env.json")
+	if err := os.WriteFile(file, SessionEnv(all), 0o600); err != nil {
+		return "", accesskey.ShownError(err)
+	}
+	return mount(file, SessionEnvPath, true)
 }
 
 // firstFile is the content of the first file in a tar stream, what docker cp writes,
@@ -2628,12 +2697,19 @@ func (e *dockerEnclosure) home(ctx context.Context, env []string, root bool) (st
 	if root {
 		user = "0"
 	}
-	container, err := e.filesContainer(ctx)
-	if err != nil {
-		return "", err
+	// The image's /etc/passwd as [dockerEnclosure.imageEtc] read it, when it read it as
+	// a regular file or found none; otherwise read through a link.
+	passwd, over := e.etc[passwdFile].content, !e.etc[passwdFile].bindable
+	if f, ok := e.etc[passwdFile]; !ok || (f.content == nil && !f.bindable) {
+		container, err := e.filesContainer(ctx)
+		if err != nil {
+			return "", err
+		}
+		if passwd, over, err = e.copyOut(ctx, container, "/etc/passwd"); err != nil {
+			return "/", nil
+		}
 	}
-	passwd, over, err := e.copyOut(ctx, container, "/etc/passwd")
-	if err != nil || over {
+	if over {
 		return "/", nil
 	}
 	if h, ok := passwdHome(passwd, user); ok && h != "" {

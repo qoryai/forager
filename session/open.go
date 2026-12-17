@@ -1080,6 +1080,9 @@ func (r *Run) close(ctx context.Context, out Outcome, outputs []string) (*Closed
 		out.Reason, out.ExitCode = event.ReasonNoSession, -1
 	}
 	r.closed = true
+	if r.open.Wall == nil {
+		os.Remove(filepath.Join(r.dir, SessionEnvFile))
+	}
 	r.shutCheck(errCheckClosedRun, true)
 	r.ending.Store(true)
 	r.hosts.closeAll()

@@ -57,7 +57,7 @@ type recorder struct {
 	noIPv6  bool
 	ipv6    bool
 	// user is the image's user as a JSON value, the User of the Config image inspect
-	// prints, or none for a Config without one and null for no Config; files are the files
+	// prints, or none or empty for a Config without one and null for no Config; files are the files
 	// docker cp reads out of a container, by the path inside.
 	user  string
 	files map[string]string
@@ -280,7 +280,7 @@ func (r *recorder) output(_ context.Context, argv, env []string) ([]byte, error)
 	case strings.Contains(line, " image inspect --format '{{json .RepoDigests}}' "):
 		b, _ := json.Marshal(r.heldNow())
 		return append(b, '\n'), nil
-	case strings.Contains(line, " image inspect ") && r.user == "none":
+	case strings.Contains(line, " image inspect ") && (r.user == "none" || r.user == ""):
 		return []byte(`{"Env":["PATH=/bin"],"Cmd":["sh"]}` + "\n"), nil
 	case strings.Contains(line, " image inspect ") && r.user == "null":
 		return []byte("null\n"), nil
@@ -753,6 +753,86 @@ func TestDockerNestedCommandLine(t *testing.T) {
 		}
 	}
 	golden(t, "nested", strings.Join(rec.lines, "\n")+"\n\nwrapped:\n"+run+"\n")
+}
+
+// TestDockerWritesTheSessionsEnvironmentFile pins the session's environment file: bound
+// read-only at /qory/session-env.json, mode 0600, one JSON object of strings with the
+// image's ENV, then the launch's environment and the proxy variables, the last entry of
+// a name winning, without the launch's Unset names, even one the image sets. When
+// neither sets them, HOME is the image's /etc/passwd's, TERM is xterm on a terminal,
+// and with nested Docker DOCKER_CONFIG is the wall's docker configuration.
+func TestDockerWritesTheSessionsEnvironmentFile(t *testing.T) {
+	for _, c := range []struct {
+		name       string
+		nested     bool
+		terminal   bool
+		env, unset []string
+		want       map[string]string
+		gone       []string
+	}{
+		{name: "last wins, unset left out", env: []string{"A=1", "A=2", "DROP=x"}, unset: []string{"DROP"}, want: map[string]string{"PATH": "/bin", "A": "2", "HOME": "/home/dev"}, gone: []string{"DROP", "TERM", "DOCKER_CONFIG"}},
+		{name: "the launch wins over the image", env: []string{"PATH=/launch/bin", "HOME=/launch"}, unset: []string{"A"}, want: map[string]string{"PATH": "/launch/bin", "HOME": "/launch"}, gone: []string{"A"}},
+		{name: "an image's value unset", unset: []string{"PATH"}, want: map[string]string{"HOME": "/home/dev"}, gone: []string{"PATH"}},
+		{name: "a terminal", terminal: true, want: map[string]string{"TERM": "xterm"}},
+		{name: "a terminal with TERM", terminal: true, env: []string{"TERM=dumb"}, want: map[string]string{"TERM": "dumb"}},
+		{name: "nested Docker", nested: true, want: map[string]string{"DOCKER_CONFIG": nestConfig, "HOME": "/"}},
+		{name: "nested Docker with an empty DOCKER_CONFIG", nested: true, env: []string{"DOCKER_CONFIG="}, want: map[string]string{"DOCKER_CONFIG": nestConfig}},
+		{name: "nested Docker with a DOCKER_CONFIG", nested: true, env: []string{"DOCKER_CONFIG=/etc/agent-docker"}, want: map[string]string{"DOCKER_CONFIG": "/etc/agent-docker"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			rec := &recorder{t: t, gateway: "172.30.0.1", uid: 1000, user: `"1000"`,
+				heads: map[string]tar.Header{passwdFile: {Typeflag: tar.TypeReg}, groupFile: {Typeflag: tar.TypeReg}},
+				files: map[string]string{passwdFile: "dev:x:1000:1000::/home/dev:/bin/sh\n", groupFile: "dev:x:1000:\n"}}
+			d := &Docker{Helper: "/opt/qory/qory-linux", RelayArgs: []string{"relay"}, NestArgs: []string{"run", "nest"}, sys: rec}
+			req := Request{RunID: runID, Image: "example.com/agent:1"}
+			if c.nested {
+				req.Runtime, req.Docker = "sysbox-runc", true
+			}
+			e, err := d.Prepare(context.Background(), req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer e.Close(context.Background())
+			l := launch()
+			l.Env, l.Unset, l.Interactive = c.env, c.unset, c.terminal
+			wrapped, err := e.Wrap(context.Background(), l)
+			if err != nil {
+				t.Fatal(err)
+			}
+			file := filepath.Join(e.(*dockerEnclosure).temp, "session-env.json")
+			if want := "type=bind,src=" + file + ",dst=/qory/session-env.json,readonly"; !slices.Contains(wrapped.Args, want) {
+				t.Errorf("the agent's command lacks --mount %s: %q", want, wrapped.Args)
+			}
+			fi, err := os.Stat(file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if fi.Mode().Perm() != 0o600 {
+				t.Errorf("mode %v; want 0600", fi.Mode().Perm())
+			}
+			b, err := os.ReadFile(file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got map[string]string
+			if err := json.Unmarshal(b, &got); err != nil {
+				t.Fatalf("the file is not one object of strings: %v: %s", err, b)
+			}
+			for name, value := range c.want {
+				if v, ok := got[name]; !ok || v != value {
+					t.Errorf("%s is %q; want %q", name, v, value)
+				}
+			}
+			for _, name := range c.gone {
+				if _, ok := got[name]; ok {
+					t.Errorf("the file has %s", name)
+				}
+			}
+			if got["HTTPS_PROXY"] != "http://qory-proxy:3128" {
+				t.Errorf("HTTPS_PROXY is %q; want the relay", got["HTTPS_PROXY"])
+			}
+		})
+	}
 }
 
 // TestDockerGivesANestAnIsolatedIPv6Subnet pins the inside network of an enclosure with
