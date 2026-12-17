@@ -531,6 +531,42 @@ func (w *unboundWall) CheckTranscript(context.Context, []string, wall.Transcript
 	return &wall.Unbound{Fix: "Set HOME in the image", Cause: "the home is a file in the image"}, nil
 }
 
+// nestWall is an open wall that binds every transcript directory and records the one
+// CheckTranscript got.
+type nestWall struct {
+	openWall
+	checked wall.Transcript
+}
+
+func (w *nestWall) Prepare(ctx context.Context, req wall.Request) (wall.Enclosure, error) {
+	w.openWall.Prepare(ctx, req)
+	return w, nil
+}
+
+func (w *nestWall) CheckTranscript(_ context.Context, _ []string, t wall.Transcript) (*wall.Unbound, error) {
+	w.checked = t
+	return nil, nil
+}
+
+// TestTheTranscriptCheckGetsTheSessionsNest pins that CheckTranscript gets the session's
+// Docker as Transcript.Nest, as Wrap gets it as Launch.Nest, so both work out the
+// agent's home alike, with Docker and without, in an image with Docker.
+func TestTheTranscriptCheckGetsTheSessionsNest(t *testing.T) {
+	t.Setenv("QORY_TEST_HOST_ONLY", "1")
+	for _, docker := range []bool{true, false} {
+		sp, _ := rollouterSpec(t, "")
+		w := &nestWall{}
+		sp.Wall, sp.Image, sp.Images, sp.Mounts = w, "with-docker", images, []wall.Mount{{Path: sp.Dir}}
+		sp.SessionSpec.Docker = docker
+		if _, err := run(context.Background(), sp); err != nil {
+			t.Fatalf("Docker %v: %v", docker, err)
+		}
+		if w.checked.Path == "" || w.checked.Nest != docker || w.got.Nest != docker {
+			t.Errorf("Docker %v: CheckTranscript got %+v, Wrap got Nest %v", docker, w.checked, w.got.Nest)
+		}
+	}
+}
+
 // TestAnUnboundWallTakesTheInsertedArgumentsOff pins a walled resume whose wall binds no
 // transcript directory: the session takes the resume arguments off at the place it
 // inserted them, after exec, so the runtime starts with exec --json, writes the two

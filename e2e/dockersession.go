@@ -2,6 +2,7 @@ package e2e
 
 import (
 	"bytes"
+	"slices"
 	"strings"
 	"testing"
 
@@ -12,19 +13,19 @@ import (
 
 // dockerSessionScript is the program of a session without SessionSpec.Docker in a run
 // whose image has Docker: it prints whether the daemon's socket is there, a line
-// "dockerd" for each dockerd process it sees, the capability lines of its status, and
-// the result of a write into the workspace.
+// "dockerd" for each dockerd process it sees, the capability and NoNewPrivs lines of
+// its status, and the result of a write into the workspace.
 var dockerSessionScript = `
 if [ -e ` + wall.NestSocket + ` ]; then echo socket; else echo no-socket; fi
 for c in /proc/[0-9]*/comm; do read -r n < "$c" 2>/dev/null && [ "$n" = dockerd ] && echo dockerd; done
-grep -E '^Cap(Inh|Prm|Eff|Bnd|Amb):' /proc/self/status
+grep -E '^(Cap(Inh|Prm|Eff|Bnd|Amb)|NoNewPrivs):' /proc/self/status
 if msg=$( (echo agent > ` + agentFile + `) 2>&1 ); then echo write-ok; else echo "write-failed: $msg"; fi
 `
 
 // dockerPerSession checks, with nested Docker, that the daemon is per session: the
 // run's first session, with SessionSpec.Docker, reaches a Docker daemon; the next
 // session, without Docker and with the workspace read-only, has no daemon, no daemon
-// socket and no capability, cannot write the workspace, and its
+// socket, no capability and none to gain, cannot write the workspace, and its
 // dev.qory.session.started has no docker.
 func dockerPerSession(t *testing.T, o Options, h hosts, outside string) {
 	t.Run("only a session with Docker gets a daemon", func(t *testing.T) {
@@ -68,8 +69,8 @@ func dockerPerSession(t *testing.T, o Options, h hosts, outside string) {
 				}
 			}
 		}
-		if caps != 5 {
-			t.Errorf("the session without Docker printed %d capability lines, want 5:\n%s", caps, out.String())
+		if caps != 5 || !slices.ContainsFunc(lines, func(l string) bool { return slices.Equal(strings.Fields(l), []string{"NoNewPrivs:", "1"}) }) {
+			t.Errorf("the session without Docker printed %d capability lines, want 5, and NoNewPrivs 1:\n%s", caps, out.String())
 		}
 		if last := lines[len(lines)-1]; !strings.HasPrefix(last, "write-failed: ") || !strings.Contains(strings.ToLower(last), "read-only file system") {
 			t.Errorf("the write into the read-only workspace: %q; want a failure with %q", last, "Read-only file system")

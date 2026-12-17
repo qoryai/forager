@@ -1782,8 +1782,8 @@ func (e *dockerEnclosure) StartSetup(ctx context.Context, l Launch) error {
 	if e.req.Runtime != "" {
 		run = append(run, "--runtime", e.req.Runtime)
 	}
-	// The setup container runs as the agent's container does without nested Docker:
-	// not root, with no capability and none to gain, with no health check of the
+	// The setup container runs as the agent's container does in an image without
+	// Docker: not root, with no capability and none to gain, with no health check of the
 	// image's, and with no IPv6 address but loopback's. It has no Docker daemon.
 	run = append(run, e.hardening()...)
 	run = append(run, "--no-healthcheck", "--sysctl", "net.ipv6.conf.default.disable_ipv6=1")
