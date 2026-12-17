@@ -165,7 +165,7 @@ func buildPush(t *testing.T, o Options) {
 	spec := session.SessionSpec{Command: "sh", Dir: dir, Forwarder: o.Forwarder, Exec: o.Exec, Stdin: strings.NewReader("")}
 	b := spec
 	pushed := o.Registry.Push + "/" + tag
-	b.Build, b.Stdout, b.Stderr = true, &built, &built
+	b.Build, b.Docker, b.Stdout, b.Stderr = true, true, &built, &built
 	b.Args = []string{"-c", "set -e; docker pull " + o.Registry.Push + "/" + o.Registry.Base + "; docker build --tag " + pushed + " build; docker push " + pushed}
 	if res := join(b); res.ExitCode != 0 {
 		r.Close(ctx, session.Outcome{State: event.StateFailed, ExitCode: -1})

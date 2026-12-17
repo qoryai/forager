@@ -414,10 +414,10 @@ type Options struct {
 	// defines it; empty is the engine's default. With it or Docker set, the run selects
 	// the image by name among the machine's.
 	Runtime string
-	// Docker is true when the image contains dockerd and the docker command, and the
-	// enclosure gets a Docker of the agent's own. The suite then checks it from the
-	// agent's side, and from containers the agent starts, through the Engine API and
-	// with the command.
+	// Docker is true when the image contains dockerd and the docker command. The
+	// suite's sessions then set SessionSpec.Docker, so the agent's container starts a
+	// Docker daemon, and the suite checks it from the agent's side, and from containers
+	// the agent starts, through the Engine API and with the command.
 	Docker bool
 	// HomeImage, with Docker, is Image with HOME set to a directory the agent's user
 	// can reach: the transcript cases run in it, since the agent runs as the wall's user
@@ -749,6 +749,7 @@ func Run(t *testing.T, o Options) {
 
 	byReference(t, o, origin, outside)
 	dockerByReference(t, o, origin, outside)
+	dockerPerSession(t, o, origin, outside)
 	buildPushes(t, o)
 	setupOutside(t, o, origin, outside)
 	readOnlyWorkspace(t, o, origin, outside)
@@ -2108,6 +2109,7 @@ func runIn(t *testing.T, o Options, v variant, interactive bool, h hosts, outsid
 			Exec:              o.Exec,
 			SetupRunner:       []string{o.Probe, modeSetupCommand},
 			WorkspaceReadOnly: v.readOnly,
+			Docker:            o.Docker,
 			After:             v.after,
 			AfterTimeout:      v.afterTimeout,
 			Variables:         v.variables,
