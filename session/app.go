@@ -39,9 +39,9 @@ type AppSpec struct {
 	// included, until the port opens; zero is none.
 	Timeout time.Duration
 	// Env is the app container's variables, NAME=value: the values [Run.SetupEnv]
-	// returns. They are values, not credentials: no request of the app container gets a
-	// credential from the gateway's proxy. StartApp refuses them as Setup refuses
-	// SetupSpec.Env.
+	// returns. They are values, not credentials. The gateway's proxy sets no credential on
+	// a request of the app container, except one with steps: read on a GET or HEAD, as for
+	// a step container. StartApp refuses them as Setup refuses SetupSpec.Env.
 	Env []string
 	// Pull are the images the app container's daemon pulls before the app's files are
 	// copied in, each a name as docker pull takes it, on any host: while they are
@@ -79,7 +79,8 @@ type AppResult struct {
 
 // AppError is the error of [Run.StartApp] when the app did not start: an image of
 // AppSpec.Pull did not pull, the app's command exited before its port opened, or the
-// port did not open within AppSpec.Timeout. StartApp removed the app container.
+// start ran past AppSpec.Timeout. StartApp removed the app container, or the error says
+// it may still run.
 type AppError struct {
 	// Name is the app step's name, Step its number.
 	Name string
@@ -89,7 +90,7 @@ type AppError struct {
 	// Signal is the number of the signal that may have ended the command, read from
 	// ExitCode as [StepResult.Signal] is, and 0 otherwise.
 	Signal int
-	// TimedOut is true when the port did not open within AppSpec.Timeout.
+	// TimedOut is true when the start ran past AppSpec.Timeout.
 	TimedOut bool
 	// PullFailed is the image of AppSpec.Pull that did not pull; the error's text has the
 	// answer the pull got.
@@ -103,6 +104,9 @@ type AppError struct {
 	port    int
 	timeout time.Duration
 	answer  string
+	// pulling is true when the time ran out before the pulls' results came, and images
+	// when AppSpec.Pull has any.
+	pulling, images bool
 }
 
 // Error is the fix first: Fix the app's start command: app step 4 exited with 1 before
@@ -111,6 +115,10 @@ func (e *AppError) Error() string {
 	switch {
 	case e.PullFailed != "":
 		return fmt.Sprintf("Fix the image's name, or allow its host in the run's policy: %s did not pull.\n%s", e.PullFailed, e.answer)
+	case e.TimedOut && e.pulling && e.images:
+		return fmt.Sprintf("Give the app's start more than %s, or pull fewer images: the images did not pull in time.", e.timeout)
+	case e.TimedOut && e.pulling:
+		return fmt.Sprintf("Give the app's start more than %s: the app container did not start in time.", e.timeout)
 	case e.TimedOut:
 		return fmt.Sprintf("Make the app listen on all addresses, not on loopback alone, or give it more than %s: port %d did not open in time.", e.timeout, e.port)
 	case e.Signal > 0:
@@ -147,14 +155,15 @@ var errAppTimeout = errors.New("the app's start ran past its time limit")
 //
 // StartApp ends the window of unprivileged containers, as a join does, then creates the
 // container and starts its daemon, which pulls spec.Pull while the relay's connections
-// get the run's credentials. It stops the daemon and starts it again, so no process
-// keeps a token of the pulls, opens the window and restarts the relay, so no connection
-// of the pulls stays, and only then copies spec.CopyDir into /workspace and starts
-// spec.Command as the wall's user there. It returns once a connection to spec.Port
-// opens on the container's address on the inside network. From then until
-// [Run.RemoveApp], every connection of the relay is unprivileged, as while a step
-// container runs, no session joins and no setup without Unprivileged starts; a step
-// container reaches the app at AppResult.Address, with qory-app in its NO_PROXY.
+// get the run's credentials. With images to pull, it stops the daemon and starts it
+// again, so no process keeps a token of the pulls. It opens the window and restarts
+// the relay, so no connection of the pulls stays, and only then copies spec.CopyDir
+// into /workspace and starts spec.Command as the wall's user there. It returns once a
+// connection to spec.Port opens on the container's address on the inside network.
+// From then until [Run.RemoveApp], every connection of the relay is unprivileged, as
+// while a step container runs, no session joins and no setup without Unprivileged
+// starts; a step container reaches the app at AppResult.Address, with qory-app in its
+// NO_PROXY.
 //
 // StartApp writes one step of kind app, numbered on from the run's last step, with the
 // container's output as its lines until the port opens. It ends succeeded when the port
@@ -284,6 +293,8 @@ func (r *Run) StartApp(ctx context.Context, spec AppSpec) (res *AppResult, err e
 		detach()
 		return &AppError{Name: r.stepName(spec.Name), Step: step.n, ExitCode: -1, Pulled: res.Pulled, Output: res.Output, OutputCut: res.OutputCut, port: spec.Port, timeout: spec.Timeout}
 	}
+	// pulled is true once the pulls' results came.
+	pulled := false
 	// stopped ends the step after err: cancelled with reason timeout and an *AppError at
 	// the time limit, cancelled when ctx ended, else failed.
 	stopped := func(err error) (*AppResult, error) {
@@ -292,7 +303,7 @@ func (r *Run) StartApp(ctx context.Context, spec AppSpec) (res *AppResult, err e
 			return end(event.StateCancelled, -1, "", err)
 		case errors.Is(context.Cause(stepCtx), errAppTimeout):
 			e := appError()
-			e.TimedOut = true
+			e.TimedOut, e.pulling, e.images = true, !pulled, len(spec.Pull) > 0
 			return end(event.StateCancelled, -1, afterReasonTimeout, e)
 		}
 		return end(event.StateFailed, -1, "", err)
@@ -374,6 +385,7 @@ func (r *Run) StartApp(ctx context.Context, spec AppSpec) (res *AppResult, err e
 	case ended:
 		return stopped(fmt.Errorf("Check the run's image: the app container stopped with %d before the app's command started; its lines are in step %d.", exitCode(), step.n))
 	}
+	pulled = true
 	for _, p := range pulls {
 		if p.Error != "" {
 			e := appError()

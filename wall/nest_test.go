@@ -118,6 +118,57 @@ func TestNestWritesThePullsAllAtOnce(t *testing.T) {
 	}
 }
 
+// TestNestAppRestartsTheDaemonAfterThePulls pins the order of the app container's part
+// of nest: with images to pull, the daemon starts again after the pulls and before the
+// results are written, so the wall copies no file in while a process may hold a token;
+// with none, it does not start again; and a restart that fails writes no results.
+func TestNestAppRestartsTheDaemonAfterThePulls(t *testing.T) {
+	agent := nestOwner{os.Getuid(), os.Getgid()}
+	for _, c := range []struct {
+		name       string
+		pull       []string
+		restartErr error
+		calls      string
+		results    string
+	}{
+		{"pulls", []string{"redis:7"}, nil, "pull restart", `[{"image":"redis:7","digest":"sha256:aa"}]`},
+		{"no pulls", nil, nil, "pull", "[]"},
+		{"a failed restart", []string{"redis:7"}, errors.New("nest: dockerd: told to fail"), "pull restart", ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			pulled, hold, own := filepath.Join(dir, "app", "pulled"), filepath.Join(dir, "start"), filepath.Join(dir, "workspace")
+			if err := errors.Join(os.WriteFile(hold, nil, 0o600), os.Mkdir(own, 0o755)); err != nil {
+				t.Fatal(err)
+			}
+			var calls []string
+			pull := func(images []string) []AppPull {
+				calls = append(calls, "pull")
+				var out []AppPull
+				for _, i := range images {
+					out = append(out, AppPull{Image: i, Digest: "sha256:aa"})
+				}
+				return out
+			}
+			restart := func() error {
+				calls = append(calls, "restart")
+				if _, err := os.Stat(pulled); err == nil {
+					t.Error("the results were written before the restart")
+				}
+				return c.restartErr
+			}
+			err := nestApp(nestArgs{pull: c.pull, hold: hold, own: own}, pull, restart, pulled, agent)
+			if !errors.Is(err, c.restartErr) || strings.Join(calls, " ") != c.calls {
+				t.Errorf("got %v after %q", err, calls)
+			}
+			b, _ := os.ReadFile(pulled)
+			if string(b) != c.results {
+				t.Errorf("the results %q, want %q", b, c.results)
+			}
+		})
+	}
+}
+
 // TestNestOwnsTheTreeWithoutFollowingLinks pins --own: every entry under the folder is
 // changed, a link itself and not its target, and nothing through a linked folder.
 func TestNestOwnsTheTreeWithoutFollowingLinks(t *testing.T) {

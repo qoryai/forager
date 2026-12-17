@@ -38,6 +38,29 @@ type AppPull struct {
 	Error  string `json:"error,omitempty"`
 }
 
+// nestApp is the app container's part of nest, between the daemon's start and the
+// launch: pull pulls n.pull through the daemon; when there were any, restart stops the
+// daemon and starts another, so no process holds a token the pulls got; then the results
+// go to pulled, nest waits for n.hold and gives n.own to agent.
+func nestApp(n nestArgs, pull func([]string) []AppPull, restart func() error, pulled string, agent nestOwner) error {
+	pulls := pull(n.pull)
+	if len(n.pull) > 0 {
+		if err := restart(); err != nil {
+			return err
+		}
+	}
+	if err := writeAppPulled(pulled, pulls); err != nil {
+		return fmt.Errorf("nest: the pulls' results: %w", err)
+	}
+	if _, err := waitFile(n.hold, 100*time.Millisecond); err != nil {
+		return err
+	}
+	if err := ownTree(n.own, agent.uid, agent.gid); err != nil {
+		return fmt.Errorf("nest: giving %s to the agent's user: %w", accesskey.ShownValue(n.own, false), err)
+	}
+	return nil
+}
+
 // nestWaitFile prints file once it exists and exits 0: the host's docker exec that waits
 // for the pulls' results.
 func nestWaitFile(file string) error {

@@ -105,7 +105,12 @@ type recorder struct {
 	// the app container's.
 	agentAddrs string
 	// appPulled is what the docker exec that waits for the app container's pulls prints.
-	appPulled string
+	// appStates are what the inspects of the app container's state print in turn, the
+	// last one again once the others are used, running when empty; that exec fails as
+	// the engine fails it until an inspect printed running.
+	appPulled  string
+	appStates  []string
+	appRunning bool
 	// stepState is what the inspect of the step container's state prints, "exited 0
 	// false" when empty.
 	stepState string
@@ -252,6 +257,16 @@ func (r *recorder) run(_ context.Context, argv, env []string) ([]byte, error) {
 			return []byte("false\n"), nil
 		}
 		return []byte("true\n"), nil
+	case strings.Contains(line, "{{.State.Status}}") && strings.HasSuffix(line, "-app"):
+		state := "running"
+		if len(r.appStates) > 0 {
+			state = r.appStates[0]
+			if len(r.appStates) > 1 {
+				r.appStates = r.appStates[1:]
+			}
+		}
+		r.appRunning = r.appRunning || state == "running"
+		return []byte(state + "\n"), nil
 	case strings.Contains(line, " inspect --format {{.State"):
 		return []byte("true\n"), nil
 	case strings.Contains(line, "{{.State.Status}}") && r.stepState != "":
@@ -260,6 +275,8 @@ func (r *recorder) run(_ context.Context, argv, env []string) ([]byte, error) {
 		return []byte("exited 0 false\n"), nil
 	case strings.Contains(line, ".NetworkSettings.Networks"):
 		return []byte(r.agentAddrs), nil
+	case strings.Contains(line, " --wait "+appPulled) && !r.appRunning:
+		return []byte("Error response from daemon: container " + strings.Fields(line)[4] + " is not running"), errors.New("exit status 1")
 	case strings.Contains(line, " --wait "+appPulled):
 		return []byte(r.appPulled + "\n"), nil
 	case strings.Contains(line, " logs ") && strings.HasSuffix(line, "-setup"):

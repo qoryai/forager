@@ -8366,8 +8366,8 @@ is. A start runs in this order:
    `AppSpec.Pull` through the run's proxy, on any host the run's policy allows. The gateway's
    proxy sets the run's credential for a registry's host on these requests, as for a
    session. No file of the app is in the container yet.
-3. The helper stops the daemon and its `containerd` and starts the daemon again, so no
-   process keeps a token of the pulls.
+3. With images to pull, the helper stops the daemon and its `containerd` and starts the
+   daemon again, so no process keeps a token of the pulls.
 4. The mark goes on, and the relay starts again with a new hop token, so no connection of
    the pulls stays.
 5. The files of `AppSpec.CopyDir` are copied into `/workspace` with `docker cp`, which

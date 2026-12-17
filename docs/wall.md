@@ -1373,8 +1373,8 @@ run's image, which must have Docker, between sessions. Steps reach it at
 2. The app container starts, and its daemon pulls each image of `AppSpec.Pull` through
    the run's proxy. The gateway sets the run's credential for the registry, as for a
    session. The app's files are not in the container yet.
-3. The daemon and its `containerd` stop and the daemon starts again, so no process
-   keeps a token of the pulls.
+3. With images to pull, the daemon and its `containerd` stop and the daemon starts
+   again, so no process keeps a token of the pulls.
 4. The window opens again and the relay starts again with another token, so no
    connection of the pulls stays.
 5. `docker cp` copies `AppSpec.CopyDir` into `/workspace`, links as links. The app

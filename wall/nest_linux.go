@@ -62,7 +62,15 @@ func nest(n nestArgs) error {
 		return err
 	}
 	if n.hold != "" {
-		if err := nestApp(n, d, func() (*daemonProc, error) { return startDaemon(dockerd, gid, bundle) }, nestOwner{uid, gid}); err != nil {
+		pull := func(images []string) []AppPull { return nestPulls(nestClient(), images) }
+		restart := func() error {
+			if err := stopDaemon(d, func() []int { return processesNamed("containerd") }); err != nil {
+				return err
+			}
+			_, err := startDaemon(dockerd, gid, bundle)
+			return err
+		}
+		if err := nestApp(n, pull, restart, appPulled, nestOwner{uid, gid}); err != nil {
 			return err
 		}
 		if command, err = lookPath(); err != nil {
@@ -185,11 +193,11 @@ func startDaemon(dockerd string, gid int, bundle string) (*daemonProc, error) {
 
 // daemonStopWait is how long dockerd has to end after SIGTERM, and its containerd after
 // dockerd, before SIGKILL.
-const daemonStopWait = 30 * time.Second
+var daemonStopWait = 30 * time.Second
 
 // stopDaemon ends d with SIGTERM, then SIGKILL after daemonStopWait, and then every
-// containerd process left in the container, which dockerd started.
-func stopDaemon(d *daemonProc) error {
+// containerd process left in the container, which dockerd started: left lists them.
+func stopDaemon(d *daemonProc, left func() []int) error {
 	d.cmd.Process.Signal(syscall.SIGTERM)
 	select {
 	case <-d.exited:
@@ -199,7 +207,7 @@ func stopDaemon(d *daemonProc) error {
 	}
 	deadline := time.Now().Add(daemonStopWait)
 	for {
-		left := processesNamed("containerd")
+		left := left()
 		if len(left) == 0 {
 			return nil
 		}
@@ -229,30 +237,4 @@ func processesNamed(name string) []int {
 		}
 	}
 	return out
-}
-
-// nestApp is the app container's part of nest, between the daemon's start and the
-// launch: the pulls of n.pull through d; when there were any, d's stop and the start of
-// another daemon with restart, so no process holds a token the pulls got; the results
-// in [appPulled]; the wait for n.hold; and n.own given to agent.
-func nestApp(n nestArgs, d *daemonProc, restart func() (*daemonProc, error), agent nestOwner) error {
-	pulls := nestPulls(nestClient(), n.pull)
-	if len(n.pull) > 0 {
-		if err := stopDaemon(d); err != nil {
-			return err
-		}
-		if _, err := restart(); err != nil {
-			return err
-		}
-	}
-	if err := writeAppPulled(appPulled, pulls); err != nil {
-		return fmt.Errorf("nest: the pulls' results: %w", err)
-	}
-	if _, err := waitFile(n.hold, 100*time.Millisecond); err != nil {
-		return err
-	}
-	if err := ownTree(n.own, agent.uid, agent.gid); err != nil {
-		return fmt.Errorf("nest: giving %s to the agent's user: %w", accesskey.ShownValue(n.own, false), err)
-	}
-	return nil
 }

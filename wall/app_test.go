@@ -35,14 +35,14 @@ func appLaunch() Launch {
 // alias qory-app, with the helper, the bundle and the copies of /etc/passwd and
 // /etc/group and no other place of this machine; nest's --own, --hold and one --pull per
 // image; the launch is docker start --attach. The pulls' results come from a docker exec
-// as root, the copy is docker cp of the folder's content and then the start file, the
+// as root once docker inspect shows the container running, the copy is docker cp of the folder's content and then the start file, the
 // address comes from docker inspect, and the port's wait is a docker exec as the wall's
 // user. A step while the app container may run has qory-app in NO_PROXY and no_proxy;
 // after RemoveApp it has not, and Close does not remove the app container again.
 func TestDockerAppCommandLines(t *testing.T) {
 	rec := &recorder{t: t, gateway: "172.30.0.1", local_: true, uid: 1000,
 		agentAddrs: `{"IPAddress":"10.89.0.5","GlobalIPv6Address":"fd8a:1b2c:3d4e:5f60::5"}`,
-		appPulled:  `[{"image":"redis:7","digest":"sha256:aa"}]`}
+		appPulled:  `[{"image":"redis:7","digest":"sha256:aa"}]`, appStates: []string{"created", "running"}}
 	e := appRun(t, rec)
 	ctx := context.Background()
 	got, err := e.CreateApp(ctx, appLaunch(), []string{"redis:7", "example.com/db@sha256:bb"})
@@ -126,6 +126,32 @@ func TestDockerAppCommandLines(t *testing.T) {
 		t.Errorf("the app container was removed %d times, want once", n)
 	}
 	golden(t, "app", strings.Join(app, "\n")+"\n\napp environment:\n"+string(env))
+}
+
+// TestDockerAppPulledEndsWithTheContainer pins the wait for the app container to run: a
+// container that exited, or is gone, is an error with no docker exec.
+func TestDockerAppPulledEndsWithTheContainer(t *testing.T) {
+	for _, states := range [][]string{{"created", "exited"}, {"dead"}} {
+		rec := &recorder{t: t, gateway: "172.30.0.1", local_: true, uid: 1000, appStates: states}
+		e := appRun(t, rec)
+		if _, err := e.CreateApp(context.Background(), appLaunch(), nil); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.AppPulled(context.Background()); err == nil || !strings.Contains(err.Error(), "the app container is "+states[len(states)-1]+", not running") {
+			t.Errorf("%q: got %v", states, err)
+		}
+		if slices.ContainsFunc(rec.lines, func(l string) bool { return strings.Contains(l, " exec ") }) {
+			t.Errorf("%q: the exec ran: %q", states, rec.lines)
+		}
+	}
+	rec := &recorder{t: t, gateway: "172.30.0.1", local_: true, uid: 1000, fail: "{{.State.Status}}"}
+	e := appRun(t, rec)
+	if _, err := e.CreateApp(context.Background(), appLaunch(), nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.AppPulled(context.Background()); err == nil {
+		t.Error("a container that is gone: got nil")
+	}
 }
 
 // TestDockerAppNeedsDocker pins the refusal of the app container in a run whose image

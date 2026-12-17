@@ -23,9 +23,9 @@ import (
 // appWall is a stepWall whose enclosure runs an app container as the Docker adapter
 // does, in calls: CreateApp notes its launch and pulls and returns a shell that prints
 // "pulling", waits for the start file CopyApp writes, then runs then; AppPulled returns
-// pulls once the shell printed, DialApp returns once the shell wrote its listening file, and RemoveApp writes
-// the stop file the shell waits for after it listens. calls lists each call in order,
-// RestartRelay among them, with its token.
+// pulls once the shell printed, unless stuck, DialApp returns once the shell wrote its
+// listening file, and RemoveApp writes the stop file the shell waits for after it
+// listens. calls lists each call in order, RestartRelay among them, with its token.
 type appWall struct {
 	*stepWall
 	appMu     sync.Mutex
@@ -38,10 +38,13 @@ type appWall struct {
 	removeErr error
 	removes   int
 	files     string
-	// run is the run the wall serves; markedAt notes, for each call of create and
-	// pulled, whether its forwarder marked connections then.
+	// run is the run the wall serves; markedAt notes, for each call of create, pulled
+	// and RestartRelay, whether its forwarder marked connections then.
 	run      *session.Run
 	markedAt []bool
+	// stuck has the shell never write its pulled file, as when the pulls take longer
+	// than the start's time limit.
+	stuck bool
 }
 
 func newAppWall(t *testing.T) *appWall {
@@ -62,6 +65,9 @@ func (w *appWall) note(call string) {
 
 func (w *appWall) RestartRelay(ctx context.Context, l wall.Launch) error {
 	w.note("restart " + l.ProxyToken)
+	if w.run != nil {
+		w.markedAt = append(w.markedAt, session.Marking(w.run))
+	}
 	return w.stepWall.RestartRelay(ctx, l)
 }
 
@@ -73,7 +79,11 @@ func (w *appWall) CreateApp(_ context.Context, l wall.Launch, pull []string) (wa
 	os.Remove(filepath.Join(w.files, "stop"))
 	os.Remove(filepath.Join(w.files, "listening"))
 	os.Remove(filepath.Join(w.files, "pulled"))
-	script := "cd " + w.files + "; echo pulling; touch pulled; while [ ! -e start ]; do sleep 0.01; done; echo started; " + w.then
+	pulled := "touch pulled; "
+	if w.stuck {
+		pulled = ""
+	}
+	script := "cd " + w.files + "; echo pulling; " + pulled + "while [ ! -e start ]; do sleep 0.01; done; echo started; " + w.then
 	return wall.Launch{Command: "/bin/sh", Args: []string{"-c", script}}, nil
 }
 
@@ -174,8 +184,9 @@ func appSpec(t *testing.T) session.AppSpec {
 // images; the relay starts again with another token after the pulls and before the copy
 // of the files, and the port's wait comes last. The result has qory-app:<port>, the
 // pulled images and the output until the port opened, masked; one step of kind app ends
-// succeeded. The connections of the relay are not marked while the container is made
-// and pulls, and are marked once StartApp returns. While the app runs a join is refused
+// succeeded. The connections of the relay are not marked while the window ends, the
+// container is made and pulls, and are marked from the relay's restart after the pulls
+// on. While the app runs a join is refused
 // and a step runs; after RemoveApp, with its wall step, the join ends the window with
 // one more restart and the marking.
 func TestStartAppStartsTheAppContainer(t *testing.T) {
@@ -197,8 +208,8 @@ func TestStartAppStartsTheAppContainer(t *testing.T) {
 	if got := w.called(); !slices.Equal(got, want) {
 		t.Errorf("the wall's calls %q, want %q", got, want)
 	}
-	if !slices.Equal(w.markedAt, []bool{false, false}) || !session.Marking(r) {
-		t.Errorf("marked at the create and the pulls %v, after the start %v; want unmarked, then marked", w.markedAt, session.Marking(r))
+	if !slices.Equal(w.markedAt, []bool{false, false, false, true}) || !session.Marking(r) {
+		t.Errorf("marked at the restart, the create, the pulls and the restart after them %v, after the start %v; want unmarked until the second restart", w.markedAt, session.Marking(r))
 	}
 	if res.Address != "qory-app:8080" || res.Step != 2 || !slices.Equal(res.Pulled, []session.PulledImage{{Image: "redis:7", Digest: "sha256:aa"}, {Image: "example.com/db:2", Digest: "sha256:bb"}}) || res.Ended.Before(res.Started) {
 		t.Errorf("the result %+v", res)
@@ -241,13 +252,16 @@ func TestStartAppStartsTheAppContainer(t *testing.T) {
 }
 
 // TestStartAppEndsAsTheAppEnded pins the ends of a start that fails: an image that does
-// not pull, a command that exits or ends on a signal before the port opens, and a port
-// that does not open in time. Each is an *AppError with the step's number and the
+// not pull, a command that exits or ends on a signal before the port opens, a port that
+// does not open in time, and pulls or a container's start that take longer than the
+// time limit. Each is an *AppError with the step's number and the
 // output, the step ends failed or cancelled with reason timeout, and the container is
 // removed, so a join follows.
 func TestStartAppEndsAsTheAppEnded(t *testing.T) {
 	for _, c := range []struct {
 		name    string
+		stuck   bool
+		noPull  bool
 		pulls   []wall.AppPull
 		then    string
 		timeout time.Duration
@@ -257,23 +271,29 @@ func TestStartAppEndsAsTheAppEnded(t *testing.T) {
 		reason  any
 		text    string
 	}{
-		{"a pull", []wall.AppPull{{Image: "redis:7", Digest: "sha256:aa"}, {Image: "example.com/db:2", Error: "403 Forbidden: example.com is not allowed"}}, "", time.Minute,
+		{"a pull", false, false, []wall.AppPull{{Image: "redis:7", Digest: "sha256:aa"}, {Image: "example.com/db:2", Error: "403 Forbidden: example.com is not allowed"}}, "", time.Minute,
 			func(e *session.AppError) bool {
 				return e.PullFailed == "example.com/db:2" && e.ExitCode == -1 && len(e.Pulled) == 1
 			}, event.StateFailed, -1, nil, "Fix the image's name, or allow its host in the run's policy: example.com/db:2 did not pull.\n403 Forbidden: example.com is not allowed"},
-		{"an exit", nil, "exit 3", time.Minute,
+		{"an exit", false, false, nil, "exit 3", time.Minute,
 			func(e *session.AppError) bool { return e.ExitCode == 3 && e.Signal == 0 && !e.TimedOut },
 			event.StateFailed, 3, nil, "Fix the app's start command: app step 1 exited with 3 before port 8080 opened."},
-		{"a signal", nil, "exit 137", time.Minute,
+		{"a signal", false, false, nil, "exit 137", time.Minute,
 			func(e *session.AppError) bool { return e.ExitCode == 137 && e.Signal == 9 },
 			event.StateFailed, 137, nil, "Fix the app's start command: app step 1 ended on signal 9 before port 8080 opened."},
-		{"a timeout", nil, "while :; do sleep 0.01; done", 500 * time.Millisecond,
+		{"a timeout", false, false, nil, "while :; do sleep 0.01; done", 500 * time.Millisecond,
 			func(e *session.AppError) bool { return e.TimedOut && e.ExitCode == -1 },
 			event.StateCancelled, -1, "timeout", "Make the app listen on all addresses, not on loopback alone, or give it more than 500ms: port 8080 did not open in time."},
+		{"a timeout in the pulls", true, false, nil, "", 500 * time.Millisecond,
+			func(e *session.AppError) bool { return e.TimedOut && e.ExitCode == -1 },
+			event.StateCancelled, -1, "timeout", "Give the app's start more than 500ms, or pull fewer images: the images did not pull in time."},
+		{"a timeout before the start", true, true, nil, "", 500 * time.Millisecond,
+			func(e *session.AppError) bool { return e.TimedOut && e.ExitCode == -1 },
+			event.StateCancelled, -1, "timeout", "Give the app's start more than 500ms: the app container did not start in time."},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			w := newAppWall(t)
-			w.pulls = c.pulls
+			w.pulls, w.stuck = c.pulls, c.stuck
 			if c.then != "" {
 				w.then = c.then
 			}
@@ -281,6 +301,9 @@ func TestStartAppEndsAsTheAppEnded(t *testing.T) {
 			ctx := context.Background()
 			spec := appSpec(t)
 			spec.Timeout = c.timeout
+			if c.noPull {
+				spec.Pull = nil
+			}
 			res, err := r.StartApp(ctx, spec)
 			var e *session.AppError
 			if res != nil || !errors.As(err, &e) || !c.check(e) || e.Step != 1 || e.Name != "app start/first" || !strings.Contains(string(e.Output), "pulling\n") || err.Error() != c.text {
@@ -359,6 +382,62 @@ func TestStartAppRefuses(t *testing.T) {
 	}
 	if len(plain.called()) != 0 || len(ofType(g.Events(), event.StepStarted)) != 0 {
 		t.Errorf("the refused start called %q or wrote a step", plain.called())
+	}
+}
+
+// TestStartAppRefusesInTheRunsState pins the refusals of the run's state: a host step is
+// open, a further setup runs, and a container of the run may still run. Each calls the
+// wall no more and writes no step.
+func TestStartAppRefusesInTheRunsState(t *testing.T) {
+	ctx := context.Background()
+	const kept = "Remove the kept container, then close the run: Forager could not remove it, and it may still run.\n" +
+		`The kept container is qory-run-step; remove it with "engine rm qory-run-step".`
+	for _, c := range []struct {
+		name   string
+		before func(t *testing.T, w *appWall, sp runSpec, r *session.Run)
+		want   string
+	}{
+		{"a host step open", func(t *testing.T, _ *appWall, _ runSpec, r *session.Run) {
+			if _, err := r.StartStep(event.StepFetch, "fetch github.com/example-org/app"); err != nil {
+				t.Fatal(err)
+			}
+		}, "Exit step 1 before you start the app: one host step is open at a time."},
+		{"a further setup", func(t *testing.T, _ *appWall, sp runSpec, r *session.Run) {
+			if _, err := r.Join(ctx, sp.SessionSpec); err != nil {
+				t.Fatal(err)
+			}
+			if err := r.Setup(ctx, session.SetupSpec{Name: "verify-1", Dir: t.TempDir(), Commands: twoCommands}); err != nil {
+				t.Fatal(err)
+			}
+		}, "Call RemoveFurtherSetup for the setup verify-1 before you start the app: the setup container gets credentials."},
+		{"a container kept", func(t *testing.T, w *appWall, sp runSpec, r *session.Run) {
+			w.exit = wall.StepExit{Started: true}
+			w.unwrapErr = wall.ContainerKeptError(errors.New("docker rm: told to fail"))
+			w.kept = []wall.KeptContainer{{Name: "qory-run-step", Remove: "engine rm qory-run-step"}}
+			if _, err := r.RunStep(ctx, session.StepSpec{Name: "x", Command: []string{"true"}, Dir: sp.Dir}); !errors.Is(err, wall.ErrContainerKept) {
+				t.Fatalf("the step: %v", err)
+			}
+		}, kept},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			// A container that stays leaves the run's entry among the walled runs still
+			// going.
+			t.Setenv("XDG_STATE_HOME", t.TempDir())
+			w := newAppWall(t)
+			sp, r := openAppRun(t, w)
+			c.before(t, w, sp, r)
+			calls := len(w.called())
+			steps := len(stepOrder(events(t, &session.Result{Dir: r.Dir()})))
+			if _, err := r.StartApp(ctx, appSpec(t)); err == nil || err.Error() != c.want {
+				t.Errorf("got %v, want %q", err, c.want)
+			}
+			if got := w.called(); len(got) != calls {
+				t.Errorf("the refused start called %q", got[calls:])
+			}
+			if n := len(stepOrder(events(t, &session.Result{Dir: r.Dir()}))); n != steps {
+				t.Errorf("the refusal wrote %d lines of the record", n-steps)
+			}
+		})
 	}
 }
 

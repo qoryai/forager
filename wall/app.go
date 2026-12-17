@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/qoryai/forager/accesskey"
 	"github.com/qoryai/forager/link"
@@ -36,7 +37,7 @@ func (e *dockerEnclosure) app() string { return e.base + "-app" }
 // this machine. Its environment, through a file, is l.Env, then the relay's proxy
 // variables with no password and, with l.CA, the variables that point at the bundle. Its
 // entrypoint is the helper with NestArgs: nest starts the daemon, pulls each of pull,
-// starts the daemon again, and waits for the start file that [dockerEnclosure.CopyApp]
+// with any starts the daemon again, and waits for the start file that [dockerEnclosure.CopyApp]
 // copies in after the files; it then gives [appWorkspace] to the wall's user and runs
 // l.Command and l.Args as that user there. Only l.Command, l.Args, l.Env, l.CA, l.Limits,
 // l.Proxy, l.ProxyToken and l.ProxyPeer are read. It starts the relay and runs the run's
@@ -118,11 +119,36 @@ func (e *dockerEnclosure) CreateApp(ctx context.Context, l Launch, pull []string
 	return Launch{Command: e.command(), Args: []string{"start", "--attach", e.app()}, Env: cli}, nil
 }
 
-// AppPulled waits, with docker exec as the enclosure's root, for the results nest writes
-// once it pulled the images and started the daemon again, and returns them. Call it after
-// the launch of CreateApp started, before CopyApp: no file of the app is in the
-// container yet.
+// appPoll is how often [dockerEnclosure.AppPulled] reads the app container's state while
+// it is created and not running yet.
+const appPoll = 100 * time.Millisecond
+
+// AppPulled waits until the app container runs, then waits, with docker exec as the
+// enclosure's root, for the results nest writes once it pulled the images and started
+// the daemon again, and returns them. Call it after the launch of CreateApp started,
+// before CopyApp: no file of the app is in the container yet. A container in any state
+// but created or running, or one that is gone, is an error: the launch ended.
 func (e *dockerEnclosure) AppPulled(ctx context.Context) ([]AppPull, error) {
+	// docker start returns to its caller before the container runs, and an exec into a
+	// container that does not run fails at once.
+	for {
+		out, err := e.docker(ctx, "inspect", "--type", "container", "--format", "{{.State.Status}}", e.app())
+		if err != nil {
+			return nil, err
+		}
+		state := strings.TrimSpace(string(out))
+		if state == "running" {
+			break
+		}
+		if state != "created" {
+			return nil, fmt.Errorf("wall docker: the app container is %s, not running", accesskey.ShownValue(state, false))
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(appPoll):
+		}
+	}
 	argv := append([]string{"exec", "--user", "0:0", e.app(), HelperPath}, e.d.NestArgs...)
 	out, err := e.docker(ctx, append(argv, "--wait", appPulled)...)
 	if err != nil {

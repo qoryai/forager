@@ -58,29 +58,32 @@ func appGet(args []string) int {
 }
 
 // appScript is the app's start command: it prints whether /workspace/link is a link,
-// whether the step's folder is there, whether the registry's token is in a file the
-// app's user can read, by a pattern that does not match its own text, and whether its daemon pulls the image again; then it starts a
-// container of the pulled image that publishes the service at port 8081, and serves
-// appLine at setupServicePort.
+// whether the step's folder is there, whether the app's user owns the copied files,
+// whether its daemon started again after the pulls, as its events hold no pull, and
+// whether its daemon pulls the image again; then it starts a container of the pulled
+// image that publishes the service at port 8081, and serves appLine at
+// setupServicePort.
 func appScript(o Options, image, stepDir string) string {
 	return `set -e
 cd /workspace
 if [ -L link ]; then echo link; else echo no-link; fi
 if [ -e ` + stepDir + ` ]; then echo seen; else echo unseen; fi
-if grep -qs '[` + registryToken[:1] + `]` + registryToken[1:] + `' /proc/[0-9]*/environ /proc/[0-9]*/cmdline /run/qory/docker/config.json "$DOCKER_CONFIG/config.json"; then echo token; else echo no-token; fi
+if [ -O index ]; then echo owned; else echo not-owned; fi
+pulls=$(docker events --since 1h --until "$(date +%s)" --filter type=image --filter event=pull --format '{{.Action}}')
+if [ -z "$pulls" ]; then echo restarted; else echo same-daemon; fi
 if docker pull ` + image + ` >/dev/null 2>&1; then echo pulled-again; else echo no-pull; fi
 docker run --detach --publish 8081:` + setupServicePort + ` --mount type=bind,src=` + o.Probe + `,dst=/probe,readonly --env ` + serviceLineVar + `='` + innerLine + `' --entrypoint /probe ` + image + ` ` + modeService + ` >/dev/null
 exec ` + o.Probe + ` ` + modeService
 }
 
 // appContainers checks, with nested Docker, the app container of
-// (*session.Run).StartApp: its daemon pulls a private image with the run's credential,
-// and the app gets no token and pulls nothing more with it; a step reaches the app at
-// qory-app:<port>, and a container the app starts with a published port, with the
-// proxy variables set; the app has its files with a link as a link and not the step's
-// folder; a join is refused while it runs; an image on a host the policy refuses, an
-// app that exits, and one that listens on loopback alone each end the start; and after
-// RemoveApp nothing of it is left.
+// (*session.Run).StartApp: its daemon pulls a private image with the run's credential
+// and starts again before the app's files arrive, and the app pulls nothing more with
+// it; a step reaches the app at qory-app:<port>, and a container the app starts with a
+// published port, with the proxy variables set; the app has its files, owned by its
+// user, with a link as a link, and not the step's folder; a join is refused while it
+// runs; an image on a host the policy refuses, an app that exits, and one that listens
+// on loopback alone each end the start; and after RemoveApp nothing of it is left.
 func appContainers(t *testing.T, o Options) {
 	const name = "the app container pulls with the run's credential and serves the steps"
 	switch {
@@ -171,7 +174,7 @@ func appContainer(t *testing.T, o Options) {
 	if res.Address != wall.AppAlias+":8080" || len(res.Pulled) != 1 || res.Pulled[0].Image != image || !strings.HasPrefix(res.Pulled[0].Digest, "sha256:") {
 		t.Errorf("the result: %+v", res)
 	}
-	if want := "link\nunseen\nno-token\nno-pull\n"; !strings.Contains(string(res.Output), want) {
+	if want := "link\nunseen\nowned\nrestarted\nno-pull\n"; !strings.Contains(string(res.Output), want) {
 		t.Errorf("the app's output:\n%s\nwant it to have:\n%s", res.Output, want)
 	}
 	if _, err := r.Join(ctx, session.SessionSpec{Command: "sh", Args: []string{"-c", "true"}, Dir: dir, Exec: o.Exec, Stdin: strings.NewReader("")}); err == nil || !strings.HasPrefix(err.Error(), "Call RemoveApp before the join") {
