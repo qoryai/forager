@@ -1105,6 +1105,56 @@ func TestAnImageByReferenceIsOneTheMachineAllows(t *testing.T) {
 	}
 }
 
+// TestAPrefixGivesItsImagesARuntimeAndDocker pins images.prefixes: a reference under an
+// entry with a runtime starts under that runtime, with the entry's Docker; under one
+// with no runtime it starts as under an entry of images.allow; the longest entry of
+// either list that covers the reference decides; and an entry with Docker and no
+// runtime, a prefix of images.prefixes that is in images.allow or twice in
+// images.prefixes, a bad entry and a list with no default are refused before anything
+// is decided; a prefix twice in images.allow alone passes, as before.
+func TestAPrefixGivesItsImagesARuntimeAndDocker(t *testing.T) {
+	defined := []run.Image{{Name: "base", Ref: "example.com/agent:1", Runtime: "runsc"}}
+	decide := func(im run.Images) (*run.Run, error) {
+		return run.Decide(run.Config{RunID: runID, Wall: true, Images: im,
+			Node: &run.Policy{Version: 1, Egress: run.PolicyEgress{Mode: "observe"}, Image: pinned}})
+	}
+	docker := run.ImagePrefix{Prefix: "registry.example/agents/", Runtime: "sysbox-runc", Docker: true}
+	for name, c := range map[string]struct {
+		im   run.Images
+		want run.Image
+	}{
+		"an entry with Docker":    {run.Images{Default: "base", Defined: defined, Prefixes: []run.ImagePrefix{docker}}, run.Image{Ref: pinned, Runtime: "sysbox-runc", Docker: true, Reference: true}},
+		"an entry with a runtime": {run.Images{Default: "base", Defined: defined, Prefixes: []run.ImagePrefix{{Prefix: "registry.example/agents", Runtime: "sysbox-runc"}}}, run.Image{Ref: pinned, Runtime: "sysbox-runc", Reference: true}},
+		"an entry with neither":   {run.Images{Default: "base", Defined: defined, Prefixes: []run.ImagePrefix{{Prefix: "registry.example/"}}}, run.Image{Ref: pinned, Runtime: "runsc", Reference: true}},
+		"a longer prefix wins":    {run.Images{Default: "base", Defined: defined, Allow: []string{"registry.example/"}, Prefixes: []run.ImagePrefix{docker}}, run.Image{Ref: pinned, Runtime: "sysbox-runc", Docker: true, Reference: true}},
+		"a longer allow wins":     {run.Images{Default: "base", Defined: defined, Allow: []string{"registry.example/agents/app@"}, Prefixes: []run.ImagePrefix{docker}}, run.Image{Ref: pinned, Runtime: "runsc", Reference: true}},
+		"a prefix twice in allow": {run.Images{Default: "base", Defined: defined, Allow: []string{"registry.example/", "registry.example/"}}, run.Image{Ref: pinned, Runtime: "runsc", Reference: true}},
+		"another prefix's image":  {run.Images{Default: "base", Defined: defined, Allow: []string{"registry.example/agents/"}, Prefixes: []run.ImagePrefix{{Prefix: "registry.example/other/", Runtime: "sysbox-runc", Docker: true}}}, run.Image{Ref: pinned, Runtime: "runsc", Reference: true}},
+	} {
+		r, err := decide(c.im)
+		if err != nil || r.Image() != c.want || r.RelayImage() != "example.com/agent:1" {
+			t.Errorf("%s: the image %+v, the relay's %q, %v; want %+v", name, r.Image(), r.RelayImage(), err, c.want)
+		}
+	}
+	for name, c := range map[string]struct {
+		im   run.Images
+		code string
+		want string
+	}{
+		"Docker with no runtime":   {run.Images{Default: "base", Defined: defined, Prefixes: []run.ImagePrefix{{Prefix: "registry.example/agents/", Docker: true}}}, "", "nested Docker and no runtime"},
+		"a prefix in both lists":   {run.Images{Default: "base", Defined: defined, Allow: []string{"registry.example/agents/"}, Prefixes: []run.ImagePrefix{docker}}, "", "images.allow holds registry.example/agents/ twice: list it once"},
+		"a prefix twice":           {run.Images{Default: "base", Defined: defined, Prefixes: []run.ImagePrefix{docker, {Prefix: "registry.example/agents/"}}}, "", "twice"},
+		"an entry of *":            {run.Images{Default: "base", Defined: defined, Prefixes: []run.ImagePrefix{{Prefix: "*", Runtime: "sysbox-runc"}}}, "", "every image"},
+		"a list with no default":   {run.Images{Prefixes: []run.ImagePrefix{docker}}, "", "needs a default image"},
+		"under no entry of either": {run.Images{Default: "base", Defined: defined, Allow: []string{"registry.example/other/"}, Prefixes: []run.ImagePrefix{{Prefix: "registry.example/agents-other/", Runtime: "sysbox-runc", Docker: true}}}, "image_not_allowed", "(images.allow)"},
+	} {
+		_, err := decide(c.im)
+		if code, _ := refusalOf(err); err == nil || code != c.code || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v (%q), want %q with %q", name, err, code, c.code, c.want)
+		}
+	}
+}
+
 // TestAReloadKeepsAnImageByReference pins that a run started in an image by reference
 // keeps it: a reload that names the same reference takes effect, one that names the
 // default, another reference or a reference outside the list does not.

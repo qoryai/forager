@@ -164,14 +164,16 @@ func conform(t *testing.T, image, rt string, docker bool) {
 		}
 		t.Cleanup(func() { exec.Command(command, "image", "rm", homeImage).Run() })
 	}
-	// An image by reference runs with no Docker inside, so the run of the suite with one
-	// leaves its cases to the run without.
-	var reference, rootReference, unpublished, allow string
+	// An image by reference under images.allow runs with no Docker inside, so the run of
+	// the suite with one leaves its cases to the run without, and checks one under a
+	// prefix with Docker alone.
+	var reference, rootReference, unpublished, allow, dockerReference, dockerPrefix string
 	var relayImage func(string) (string, error)
 	// With one, the build join pushes the image it builds to a registry of the test's.
 	var pushed e2e.Registry
 	if docker {
 		pushed = frontedRegistry(t, command, helper, origin)
+		dockerReference, dockerPrefix = dockerImage(t, command, image)
 	} else {
 		reference, rootReference, unpublished, allow = referenceImages(t, command, image)
 		relayImage = func(runID string) (string, error) {
@@ -180,25 +182,27 @@ func conform(t *testing.T, image, rt string, docker bool) {
 		}
 	}
 	e2e.Run(t, e2e.Options{
-		Reference:     reference,
-		RootReference: rootReference,
-		Unpublished:   unpublished,
-		Allow:         allow,
-		RelayImage:    relayImage,
-		Origin:        "http://" + strings.TrimSpace(string(ip)) + ":8080/",
-		Wall:          w,
-		Setup:         true,
-		Image:         image,
-		Runtime:       rt,
-		Docker:        docker,
-		HomeImage:     homeImage,
-		EngineID:      strings.TrimSpace(string(engine)),
-		Recorders:     recorders,
-		Registry:      pushed,
-		Forwarder:     []string{wall.HelperPath, "forward"},
-		Exec:          append([]string{wall.HelperPath}, e2e.ExecArgs...),
-		Probe:         wall.HelperPath,
-		Install:       e2e.Install(t, helper),
+		Reference:       reference,
+		RootReference:   rootReference,
+		Unpublished:     unpublished,
+		Allow:           allow,
+		DockerReference: dockerReference,
+		DockerPrefix:    dockerPrefix,
+		RelayImage:      relayImage,
+		Origin:          "http://" + strings.TrimSpace(string(ip)) + ":8080/",
+		Wall:            w,
+		Setup:           true,
+		Image:           image,
+		Runtime:         rt,
+		Docker:          docker,
+		HomeImage:       homeImage,
+		EngineID:        strings.TrimSpace(string(engine)),
+		Recorders:       recorders,
+		Registry:        pushed,
+		Forwarder:       []string{wall.HelperPath, "forward"},
+		Exec:            append([]string{wall.HelperPath}, e2e.ExecArgs...),
+		Probe:           wall.HelperPath,
+		Install:         e2e.Install(t, helper),
 		// A socket crosses a bind mount on a Linux host and not a virtual machine's file
 		// share.
 		Hooks: runtime.GOOS == "linux",
@@ -547,24 +551,7 @@ func referenceImages(t *testing.T, command, base string) (nonroot, root, unpubli
 	t.Helper()
 	port := startRegistry(t, command, fmt.Sprintf("qory-walltest-registry-%d", os.Getpid()), "REGISTRY_STORAGE_DELETE_ENABLED=true")
 	allow = "localhost:" + port + "/walltest/"
-	push := func(repository, user string) string {
-		tag := fmt.Sprintf("%s%s:%d", allow, repository, os.Getpid())
-		build := exec.Command(command, "build", "--quiet", "--tag", tag, "-")
-		build.Stdin = strings.NewReader("FROM " + base + "\n" + user)
-		if out, err := build.CombinedOutput(); err != nil {
-			t.Fatalf("the image %s: %v: %s", tag, err, out)
-		}
-		t.Cleanup(func() { exec.Command(command, "image", "rm", tag).Run() })
-		out, err := pushOnceListening(command, tag)
-		m := pushedDigest.FindSubmatch(out)
-		if err != nil || m == nil {
-			t.Fatalf("the push of %s: %v: %s", tag, err, out)
-		}
-		ref := allow + repository + "@" + string(m[1])
-		// The wall's pull names the image by its digest too.
-		t.Cleanup(func() { exec.Command(command, "image", "rm", ref).Run() })
-		return ref
-	}
+	push := func(repository, user string) string { return pushPinned(t, command, allow, repository, base, user) }
 	unpublished = push("unpublished", "USER 1000:1000\nLABEL walltest=unpublished\n")
 	if out, err := exec.Command(command, "pull", unpublished).CombinedOutput(); err != nil {
 		t.Fatalf("the pull of %s: %v: %s", unpublished, err, out)
@@ -588,6 +575,40 @@ func referenceImages(t *testing.T, command, base string) (nonroot, root, unpubli
 	}
 	// The non-root image sets a name the runtime denies, which the run sees unset.
 	return push("nonroot", "USER 1000:1000\nENV ANTHROPIC_BEDROCK_BASE_URL=https://image.invalid/\n"), push("root", ""), unpublished, allow
+}
+
+// dockerImage starts a registry of the test's on this machine and pushes to it an image
+// built from base, the suite's image with nested Docker, whose user is 1000:1000. It
+// returns its reference pinned by digest and an images.prefixes prefix that covers it.
+// Everything it made is removed, by name, when the test ends.
+func dockerImage(t *testing.T, command, base string) (ref, prefix string) {
+	t.Helper()
+	port := startRegistry(t, command, fmt.Sprintf("qory-walltest-docker-registry-%d", os.Getpid()))
+	prefix = "localhost:" + port + "/walltest/"
+	return pushPinned(t, command, prefix, "docker", base, "USER 1000:1000\n"), prefix
+}
+
+// pushPinned builds an image from base with the Dockerfile lines, tags it under prefix
+// as repository, pushes it to the registry the prefix names and returns its reference
+// pinned by digest. The tag and the reference are removed when the test ends.
+func pushPinned(t *testing.T, command, prefix, repository, base, lines string) string {
+	t.Helper()
+	tag := fmt.Sprintf("%s%s:%d", prefix, repository, os.Getpid())
+	build := exec.Command(command, "build", "--quiet", "--tag", tag, "-")
+	build.Stdin = strings.NewReader("FROM " + base + "\n" + lines)
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("the image %s: %v: %s", tag, err, out)
+	}
+	t.Cleanup(func() { exec.Command(command, "image", "rm", tag).Run() })
+	out, err := pushOnceListening(command, tag)
+	m := pushedDigest.FindSubmatch(out)
+	if err != nil || m == nil {
+		t.Fatalf("the push of %s: %v: %s", tag, err, out)
+	}
+	ref := prefix + repository + "@" + string(m[1])
+	// The wall's pull names the image by its digest too.
+	t.Cleanup(func() { exec.Command(command, "image", "rm", ref).Run() })
+	return ref
 }
 
 // startRegistry starts the registry in a container of the name, with env added to its

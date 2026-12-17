@@ -133,6 +133,25 @@ func TestASwitchToAnImageThatIsNotPinnedOrAllowedIsRefused(t *testing.T) {
 	}
 }
 
+// TestASwitchUnderADockerPrefixGetsItsDocker pins the switch to a reference under an
+// entry of images.prefixes with Docker: the decided image has the entry's runtime and
+// Docker, and so does the run reopened after the switch.
+func TestASwitchUnderADockerPrefixGetsItsDocker(t *testing.T) {
+	want := run.Image{Ref: built, Runtime: "sysbox-runc", Docker: true, Reference: true}
+	cfg := buildConfig(t, &controlPlane{answer: harnessValue}, "")
+	cfg.Images.Allow, cfg.Images.Prefixes = nil, []run.ImagePrefix{{Prefix: "registry.example/build/", Runtime: "sysbox-runc", Docker: true}}
+	r := open(t, cfg)
+	d, err := r.SwitchImage(context.Background(), built)
+	if err != nil || d.Image != want {
+		t.Fatalf("the decision %+v, %v; want %+v", d.Image, err, want)
+	}
+	cfg = buildConfig(t, &controlPlane{answer: harnessValue}, built)
+	cfg.Images.Allow, cfg.Images.Prefixes = nil, []run.ImagePrefix{{Prefix: "registry.example/build/", Runtime: "sysbox-runc", Docker: true}}
+	if r := open(t, cfg); r.Image() != want {
+		t.Errorf("the reopened run's image %+v, want %+v", r.Image(), want)
+	}
+}
+
 // TestAReloadAfterTheSwitchKeepsTheSwitchedImage pins a reload after the switch: the run
 // configuration still names no image, which the opening image is checked against, so
 // the reload takes effect, keeps the switched image and leaves registry_build out.

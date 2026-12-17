@@ -131,8 +131,9 @@ const (
 
 // Image is one image as the machine defines it, [OpenSpec.Images]: what an agent's
 // enclosure is started from, and how. A run's policy selects one by name, or names one
-// by its reference pinned by digest under one of [OpenSpec.ImagesAllow], so a repository
-// chooses what it runs under only among what the machine allows.
+// by its reference pinned by digest under one of [OpenSpec.ImagesAllow] or
+// [OpenSpec.ImagePrefixes], so a repository chooses what it runs under only among what
+// the machine allows.
 type Image struct {
 	// Name is what a policy, [OpenSpec.StartImage] or [OpenSpec.Image] selects it by.
 	Name string
@@ -165,11 +166,24 @@ func (i Image) Check() error {
 
 var imageNameShape = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]{0,63}$`)
 
+// ImagePrefix is an entry of [OpenSpec.ImagePrefixes]: a prefix in the grammar of an
+// entry of [OpenSpec.ImagesAllow], the container runtime an image under it starts
+// under, empty for the default image's, and whether it gives the agent a nested Docker
+// daemon, which needs a Runtime that runs one without privileges: sysbox-runc.
+// Experimental, as [Image.Docker] is.
+type ImagePrefix struct {
+	Prefix  string
+	Runtime string
+	Docker  bool
+}
+
 // checkImages refuses the machine's image table when it cannot be one, before the run
 // request is sent: a definition that cannot be one, a Docker of the agent's own without
-// a runtime among them, a name defined twice, an entry of ImagesAllow that cannot be
-// one, an empty one, *, or one that is not the start of a reference in lower case, and
-// an ImagesAllow without a default Image. The gateway resolves the policy's selection
+// a runtime among them, a name defined twice, an entry of ImagesAllow or ImagePrefixes
+// that cannot be one, an empty one, *, or one that is not the start of a reference in
+// lower case, an entry of ImagePrefixes with Docker and no runtime, a prefix of
+// ImagePrefixes that is in ImagesAllow or twice in ImagePrefixes, and either list
+// without a default Image. The gateway resolves the policy's selection
 // against the table; these checks have no code. A StartImage that names none of Images
 // is image_unknown, the gateway's code for it.
 func checkImages(spec OpenSpec) error {
@@ -185,12 +199,26 @@ func checkImages(spec OpenSpec) error {
 		}
 		seen[d.Name] = true
 	}
+	listed := map[string]bool{}
 	for _, entry := range spec.ImagesAllow {
 		if err := policy.CheckImagePrefix(entry); err != nil {
 			return err
 		}
+		listed[entry] = true
 	}
-	if len(spec.ImagesAllow) > 0 && spec.Image == "" {
+	for _, entry := range spec.ImagePrefixes {
+		if err := policy.CheckImagePrefix(entry.Prefix); err != nil {
+			return err
+		}
+		if entry.Docker && entry.Runtime == "" {
+			return fmt.Errorf("images.allow holds %s with nested Docker and no runtime: nested Docker needs a runtime that runs it without privileges, such as sysbox-runc", accesskey.ShownValue(entry.Prefix, false))
+		}
+		if listed[entry.Prefix] {
+			return fmt.Errorf("images.allow holds %s twice: list it once", accesskey.ShownValue(entry.Prefix, false))
+		}
+		listed[entry.Prefix] = true
+	}
+	if len(listed) > 0 && spec.Image == "" {
 		return errors.New("images.allow needs a default image, whose runtime an image by reference starts under")
 	}
 	if spec.StartImage != "" && !seen[spec.StartImage] {

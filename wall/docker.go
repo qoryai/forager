@@ -302,9 +302,6 @@ func (d *Docker) checked(req Request) (system, string, error) {
 	if req.RelayImage != "" && !imageShape.MatchString(req.RelayImage) {
 		return nil, "", fmt.Errorf("wall docker: %s is not an image reference", accesskey.ShownName(policy.ImageWithoutUserInfo(req.RelayImage), true))
 	}
-	if req.Pull && req.Docker {
-		return nil, "", errors.New("wall docker: an image a run names by its reference never gets nested Docker")
-	}
 	if req.Runtime != "" && !runtimeShape.MatchString(req.Runtime) {
 		return nil, "", fmt.Errorf("wall docker: %s is not a container runtime's name", accesskey.ShownName(req.Runtime, true))
 	}

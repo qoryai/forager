@@ -151,9 +151,11 @@ func (r *Run) sharedWithBuild(spec SessionSpec) error {
 
 // SwitchImage switches the run's image to ref, the image the run's build join made, a
 // reference pinned by digest, and returns the run's image from then on: ref, under the
-// runtime of the run's default image, with no nested Docker. The gateway decides it,
-// on the link's switch_image, and refuses a reference that is not pinned,
-// image_not_pinned, or under none of the machine's allowed prefixes, image_not_allowed.
+// runtime and nested Docker of the allowed prefix that covers it
+// ([OpenSpec.ImagePrefixes]), else under the runtime of the run's default image with no
+// nested Docker. The gateway decides it, on the link's switch_image, and refuses a
+// reference that is not pinned, image_not_pinned, or under none of the machine's allowed
+// prefixes, image_not_allowed.
 // The session then removes the run's wall, which runs the opening image, and starts it
 // again for the switched image, with a new relay and forwarder. [Run.FetchImage] then
 // fetches the switched image, as for any image by reference, and every step and join
@@ -220,8 +222,8 @@ func (r *Run) SwitchImage(ctx context.Context, ref string) (img Image, err error
 		return Image{}, err
 	}
 	a := sw.Image
-	if !a.Reference || a.Docker {
-		return Image{}, errors.New("Use a gateway that switches to the image by its reference, with no nested Docker: its switch_image answer has another image.")
+	if !a.Reference {
+		return Image{}, errors.New("Use a gateway that switches to the image by its reference: its switch_image answer has another image.")
 	}
 	// The credentials from now on: the build-only credential's hosts no longer count for
 	// the image's fetch, the check of a registry's token realm or a join. An answer

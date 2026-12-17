@@ -434,6 +434,11 @@ type Options struct {
 	// Unpublished, under the same prefix, is an image the engine holds by its digest
 	// whose manifest its registry no longer has.
 	Reference, RootReference, Unpublished, Allow string
+	// DockerReference, with Docker, is an image pinned by its digest, built from Image,
+	// whose user is not root, under DockerPrefix, which the case of an image by reference
+	// under an images.prefixes entry with Docker lists with Runtime. Empty skips that
+	// case.
+	DockerReference, DockerPrefix string
 	// RelayImage, when not nil, is the image the relay of the run of the id was created
 	// from, as the engine reports it while the run goes; the case of the relay's image
 	// asks it. Nil skips that case.
@@ -743,6 +748,7 @@ func Run(t *testing.T, o Options) {
 	}
 
 	byReference(t, o, origin, outside)
+	dockerByReference(t, o, origin, outside)
 	buildPushes(t, o)
 	setupOutside(t, o, origin, outside)
 	readOnlyWorkspace(t, o, origin, outside)
@@ -1264,6 +1270,45 @@ func byReference(t *testing.T, o Options, h hosts, outside string) {
 		}
 		if !slices.Equal(steps, want) || r.res.ExitCode != 7 {
 			t.Errorf("the steps %q, the probe's exit %d; want %q and 7", steps, r.res.ExitCode, want)
+		}
+		if o.Leftovers != nil {
+			if left, err := o.Leftovers(runID); err != nil || len(left) != 0 {
+				t.Errorf("the run left %v (%v)", left, err)
+			}
+		}
+	})
+}
+
+// dockerByReference checks a run whose policy names its image by a reference under an
+// images.prefixes entry with Runtime and Docker: the agent reaches a Docker daemon in
+// the enclosure, not the machine's engine, the record names the image with the entry's
+// runtime and Docker, and the run leaves nothing.
+func dockerByReference(t *testing.T, o Options, h hosts, outside string) {
+	t.Run("an image by reference under a prefix with Docker gets a daemon", func(t *testing.T) {
+		switch {
+		case !o.Docker:
+			t.Skip("the run of the suite with nested Docker checks this")
+		case o.DockerReference == "":
+			t.Skip("the adapter's test names no image by reference under a prefix with Docker")
+		}
+		runID := event.NewRunID()
+		prefixes := []session.ImagePrefix{{Prefix: o.DockerPrefix, Runtime: o.Runtime, Docker: true}}
+		r, err := runIn(t, o, variant{image: o.DockerReference, prefixes: prefixes, runID: runID}, false, h, outside)
+		if err != nil {
+			t.Fatalf("the run did not start: %v", err)
+		}
+		n := r.probe.Nested
+		if n == nil || n.Ping != 200 || n.DaemonID == "" || n.DaemonID == o.EngineID {
+			t.Errorf("the agent's daemon: %+v; the machine's engine %q", n, o.EngineID)
+		}
+		var started map[string]any
+		for _, e := range r.events {
+			if e["type"] == "dev.qory.session.started" {
+				started, _ = e["data"].(map[string]any)
+			}
+		}
+		if started["image"] != o.DockerReference || started["container_runtime"] != o.Runtime || started["docker"] != true {
+			t.Errorf("session.started %v", started)
 		}
 		if o.Leftovers != nil {
 			if left, err := o.Leftovers(runID); err != nil || len(left) != 0 {
@@ -1856,8 +1901,10 @@ func stackFetch(r *session.Run) (int, error) {
 // container, variables the probe gets besides the suite's, and what to do with the run
 // once it opens.
 type variant struct {
-	image       string
-	allow       []string
+	image string
+	allow []string
+	// prefixes are the machine's images.prefixes, OpenSpec.ImagePrefixes.
+	prefixes    []session.ImagePrefix
 	runID       string
 	started     func(ctx context.Context)
 	fetch       bool
@@ -2040,6 +2087,7 @@ func runIn(t *testing.T, o Options, v variant, interactive bool, h hosts, outsid
 		Image:          o.Image,
 		Images:         images,
 		ImagesAllow:    v.allow,
+		ImagePrefixes:  v.prefixes,
 		RunID:          v.runID,
 		ForagerVersion: "walltest",
 		Report:         report,

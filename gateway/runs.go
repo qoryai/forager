@@ -1637,6 +1637,9 @@ func images(li *server.LinkImages) run.Images {
 	for _, d := range li.Definitions {
 		out.Defined = append(out.Defined, run.Image{Name: d.Name, Ref: d.Ref, Runtime: d.Runtime, Docker: d.Docker})
 	}
+	for _, p := range li.Prefixes {
+		out.Prefixes = append(out.Prefixes, run.ImagePrefix{Prefix: p.Prefix, Runtime: p.Runtime, Docker: p.Docker})
+	}
 	return out
 }
 

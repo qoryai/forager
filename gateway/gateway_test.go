@@ -834,6 +834,45 @@ func TestAWalledRunInAnImageByReference(t *testing.T) {
 	h.close()
 }
 
+// TestAWalledRunUnderADockerPrefix pins images.prefixes on the local link: a reference
+// under an entry with a runtime and Docker gets both in the answer, marked as a
+// reference, with the default's reference as the relay's image; and the contract's run
+// requests whose entry has Docker and no runtime, or whose prefix is in both lists,
+// pass the schema and are refused, 500 internal, as every image table that cannot be
+// one is; the session refuses both before the request.
+func TestAWalledRunUnderADockerPrefix(t *testing.T) {
+	ref := "registry.example/org/app@sha256:" + strings.Repeat("b", 64)
+	base := "registry.example/agents/base@sha256:" + strings.Repeat("0", 64)
+	h := start(t, gateway.Config{Policy: &gateway.Policy{Version: 1, Egress: gateway.PolicyEgress{Mode: "observe"}, Image: ref}})
+	h.secrets = append(h.secrets, ref, base)
+	images := &server.LinkImages{Default: "base", Definitions: []server.LinkImage{{Name: "base", Ref: base, Runtime: "runc"}}, Allow: []string{"registry.example/"},
+		Prefixes: []server.LinkImagePrefix{{Prefix: "registry.example/org/", Runtime: "sysbox-runc", Docker: true}}}
+	a := h.open(server.LinkRunRequest{Wall: true, Images: images})
+	if a.Image == nil || *a.Image != (server.LinkImage{Ref: ref, Runtime: "sysbox-runc", Docker: true, Reference: true}) || a.RelayImage != base {
+		t.Errorf("the image %+v, the relay's %q", a.Image, a.RelayImage)
+	}
+	h.post(exited(a.RunID))
+	for name, want := range map[string]string{
+		"link-run-request-beyond-schema-image-prefix-docker-no-runtime.json": "nested Docker and no runtime",
+		"link-run-request-beyond-schema-image-prefix-twice.json":             "images.allow holds registry.example/org/ twice: list it once",
+	} {
+		b, err := fs.ReadFile(contracts.FS, "fixtures/invalid/"+name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var req server.LinkRunRequest
+		if err := json.Unmarshal(b, &req); err != nil {
+			t.Fatal(err)
+		}
+		req.RunID = ""
+		var se *server.StatusError
+		if _, err := h.tryOpen(req); !errors.As(err, &se) || se.Status != http.StatusInternalServerError || !strings.Contains(se.Message, want) {
+			t.Errorf("%s: %v, want 500 with %q", name, err, want)
+		}
+	}
+	h.close()
+}
+
 // TestALocalRunStartsInTheStartImage pins images.start on the local link: with no
 // selection the run starts in the start image and its relay from the default; a policy
 // that selects an image wins; a start that names no definition is 403 image_unknown.

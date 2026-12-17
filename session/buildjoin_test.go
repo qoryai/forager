@@ -552,6 +552,50 @@ func TestARealGatewayTakesABuildJoinAndASwitch(t *testing.T) {
 	}
 }
 
+// TestARealGatewaySwitchesUnderADockerPrefix pins the switch to an image under an entry
+// of OpenSpec.ImagePrefixes with a runtime and Docker, through a real gateway: the
+// switched image has the entry's runtime and Docker, and the wall fetches and starts
+// it with both.
+func TestARealGatewaySwitchesUnderADockerPrefix(t *testing.T) {
+	defer session.SetManifestCheck(func(context.Context, string) error { return nil })()
+	c := newControl(t)
+	c.serve(`{"version":1,"egress":{"mode":"enforce","allow":["a.example"]}}`)
+	w := &pullingWall{}
+	sp := spec(t, "FAKE_EXIT=0")
+	prefixes := []session.ImagePrefix{{Prefix: "registry.example/agents/", Runtime: "sysbox-runc", Docker: true}}
+	sp.Wall, sp.Image, sp.StartImage, sp.Images, sp.ImagePrefixes = w, "base", "with-docker", images, prefixes
+	rg := startGateway(t, &sp, gateway.Config{Server: c.server(), Heartbeat: time.Second})
+	ctx := context.Background()
+	r, err := session.Open(ctx, opened(sp))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Join(ctx, buildSpec(sp, "echo built")); err != nil {
+		t.Fatal(err)
+	}
+	img, err := r.SwitchImage(ctx, built)
+	if want := (session.Image{Ref: built, Runtime: "sysbox-runc", Docker: true}); err != nil || img != want {
+		t.Fatalf("the switched image %+v, %v; want %+v", img, err, want)
+	}
+	if err := r.FetchImage(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Join(ctx, sp.SessionSpec); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Close(ctx, session.Outcome{State: event.StateSucceeded}); err != nil {
+		t.Fatal(err)
+	}
+	rg.close(t)
+	want := wall.Request{Image: built, Runtime: "sysbox-runc", Docker: true, Pull: true}
+	if n := len(w.pulls); n == 0 || w.pulls[n-1].Image != want.Image || w.pulls[n-1].Runtime != want.Runtime || !w.pulls[n-1].Docker || !w.pulls[n-1].Pull {
+		t.Errorf("the wall fetched %+v, want the switched image with %+v", w.pulls, want)
+	}
+	if w.req.Image != want.Image || w.req.Runtime != want.Runtime || !w.req.Docker || !w.req.Pull {
+		t.Errorf("the wall was asked for %+v, want %+v", w.req, want)
+	}
+}
+
 // TestTheBuildSessionWritesNoRuntimeEvent pins that what a process of the build session
 // sends over the session's socket, a hook's record and a setup step's, writes no event:
 // the build join's record has its step, its log and nothing of a session.

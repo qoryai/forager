@@ -224,7 +224,8 @@ A run that builds its image runs its build session first, then switches to the i
 build made, then runs its agent sessions in that image. Set `OpenSpec.StartImage` to
 the name of the machine's build image, one of `OpenSpec.Images` with nested Docker, and
 keep `OpenSpec.Image` the machine's normal default: the run opens in the build image
-when its policy selects none, and the switched image starts under the default's runtime.
+when its policy selects none, and the switched image starts as any image by reference
+does.
 A policy that selects an image wins over `StartImage`. `Open` refuses a `StartImage`
 without a `Wall`, and one that names none of `Images`, `image_unknown`, before the run
 request:
@@ -269,7 +270,8 @@ res, err := run.Join(ctx, agentSpec)     // session 1, in the switched image
    the build join".
 2. **The switch.** `Run.SwitchImage(ctx, ref)` sends the link's `switch_image` with ref,
    a reference pinned by digest, and returns the image the gateway decided: ref, under
-   the runtime of the machine's default image, `OpenSpec.Image`, never the
+   the runtime and nested Docker of the `OpenSpec.ImagePrefixes` entry that covers it,
+   or else under the runtime of the machine's default image, `OpenSpec.Image`, never the
    `StartImage`'s, with no nested Docker. The session then removes the run's wall and
    starts it again for that image, with a new forwarder that gets the run API check
    when `SetRunAPICheck` set one, before or after the build join. It then reloads the
@@ -1784,8 +1786,8 @@ Two packages add to the contract's runtimes what a descriptor cannot contain:
 ## The spec
 
 `session.OpenSpec` has the run's fields: `Gateway`, `Wall`, `CAEnv`, `Image`, `StartImage`, `Images`,
-`ImagesAllow`, `RunsDir`, `ForagerVersion`, `QoryVersion`, `RunID`, `Labels`, `About`, `Machine`,
-`Setup`, `Report`, `HarnessHidden` and `Masker`. `QoryVersion` is qory's version:
+`ImagesAllow`, `ImagePrefixes`, `RunsDir`, `ForagerVersion`, `QoryVersion`, `RunID`, `Labels`, `About`,
+`Machine`, `Setup`, `Report`, `HarnessHidden` and `Masker`. `QoryVersion` is qory's version:
 `dev.qory.run.started` has it as `qory_version`, and `gateway.Config.QoryVersion` is
 the same for the gateway's `dev.qory.run.registered`. An empty one is left out. `Machine` is the adapter that made the run's machine, such as
 `aws-ec2`, or `none` when no adapter made it. `Setup` is where the run's setup commands

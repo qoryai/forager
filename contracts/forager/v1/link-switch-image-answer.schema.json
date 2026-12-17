@@ -15,7 +15,7 @@
       "const": 1
     },
     "image": {
-      "description": "The run's image from now on: the request's ref, with reference true, under the runtime of the run's default image, with no nested Docker. Every later reload answer has it as its image.",
+      "description": "The run's image from now on: the request's ref, with reference true, under the runtime and docker of the images.prefixes entry that covers it, or else under the runtime of the run's default image with no nested Docker. Every later reload answer has it as its image.",
       "$ref": "link-run-request.schema.json#/$defs/image"
     },
     "credential_hosts": {

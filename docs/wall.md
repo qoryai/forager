@@ -1045,11 +1045,19 @@ without a list no reference runs. Any other reference is refused with
 `image_not_allowed`, and one with a tag or in upper case with
 `run_configuration_invalid`. `images.allow` needs a default image, `Image`.
 
-An image by reference starts as the default does: under the default's runtime, with no
-nested Docker, as the node's user, which must then be given as `uid:gid` in numbers,
-neither 0: the engine would look a name, or a uid's groups, up in the image's
-`/etc/passwd` and `/etc/group`, which the image writes, so a user given by name or as a
-uid alone is refused. In the run's `image` step, before the first container of the
+`OpenSpec.ImagePrefixes` adds prefixes with the runtime and nested Docker an image under
+them starts with, such as `{Prefix: "registry.example/org/", Runtime: "sysbox-runc",
+Docker: true}`. The longest entry of either list that covers a reference decides; an
+entry with no runtime is like an entry of `ImagesAllow`, and `Docker` needs a runtime.
+An image under an entry with `Docker` runs whatever is pushed under the prefix as the
+enclosure's root, a user of the machine's that is not root.
+
+An image by reference starts as the default does, under the default's runtime, with no
+nested Docker, unless an entry of `ImagePrefixes` gives it a runtime and Docker. It runs
+as the node's user, which must then be given as `uid:gid` in numbers, neither 0: the
+engine would look a name, or a uid's groups, up in the image's `/etc/passwd` and
+`/etc/group`, which the image writes, so a user given by name or as a uid alone is
+refused. In the run's `image` step, before the first container of the
 image starts, the session requests the image's manifest from its registry through the
 run's proxy, with the run's credentials, with or without an engine proxy. A registry
 that does not return 200 for that digest fails the step. A 404 is `image_missing`; a 401
