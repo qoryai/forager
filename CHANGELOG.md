@@ -485,6 +485,9 @@ release may change what an existing document does, and says so under Upgrading.
   takes `--hold`, `--own` and `--pull` in place of `--dir` or `--no-daemon`, for the app
   container, whose daemon has no filter, and `--wait`, `--dial` and `--pull` alone for
   the wall's `docker exec`.
+- `SessionSpec.AfterResultExit`: an exit status of After that ends the after step
+  `succeeded`, such as the status of a test suite whose tests fail. `exit_code` keeps
+  the status. It is 1 to 255 but 125, 126 and 127, and only with After; 0 means none.
 - `OpenSpec.ImagePrefixes` and the run request's `images.prefixes`: allowed prefixes
   of images by reference, each with the runtime and nested Docker an image under it
   starts with, such as `{prefix: registry.example/org/, runtime: sysbox-runc, docker:
