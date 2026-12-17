@@ -325,11 +325,14 @@ func checkHost(h hostConfig) error {
 		raw  json.RawMessage
 	}{
 		{"--cap-add", h.CapAdd}, {"--device", h.Devices}, {"--gpus", h.DeviceRequests},
-		{"--device-cgroup-rule", h.DeviceCgroupRules}, {"--security-opt", h.SecurityOpt},
+		{"--device-cgroup-rule", h.DeviceCgroupRules},
 	} {
 		if set(f.raw) {
 			return notAllowed(f.flag)
 		}
+	}
+	if !onlyNoNewPrivileges(h.SecurityOpt) {
+		return notAllowed("--security-opt")
 	}
 	if h.Runtime != "" && h.Runtime != "runc" {
 		return notAllowed("--runtime " + h.Runtime)
@@ -344,6 +347,27 @@ func checkHost(h hostConfig) error {
 		}
 	}
 	return nil
+}
+
+// onlyNoNewPrivileges reports whether a SecurityOpt list is empty or has only entries
+// that turn no-new-privileges on, which only adds a restriction. The match is exact:
+// the daemon reads other spellings, such as no-new-privileges=false, differently.
+func onlyNoNewPrivileges(raw json.RawMessage) bool {
+	if !set(raw) {
+		return true
+	}
+	var opts []string
+	if err := json.Unmarshal(raw, &opts); err != nil {
+		return false
+	}
+	for _, o := range opts {
+		switch o {
+		case "no-new-privileges", "no-new-privileges=true", "no-new-privileges:true":
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // source is the path of a bind's source inside the working folder, relative to it, or
