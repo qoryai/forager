@@ -61,13 +61,14 @@ const nestWait = 2 * 60
 //
 // The filter passes a request on to the daemon only when the session allows it: no
 // privileged container or exec, no namespace of the host's, no added capability, device,
-// security option or other runtime, and no bind but of a path in the working folder,
-// read-only when it is or holds a read-only path. The filter binds each such path itself,
-// opened without following a symbolic link, and the daemon gets that bind in its place.
-// When a container the agent started ends, the filter gives the agent's user and group
-// every entry in those binds that another user or group owns. When the launch ends, the
-// filter stops the containers that still run, each with 3 seconds before the daemon kills
-// it, and hands back their binds before the enclosure ends.
+// security option but no-new-privileges, or other runtime, and no bind but of a path in
+// the working folder, read-only when it is or holds a read-only path. The filter binds
+// each such path itself, opened without following a symbolic link, and the daemon gets
+// that bind in its place. When a container the agent started ends, the filter gives the
+// agent's user and group every entry in those binds that another user or group owns.
+// When the launch ends, the filter stops the containers that still run, each with 3
+// seconds before the daemon kills it, and hands back their binds before the enclosure
+// ends.
 //
 // With --no-daemon it starts no daemon or filter and writes no docker configuration: it
 // only drops every capability, becomes the agent's user and executes the launch. The
