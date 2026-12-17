@@ -113,7 +113,7 @@ type Request struct {
 	RelayImage string
 	// Pull is set when Image is the run's image by reference, pinned by digest: a
 	// [Puller] fetches it before the enclosure starts the first container of it, which
-	// finds it by that digest and pulls nothing. Such an image never gets nested Docker.
+	// finds it by that digest and pulls nothing.
 	Pull bool
 	// NeverPull is set when the run has an engine proxy: the machine's engine sends
 	// every pull to a run's forwarder, which listens only during that run's image step,

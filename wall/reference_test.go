@@ -78,6 +78,48 @@ func TestDockerFetchesAnImageByReferenceFirst(t *testing.T) {
 	}
 }
 
+// TestDockerGivesAnImageByReferenceNestedDocker pins an image by reference under a
+// prefix with Docker: Pull fetches it and checks its user as for any image by
+// reference; the agent's container then starts from it as the enclosure's root under
+// the request's runtime, with the helper as its entry point, which starts the daemon and
+// then the launch as the wall's user, with --pull=never; and the relay starts from the
+// machine's default.
+func TestDockerGivesAnImageByReferenceNestedDocker(t *testing.T) {
+	rec := &recorder{t: t, gateway: "172.30.0.1", uid: 1000, user: `"1000:1000"`}
+	d := &Docker{Helper: "/h", RelayArgs: []string{"relay"}, NestArgs: []string{"nest"}, sys: rec}
+	req := Request{RunID: runID, Image: byReference, RelayImage: "example.com/agent:1", Pull: true, Runtime: "sysbox-runc", Docker: true}
+	if err := d.Pull(context.Background(), req, nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	e, err := d.Prepare(context.Background(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrapped, err := e.Wrap(context.Background(), launch())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	run := words(wrapped.Args)
+	for _, want := range []string{
+		"--runtime sysbox-runc --user 0:0 --security-opt no-new-privileges --init --mount type=volume,dst=/var/lib/docker",
+		"--pull=never --entrypoint /qory/qory " + byReference + " nest --user 1000:1000 -- claude",
+	} {
+		if !strings.Contains(run, want) {
+			t.Errorf("the agent's command lacks %q:\n%s", want, run)
+		}
+	}
+	if at(rec.lines, "docker pull "+byReference) != 0 || strings.Count(strings.Join(rec.lines, "\n"), "docker pull ") != 1 {
+		t.Errorf("the image was not pulled first, once:\n%s", strings.Join(rec.lines, "\n"))
+	}
+	relay := at(rec.lines, "docker create --name qory-"+runID+"-relay ")
+	if relay < 0 || !strings.Contains(rec.lines[relay], " --entrypoint /qory/qory example.com/agent:1 relay ") {
+		t.Errorf("the relay does not start from the machine's default:\n%s", strings.Join(rec.lines, "\n"))
+	}
+}
+
 // TestDockerPullsAMachinesImageAsBefore pins the containers of an image the machine
 // defines: neither the container the wall reads the image's files from nor the agent's
 // runs with --pull=never, so the engine pulls an image of the machine's that it does
@@ -177,9 +219,6 @@ func TestDockerLeavesNothingWhenTheFetchFails(t *testing.T) {
 	e.Close(context.Background())
 	if at(rec.lines, "docker create --name qory-"+runID+"-image") >= 0 || strings.Count(strings.Join(rec.lines, "\n"), "docker pull") != 1 {
 		t.Errorf("Wrap created a container of the image or pulled it:\n%s", strings.Join(rec.lines, "\n"))
-	}
-	if _, err := d.Prepare(context.Background(), Request{RunID: runID, Image: byReference, Pull: true, Docker: true, Runtime: "sysbox-runc"}); err == nil {
-		t.Error("an image by reference was given nested Docker")
 	}
 	if _, err := d.Prepare(context.Background(), Request{RunID: runID, Image: byReference, RelayImage: "--privileged"}); err == nil {
 		t.Error("a flag was taken as the relay's image")
