@@ -36,14 +36,14 @@ func (e *dockerEnclosure) app() string { return e.base + "-app" }
 // with l.CA the bundle, and the copies of /etc/passwd and /etc/group; no other place of
 // this machine. Its environment, through a file, is l.Env, then the relay's proxy
 // variables with no password and, with l.CA, the variables that point at the bundle. Its
-// entrypoint is the helper with NestArgs: nest starts the daemon, pulls each of pull,
-// with any starts the daemon again, and waits for the start file that [dockerEnclosure.CopyApp]
-// copies in after the files; it then gives [appWorkspace] to the wall's user and runs
-// l.Command and l.Args as that user there. Only l.Command, l.Args, l.Env, l.CA, l.Limits,
-// l.Proxy, l.ProxyToken and l.ProxyPeer are read. It starts the relay and runs the run's
-// first use of the enclosure when neither ran. After an error the container may exist:
-// call RemoveApp. While the container may exist, WrapStep adds AppAlias to the step
-// container's NO_PROXY and no_proxy.
+// entrypoint is the helper with NestArgs: nest starts the daemon, pulls each of pull
+// and, when there were any, starts the daemon again, and waits for the start file that
+// [dockerEnclosure.CopyApp] copies in after the files; it then gives [appWorkspace] to
+// the wall's user and runs l.Command and l.Args as that user there. Only l.Command,
+// l.Args, l.Env, l.CA, l.Limits, l.Proxy, l.ProxyToken and l.ProxyPeer are read. It
+// starts the relay and runs the run's first use of the enclosure when neither ran.
+// After an error the container may exist: call RemoveApp. While the container may
+// exist, WrapStep adds AppAlias to the step container's NO_PROXY and no_proxy.
 func (e *dockerEnclosure) CreateApp(ctx context.Context, l Launch, pull []string) (Launch, error) {
 	if !e.req.Docker || len(e.d.NestArgs) == 0 {
 		return Launch{}, errors.New("wall docker: the app container needs a run whose image has Docker and the helper's NestArgs")

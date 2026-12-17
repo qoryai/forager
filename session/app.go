@@ -39,9 +39,10 @@ type AppSpec struct {
 	// included, until the port opens; zero is none.
 	Timeout time.Duration
 	// Env is the app container's variables, NAME=value: the values [Run.SetupEnv]
-	// returns. They are values, not credentials. The gateway's proxy sets no credential on
-	// a request of the app container, except one with steps: read on a GET or HEAD, as for
-	// a step container. StartApp refuses them as Setup refuses SetupSpec.Env.
+	// returns. They are values, not credentials. After the pulls, the gateway's proxy sets
+	// no credential on a request of the app container, except one with steps: read on a
+	// GET or HEAD, as for a step container. StartApp refuses them as Setup refuses
+	// SetupSpec.Env.
 	Env []string
 	// Pull are the images the app container's daemon pulls before the app's files are
 	// copied in, each a name as docker pull takes it, on any host: while they are

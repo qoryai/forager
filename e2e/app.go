@@ -58,17 +58,17 @@ func appGet(args []string) int {
 }
 
 // appScript is the app's start command: it prints whether /workspace/link is a link,
-// whether the step's folder is there, whether the app's user owns the copied files,
-// whether its daemon started again after the pulls, as its events hold no pull, and
-// whether its daemon pulls the image again; then it starts a container of the pulled
-// image that publishes the service at port 8081, and serves appLine at
-// setupServicePort.
+// whether the step's folder is there, whether the app's user owns the copied files and
+// can write in /workspace, whether its daemon started again after the pulls, as its
+// events hold no pull, and whether its daemon pulls the image again; then it starts a
+// container of the pulled image that publishes the service at port 8081, and serves
+// appLine at setupServicePort.
 func appScript(o Options, image, stepDir string) string {
 	return `set -e
 cd /workspace
 if [ -L link ]; then echo link; else echo no-link; fi
 if [ -e ` + stepDir + ` ]; then echo seen; else echo unseen; fi
-if [ -O index ]; then echo owned; else echo not-owned; fi
+if [ -O index ] && : > written 2>/dev/null; then echo owned; else echo not-owned; fi
 pulls=$(docker events --since 1h --until "$(date +%s)" --filter type=image --filter event=pull --format '{{.Action}}')
 if [ -z "$pulls" ]; then echo restarted; else echo same-daemon; fi
 if docker pull ` + image + ` >/dev/null 2>&1; then echo pulled-again; else echo no-pull; fi
