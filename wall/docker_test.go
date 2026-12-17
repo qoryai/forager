@@ -708,51 +708,87 @@ func TestDockerReapsWhatARunLeft(t *testing.T) {
 	}
 }
 
-// TestDockerNestedCommandLine pins the agent's command for an image with a Docker of
-// its own: under the named runtime, started as the enclosure's root with the helper as
-// its entry point, which starts the daemon and then the launch as the run's user. The
-// relay is the same as for any image.
+// TestDockerNestedCommandLine pins the agent's command for an image with Docker, for
+// a launch with Nest and one without, under the named runtime either way. With Nest
+// it starts as the enclosure's root with the helper as its entry point, which starts
+// the daemon and then the launch as the run's user. Without Nest it starts as for any
+// image: as the run's user with no capability, no daemon store and the launch as its
+// entry point. The relay is the same as for any image.
 func TestDockerNestedCommandLine(t *testing.T) {
+	for _, c := range []struct {
+		golden string
+		nest   bool
+		want   []string
+		absent []string
+	}{
+		{"nested", true, []string{
+			"--runtime sysbox-runc --user 0:0 --security-opt no-new-privileges --init --mount type=volume,dst=/var/lib/docker",
+			"--entrypoint /qory/qory example.com/agent:1-docker run nest --user 1000:1000 -- claude --settings",
+		}, []string{"--cap-drop", "--privileged"}},
+		{"nested-off", false, []string{
+			"--runtime sysbox-runc --user 1000:1000 --cap-drop ALL --security-opt no-new-privileges --init --no-healthcheck",
+			"--entrypoint claude example.com/agent:1-docker --settings",
+		}, []string{"--user 0:0", "/var/lib/docker", "run nest", "--privileged"}},
+	} {
+		t.Run(c.golden, func(t *testing.T) {
+			rec := &recorder{t: t, gateway: "172.30.0.1", local_: true, uid: 1000}
+			d := &Docker{Helper: "/opt/qory/qory-linux", RelayArgs: []string{"run", "relay"}, NestArgs: []string{"run", "nest"}, sys: rec}
+			e, err := d.Prepare(context.Background(), Request{RunID: runID, Image: "example.com/agent:1-docker", Runtime: "sysbox-runc", Docker: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			l := launch()
+			l.Proxy, l.Nest = "172.30.0.1:50123", c.nest
+			wrapped, err := e.Wrap(context.Background(), l)
+			if err != nil {
+				t.Fatal(err)
+			}
+			temp := ""
+			for i, a := range wrapped.Args {
+				if a == "--env-file" {
+					temp = filepath.Dir(wrapped.Args[i+1])
+					wrapped.Args[i+1] = "ENVFILE"
+				}
+			}
+			if err := e.Close(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			run := strings.ReplaceAll(words(append([]string{wrapped.Command}, wrapped.Args...)), temp, "PRIVATEDIR")
+			for _, want := range c.want {
+				if !strings.Contains(run, want) {
+					t.Errorf("the agent's command lacks %q:\n%s", want, run)
+				}
+			}
+			for _, absent := range c.absent {
+				if strings.Contains(run, absent) {
+					t.Errorf("the agent's command has %q:\n%s", absent, run)
+				}
+			}
+			for _, line := range rec.lines {
+				if strings.Contains(line, "create --name") && (!strings.Contains(line, "--user 1000:1000 --cap-drop ALL --security-opt no-new-privileges --init") || strings.Contains(line, "--runtime")) {
+					t.Errorf("the relay is not hardened as for any image, or runs under the image's runtime:\n%s", line)
+				}
+			}
+			golden(t, c.golden, strings.Join(rec.lines, "\n")+"\n\nwrapped:\n"+run+"\n")
+		})
+	}
+}
+
+// TestDockerRefusesNestWithoutDocker pins that a launch with Nest in a run whose image
+// has no Docker is not wrapped.
+func TestDockerRefusesNestWithoutDocker(t *testing.T) {
 	rec := &recorder{t: t, gateway: "172.30.0.1", local_: true, uid: 1000}
 	d := &Docker{Helper: "/opt/qory/qory-linux", RelayArgs: []string{"run", "relay"}, NestArgs: []string{"run", "nest"}, sys: rec}
-	e, err := d.Prepare(context.Background(), Request{RunID: runID, Image: "example.com/agent:1-docker", Runtime: "sysbox-runc", Docker: true})
+	e, err := d.Prepare(context.Background(), Request{RunID: runID, Image: "example.com/agent:1"})
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer e.Close(context.Background())
 	l := launch()
-	l.Proxy = "172.30.0.1:50123"
-	wrapped, err := e.Wrap(context.Background(), l)
-	if err != nil {
-		t.Fatal(err)
+	l.Nest = true
+	if _, err := e.Wrap(context.Background(), l); err == nil || !strings.Contains(err.Error(), "needs a run whose image has Docker") {
+		t.Errorf("Wrap with Nest and no Docker: %v; want the refusal", err)
 	}
-	temp := ""
-	for i, a := range wrapped.Args {
-		if a == "--env-file" {
-			temp = filepath.Dir(wrapped.Args[i+1])
-			wrapped.Args[i+1] = "ENVFILE"
-		}
-	}
-	if err := e.Close(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	run := strings.ReplaceAll(words(append([]string{wrapped.Command}, wrapped.Args...)), temp, "PRIVATEDIR")
-	for _, want := range []string{
-		"--runtime sysbox-runc --user 0:0 --security-opt no-new-privileges --init --mount type=volume,dst=/var/lib/docker",
-		"--entrypoint /qory/qory example.com/agent:1-docker run nest --user 1000:1000 -- claude --settings",
-	} {
-		if !strings.Contains(run, want) {
-			t.Errorf("the agent's command lacks %q:\n%s", want, run)
-		}
-	}
-	if strings.Contains(run, "--cap-drop") || strings.Contains(run, "--privileged") {
-		t.Errorf("the agent's command drops the capabilities the daemon needs, or asks for privileges:\n%s", run)
-	}
-	for _, line := range rec.lines {
-		if strings.Contains(line, "create --name") && (!strings.Contains(line, "--user 1000:1000 --cap-drop ALL --security-opt no-new-privileges --init") || strings.Contains(line, "--runtime")) {
-			t.Errorf("the relay is not hardened as for any image, or runs under the image's runtime:\n%s", line)
-		}
-	}
-	golden(t, "nested", strings.Join(rec.lines, "\n")+"\n\nwrapped:\n"+run+"\n")
 }
 
 // TestDockerWritesTheSessionsEnvironmentFile pins the session's environment file: bound
@@ -760,10 +796,12 @@ func TestDockerNestedCommandLine(t *testing.T) {
 // image's ENV, then the launch's environment and the proxy variables, the last entry of
 // a name winning, without the launch's Unset names, even one the image sets. When
 // neither sets them, HOME is the image's /etc/passwd's, TERM is xterm on a terminal,
-// and with nested Docker DOCKER_CONFIG is the wall's docker configuration.
+// and with Nest DOCKER_CONFIG is the wall's docker configuration. A launch without Nest
+// in a run whose image has Docker gets neither.
 func TestDockerWritesTheSessionsEnvironmentFile(t *testing.T) {
 	for _, c := range []struct {
 		name       string
+		image      bool
 		nested     bool
 		terminal   bool
 		env, unset []string
@@ -778,6 +816,7 @@ func TestDockerWritesTheSessionsEnvironmentFile(t *testing.T) {
 		{name: "nested Docker", nested: true, want: map[string]string{"DOCKER_CONFIG": nestConfig, "HOME": "/"}},
 		{name: "nested Docker with an empty DOCKER_CONFIG", nested: true, env: []string{"DOCKER_CONFIG="}, want: map[string]string{"DOCKER_CONFIG": nestConfig}},
 		{name: "nested Docker with a DOCKER_CONFIG", nested: true, env: []string{"DOCKER_CONFIG=/etc/agent-docker"}, want: map[string]string{"DOCKER_CONFIG": "/etc/agent-docker"}},
+		{name: "an image with Docker, no Nest", image: true, want: map[string]string{"HOME": "/home/dev"}, gone: []string{"DOCKER_CONFIG"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			rec := &recorder{t: t, gateway: "172.30.0.1", uid: 1000, user: `"1000"`,
@@ -785,7 +824,7 @@ func TestDockerWritesTheSessionsEnvironmentFile(t *testing.T) {
 				files: map[string]string{passwdFile: "dev:x:1000:1000::/home/dev:/bin/sh\n", groupFile: "dev:x:1000:\n"}}
 			d := &Docker{Helper: "/opt/qory/qory-linux", RelayArgs: []string{"relay"}, NestArgs: []string{"run", "nest"}, sys: rec}
 			req := Request{RunID: runID, Image: "example.com/agent:1"}
-			if c.nested {
+			if c.image || c.nested {
 				req.Runtime, req.Docker = "sysbox-runc", true
 			}
 			e, err := d.Prepare(context.Background(), req)
@@ -794,7 +833,7 @@ func TestDockerWritesTheSessionsEnvironmentFile(t *testing.T) {
 			}
 			defer e.Close(context.Background())
 			l := launch()
-			l.Env, l.Unset, l.Interactive = c.env, c.unset, c.terminal
+			l.Env, l.Unset, l.Interactive, l.Nest = c.env, c.unset, c.terminal, c.nested
 			wrapped, err := e.Wrap(context.Background(), l)
 			if err != nil {
 				t.Fatal(err)

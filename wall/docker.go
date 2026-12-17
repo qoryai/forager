@@ -1358,8 +1358,12 @@ func (e *dockerEnclosure) firstUse(ctx context.Context, ca []byte) (string, erro
 // place of the docker run. Copies of the image's /etc/passwd and /etc/group with a line
 // for the wall's user are bound read-only, [dockerEnclosure.userMounts], and so is the
 // session's environment file at [SessionEnvPath], [dockerEnclosure.sessionEnv]. The
-// session calls it once for each session.
+// session calls it once for each session. With l.Nest the agent's container starts
+// the run's Docker daemon (Request.Docker); without it, it starts as for any image.
 func (e *dockerEnclosure) Wrap(ctx context.Context, l Launch) (Launch, error) {
+	if l.Nest && !e.req.Docker {
+		return Launch{}, errors.New("wall docker: a launch with Nest needs a run whose image has Docker")
+	}
 	mounts, dir, err := e.mounts(l)
 	if err != nil {
 		return Launch{}, err
@@ -1405,11 +1409,11 @@ func (e *dockerEnclosure) Wrap(ctx context.Context, l Launch) (Launch, error) {
 	if err != nil {
 		return Launch{}, err
 	}
-	users, err := e.userMounts(ctx, "agent", l, e.req.Docker)
+	users, err := e.userMounts(ctx, "agent", l, l.Nest)
 	if err != nil {
 		return Launch{}, err
 	}
-	sessionEnv, err := e.sessionEnv(ctx, env, l.Unset, l.Interactive)
+	sessionEnv, err := e.sessionEnv(ctx, env, l.Unset, l.Interactive, l.Nest)
 	if err != nil {
 		return Launch{}, err
 	}
@@ -1423,7 +1427,7 @@ func (e *dockerEnclosure) Wrap(ctx context.Context, l Launch) (Launch, error) {
 	if e.req.Runtime != "" {
 		run = append(run, "--runtime", e.req.Runtime)
 	}
-	if e.req.Docker {
+	if l.Nest {
 		// The enclosure starts as its root, a user of the machine's that is not root,
 		// with the capabilities the runtime gives it inside its user namespace: the
 		// daemon needs them. The helper starts the daemon and then the agent as its
@@ -1465,7 +1469,7 @@ func (e *dockerEnclosure) Wrap(ctx context.Context, l Launch) (Launch, error) {
 		run = append(run, "--mount", m)
 	}
 	run = append(run, e.neverPull()...)
-	if e.req.Docker {
+	if l.Nest {
 		run = append(run, "--entrypoint", HelperPath, e.req.Image)
 		run = append(run, e.d.NestArgs...)
 		run = append(run, "--user", e.user, "--", l.Command)
@@ -1980,9 +1984,10 @@ func (e *dockerEnclosure) bundle(ctx context.Context, ca []byte) (string, error)
 // [SessionEnvPath]: the agent's environment, as the engine, [Nest] and the helper's exec
 // give it, but HOSTNAME. That is the image's ENV, then env, the launch's, without the
 // names of unset. When neither sets HOME, it is the HOME the process gets,
-// [dockerEnclosure.home]; on a terminal TERM is xterm when neither sets it; with nested
-// Docker DOCKER_CONFIG is [nestConfig] when neither sets one that is not empty.
-func (e *dockerEnclosure) sessionEnv(ctx context.Context, env, unset []string, terminal bool) (string, error) {
+// [dockerEnclosure.home]; on a terminal TERM is xterm when neither sets it; with nest,
+// the launch's [Launch.Nest], DOCKER_CONFIG is [nestConfig] when neither sets one that
+// is not empty.
+func (e *dockerEnclosure) sessionEnv(ctx context.Context, env, unset []string, terminal, nest bool) (string, error) {
 	config, err := e.imageConfig(ctx)
 	if err != nil {
 		return "", err
@@ -2002,7 +2007,7 @@ func (e *dockerEnclosure) sessionEnv(ctx context.Context, env, unset []string, t
 		return v
 	}
 	if !slices.ContainsFunc(all, func(kv string) bool { return strings.HasPrefix(kv, "HOME=") }) {
-		home, err := e.home(ctx, all, e.req.Docker)
+		home, err := e.home(ctx, all, nest)
 		if err != nil {
 			return "", err
 		}
@@ -2011,7 +2016,7 @@ func (e *dockerEnclosure) sessionEnv(ctx context.Context, env, unset []string, t
 	if terminal && !slices.ContainsFunc(all, func(kv string) bool { return strings.HasPrefix(kv, "TERM=") }) {
 		all = append(all, "TERM=xterm")
 	}
-	if e.req.Docker && last("DOCKER_CONFIG") == "" {
+	if nest && last("DOCKER_CONFIG") == "" {
 		all = append(all, "DOCKER_CONFIG="+nestConfig)
 	}
 	all = slices.DeleteFunc(all, func(kv string) bool {
@@ -2274,7 +2279,7 @@ func (e *dockerEnclosure) newRenamer(ctx context.Context, l Launch) (*renamer, e
 		ids.uid, ids.gid = uid, gid
 	}
 	if l.Transcript.Path != "" {
-		p, err := e.transcriptPlace(ctx, l.Env, l.Transcript)
+		p, err := e.transcriptPlace(ctx, l.Env, launchTranscript(l))
 		if err != nil {
 			return nil, err
 		}
@@ -2327,7 +2332,7 @@ func (a *renamer) renames(h, next *tar.Header) string {
 // It also returns the place, with the directories between the home and the bind's place
 // that [dockerEnclosure.copyDirs] makes.
 func (e *dockerEnclosure) transcriptMount(ctx context.Context, l Launch) (string, *transcriptPlace, error) {
-	tr := l.Transcript
+	tr := launchTranscript(l)
 	if tr.Path == "" {
 		return "", nil, nil
 	}
@@ -2382,7 +2387,8 @@ func (e *dockerEnclosure) transcriptMount(ctx context.Context, l Launch) (string
 // between the home and dst, outermost first, that the image does not have, which
 // [dockerEnclosure.copyDirs] writes owned by uid and gid, the agent's user and group
 // inside. unbound, when set, is why the container binds no transcript directory. key is
-// the directory, its Under and the launch's HOME, the inputs it is worked out from.
+// the directory, its Under, its Nest and the launch's HOME, the inputs it is worked out
+// from.
 type transcriptPlace struct {
 	key      string
 	dst      string
@@ -2406,8 +2412,16 @@ func (e *dockerEnclosure) CheckTranscript(ctx context.Context, env []string, t T
 	return p.unbound, nil
 }
 
+// launchTranscript is the transcript directory of the launch l, with Nest the
+// launch's: Wrap reads [Launch.Nest], not [Transcript.Nest].
+func launchTranscript(l Launch) Transcript {
+	t := l.Transcript
+	t.Nest = l.Nest
+	return t
+}
+
 // transcriptPlace works out the place of the transcript directory t for a launch with
-// the environment env, once for each directory, Under and HOME of env. The agent's
+// the environment env, once for each directory, Under, Nest and HOME of env. The agent's
 // user inside must be the session's uid, [dockerEnclosure.agentIDs], since the
 // directory is mode 0700 and owned by that uid. The bind's place is Under below the
 // agent's home, [dockerEnclosure.home], or Under itself when it is absolute. Each
@@ -2418,7 +2432,7 @@ func (e *dockerEnclosure) CheckTranscript(ctx context.Context, env []string, t T
 // it, is made: by the engine, owned by root and mode 0755, above the home, and by
 // copyDirs below it. For an absolute Under, the engine makes every one.
 func (e *dockerEnclosure) transcriptPlace(ctx context.Context, env []string, t Transcript) (*transcriptPlace, error) {
-	key := t.Path + "\x00" + t.Under + "\x00" + lastHome(env)
+	key := t.Path + "\x00" + t.Under + "\x00" + lastHome(env) + "\x00" + strconv.FormatBool(t.Nest)
 	if e.placed != nil && e.placed.key == key {
 		return e.placed, nil
 	}
@@ -2438,7 +2452,7 @@ func (e *dockerEnclosure) transcriptPlace(ctx context.Context, env []string, t T
 	// directory above it that the image does not have, and copyDirs makes none.
 	home := "/"
 	if !path.IsAbs(t.Under) {
-		if home, err = e.home(ctx, env, e.req.Docker); err != nil {
+		if home, err = e.home(ctx, env, t.Nest); err != nil {
 			return nil, err
 		}
 	}

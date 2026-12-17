@@ -111,7 +111,13 @@ func TestTheWallsUserGetsALine(t *testing.T) {
 		"nested Docker": {
 			rec:  func(t *testing.T) *recorder { return etcRecorder(t, passwd, group) },
 			req:  Request{Runtime: "sysbox-runc", Docker: true},
+			edit: func(l *Launch) { l.Nest = true },
 			want: map[string]string{passwdFile: passwd + "qory:x:1000:1000::/root:/bin/sh\n", groupFile: group + "qory:x:1000:\n"},
+		},
+		"an image with Docker, no Nest": {
+			rec:  func(t *testing.T) *recorder { return etcRecorder(t, passwd, group) },
+			req:  Request{Runtime: "sysbox-runc", Docker: true},
+			want: map[string]string{passwdFile: passwd + "qory:x:1000:1000::/:/bin/sh\n", groupFile: group + "qory:x:1000:\n"},
 		},
 		"an image by reference": {
 			rec: func(t *testing.T) *recorder {

@@ -80,10 +80,10 @@ func TestDockerFetchesAnImageByReferenceFirst(t *testing.T) {
 
 // TestDockerGivesAnImageByReferenceNestedDocker pins an image by reference under a
 // prefix with Docker: Pull fetches it and checks its user as for any image by
-// reference; the agent's container then starts from it as the enclosure's root under
-// the request's runtime, with the helper as its entry point, which starts the daemon and
-// then the launch as the wall's user, with --pull=never; and the relay starts from the
-// machine's default.
+// reference; the agent's container of a launch with Nest then starts from it as the
+// enclosure's root under the request's runtime, with the helper as its entry point,
+// which starts the daemon and then the launch as the wall's user, with --pull=never;
+// and the relay starts from the machine's default.
 func TestDockerGivesAnImageByReferenceNestedDocker(t *testing.T) {
 	rec := &recorder{t: t, gateway: "172.30.0.1", uid: 1000, user: `"1000:1000"`}
 	d := &Docker{Helper: "/h", RelayArgs: []string{"relay"}, NestArgs: []string{"nest"}, sys: rec}
@@ -95,7 +95,9 @@ func TestDockerGivesAnImageByReferenceNestedDocker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wrapped, err := e.Wrap(context.Background(), launch())
+	l := launch()
+	l.Nest = true
+	wrapped, err := e.Wrap(context.Background(), l)
 	if err != nil {
 		t.Fatal(err)
 	}

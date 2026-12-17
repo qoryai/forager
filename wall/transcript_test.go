@@ -363,6 +363,7 @@ func TestATranscriptPlaceTheAgentCannotUseIsUnbound(t *testing.T) {
 			}
 			defer e.Close(context.Background())
 			l := transcriptLaunch(c.env...)
+			l.Nest, l.Transcript.Nest = c.docker, c.docker
 			unbound, err := e.(TranscriptChecker).CheckTranscript(context.Background(), l.Env, l.Transcript)
 			if err != nil || unbound == nil || !strings.Contains(unbound.Cause, c.want) || unbound.Fix == "" {
 				t.Fatalf("CheckTranscript: %+v, %v; want a cause with %q", unbound, err, c.want)
