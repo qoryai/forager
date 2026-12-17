@@ -141,6 +141,8 @@ func filterRefusesTheWaysPastAReadOnlyBind(t *testing.T, command, helper, image,
 		{"the enclosure's UTS namespace", run + ` --uts host walltest-inner true`, refused("--uts=host")},
 		{"the enclosure's user namespace", run + ` --userns host walltest-inner true`, refused("--userns=host")},
 		{"a privileged exec", run + ` -d --name walltest-long walltest-inner sleep 300 >/dev/null && docker exec --privileged walltest-long true; docker rm -f walltest-long >/dev/null`, refused("docker exec --privileged")},
+		{"a macvlan network on the enclosure's link", `docker network create -d macvlan -o parent=eth0 walltest-macvlan`, refused("docker network create --driver macvlan")},
+		{"an ipvlan network on the enclosure's link", `docker network create -d ipvlan -o parent=eth0 walltest-ipvlan`, refused("docker network create --driver ipvlan")},
 		{"a build on the enclosure's network", `printf 'FROM walltest-inner\nRUN true\n' | docker build --network host -`, "not allowed"},
 		{"a link in the bind's path", `ln -s / "$W/link" && ` + run + ` -v "$W/link/etc":/e walltest-inner true`, "its path has a symbolic link"},
 		{"a link put in the bind's place after the create", `mkdir "$W/d" && echo inside > "$W/d/f" && docker create --name walltest-swap --network none -v "$W/d":/d walltest-inner cat /d/f >/dev/null && mv "$W/d" "$W/d.old" && ln -s / "$W/d" && docker start -a walltest-swap; docker rm -f walltest-swap >/dev/null`, "inside\n"},
@@ -186,10 +188,10 @@ echo "check mounts ` + p + `: $(grep -c ' ` + p + `/hooks.json ' /proc/self/moun
 // filterPassesNormalUse runs, in an enclosure with nested Docker, what the agent does
 // with the docker command in a normal session: a container with the working folder
 // bound read-write, a named volume, a build, two containers on a network, and a bind of
-// a missing folder, which is created as the agent's. It then
-// has containers write in a folder of the working folder as root and as uid 999, a link
-// to / included, and requires that, once they ended, every entry there is the agent's,
-// that what the links point to is unchanged, and that the agent deletes the folder.
+// a missing folder, which is created as the agent's. It then has containers write in a
+// folder of the working folder as root and as uid 999, a link to / included, and
+// requires that, as soon as docker run returns, every entry there is the agent's, that
+// what the links point to is unchanged, and that the agent deletes the folder.
 func filterPassesNormalUse(t *testing.T, command, helper, image, rt string) {
 	dir := t.TempDir()
 	if err := os.Chmod(dir, 0o777); err != nil {
@@ -209,7 +211,6 @@ docker rm -f walltest-srv >/dev/null`, "pong\n"},
 		{"files of root and of uid 999", `mkdir "$W/own" &&
 ` + run + ` -v "$W/own":/d walltest-inner sh -c 'mkdir /d/sub && echo r > /d/root-file && echo r > /d/sub/f && ln -s / /d/to-root && ln -s /etc /d/sub/to-etc && chmod 777 /d/sub' &&
 ` + run + ` --user 999:999 -v "$W/own":/d walltest-inner sh -c 'echo u > /d/sub/u999 && mkdir /d/sub/dir999 && echo u > /d/sub/dir999/f' &&
-for i in $(seq 1 50); do [ "$(find "$W/own" -exec stat -c '%u:%g' {} \; | sort -u)" = "$(id -u):$(id -g)" ] && break; sleep 0.2; done
 echo "agent: $(id -u):$(id -g)"
 find "$W/own" -exec stat -c 'owner %u:%g %n' {} \;
 echo "targets: $(stat -c '%u:%g' /) $(stat -c '%u:%g' /etc)"

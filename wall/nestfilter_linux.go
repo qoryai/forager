@@ -43,8 +43,8 @@ func nestServe(dir string, agent nestOwner) error {
 		return fmt.Errorf("nest: the filter opens the working folder %s: %w", dir, err)
 	}
 	b := &nestBinder{dir: dir, fd: fd, root: nestBinds, agent: agent}
-	f := &nestFilter{dir: dir, bind: b.bind, handBack: func(target string) {
-		if err := handBack(target, agent); err != nil {
+	f := &nestFilter{dir: dir, bind: b.bind, handBack: func(target string, skip []string) {
+		if err := handBack(target, agent, skip); err != nil {
 			logger.Printf("giving the agent what a container left in %s: %v", target, err)
 		}
 	}}
@@ -67,18 +67,20 @@ type nestBinder struct {
 }
 
 // bind opens rel in the working folder without following a symbolic link or leaving
-// the folder, first creating it and the folders above it that are missing, as Docker
-// does, binds what it opened, recursively, at a new path in b.root, and returns
-// that path and the function that removes the bind. A read-write bind that is or holds
+// the folder, first creating it and the folders above it that are missing when create is
+// set, binds what it opened, recursively, at a new path in b.root, and returns that
+// path and the function that removes the bind. A read-write bind that is or holds
 // a read-only path is removed and refused. What the daemon mounts is what was opened and
 // checked: a link the agent puts at rel afterwards changes nothing.
-func (b *nestBinder) bind(rel string, readOnly bool) (string, func(), error) {
+func (b *nestBinder) bind(rel string, readOnly, create bool) (string, func(), error) {
 	src := path.Join(b.dir, rel)
-	if err := mkdirBeneath(b.fd, rel, b.agent); err != nil {
-		if errors.Is(err, unix.ELOOP) {
-			return "", nil, nestRefusal(fmt.Sprintf("qory: a bind of %s is not allowed in this session; its path has a symbolic link", src))
+	if create {
+		if err := mkdirBeneath(b.fd, rel, b.agent); err != nil {
+			if errors.Is(err, unix.ELOOP) {
+				return "", nil, nestRefusal(fmt.Sprintf("qory: a bind of %s is not allowed in this session; its path has a symbolic link", src))
+			}
+			return "", nil, nestRefusal(fmt.Sprintf("qory: %s cannot be bound: %v", src, err))
 		}
-		return "", nil, nestRefusal(fmt.Sprintf("qory: %s cannot be bound: %v", src, err))
 	}
 	fd, err := unix.Openat2(b.fd, rel, &unix.OpenHow{
 		Flags:   unix.O_PATH | unix.O_CLOEXEC,
@@ -134,8 +136,9 @@ func (b *nestBinder) bind(rel string, readOnly bool) (string, func(), error) {
 // a symbolic link and without entering another mount, and changes the owner of what it
 // opened, a link itself included. A link the container left is the agent's afterwards,
 // and what it points to is unchanged. It goes on past an entry it cannot change, such
-// as one on a read-only mount, and returns the first error.
-func handBack(target string, agent nestOwner) error {
+// as one on a read-only mount, and returns the first error. It leaves out the entries
+// at the paths in skip, relative to target, and what is under them.
+func handBack(target string, agent nestOwner, skip []string) error {
 	fd, err := unix.Openat2(unix.AT_FDCWD, target, &unix.OpenHow{
 		Flags:   unix.O_PATH | unix.O_NOFOLLOW | unix.O_CLOEXEC,
 		Resolve: unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_MAGICLINKS,
@@ -143,11 +146,16 @@ func handBack(target string, agent nestOwner) error {
 	if err != nil {
 		return err
 	}
-	return handBackAt(fd, agent)
+	left := map[string]bool{}
+	for _, p := range skip {
+		left[p] = true
+	}
+	return handBackAt(fd, agent, ".", left)
 }
 
-// handBackAt is [handBack] of what fd, opened with O_PATH, refers to; it closes fd.
-func handBackAt(fd int, agent nestOwner) error {
+// handBackAt is [handBack] of what fd, opened with O_PATH, refers to, at rel in the
+// bind; it closes fd.
+func handBackAt(fd int, agent nestOwner, rel string, skip map[string]bool) error {
 	defer unix.Close(fd)
 	var st unix.Stat_t
 	if err := unix.Fstat(fd, &st); err != nil {
@@ -171,6 +179,10 @@ func handBackAt(fd int, agent nestOwner) error {
 		return errors.Join(first, err)
 	}
 	for _, name := range names {
+		childRel := path.Join(rel, name)
+		if skip[childRel] {
+			continue
+		}
 		child, err := unix.Openat2(int(f.Fd()), name, &unix.OpenHow{
 			Flags:   unix.O_PATH | unix.O_NOFOLLOW | unix.O_CLOEXEC,
 			Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_MAGICLINKS | unix.RESOLVE_NO_XDEV,
@@ -180,7 +192,7 @@ func handBackAt(fd int, agent nestOwner) error {
 			continue
 		}
 		if err == nil {
-			err = handBackAt(child, agent)
+			err = handBackAt(child, agent, childRel, skip)
 		}
 		if first == nil {
 			first = err

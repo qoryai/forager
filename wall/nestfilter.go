@@ -20,6 +20,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 // Where the inner daemon keeps what is root's alone, inside an enclosure with nested
@@ -43,6 +44,10 @@ var nestDaemonSettings = []byte(`{"builder": {"entitlements": {"network-host": f
 
 // nestBodyLimit is the largest request body the filter reads to check it.
 const nestBodyLimit = 4 << 20
+
+// nestDepth is the deepest nesting of objects and lists in a body the filter reads, as
+// in encoding/json.
+const nestDepth = 10000
 
 // nestRefusal is a request the filter does not pass on to the daemon. Its text is what the
 // agent's docker command prints after "Error response from daemon: ".
@@ -78,7 +83,17 @@ const (
 	bodyCreate
 	bodyExec
 	bodyVolume
+	bodyNetwork
+	bodyStart
 )
+
+// apiPath is p, a path of the Engine API, without its version prefix.
+func apiPath(p string) string {
+	if m := apiVersion.FindString(p); m != "" {
+		p = p[len(strings.TrimSuffix(m, "/")):]
+	}
+	return p
+}
 
 // nestRoute is what the filter does with a request before its body: a refusal, or the
 // kind of body to check. p is the request's path, decoded, and raw its encoded path when
@@ -87,9 +102,7 @@ func nestRoute(method, p, raw string, query url.Values, contentType string) (int
 	if raw != "" || p == "" || p[0] != '/' || path.Clean(p) != p {
 		return bodyNone, notAllowed("the path " + strconv.Quote(p))
 	}
-	if m := apiVersion.FindString(p); m != "" {
-		p = p[len(strings.TrimSuffix(m, "/")):]
-	}
+	p = apiPath(p)
 	segment, _, _ := strings.Cut(strings.TrimPrefix(p, "/"), "/")
 	if !nestEndpoints[segment] && p != "/system/df" {
 		return bodyNone, notAllowed(p + " of the Docker API")
@@ -103,11 +116,17 @@ func nestRoute(method, p, raw string, query url.Values, contentType string) (int
 		return bodyCreate, nil
 	case len(parts) == 3 && parts[0] == "containers" && parts[2] == "exec":
 		return bodyExec, nil
+	case len(parts) == 3 && parts[0] == "containers" && parts[2] == "start":
+		// A daemon older than Engine 25 applies a HostConfig in the body of a start.
+		return bodyStart, nil
 	case p == "/volumes/create":
 		return bodyVolume, nil
+	case p == "/networks/create":
+		return bodyNetwork, nil
 	case p == "/build":
-		// The daemon reads the build's settings from a form body as well as the query.
-		if t, _, _ := mime.ParseMediaType(contentType); t == "application/x-www-form-urlencoded" {
+		// The daemon reads the build's settings from a form body, multipart included, as
+		// well as from the query.
+		if t, _, _ := mime.ParseMediaType(contentType); t == "application/x-www-form-urlencoded" || strings.HasPrefix(t, "multipart/") {
 			return bodyNone, notAllowed("a form body on /build")
 		}
 		for _, v := range query["networkmode"] {
@@ -121,17 +140,30 @@ func nestRoute(method, p, raw string, query url.Values, contentType string) (int
 
 // nestFilter checks the requests of the agent's docker command. dir is the working
 // folder, the only place a container the agent creates may bind. bind makes the bind of
-// rel, a path inside dir, and returns the source the daemon gets in its place and the
+// rel, a path inside dir, first creating rel and the folders above it that are missing
+// when create is set, and returns the source the daemon gets in its place and the
 // function that removes the bind; an error is a refusal. handBack gives the agent what
-// is in a bind the filter made, target, once the container that had it ends.
+// is in a bind the filter made, target, once the container that had it ends, but the
+// paths in skip, relative to target.
 type nestFilter struct {
 	dir      string
-	bind     func(rel string, readOnly bool) (target string, remove func(), err error)
-	handBack func(target string)
+	bind     func(rel string, readOnly, create bool) (target string, remove func(), err error)
+	handBack func(target string, skip []string)
 
 	mu sync.Mutex
-	// containers are the binds the filter made for each container, by its ID.
-	containers map[string][]string
+	// containers are the containers the filter made binds for, by their ID.
+	containers map[string]*nestContainer
+}
+
+// nestContainer is a container the filter made binds for.
+type nestContainer struct {
+	binds *bindsMade
+	// running is set from the container's create or start until it ends.
+	running bool
+	// exits counts the times it ended.
+	exits int
+	// handed is closed when the hand-back after its last end is done.
+	handed chan struct{}
 }
 
 // hostConfig is what the filter checks of a container's HostConfig, decoded as the
@@ -150,6 +182,8 @@ type hostConfig struct {
 	DeviceCgroupRules json.RawMessage
 	SecurityOpt       json.RawMessage
 	Runtime           string
+	MaskedPaths       json.RawMessage
+	ReadonlyPaths     json.RawMessage
 	Binds             []string
 }
 
@@ -176,21 +210,81 @@ func set(raw json.RawMessage) bool {
 	return true
 }
 
-// object decodes a JSON object into its keys and raw values. Two keys that differ only
-// in case are refused: the daemon takes either for one field, and the filter would pass
-// on the one it did not check.
+// canonical reads a JSON body and returns it encoded again: what the filter checks and
+// passes on in place of the body. It refuses an object key that is not ASCII, and a key
+// that an object has twice, exactly or in another case, at any depth. The daemon matches a
+// key to a field whatever its case, with Unicode folding, so that ſ is s, and takes the
+// last of two keys for one field, or merges two objects into one, so either would let the
+// daemon read a value the filter did not check.
+func canonical(body []byte) ([]byte, error) {
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.UseNumber()
+	v, err := jsonValue(dec, 0)
+	if err == nil {
+		if _, end := dec.Token(); end != io.EOF {
+			err = errors.New("the body has more than one JSON value")
+		}
+	}
+	if err != nil {
+		return nil, unreadable(err)
+	}
+	return json.Marshal(v)
+}
+
+// jsonValue reads the next JSON value from dec, at depth, for [canonical].
+func jsonValue(dec *json.Decoder, depth int) (any, error) {
+	if depth > nestDepth {
+		return nil, fmt.Errorf("the body is nested deeper than %d", nestDepth)
+	}
+	t, err := dec.Token()
+	if err != nil {
+		return nil, err
+	}
+	switch t {
+	case json.Delim('{'):
+		obj, seen := map[string]any{}, map[string]string{}
+		for dec.More() {
+			t, err := dec.Token()
+			if err != nil {
+				return nil, err
+			}
+			k := t.(string)
+			for i := 0; i < len(k); i++ {
+				if k[i] >= utf8.RuneSelf {
+					return nil, fmt.Errorf("the key %q is not ASCII", k)
+				}
+			}
+			if other, ok := seen[strings.ToLower(k)]; ok {
+				return nil, fmt.Errorf("the keys %q and %q name one field", other, k)
+			}
+			seen[strings.ToLower(k)] = k
+			if obj[k], err = jsonValue(dec, depth+1); err != nil {
+				return nil, err
+			}
+		}
+		_, err := dec.Token()
+		return obj, err
+	case json.Delim('['):
+		list := []any{}
+		for dec.More() {
+			v, err := jsonValue(dec, depth+1)
+			if err != nil {
+				return nil, err
+			}
+			list = append(list, v)
+		}
+		_, err := dec.Token()
+		return list, err
+	}
+	return t, nil
+}
+
+// object decodes a JSON object, from a body [canonical] gave, into its keys and raw
+// values.
 func object(raw []byte) (map[string]json.RawMessage, error) {
 	var m map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &m); err != nil {
 		return nil, unreadable(err)
-	}
-	seen := map[string]string{}
-	for k := range m {
-		l := strings.ToLower(k)
-		if other, ok := seen[l]; ok {
-			return nil, unreadable(fmt.Errorf("the keys %q and %q name one field", other, k))
-		}
-		seen[l] = k
 	}
 	return m, nil
 }
@@ -232,6 +326,15 @@ func checkHost(h hostConfig) error {
 	if h.Runtime != "" && h.Runtime != "runc" {
 		return notAllowed("--runtime " + h.Runtime)
 	}
+	// An empty list unmasks /proc, as --security-opt systempaths=unconfined does.
+	for _, p := range []struct {
+		field string
+		raw   json.RawMessage
+	}{{"MaskedPaths", h.MaskedPaths}, {"ReadonlyPaths", h.ReadonlyPaths}} {
+		if p.raw != nil && string(p.raw) != "null" {
+			return notAllowed(p.field)
+		}
+	}
 	return nil
 }
 
@@ -248,9 +351,10 @@ func (f *nestFilter) source(src string) (string, error) {
 	return "", nestRefusal(fmt.Sprintf("qory: a bind of %s is not allowed in this session; bind a path in %s", src, f.dir))
 }
 
-// bindsMade are the binds a create's check made: the paths the daemon gets, and the
-// functions that remove them.
+// bindsMade are the binds a create's check made: their paths in the working folder, the
+// paths the daemon gets, and the functions that remove them.
 type bindsMade struct {
+	rels    []string
 	targets []string
 	removes []func()
 }
@@ -262,17 +366,18 @@ func (b *bindsMade) remove() {
 	}
 }
 
-// bindSource makes the bind of src and returns the source the daemon gets, adding it
-// to made.
-func (f *nestFilter) bindSource(src string, readOnly bool, made *bindsMade) (string, error) {
+// bindSource makes the bind of src, creating it when create is set, and returns the
+// source the daemon gets, adding it to made.
+func (f *nestFilter) bindSource(src string, readOnly, create bool, made *bindsMade) (string, error) {
 	rel, err := f.source(src)
 	if err != nil {
 		return "", err
 	}
-	target, remove, err := f.bind(rel, readOnly)
+	target, remove, err := f.bind(rel, readOnly, create)
 	if err != nil {
 		return "", err
 	}
+	made.rels = append(made.rels, rel)
 	made.targets = append(made.targets, target)
 	made.removes = append(made.removes, remove)
 	return target, nil
@@ -290,10 +395,8 @@ func readOnlyMode(mode string) bool {
 }
 
 // checkCreate checks the body of a container's create. It returns the body to pass on,
-// with each bind's source replaced by the one the filter made, and those binds, nil for
-// none, which the filter removes when the create fails. The objects it checks, the body, its
-// HostConfig and each mount, are passed on as it decoded them, each key once, so the
-// daemon reads what the filter checked.
+// as [canonical] gave it, with each bind's source replaced by the one the filter made,
+// and those binds, nil for none, which the filter removes when the create fails.
 func (f *nestFilter) checkCreate(body []byte) (out []byte, binds *bindsMade, err error) {
 	made := &bindsMade{}
 	defer func() {
@@ -301,6 +404,14 @@ func (f *nestFilter) checkCreate(body []byte) (out []byte, binds *bindsMade, err
 			made.remove()
 		}
 	}()
+	if body, err = canonical(body); err != nil {
+		return nil, nil, err
+	}
+	// A daemon older than Engine 25 reads HostConfig's fields at the top level of the
+	// body, when it has no HostConfig, so the top level is checked as a HostConfig too.
+	if body, err = f.checkHostConfig(body, made); err != nil {
+		return nil, nil, err
+	}
 	top, err := object(body)
 	if err != nil {
 		return nil, nil, err
@@ -326,9 +437,6 @@ func (f *nestFilter) checkHostConfig(raw json.RawMessage, made *bindsMade) (json
 	if err != nil {
 		return nil, err
 	}
-	if raw, err = json.Marshal(host); err != nil {
-		return nil, err
-	}
 	var h hostConfig
 	if err := json.Unmarshal(raw, &h); err != nil {
 		return nil, unreadable(err)
@@ -350,7 +458,8 @@ func (f *nestFilter) checkHostConfig(raw json.RawMessage, made *bindsMade) (json
 				continue
 			}
 			ro := len(parts) == 3 && readOnlyMode(parts[2])
-			if parts[0], err = f.bindSource(parts[0], ro, made); err != nil {
+			// Docker creates a missing source of a bind in this form.
+			if parts[0], err = f.bindSource(parts[0], ro, true, made); err != nil {
 				return nil, err
 			}
 			binds[i] = strings.Join(parts, ":")
@@ -382,9 +491,6 @@ func (f *nestFilter) checkMount(raw json.RawMessage, made *bindsMade) (json.RawM
 	if err != nil {
 		return nil, err
 	}
-	if raw, err = json.Marshal(m); err != nil {
-		return nil, err
-	}
 	var spec mountSpec
 	if err := json.Unmarshal(raw, &spec); err != nil {
 		return nil, unreadable(err)
@@ -408,7 +514,8 @@ func (f *nestFilter) checkMount(raw json.RawMessage, made *bindsMade) (json.RawM
 	if sk == "" || !strings.HasPrefix(spec.Source, "/") {
 		return nil, unreadable(errors.New("a bind mount has no source path"))
 	}
-	src, err := f.bindSource(spec.Source, spec.ReadOnly, made)
+	// Docker refuses a mount whose source is missing, and so does the filter.
+	src, err := f.bindSource(spec.Source, spec.ReadOnly, false, made)
 	if err != nil {
 		return nil, err
 	}
@@ -418,38 +525,56 @@ func (f *nestFilter) checkMount(raw json.RawMessage, made *bindsMade) (json.RawM
 	return json.Marshal(m)
 }
 
-// checkExec checks the body of an exec's create.
-func checkExec(body []byte) error {
+// checked reads body with [canonical] as an object, decodes it into v and returns it to
+// pass on.
+func checked(body []byte, v any) ([]byte, error) {
+	body, err := canonical(body)
+	if err != nil {
+		return nil, err
+	}
 	if _, err := object(body); err != nil {
-		return err
+		return nil, err
 	}
-	var e struct{ Privileged bool }
-	if err := json.Unmarshal(body, &e); err != nil {
-		return unreadable(err)
+	if err := json.Unmarshal(body, v); err != nil {
+		return nil, unreadable(err)
 	}
-	if e.Privileged {
-		return notAllowed("docker exec --privileged")
-	}
-	return nil
+	return body, nil
 }
 
-// checkVolume checks the body of a volume's create: the local driver with no options,
-// so no volume binds a path of the enclosure.
-func checkVolume(body []byte) error {
-	if _, err := object(body); err != nil {
-		return err
+// checkExec checks the body of an exec's create and returns it to pass on.
+func checkExec(body []byte) ([]byte, error) {
+	var e struct{ Privileged bool }
+	body, err := checked(body, &e)
+	if err == nil && e.Privileged {
+		err = notAllowed("docker exec --privileged")
 	}
+	return body, err
+}
+
+// checkVolume checks the body of a volume's create, the local driver with no options, so
+// no volume binds a path of the enclosure, and returns it to pass on.
+func checkVolume(body []byte) ([]byte, error) {
 	var v struct {
 		Driver     string
 		DriverOpts json.RawMessage
 	}
-	if err := json.Unmarshal(body, &v); err != nil {
-		return unreadable(err)
+	body, err := checked(body, &v)
+	if err == nil && (v.Driver != "" && v.Driver != "local" || set(v.DriverOpts)) {
+		err = notAllowed("a volume driver or its options")
 	}
-	if v.Driver != "" && v.Driver != "local" || set(v.DriverOpts) {
-		return notAllowed("a volume driver or its options")
+	return body, err
+}
+
+// checkNetwork checks the body of a network's create, the bridge driver, so no container
+// joins a link of the enclosure as a macvlan or ipvlan network would, and returns it to
+// pass on.
+func checkNetwork(body []byte) ([]byte, error) {
+	var n struct{ Driver string }
+	body, err := checked(body, &n)
+	if err == nil && n.Driver != "" && n.Driver != "bridge" {
+		err = notAllowed("docker network create --driver " + n.Driver)
 	}
-	return nil
+	return body, err
 }
 
 // check checks one request. It returns the body to pass on in place of the request's,
@@ -470,14 +595,34 @@ func (f *nestFilter) check(r *http.Request) ([]byte, *bindsMade, error) {
 	case bodyCreate:
 		return f.checkCreate(body)
 	case bodyExec:
-		return body, nil, checkExec(body)
-	default:
-		return body, nil, checkVolume(body)
+		body, err = checkExec(body)
+	case bodyVolume:
+		body, err = checkVolume(body)
+	case bodyNetwork:
+		body, err = checkNetwork(body)
+	case bodyStart:
+		if len(body) > 0 {
+			err = notAllowed("a body on /containers/{id}/start")
+		}
 	}
+	if err != nil {
+		return nil, nil, err
+	}
+	return body, nil, nil
 }
 
 // bindsKey carries, in a create's context, the binds its check made.
 type bindsKey struct{}
+
+// waitKey carries, in the context of a wait for a container the filter made binds for, a
+// waitOf.
+type waitKey struct{}
+
+// waitOf is a wait for the container id, sent when it had ended exits times.
+type waitOf struct {
+	id    string
+	exits int
+}
 
 // created records the binds of the container a create made, by the ID in the daemon's
 // answer, resp, whose body it reads and puts back.
@@ -495,29 +640,126 @@ func (f *nestFilter) created(resp *http.Response, made *bindsMade) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.containers == nil {
-		f.containers = map[string][]string{}
+		f.containers = map[string]*nestContainer{}
 	}
-	f.containers[c.ID] = made.targets
+	f.containers[c.ID] = &nestContainer{binds: made, running: true}
 	return nil
 }
 
-// ended hands back to the agent what a container that ended left in the binds the
-// filter made for it, with handBack.
-func (f *nestFilter) ended(id string) {
-	if f.handBack == nil {
-		return
+// within reports whether rel is the path in or lies in it, both paths in the working
+// folder.
+func within(rel, in string) bool {
+	return in == "." || rel == in || strings.HasPrefix(rel, in+"/")
+}
+
+// handBackSkip is what the hand-back of a bind of rel leaves out while the containers
+// that bind the paths inUse still run: all of it, with all set, when rel is or lies in
+// one of those paths, and otherwise those that lie in rel, relative to rel. A container
+// that still runs hands its binds back when it ends.
+func handBackSkip(rel string, inUse []string) (skip []string, all bool) {
+	for _, u := range inUse {
+		switch {
+		case within(rel, u):
+			return nil, true
+		case rel == ".":
+			skip = append(skip, u)
+		case within(u, rel):
+			skip = append(skip, strings.TrimPrefix(u, rel+"/"))
+		}
 	}
+	return skip, false
+}
+
+// ended records that the container id ended and starts the hand-back of its binds,
+// once for each end. It returns a channel that is closed when that hand-back is done,
+// or nil when the filter made no binds for id.
+func (f *nestFilter) ended(id string) <-chan struct{} {
 	f.mu.Lock()
-	targets := f.containers[id]
+	defer f.mu.Unlock()
+	c := f.containers[id]
+	if c == nil {
+		return nil
+	}
+	if !c.running {
+		return c.handed
+	}
+	c.running, c.exits, c.handed = false, c.exits+1, make(chan struct{})
+	var inUse []string
+	for other, o := range f.containers {
+		if other != id && o.running {
+			inUse = append(inUse, o.binds.rels...)
+		}
+	}
+	type part struct {
+		target string
+		skip   []string
+	}
+	var parts []part
+	for i, rel := range c.binds.rels {
+		if skip, all := handBackSkip(rel, inUse); !all {
+			parts = append(parts, part{c.binds.targets[i], skip})
+		}
+	}
+	go func(done chan struct{}) {
+		defer close(done)
+		if f.handBack == nil {
+			return
+		}
+		for _, p := range parts {
+			f.handBack(p.target, p.skip)
+		}
+	}(c.handed)
+	return c.handed
+}
+
+// endedSince is [nestFilter.ended] for the answer to w: when the container has ended
+// since w was sent, it returns the channel of that hand-back and starts none.
+func (f *nestFilter) endedSince(w waitOf) <-chan struct{} {
+	f.mu.Lock()
+	if c := f.containers[w.id]; c != nil && c.exits > w.exits {
+		f.mu.Unlock()
+		return c.handed
+	}
 	f.mu.Unlock()
-	for _, t := range targets {
-		f.handBack(t)
+	return f.ended(w.id)
+}
+
+// event follows an event of the daemon's for the container id, in the order the daemon
+// sent them; each may come twice. A container that starts again uses its binds again.
+// One that ends hands them back. One that is removed hands them back if it did not end,
+// such as one that never started, and then its binds are removed.
+func (f *nestFilter) event(action, id string) {
+	switch action {
+	case "start":
+		f.mu.Lock()
+		if c := f.containers[id]; c != nil {
+			c.running = true
+		}
+		f.mu.Unlock()
+	case "die":
+		f.ended(id)
+	case "destroy":
+		done := f.ended(id)
+		if done == nil {
+			return
+		}
+		go func() {
+			<-done
+			f.mu.Lock()
+			c := f.containers[id]
+			delete(f.containers, id)
+			f.mu.Unlock()
+			if c != nil {
+				c.binds.remove()
+			}
+		}()
 	}
 }
 
-// watch follows the daemon's events, from since on, and calls ended for each container
-// that dies, whether it exited or was stopped. It dials the daemon again when the
-// stream ends, from the last event on, and returns only when stop is closed.
+// watch follows the daemon's events, from since on, and calls event for each container
+// that starts, dies, whether it exited or was stopped, or is removed. It dials the
+// daemon again when the stream ends, from the last event on, and returns only when stop
+// is closed.
 func (f *nestFilter) watch(daemon string, since time.Time, logger *log.Logger, stop <-chan struct{}) {
 	client := &http.Client{Transport: &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
@@ -525,28 +767,47 @@ func (f *nestFilter) watch(daemon string, since time.Time, logger *log.Logger, s
 			return d.DialContext(ctx, "unix", daemon)
 		},
 	}}
-	filters := url.QueryEscape(`{"type":["container"],"event":["die"]}`)
+	filters := url.QueryEscape(`{"type":["container"],"event":["start","die","destroy"]}`)
 	from := since.UnixNano()
+	// failed is the last failure logged, so a daemon that is not up yet is logged once.
+	failed := ""
+	fail := func(err error) {
+		if err.Error() != failed {
+			failed = err.Error()
+			logger.Printf("the daemon's events: %v", err)
+		}
+	}
 	for {
 		u := fmt.Sprintf("http://docker/events?filters=%s&since=%d.%09d", filters, from/1e9, from%1e9)
-		if resp, err := client.Get(u); err == nil {
+		if resp, err := client.Get(u); err != nil {
+			fail(err)
+		} else {
+			failed = ""
 			dec := json.NewDecoder(resp.Body)
 			for {
 				var e struct {
+					Status   string `json:"status"`
 					ID       string `json:"id"`
+					Action   string
 					Actor    struct{ ID string }
 					TimeNano int64 `json:"timeNano"`
 				}
 				if err := dec.Decode(&e); err != nil {
+					if !errors.Is(err, io.EOF) {
+						fail(err)
+					}
 					break
 				}
 				if e.Actor.ID == "" {
 					e.Actor.ID = e.ID
 				}
+				if e.Action == "" {
+					e.Action = e.Status
+				}
 				if e.TimeNano > from {
 					from = e.TimeNano
 				}
-				go f.ended(e.Actor.ID)
+				f.event(e.Action, e.Actor.ID)
 			}
 			resp.Body.Close()
 		}
@@ -558,9 +819,38 @@ func (f *nestFilter) watch(daemon string, since time.Time, logger *log.Logger, s
 	}
 }
 
+// heldBody is a response body whose first byte is passed on only after hold returns.
+type heldBody struct {
+	io.ReadCloser
+	hold func()
+	once sync.Once
+}
+
+func (b *heldBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if n > 0 {
+		b.once.Do(b.hold)
+	}
+	return n, err
+}
+
+// waitedFor is the container a request waits for, POST /containers/{id}/wait, or "".
+// shortcut: a wait by the container's name or a prefix of its ID is not held; docker run
+// and docker compose run wait by the full ID. Resolve names when a client waits by one.
+func waitedFor(method, p string) string {
+	parts := strings.Split(strings.TrimPrefix(apiPath(p), "/"), "/")
+	if !strings.EqualFold(method, http.MethodPost) || len(parts) != 3 || parts[0] != "containers" || parts[2] != "wait" {
+		return ""
+	}
+	return parts[1]
+}
+
 // handler is the filter's HTTP handler: it refuses a request with 403 and a message,
 // and passes on every other to the daemon's socket, the upgraded streams of attach,
-// exec, build sessions and gRPC included.
+// exec, build sessions and gRPC included. The answer to a wait for a container the
+// filter made binds for is held until the hand-back after the container's end is done,
+// so the agent's docker run returns only once the agent can change what the container
+// left.
 func (f *nestFilter) handler(daemon string, logger *log.Logger) http.Handler {
 	made := func(r *http.Request) *bindsMade {
 		m, _ := r.Context().Value(bindsKey{}).(*bindsMade)
@@ -579,6 +869,13 @@ func (f *nestFilter) handler(daemon string, logger *log.Logger) http.Handler {
 		},
 		FlushInterval: -1,
 		ModifyResponse: func(resp *http.Response) error {
+			if w, ok := resp.Request.Context().Value(waitKey{}).(waitOf); ok && resp.StatusCode == http.StatusOK {
+				resp.Body = &heldBody{ReadCloser: resp.Body, hold: func() {
+					if done := f.endedSince(w); done != nil {
+						<-done
+					}
+				}}
+			}
 			m := made(resp.Request)
 			switch {
 			case m == nil:
@@ -619,6 +916,13 @@ func (f *nestFilter) handler(daemon string, logger *log.Logger) http.Handler {
 		}
 		if m != nil {
 			r = r.WithContext(context.WithValue(r.Context(), bindsKey{}, m))
+		}
+		if id := waitedFor(r.Method, r.URL.Path); id != "" {
+			f.mu.Lock()
+			if c := f.containers[id]; c != nil {
+				r = r.WithContext(context.WithValue(r.Context(), waitKey{}, waitOf{id, c.exits}))
+			}
+			f.mu.Unlock()
 		}
 		proxy.ServeHTTP(w, r)
 	})
