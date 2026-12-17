@@ -1592,9 +1592,6 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Changed
 
-- `wall.Docker` writes a step's `Launch.Env` into the step's environment file after the
-  proxy and bundle variables, as for the setup container. Before, `Launch.Env` came
-  first.
 - With nested Docker, a container the agent starts with `--security-opt
   no-new-privileges`, `no-new-privileges=true` or `no-new-privileges:true` now starts.
   Before, the filter on the inner daemon's socket refused every security option, so a
@@ -2971,6 +2968,9 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Changed
 
+- `wall.Docker` writes a step's `Launch.Env` into the step's environment file after the
+  proxy and bundle variables, as for the setup container. Before, `Launch.Env` came
+  first.
 - The Docker wall starts the nested daemon only for a launch with `Launch.Nest`. A launch
   without it, in a run whose image has Docker, starts as the wall's user with `--cap-drop
   ALL`, no daemon store and its command as entry point, under the run's runtime. Before,

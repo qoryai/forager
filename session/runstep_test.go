@@ -1468,13 +1468,17 @@ func TestRunStepRefusesItsVariables(t *testing.T) {
 		{"TOOL_TOKEN=x", "Leave TOOL_TOKEN out of the step's variables: the run's placeholder takes its place."},
 		{"LONG_VALUE=" + strings.Repeat("v", 4097), "Leave LONG_VALUE out of the step's variables: its value has over 4096 bytes to mask."},
 		{"NoEqualsSign" + stepValue, "Write entry 2 of the step's variables as NAME=value."},
-		{"1X=" + stepValue, `Rename "1X" in the step's variables: it is not a variable's name.`},
+		{"1X=" + stepValue, "Write entry 2 of the step's variables as NAME=value, with a variable's name."},
+		{"https://demo:" + stepValue + "@db.example.com/x?sslmode=require", "Write entry 2 of the step's variables as NAME=value, with a variable's name."},
 		{"PEM_KEY=" + stepValue + "\nline two", "Leave PEM_KEY out of the step's variables: its value has a line break."},
 		{"BINARY=" + stepValue + "\xff", "Leave BINARY out of the step's variables: its value is not UTF-8 text."},
 	} {
 		_, err := r.RunStep(ctx, session.StepSpec{Name: "demo", Command: []string{"true"}, Dir: sp.Dir, Env: []string{"DEMO_LANG=en", c.env}})
 		if err == nil || err.Error() != c.want {
 			t.Errorf("%.20q: %v, want %q", c.env, err, c.want)
+		}
+		if err != nil && (strings.Contains(err.Error(), stepValue) || strings.Contains(err.Error(), "example.com")) {
+			t.Errorf("the refusal has part of the entry: %v", err)
 		}
 	}
 	if w.started() != 0 {

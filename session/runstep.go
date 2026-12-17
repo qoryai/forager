@@ -587,9 +587,9 @@ func (r *Run) keptError() error {
 var stepEnvName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // checkStepEnv refuses an entry of StepSpec.Env that the step container's environment
-// file cannot hold as it is: one with no =, by its place in env, since it may be a
-// value; one whose name is not a variable's name; a value with a line break; and a value
-// that is not UTF-8 text. No text has a value.
+// file cannot hold as it is: one with no =, and one whose name is not a variable's name,
+// each by its place in env, since it may be a value such as a URL with a query; a value
+// with a line break; and a value that is not UTF-8 text. No text has a value.
 func checkStepEnv(env []string) error {
 	for i, kv := range env {
 		name, value, ok := strings.Cut(kv, "=")
@@ -597,7 +597,7 @@ func checkStepEnv(env []string) error {
 		case !ok:
 			return fmt.Errorf("Write entry %d of the step's variables as NAME=value.", i+1)
 		case !stepEnvName.MatchString(name):
-			return fmt.Errorf("Rename %s in the step's variables: it is not a variable's name.", accesskey.ShownName(name, true))
+			return fmt.Errorf("Write entry %d of the step's variables as NAME=value, with a variable's name.", i+1)
 		case strings.ContainsAny(value, "\n\r"):
 			return fmt.Errorf("Leave %s out of the step's variables: its value has a line break.", accesskey.ShownName(name, false))
 		case !utf8.ValidString(value):
