@@ -18,7 +18,7 @@ release may change what an existing document does, and says so under Upgrading.
   command line with `--filter`, `--dir` and `--owner` in place of them.
 - Expect a container the agent starts with nested Docker to be refused when it is
   privileged, joins a namespace of the enclosure's, adds a capability, device or security
-  option, names a runtime other than `runc`, or binds a path outside the working folder,
+  option other than `no-new-privileges`, names a runtime other than `runc`, or binds a path outside the working folder,
   and a network driver other than `bridge`; see Security. A `-v` bind's missing source in
   the working folder is created as the agent's user and group, as Docker creates it; a
   `--mount` bind of a missing source is refused, as Docker refuses it. The inner daemon
@@ -1569,6 +1569,11 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Changed
 
+- With nested Docker, a container the agent starts with `--security-opt
+  no-new-privileges`, `no-new-privileges=true` or `no-new-privileges:true` now starts.
+  Before, the filter on the inner daemon's socket refused every security option, so a
+  build that starts its containers with `no-new-privileges` failed. Every other security
+  option, `no-new-privileges=false` included, is still refused.
 - `Run.SwitchImage` now takes a switched image with nested Docker, when its entry of
   `ImagePrefixes` sets `Docker`. Before, a switched image never had nested Docker.
 - A failed resume prints two lines: `This run starts without its earlier conversation,
@@ -1794,7 +1799,8 @@ release may change what an existing document does, and says so under Upgrading.
   filter refuses, with `403` and a one-line `message` the docker command prints, such as
   `qory: --privileged is not allowed in this session`: a privileged container or exec;
   the host's PID, network, IPC, UTS, user or cgroup namespace; added capabilities,
-  devices, GPUs, device cgroup rules and security options; a runtime other than `runc`;
+  devices, GPUs, device cgroup rules and security options other than
+  `no-new-privileges`; a runtime other than `runc`;
   `MaskedPaths` and `ReadonlyPaths`; a bind outside the working folder, with
   `bind-recursive=disabled`, or read-write over a read-only path; a mount type other
   than bind, volume and tmpfs; a volume driver other than `local` and any volume option;
