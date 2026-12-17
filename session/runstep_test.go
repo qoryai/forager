@@ -1284,6 +1284,31 @@ func TestRunStepMasksAHiddenHarness(t *testing.T) {
 	}
 }
 
+// TestAStepWithAHiddenHarnessWhoseWrapFails pins the failure of a step in a run whose
+// harness is hidden: its error and its line on stderr have [harness text: <path>] in
+// place of the harness's lines.
+func TestAStepWithAHiddenHarnessWhoseWrapFails(t *testing.T) {
+	w := newStepWall(t)
+	w.wrapErr = errors.New(implementSkill)
+	sp, r := openHarnessStepRun(t, w, true)
+	_, err := r.RunStep(context.Background(), session.StepSpec{Name: "resolve", Command: []string{"true"}, Dir: sp.Dir, HarnessHome: harnessHome(t)})
+	if err == nil {
+		t.Fatal("RunStep: no error")
+	}
+	var stderr strings.Builder
+	for _, e := range ofType(events(t, &session.Result{Dir: r.Dir()}), event.RunLog) {
+		if d := data(e); d["step"] == float64(1) && d["stream"] == "stderr" {
+			b, _ := base64.StdEncoding.DecodeString(d["bytes"].(string))
+			stderr.Write(b)
+		}
+	}
+	for name, text := range map[string]string{"the error": err.Error(), "the stderr line": stderr.String()} {
+		if !strings.Contains(text, implementPut) || strings.Contains(text, harnessLines[0]) {
+			t.Errorf("%s: %q", name, text)
+		}
+	}
+}
+
 // TestRunStepShowsAHarnessNotHidden pins a step that masks no harness text: in a run
 // whose harness is not hidden, and in a hidden one when the step has no HarnessHome.
 func TestRunStepShowsAHarnessNotHidden(t *testing.T) {

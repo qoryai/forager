@@ -544,8 +544,12 @@ func (r *Run) keptError() error {
 }
 
 // stepFailure writes err's failure line as a line of the step on stderr, with the run's
-// secrets and then the text of hidden, when not nil, replaced.
+// secrets and then, when hidden is not nil, its text replaced.
 func (r *Run) stepFailure(step int, err error, hidden *mask.Harness) {
+	if hidden == nil {
+		r.writeLog("stderr", 0, step, failureLine(err))
+		return
+	}
 	r.writeMasked("stderr", 0, step, []byte(hidden.Replace(r.masker.Replace(string(failureLine(err))))))
 }
 
