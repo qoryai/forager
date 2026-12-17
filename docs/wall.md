@@ -1324,8 +1324,9 @@ whose image has no Docker is refused before its join request with
 - The agent is not root.
 - `wall.Nest` refuses a runtime that maps the enclosure's root to the machine's.
 - The agent's container of a session without `Docker`, and After's container, start
-  as the enclosure's root with only `SETPCAP`, `SETUID` and `SETGID`, since
-  `sysbox-runc` gives a container the full bounding set whatever `--cap-drop ALL` asks.
+  as the enclosure's root, since `sysbox-runc` gives a container the full bounding set
+  whatever `--cap-drop ALL` asks. The wall asks the engine for no capability but
+  `SETPCAP`, `SETUID` and `SETGID`, which `wall.Nest` needs.
   `wall.Nest` with `--no-daemon` drops every capability, the bounding set included,
   becomes the wall's user and starts the launch, with no daemon. `HOME` is the one the
   wall's user gets.

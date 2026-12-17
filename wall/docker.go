@@ -605,11 +605,11 @@ func (e *dockerEnclosure) hardening() []string {
 }
 
 // helperHardening is what a container of a run with nested Docker runs with when it has
-// no daemon, the agent's without [Launch.Nest] and After's: the enclosure's root, with
-// the three capabilities [Nest] needs to drop the bounding set and become the wall's
-// user, no way to gain any, and an init. Such a runtime can give the container a full
-// bounding set whatever --cap-drop asks; [Nest] with --no-daemon drops it, then every
-// other set, before it executes the launch, under any runtime.
+// no daemon, the agent's without [Launch.Nest] and After's: the enclosure's root, no
+// capability asked of the engine but the three [Nest] needs to drop the bounding set and
+// become the wall's user, no way to gain any, and an init. Such a runtime can give the
+// container every capability whatever --cap-drop asks; [Nest] with --no-daemon drops
+// them all, the bounding set included, before it executes the launch.
 func helperHardening() []string {
 	return []string{"--user", "0:0", "--cap-drop", "ALL", "--cap-add", "SETPCAP", "--cap-add", "SETUID", "--cap-add", "SETGID", "--security-opt", "no-new-privileges", "--init"}
 }

@@ -523,8 +523,8 @@ type SessionSpec struct {
 	// which the agent reaches as its user: dev.qory.session.started then has docker
 	// true. It needs a run whose image has Docker ([Image.Docker], or an
 	// [ImagePrefix] with Docker); otherwise Join refuses it, image_without_docker, before
-	// the join request, and writes nothing. Without it the agent's container starts as
-	// for any image: as the wall's user, with no capability, no daemon and no socket. A
+	// the join request, and writes nothing. Without it the agent runs as the wall's
+	// user, with no capability, no daemon and no socket. A
 	// build join that runs Docker sets it too.
 	Docker bool
 	// ForagerFiles are the absolute paths of the caller's files that are Forager's,
@@ -568,8 +568,8 @@ type SessionSpec struct {
 	// wall once the runtime exits, such as a commit of what the agent left in the
 	// workspace. The session removes the agent's container first, which ends every
 	// process in it, with nested Docker the inner containers too, and then starts After's
-	// container: the run's image under the run's container runtime, as the wall's user
-	// with no capability and no nested Docker, on the wall's network with the run's proxy,
+	// container: the run's image under the run's container runtime, where After runs as
+	// the wall's user with no capability, and no nested Docker, on the wall's network with the run's proxy,
 	// with the mount that holds Dir and a socket in a directory that no other container
 	// binds, and none of the run's variables, and no installed runtime folder, so a path into
 	// it in After stays as written. Its proxy URL has no password, so it has

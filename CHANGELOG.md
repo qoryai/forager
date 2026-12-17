@@ -14,10 +14,10 @@ release may change what an existing document does, and says so under Upgrading.
   included. Before this change every session in a run whose image has Docker got one;
   now a session without `Docker` gets none, also in such a run, and its agent has no
   capability. In such a run its agent's container and After's start as the
-  enclosure's root with only `SETPCAP`, `SETUID` and `SETGID`, and the helper's nest,
-  with the new `--no-daemon`, drops every capability, the bounding set included, and
-  becomes the wall's user: `sysbox-runc` ignores `--cap-drop ALL` and gives the
-  container the full bounding set. `Join` refuses `Docker` in a
+  enclosure's root, with no capability asked of the engine but `SETPCAP`, `SETUID` and
+  `SETGID`, and the helper's nest, with the new `--no-daemon`, drops every capability,
+  the bounding set included, and becomes the wall's user: `sysbox-runc` ignores
+  `--cap-drop ALL` and gives the container the full bounding set. `Join` refuses `Docker` in a
   run whose image has no Docker before the join request, `image_without_docker` with
   the image as its name, and writes nothing. `dev.qory.session.started` has `docker:
   true` only for a session with `Docker`.

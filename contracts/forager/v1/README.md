@@ -8298,9 +8298,10 @@ next session gets a new one only when it asks too. A session that does not ask g
 none: its agent's container, under the image's runtime, starts no daemon and has no
 daemon socket, and the agent has no capability. Such a runtime can give a container the
 full bounding set whatever `--cap-drop ALL` asks, so the container starts as the
-enclosure's root with only `SETPCAP`, `SETUID` and `SETGID`, and `no-new-privileges`;
-the wall's helper drops every capability, the bounding set included, becomes the wall's
-user, clears the inheritable and ambient sets, and starts the launch. A join that asks for
+enclosure's root, with `no-new-privileges`, and the wall asks the engine for no
+capability but `SETPCAP`, `SETUID` and `SETGID`, which the helper needs. The wall's
+helper drops every capability, the bounding set included, becomes the wall's user,
+clears the inheritable and ambient sets, and starts the launch. A join that asks for
 one in a run whose image has no Docker is refused before its join request,
 `image_without_docker` with the image as its name, and writes nothing. The daemon needs
 a runtime that runs a daemon in a container without privileges: `sysbox-runc`, whose
