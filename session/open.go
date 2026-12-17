@@ -556,8 +556,10 @@ func (r *Run) start(ctx context.Context) (err error) {
 	// session applies the placeholders, the names it sets and the variables.
 	// An answer without an image is a machine whose default names none: the wall is
 	// asked for none, and refuses it as it always has.
-	// An image the policy names by its reference starts as the default does, and the
-	// relay starts from the machine's default whatever the run's image is.
+	// An image the policy names by its reference starts with the answer's runtime and
+	// Docker, which the longest entry of ImagesAllow or ImagePrefixes covering it
+	// decides, and the relay starts from the machine's default whatever the run's
+	// image is.
 	if spec.Wall != nil && answer.Image != nil {
 		r.img = Image{Name: answer.Image.Name, Ref: answer.Image.Ref, Runtime: answer.Image.Runtime, Docker: answer.Image.Docker}
 		r.byReference, r.relayImage = answer.Image.Reference, answer.RelayImage

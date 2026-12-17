@@ -153,9 +153,9 @@ func (r *Run) sharedWithBuild(spec SessionSpec) error {
 // reference pinned by digest, and returns the run's image from then on: ref, under the
 // runtime and nested Docker of the allowed prefix that covers it
 // ([OpenSpec.ImagePrefixes]), else under the runtime of the run's default image with no
-// nested Docker. The gateway decides it,
-// on the link's switch_image, and refuses a reference that is not pinned,
-// image_not_pinned, or under none of the machine's allowed prefixes, image_not_allowed.
+// nested Docker. The gateway decides it, on the link's switch_image, and refuses a
+// reference that is not pinned, image_not_pinned, or under none of the machine's allowed
+// prefixes, image_not_allowed.
 // The session then removes the run's wall, which runs the opening image, and starts it
 // again for the switched image, with a new relay and forwarder. [Run.FetchImage] then
 // fetches the switched image, as for any image by reference, and every step and join

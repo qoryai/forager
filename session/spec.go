@@ -57,8 +57,8 @@ type OpenSpec struct {
 	// in place of Image: the name of one of Images, never a reference. qory sets it for
 	// a building run to its machine's build image, so the run opens with nested Docker
 	// while the image it switches to still starts as any image by reference does. It
-	// needs a Wall; a name Images does not define is image_unknown, both refused at Open before
-	// the run request. A policy that selects an image wins over it.
+	// needs a Wall; a name Images does not define is image_unknown, both refused at Open
+	// before the run request. A policy that selects an image wins over it.
 	StartImage string
 	// Images are the images this machine defines; the run's policy selects among them
 	// by name, as it selects credentials and tools, and a selection needs a Wall. The

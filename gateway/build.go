@@ -246,8 +246,8 @@ func (lr *linkRun) setBuildJoin(open bool) {
 }
 
 // switchImage answers a switch_image request of the run runID: 200 with the run's image
-// from now on, the request's reference under the runtime of the run's default image
-// ([run.Run.SwitchImage]), and the run answer's credential_hosts from now on, without
+// from now on, the request's reference with the runtime and Docker [run.Run.SwitchImage]
+// gives it, and the run answer's credential_hosts from now on, without
 // the build-only credential. The switch is taken once, after the run's build join exited
 // and before any other join: 409 switch_not_ready with no build join that exited, 409
 // switch_after_join after a join, 409 image_switched for another reference after the

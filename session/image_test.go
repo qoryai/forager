@@ -248,7 +248,7 @@ func TestARunWhoseImageCannotHoldDoesNotStart(t *testing.T) {
 		}, nil, "images.allow holds registry.example/agents/ with nested Docker and no runtime", false},
 		"a prefix in both lists": {func(s *runSpec) {
 			s.ImagesAllow, s.ImagePrefixes = []string{"registry.example/agents/"}, []session.ImagePrefix{{Prefix: "registry.example/agents/", Runtime: "sysbox-runc"}}
-		}, nil, "images.allow holds registry.example/agents/ twice", false},
+		}, nil, "images.allow holds registry.example/agents/ twice: list it once", false},
 		"a prefix that is none": {func(s *runSpec) { s.ImagePrefixes = []session.ImagePrefix{{Prefix: "*"}} }, nil, "every image", false},
 		"prefixes with no default": {func(s *runSpec) {
 			s.Image, s.ImagePrefixes = "", []session.ImagePrefix{{Prefix: "registry.example/agents/"}}

@@ -7442,7 +7442,8 @@ that selects an image wins over it. Only the run's start changes: an image by
 reference, the image of a switch included, starts as any image by reference does, and
 the relay starts from the default. qory sets it for a building run to its machine's
 build image, so the build join has nested Docker while the image it switches to starts
-under the runtime of its `images.prefixes` entry or of the machine's normal default. Forager reads nothing more into it.
+under the runtime of its `images.prefixes` entry or of the machine's normal default.
+Forager reads nothing more into it.
 
 - A start image that names none of the machine's images, a reference included, is
   `image_unknown`, with the start image as its name. The session refuses it before the
@@ -7503,14 +7504,13 @@ root, so list only a registry path the machine's owner controls.
 
 **Refused before the run starts:** a name the machine does not define, a start image
 that names none of its images, a selection or a start image without a wall, an image
-defined twice, a daemon without a runtime; an empty entry of
-`images.allow` or `images.prefixes`, `*`, an entry that is not the start of a
-reference, an entry of `images.prefixes` with `docker: true` and no runtime, a prefix
-of `images.prefixes` that is in `images.allow` or twice in `images.prefixes`, and either
-list on a machine with no default image, whose runtime an image by reference starts
-under. A
-reference that is not pinned by digest, one with a tag, without a digest or in upper
-case, is `run_configuration_invalid`, in a node's policy file and in a run configuration
+defined twice, a daemon without a runtime; an empty entry of `images.allow` or
+`images.prefixes`, `*`, an entry that is not the start of a reference, an entry of
+`images.prefixes` with `docker: true` and no runtime, a prefix of `images.prefixes`
+that is in `images.allow` or twice in `images.prefixes`, and either list on a machine
+with no default image, whose runtime an image by reference starts under. A reference
+that is not pinned by digest, one with a tag, without a digest or in upper case, is
+`run_configuration_invalid`, in a node's policy file and in a run configuration
 alike. A reference under none of the machine's prefixes is `image_not_allowed`, with the
 reference as its name: "the image <ref> is under none of the machine's allowed prefixes
 (images.allow)". The image a run starts in is fixed when it starts: a run configuration
@@ -7563,12 +7563,11 @@ sees its workspace at the same path as on the machine.
 
 **The record.** `dev.qory.session.started` contains `image`, the reference without its
 user information (§The gateway's link, the run request's `images`), and when the
-image is one the machine defines `image_name`; `container_runtime` when the definition
-or the image's `images.prefixes` entry sets one, and `docker: true` when the enclosure
-has nested Docker. For an image by
-reference, the run's image step spans the check of the image's manifest, its fetch and
-the check of its user; its
-`duration_ms` includes how long the wall took to fetch the image (§The events, Steps).
+image is one the machine defines `image_name`; `container_runtime` when the image
+starts under one, and `docker: true` when the enclosure has nested Docker. For an image
+by reference, the run's image step spans the check of the image's manifest, its fetch
+and the check of its user; its `duration_ms` includes how long the wall took to fetch
+the image (§The events, Steps).
 `dev.qory.run.policy_applied` contains `image` when the policy or the run configuration
 selects or names one.
 

@@ -553,9 +553,9 @@ func TestARealGatewayTakesABuildJoinAndASwitch(t *testing.T) {
 }
 
 // TestARealGatewaySwitchesUnderADockerPrefix pins the switch to an image under an entry
-// of OpenSpec.ImagePrefixes with a runtime and Docker, through a real gateway: the run
-// request carries the entry, the switched image has its runtime and Docker, and the
-// wall fetches and starts the switched image with both.
+// of OpenSpec.ImagePrefixes with a runtime and Docker, through a real gateway: the
+// switched image has the entry's runtime and Docker, and the wall fetches and starts
+// it with both.
 func TestARealGatewaySwitchesUnderADockerPrefix(t *testing.T) {
 	defer session.SetManifestCheck(func(context.Context, string) error { return nil })()
 	c := newControl(t)

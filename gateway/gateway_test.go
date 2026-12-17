@@ -854,7 +854,7 @@ func TestAWalledRunUnderADockerPrefix(t *testing.T) {
 	h.post(exited(a.RunID))
 	for name, want := range map[string]string{
 		"link-run-request-beyond-schema-image-prefix-docker-no-runtime.json": "nested Docker and no runtime",
-		"link-run-request-beyond-schema-image-prefix-twice.json":             "images.allow holds registry.example/org/ twice",
+		"link-run-request-beyond-schema-image-prefix-twice.json":             "images.allow holds registry.example/org/ twice: list it once",
 	} {
 		b, err := fs.ReadFile(contracts.FS, "fixtures/invalid/"+name)
 		if err != nil {

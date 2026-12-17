@@ -1142,7 +1142,7 @@ func TestAPrefixGivesItsImagesARuntimeAndDocker(t *testing.T) {
 		want string
 	}{
 		"Docker with no runtime":   {run.Images{Default: "base", Defined: defined, Prefixes: []run.ImagePrefix{{Prefix: "registry.example/agents/", Docker: true}}}, "", "nested Docker and no runtime"},
-		"a prefix in both lists":   {run.Images{Default: "base", Defined: defined, Allow: []string{"registry.example/agents/"}, Prefixes: []run.ImagePrefix{docker}}, "", "images.allow holds registry.example/agents/ twice"},
+		"a prefix in both lists":   {run.Images{Default: "base", Defined: defined, Allow: []string{"registry.example/agents/"}, Prefixes: []run.ImagePrefix{docker}}, "", "images.allow holds registry.example/agents/ twice: list it once"},
 		"a prefix twice":           {run.Images{Default: "base", Defined: defined, Prefixes: []run.ImagePrefix{docker, {Prefix: "registry.example/agents/"}}}, "", "twice"},
 		"an entry of *":            {run.Images{Default: "base", Defined: defined, Prefixes: []run.ImagePrefix{{Prefix: "*", Runtime: "sysbox-runc"}}}, "", "every image"},
 		"a list with no default":   {run.Images{Prefixes: []run.ImagePrefix{docker}}, "", "needs a default image"},

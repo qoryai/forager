@@ -148,8 +148,9 @@ func TestARunInAnImageByReference(t *testing.T) {
 
 // TestARunInAnImageUnderADockerPrefix pins a run whose policy names its image by a
 // reference under an entry of OpenSpec.ImagePrefixes with Docker: the run request
-// carries the entries, a prefix twice in ImagesAllow alone opens as before, and the gateway's answer's runtime and Docker reach the wall's
-// fetch and start and session.started.
+// carries the entries, a prefix twice in ImagesAllow alone opens as before, and the
+// gateway's answer's runtime and Docker reach the wall's fetch and start and
+// session.started.
 func TestARunInAnImageUnderADockerPrefix(t *testing.T) {
 	w := &targetWall{}
 	sp, g := specGateway(t, "FAKE_EXIT=0")

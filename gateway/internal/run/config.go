@@ -443,7 +443,7 @@ func (im Images) check() error {
 			return fmt.Errorf("images.allow holds %s with nested Docker and no runtime: nested Docker needs a runtime that runs it without privileges, such as sysbox-runc", accesskey.ShownValue(entry.Prefix, false))
 		}
 		if listed[entry.Prefix] {
-			return fmt.Errorf("images.allow holds %s twice", accesskey.ShownValue(entry.Prefix, false))
+			return fmt.Errorf("images.allow holds %s twice: list it once", accesskey.ShownValue(entry.Prefix, false))
 		}
 		listed[entry.Prefix] = true
 	}

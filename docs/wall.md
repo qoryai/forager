@@ -1054,10 +1054,10 @@ enclosure's root, a user of the machine's that is not root.
 
 An image by reference starts as the default does, under the default's runtime, with no
 nested Docker, unless an entry of `ImagePrefixes` gives it a runtime and Docker. It runs
-as the node's user, which must then be given as `uid:gid` in numbers,
-neither 0: the engine would look a name, or a uid's groups, up in the image's
-`/etc/passwd` and `/etc/group`, which the image writes, so a user given by name or as a
-uid alone is refused. In the run's `image` step, before the first container of the
+as the node's user, which must then be given as `uid:gid` in numbers, neither 0: the
+engine would look a name, or a uid's groups, up in the image's `/etc/passwd` and
+`/etc/group`, which the image writes, so a user given by name or as a uid alone is
+refused. In the run's `image` step, before the first container of the
 image starts, the session requests the image's manifest from its registry through the
 run's proxy, with the run's credentials, with or without an engine proxy. A registry
 that does not return 200 for that digest fails the step. A 404 is `image_missing`; a 401

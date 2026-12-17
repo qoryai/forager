@@ -453,7 +453,6 @@ release may change what an existing document does, and says so under Upgrading.
   the default's runtime with no nested Docker, as before. Open refuses `docker` without a
   runtime, a prefix of `ImagePrefixes` that is in `ImagesAllow` or twice in
   `ImagePrefixes`, and a list without a default.
-  `Run.SwitchImage` now takes a switched image with nested Docker.
 - `Run.SessionEnvPath()`: each join writes the runtime's environment to one JSON
   file of strings, mode `0600`, before the runtime starts. Behind a wall it is
   `/qory/session-env.json`, read-only, with the image's `ENV`. Without a wall it is
@@ -1541,6 +1540,8 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Changed
 
+- `Run.SwitchImage` now takes a switched image with nested Docker, when its entry of
+  `ImagePrefixes` sets `Docker`. Before, a switched image never had nested Docker.
 - A failed resume prints two lines: `This run starts without its earlier conversation,
   which could not be restored.`, then the fix, a colon and the cause.
 - For a forge token or a model key passed as a variable, such as `GH_TOKEN` in
