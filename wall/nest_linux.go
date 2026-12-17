@@ -145,25 +145,31 @@ func nest(user string, argv, filter []string) error {
 	if err := nestStart(launch); err != nil {
 		return fmt.Errorf("nest: start %s: %w", accesskey.ShownValue(command, false), err)
 	}
+	status := nestForward(launch, signals)
+	// The containers the agent left running are stopped, and their binds handed back,
+	// before the enclosure ends: the filter does it on SIGTERM and then exits.
+	filterCmd.Process.Signal(syscall.SIGTERM)
+	<-filterDone
+	os.Exit(nestExitCode(status))
+	return nil
+}
+
+// nestForward passes each signal from signals on to the started launch until it exits,
+// and returns its status.
+func nestForward(launch *exec.Cmd, signals <-chan os.Signal) syscall.WaitStatus {
 	waited := make(chan struct{})
 	go func() {
 		launch.Wait()
 		close(waited)
 	}()
-	for ended := false; !ended; {
+	for {
 		select {
 		case sig := <-signals:
 			launch.Process.Signal(sig)
 		case <-waited:
-			ended = true
+			return launch.ProcessState.Sys().(syscall.WaitStatus)
 		}
 	}
-	// The containers the agent left running are stopped, and their binds handed back,
-	// before the enclosure ends: the filter does it on SIGTERM and then exits.
-	filterCmd.Process.Signal(syscall.SIGTERM)
-	<-filterDone
-	os.Exit(nestExitCode(launch.ProcessState.Sys().(syscall.WaitStatus)))
-	return nil
 }
 
 // nestStart starts the launch, whose SysProcAttr sets the agent's user, with no

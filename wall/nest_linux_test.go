@@ -1,6 +1,7 @@
 package wall
 
 import (
+	"bufio"
 	"os"
 	"os/exec"
 	"runtime"
@@ -39,5 +40,34 @@ func TestNestStartsTheLaunchWithNoCapability(t *testing.T) {
 	}
 	if strings.Contains(string(self), "CapBnd:\t0000000000000000") || strings.Contains(string(self), "CapEff:\t0000000000000000") {
 		t.Errorf("nest lost its capabilities:\n%s", self)
+	}
+}
+
+// TestNestPassesOnTheSignals pins that nest passes a signal on to the launch and returns
+// its status: the exit code of a launch that traps TERM, and TERM for one that does not.
+func TestNestPassesOnTheSignals(t *testing.T) {
+	for _, c := range []struct {
+		script string
+		want   int
+	}{
+		{"trap 'exit 7' TERM; echo ready; while :; do sleep 0.05; done", 7},
+		{"echo ready; exec sleep 100", 143},
+	} {
+		launch := exec.Command("/bin/sh", "-c", c.script)
+		out, err := launch.StdoutPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := launch.Start(); err != nil {
+			t.Fatal(err)
+		}
+		if line, err := bufio.NewReader(out).ReadString('\n'); line != "ready\n" {
+			t.Fatalf("%s: the launch printed %q, %v", c.script, line, err)
+		}
+		signals := make(chan os.Signal, 1)
+		signals <- syscall.SIGTERM
+		if got := nestExitCode(nestForward(launch, signals)); got != c.want {
+			t.Errorf("%s: exits %d, want %d", c.script, got, c.want)
+		}
 	}
 }

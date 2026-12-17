@@ -22,8 +22,8 @@ import (
 // nestServe is the filter, which [Nest] starts as the enclosure's root with its socket
 // as the file descriptor 3: it serves the agent's docker command on that socket for the
 // working folder dir and gives agent what the containers it started leave in their
-// binds. On SIGTERM, which Nest sends once the launch ended, it stops serving, stops the
-// containers that still run and returns nil once their binds are handed back,
+// binds. On SIGTERM, which Nest sends once the launch ended, it takes no new connection,
+// stops the containers that still run and returns nil once their binds are handed back,
 // [nestFilter.stopAll]. Otherwise it returns only on an error.
 func nestServe(dir string, agent nestOwner) error {
 	start := time.Now()
