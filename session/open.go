@@ -869,7 +869,7 @@ func (r *Run) containerEnv(spec SessionSpec, kind variables.Kind, call, what str
 	}
 	prepared := runtimes.Launch{Command: s.Command, Args: s.Args}
 	bundle := names(r.caVars)
-	vars, _, err := resolve(s, kind, rt, r.answer.Values(), credentialHosts, prepared, placeholderNames, r.reserved, r.img.Docker, r.authority != nil, bundle, key)
+	vars, _, err := resolve(s, kind, rt, r.answer.Values(), credentialHosts, prepared, placeholderNames, r.reserved, s.Docker, r.authority != nil, bundle, key)
 	if err != nil {
 		return nil, err
 	}
@@ -877,7 +877,7 @@ func (r *Run) containerEnv(spec SessionSpec, kind variables.Kind, call, what str
 	if w, ok := s.Wall.(wall.Setter); ok {
 		fixed = append(fixed, w.Sets()...)
 	}
-	if r.img.Docker {
+	if s.Docker {
 		fixed = append(fixed, wall.NestSets()...)
 	}
 	// What the session inherits goes under the resolved values, without the runtime's

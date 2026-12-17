@@ -170,6 +170,14 @@ func (r *Run) join(ctx context.Context, spec SessionSpec) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
+	// A session that asks for a Docker daemon needs a run whose image has Docker.
+	if spec.Docker && !r.img.Docker {
+		var names []string
+		if image := r.imageShown(); image != "" {
+			names = refusal.Shown(image)
+		}
+		return nil, refusal.New(refusal.ImageWithoutDocker, names, "Leave SessionSpec.Docker false, or open the run in an image with Docker: the run's image has no Docker")
+	}
 	// AgentEnv starts no program, so the installed runtime is checked here and not in
 	// checkSession.
 	if s.install, err = checkInstall(s.SessionSpec, spec.Runtime, r.open.Wall != nil); err != nil {
@@ -828,7 +836,7 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 	// The harness's values are Forager's to write as the enclosure sees them.
 	harness := spec
 	harness.LaunchFixed, harness.LaunchDefaults = insideValues(spec.LaunchFixed, inside), insideValues(spec.LaunchDefaults, inside)
-	vars, unset, err := resolve(harness, variables.Agent, rt, r.answer.Values(), credentialHosts, prepared, placeholderNames, r.reserved, r.img.Docker, r.authority != nil, names(r.caVars), key)
+	vars, unset, err := resolve(harness, variables.Agent, rt, r.answer.Values(), credentialHosts, prepared, placeholderNames, r.reserved, spec.Docker, r.authority != nil, names(r.caVars), key)
 	if err != nil {
 		return fail(err)
 	}
@@ -1218,7 +1226,9 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 	// transcript the two lines of a failed resume first: the runtime starts without a
 	// resume.
 	if checker, ok := enclosure.(wall.TranscriptChecker); ok && transcriptAt.bind != "" {
-		unbound, err := checker.CheckTranscript(runCtx, wrapEnv, transcriptAt.wallTranscript())
+		t := transcriptAt.wallTranscript()
+		t.Nest = spec.Docker
+		unbound, err := checker.CheckTranscript(runCtx, wrapEnv, t)
 		if err != nil {
 			return fail(accesskey.ShownError(err))
 		}
@@ -1301,6 +1311,7 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 			Runtime:    runtimeFolder(spec, rt),
 			Unset:      unset,
 			Setup:      spec.SetupName,
+			Nest:       spec.Docker,
 		})
 		if err != nil {
 			return fail(accesskey.ShownError(err))
@@ -1670,7 +1681,7 @@ func (r *Run) sessionStarted(spec runSpec, rt runtimes.Runtime, n int, prepared 
 		if r.img.Runtime != "" {
 			started["container_runtime"] = accesskey.ShownName(r.img.Runtime, false)
 		}
-		if r.img.Docker {
+		if spec.Docker {
 			started["docker"] = true
 		}
 	}

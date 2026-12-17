@@ -269,7 +269,7 @@ const imageMissingOutcome = "an outcome with the reason image_missing is failed 
 
 // noJoinReasons are the reasons Close takes only failed with -1, for a run no session
 // joined, as the gateway does.
-var noJoinReasons = []string{"image_missing", "image_user_root", "image_access_denied", "image_rate_limited", "image_registry_unreachable", "workflow_not_in_harness", "read_needs_wall", "read_needs_setup_outside", "read_needs_no_nested_docker", "read_needs_setup_removed", "write_needs_wall"}
+var noJoinReasons = []string{"image_missing", "image_user_root", "image_access_denied", "image_rate_limited", "image_registry_unreachable", "workflow_not_in_harness", "read_needs_wall", "read_needs_setup_outside", "read_needs_setup_removed", "write_needs_wall"}
 
 // noJoinOutcome is Close's text for an outcome with one of noJoinReasons that the
 // gateway does not accept.
@@ -277,10 +277,32 @@ func noJoinOutcome(reason string) string {
 	return "an outcome with the reason " + reason + " is failed with the exit code -1, of a run no session joined"
 }
 
+// TestTheWithdrawnReadCodeIsAStartersReason pins read_needs_no_nested_docker, which
+// the close no longer takes only failed with -1 before a join: after a join it closes
+// the run as any starter's reason does.
+func TestTheWithdrawnReadCodeIsAStartersReason(t *testing.T) {
+	sp, g := specGateway(t, "FAKE_EXIT=0")
+	ctx := context.Background()
+	r, err := session.Open(ctx, opened(sp))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Join(ctx, sp.SessionSpec); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Close(ctx, session.Outcome{State: "failed", Reason: "read_needs_no_nested_docker", ExitCode: 1}); err != nil {
+		t.Fatal(err)
+	}
+	exited := ofType(g.Events(), "dev.qory.run.exited")
+	if len(exited) != 1 || data(exited[0])["reason"] != "read_needs_no_nested_docker" || data(exited[0])["state"] != "failed" {
+		t.Errorf("run.exited %v; want failed with read_needs_no_nested_docker", exited)
+	}
+}
+
 // TestImageMissingClosesOnlyARunNoSessionJoined pins the close's image_missing,
 // image_user_root, image_access_denied, image_rate_limited, image_registry_unreachable,
 // workflow_not_in_harness, read_needs_wall, read_needs_setup_outside,
-// read_needs_no_nested_docker, read_needs_setup_removed and write_needs_wall: failed
+// read_needs_setup_removed and write_needs_wall: failed
 // with -1 after a join is refused before anything is written, and the run closes with
 // another outcome after.
 func TestImageMissingClosesOnlyARunNoSessionJoined(t *testing.T) {
@@ -309,7 +331,7 @@ func TestImageMissingClosesOnlyARunNoSessionJoined(t *testing.T) {
 // TestANoJoinReasonClosesARunNoSessionJoined pins the close's image_missing,
 // image_user_root, image_access_denied, image_rate_limited, image_registry_unreachable,
 // workflow_not_in_harness, read_needs_wall, read_needs_setup_outside,
-// read_needs_no_nested_docker, read_needs_setup_removed and write_needs_wall, failed
+// read_needs_setup_removed and write_needs_wall, failed
 // with -1 in a run no session joined: Close writes the outcome as given and posts it.
 func TestANoJoinReasonClosesARunNoSessionJoined(t *testing.T) {
 	for _, reason := range noJoinReasons {
@@ -430,8 +452,6 @@ func TestCloseChecksTheOutcome(t *testing.T) {
 		{session.Outcome{State: "cancelled", Reason: "read_needs_wall", ExitCode: -1}, noJoinOutcome("read_needs_wall")},
 		{session.Outcome{State: "failed", Reason: "read_needs_setup_outside", ExitCode: 1}, noJoinOutcome("read_needs_setup_outside")},
 		{session.Outcome{State: "succeeded", Reason: "read_needs_setup_outside", ExitCode: -1}, noJoinOutcome("read_needs_setup_outside")},
-		{session.Outcome{State: "failed", Reason: "read_needs_no_nested_docker", ExitCode: 0}, noJoinOutcome("read_needs_no_nested_docker")},
-		{session.Outcome{State: "cancelled", Reason: "read_needs_no_nested_docker", ExitCode: -1}, noJoinOutcome("read_needs_no_nested_docker")},
 		{session.Outcome{State: "failed", Reason: "read_needs_setup_removed", ExitCode: 1}, noJoinOutcome("read_needs_setup_removed")},
 		{session.Outcome{State: "succeeded", Reason: "read_needs_setup_removed", ExitCode: -1}, noJoinOutcome("read_needs_setup_removed")},
 		{session.Outcome{State: "failed", Reason: "write_needs_wall", ExitCode: 0}, noJoinOutcome("write_needs_wall")},

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/qoryai/forager/internal/linktest"
+	refusals "github.com/qoryai/forager/refusal"
 	"github.com/qoryai/forager/server"
 	"github.com/qoryai/forager/session"
 	"github.com/qoryai/forager/wall"
@@ -83,9 +84,13 @@ func TestTheImageIsTheOneTheGatewayAnswers(t *testing.T) {
 			sp, g := specGateway(t, "FAKE_EXIT=0")
 			selecting(g, c.selected)
 			sp.Wall, sp.Image, sp.Images = w, c.def, images
+			sp.SessionSpec.Docker = c.want.Docker
 			res, err := run(context.Background(), sp)
 			if err != nil {
 				t.Fatal(err)
+			}
+			if w.got.Nest != c.want.Docker {
+				t.Errorf("the launch's Nest is %v, want %v", w.got.Nest, c.want.Docker)
 			}
 			if w.req.Image != c.want.Image || w.req.Runtime != c.want.Runtime || w.req.Docker != c.want.Docker {
 				t.Errorf("the wall was asked for %+v, want %+v", w.req, c.want)
@@ -283,4 +288,39 @@ func (w *failWall) Prepare(ctx context.Context, req wall.Request) (wall.Enclosur
 		return nil, fmt.Errorf("wall open: %q is not an image reference", req.Image)
 	}
 	return w.openWall.Prepare(ctx, req)
+}
+
+// TestADockerSessionNeedsAnImageWithDocker pins image_without_docker: a join with
+// Docker in a run whose image has no Docker is refused before the join request and
+// writes nothing; the next join without Docker starts, with no docker in its
+// dev.qory.session.started and no Nest in its launch.
+func TestADockerSessionNeedsAnImageWithDocker(t *testing.T) {
+	ctx := context.Background()
+	w := &openWall{}
+	sp, g := specGateway(t, "FAKE_EXIT=0")
+	sp.Wall, sp.Image, sp.Images = w, "base", images
+	r, err := session.Open(ctx, opened(sp))
+	if err != nil {
+		t.Fatal(err)
+	}
+	docker := sp.SessionSpec
+	docker.Docker = true
+	_, err = r.Join(ctx, docker)
+	ref := refusalOf(t, refusals.ImageWithoutDocker, err)
+	if !slices.Equal(ref.Names, []string{"example.com/agent:1"}) || !strings.HasPrefix(ref.Error(), "Leave SessionSpec.Docker false") {
+		t.Errorf("the refusal %+v: %v", ref, ref)
+	}
+	if len(g.Joins()) != 0 || w.wrapped || len(ofType(g.Events(), "dev.qory.session.exited")) != 0 {
+		t.Errorf("a refused join sent %d join requests, wrapped %v, wrote %v", len(g.Joins()), w.wrapped, g.Events())
+	}
+	res, err := r.Join(ctx, sp.SessionSpec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Close(ctx, outcomeOf(res, nil)); err != nil {
+		t.Fatal(err)
+	}
+	if started := data(ofType(g.Events(), "dev.qory.session.started")[0]); started["docker"] != nil || w.got.Nest {
+		t.Errorf("session.started %v, Nest %v; want neither", started, w.got.Nest)
+	}
 }

@@ -67,10 +67,10 @@ func TestTheLinkRefusesARunExitedBeyondItsSchema(t *testing.T) {
 // any state, with no reason, timeout or interrupted, no_session only in a run with no
 // join, and image_missing, image_user_root, image_access_denied, image_rate_limited,
 // image_registry_unreachable, workflow_not_in_harness, read_needs_wall,
-// read_needs_setup_outside, read_needs_no_nested_docker, read_needs_setup_removed and
-// write_needs_wall only failed with exit_code -1 in a run with no join, and a starter's
-// reason only failed, such as push_refused, one of qory's end codes, before or after
-// the gateway numbered a join of the run, are taken; a reason the gateway decides, a
+// read_needs_setup_outside, read_needs_setup_removed and write_needs_wall only failed
+// with exit_code -1 in a run with no join, and a starter's reason only failed, such as
+// push_refused, one of qory's end codes, or the withdrawn read_needs_no_nested_docker,
+// before or after the gateway numbered a join of the run, are taken; a reason the gateway decides, a
 // reserved reason out of its place, a reason that is no code, and a starter's reason
 // with another state are refused, and the run ends failed, batch_refused, its reason in
 // the report. environment_image_missing is none of the image codes, which the gateway
@@ -129,10 +129,8 @@ func TestTheRunExitedIsTheClosesOutcome(t *testing.T) {
 		{map[string]any{"state": "cancelled", "exit_code": -1, "reason": "read_needs_setup_outside"}, false, "a run.exited read_needs_setup_outside that is not failed with exit_code -1"},
 		{map[string]any{"state": "failed", "reason": "read_needs_setup_outside"}, false, "a run.exited read_needs_setup_outside that is not failed with exit_code -1"},
 		{map[string]any{"state": "failed", "exit_code": -1, "reason": "read_needs_no_nested_docker"}, false, ""},
-		{map[string]any{"state": "failed", "exit_code": -1, "reason": "read_needs_no_nested_docker"}, true, "a run.exited read_needs_no_nested_docker of a run with a join"},
-		{map[string]any{"state": "failed", "exit_code": 0, "reason": "read_needs_no_nested_docker"}, false, "a run.exited read_needs_no_nested_docker that is not failed with exit_code -1"},
-		{map[string]any{"state": "cancelled", "exit_code": -1, "reason": "read_needs_no_nested_docker"}, false, "a run.exited read_needs_no_nested_docker that is not failed with exit_code -1"},
-		{map[string]any{"state": "failed", "reason": "read_needs_no_nested_docker"}, false, "a run.exited read_needs_no_nested_docker that is not failed with exit_code -1"},
+		{map[string]any{"state": "failed", "exit_code": 1, "reason": "read_needs_no_nested_docker"}, true, ""},
+		{map[string]any{"state": "cancelled", "exit_code": -1, "reason": "read_needs_no_nested_docker"}, false, "a run.exited read_needs_no_nested_docker that is not failed"},
 		{map[string]any{"state": "failed", "exit_code": -1, "reason": "read_needs_setup_removed"}, false, ""},
 		{map[string]any{"state": "failed", "exit_code": -1, "reason": "read_needs_setup_removed"}, true, "a run.exited read_needs_setup_removed of a run with a join"},
 		{map[string]any{"state": "failed", "exit_code": 0, "reason": "read_needs_setup_removed"}, false, "a run.exited read_needs_setup_removed that is not failed with exit_code -1"},

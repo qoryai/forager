@@ -414,10 +414,10 @@ type Options struct {
 	// defines it; empty is the engine's default. With it or Docker set, the run selects
 	// the image by name among the machine's.
 	Runtime string
-	// Docker is true when the image contains dockerd and the docker command, and the
-	// enclosure gets a Docker of the agent's own. The suite then checks it from the
-	// agent's side, and from containers the agent starts, through the Engine API and
-	// with the command.
+	// Docker is true when the image contains dockerd and the docker command. The
+	// suite's sessions then set SessionSpec.Docker, so the agent's container starts a
+	// Docker daemon, and the suite checks it from the agent's side, and from containers
+	// the agent starts, through the Engine API and with the command.
 	Docker bool
 	// HomeImage, with Docker, is Image with HOME set to a directory the agent's user
 	// can reach: the transcript cases run in it, since the agent runs as the wall's user
@@ -749,6 +749,7 @@ func Run(t *testing.T, o Options) {
 
 	byReference(t, o, origin, outside)
 	dockerByReference(t, o, origin, outside)
+	dockerPerSession(t, o, origin, outside)
 	buildPushes(t, o)
 	setupOutside(t, o, origin, outside)
 	readOnlyWorkspace(t, o, origin, outside)
@@ -1466,7 +1467,8 @@ func setupOutside(t *testing.T, o Options, h hosts, outside string) {
 // does the same write from a container the agent starts when it has a Docker inside,
 // and from a privileged one whose root first tries a bind-remount and mount_setattr to
 // make the workspace writable, each call's result in the failure;
-// after the close the folder on this machine has setupFile and no agentFile.
+// after the close the folder on this machine has setupFile and no agentFile. The setup
+// command has no capability, the bounding set included, and NoNewPrivs 1.
 func readOnlyWorkspace(t *testing.T, o Options, h hosts, outside string) {
 	const name = "the agent reads the workspace the setup wrote and cannot write it"
 	if !o.Setup {
@@ -1476,7 +1478,9 @@ func readOnlyWorkspace(t *testing.T, o Options, h hosts, outside string) {
 	t.Run(name, func(t *testing.T) {
 		runID := event.NewRunID()
 		var setupErr error
-		write := session.SetupCommand{Name: "write " + setupFile, Args: []string{"sh", "-c", "echo setup > " + setupFile}}
+		// The command also writes its capability lines: under sysbox-runc the setup
+		// container's root and docker exec get every capability, which the helper drops.
+		write := session.SetupCommand{Name: "write " + setupFile, Args: []string{"sh", "-c", "echo setup > " + setupFile + "; " + capsScript + " > " + setupCaps}}
 		r, err := runIn(t, o, variant{runID: runID, setup: []session.SetupCommand{write},
 			onSetup: func(err error) { setupErr = err }, readOnly: true,
 			env: []string{"PROBE_READ_ONLY=1"}}, false, h, outside)
@@ -1508,6 +1512,11 @@ func readOnlyWorkspace(t *testing.T, o Options, h hosts, outside string) {
 		}
 		if _, err := os.Stat(filepath.Join(r.dir, agentFile)); !errors.Is(err, fs.ErrNotExist) {
 			t.Errorf("%s on this machine: %v, want none", agentFile, err)
+		}
+		if b, err := os.ReadFile(filepath.Join(r.dir, setupCaps)); err != nil {
+			t.Errorf("the setup command wrote no %s: %v", setupCaps, err)
+		} else {
+			noCapabilities(t, "the setup command", string(b))
 		}
 		if o.Leftovers != nil {
 			if left, err := o.Leftovers(runID); err != nil || len(left) != 0 {
@@ -2108,6 +2117,7 @@ func runIn(t *testing.T, o Options, v variant, interactive bool, h hosts, outsid
 			Exec:              o.Exec,
 			SetupRunner:       []string{o.Probe, modeSetupCommand},
 			WorkspaceReadOnly: v.readOnly,
+			Docker:            o.Docker,
 			After:             v.after,
 			AfterTimeout:      v.afterTimeout,
 			Variables:         v.variables,

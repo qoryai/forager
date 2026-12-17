@@ -10,6 +10,22 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Upgrading
 
+- Set `SessionSpec.Docker` on each join that needs a Docker daemon, the build join
+  included. Before this change every session in a run whose image has Docker got one;
+  now a session without `Docker` gets none, also in such a run, and its agent has no
+  capability. Under `sysbox-runc`, with or without Docker, the agent's container of a
+  session without `Docker`, After's, the setup container and each setup command start
+  as the enclosure's root, and the helper's nest, with the new `--no-daemon`, drops
+  every capability, the bounding set included, and becomes the wall's user:
+  `sysbox-runc` ignores `--cap-drop ALL` and gives a container the full bounding set.
+  A Docker wall under `sysbox-runc` now needs `NestArgs`, also without Docker. `Join` refuses `Docker` in a
+  run whose image has no Docker before the join request, `image_without_docker` with
+  the image as its name, and writes nothing. `dev.qory.session.started` has `docker:
+  true` only for a session with `Docker`.
+- Stop closing a read run with `read_needs_no_nested_docker`: a read session without
+  `SessionSpec.Docker` gets no daemon. The close and the gateway now take the code as any
+  starter's reason, `failed` before or after a join. `event.ReasonReadNeedsNoNestedDocker`
+  stays for callers that still name it.
 - Give a wall's `ExecSetup` and `RemoveSetup` the setup's name, `""` for the first setup.
 - Send `push_refs` in place of `push_ref` on an `apply` item: 1 to 64 full branch refs,
   none twice, each in the form `push_ref` had. A git push passes when each of its ref
@@ -2649,6 +2665,10 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Upgrading
 
+- A wall outside Forager with nested Docker: start the daemon only for a launch with
+  `Launch.Nest`, and in `CheckTranscript` work out the agent's home from
+  `Transcript.Nest`. `Request.Docker` now says only that the image has `dockerd`; a
+  launch without `Nest` starts as the wall's user, with no capability and no daemon.
 - A wall outside Forager that is a `wall.Puller`: `Pull` takes a fifth argument,
   `token`, which gets the bearer token of the image's registry. Call it right before
   each pull and give the token to the engine, or ignore it to pull as before. A nil
@@ -2873,6 +2893,10 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Changed
 
+- The Docker wall starts the nested daemon only for a launch with `Launch.Nest`. A launch
+  without it, in a run whose image has Docker, starts as the wall's user with `--cap-drop
+  ALL`, no daemon store and its command as entry point, under the run's runtime. Before,
+  every launch in such a run started the daemon.
 - The Docker wall gives an image by reference nested Docker when the request asks for
   it. Before, it refused `Pull` with `Docker`.
 - The internal network, the relay and the run's forwarder start when the run opens and

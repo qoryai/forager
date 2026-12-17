@@ -466,8 +466,8 @@ type SessionSpec struct {
 	// Wall they mean nothing.
 	Mounts []wall.Mount
 	// WorkspaceReadOnly says the enclosure binds Dir read-only for this session, so a
-	// write into the workspace inside fails with "Read-only file system". Under nested
-	// Docker this is unverified: the enclosure's root, which the agent reaches through
+	// write into the workspace inside fails with "Read-only file system". With Docker
+	// this is unverified: the enclosure's root, which the agent reaches through
 	// the inner Docker daemon, may remount the workspace writable (contract §The wall,
 	// Nested Docker). Dir keeps the checks of a writable place, and stays among the
 	// places a file the Runtime reads is checked against (Written), since the host steps
@@ -519,6 +519,14 @@ type SessionSpec struct {
 	// them, and its requests to the run API get the forwarder's 403
 	// link.RunAPINoSession: no session sent them.
 	Build bool
+	// Docker starts a Docker daemon in the agent's container for this session alone,
+	// which the agent reaches as its user: dev.qory.session.started then has docker
+	// true. It needs a run whose image has Docker ([Image.Docker], or an
+	// [ImagePrefix] with Docker); otherwise Join refuses it, image_without_docker, before
+	// the join request, and writes nothing. Without it the agent runs as the wall's
+	// user, with no capability, no daemon and no socket. A
+	// build join that runs Docker sets it too.
+	Docker bool
 	// ForagerFiles are the absolute paths of the caller's files that are Forager's,
 	// such as the directory of qory's forager.yaml with the access key secret. A walled
 	// session refuses a mount, or a workspace, that is, contains or lies inside one of
@@ -560,8 +568,8 @@ type SessionSpec struct {
 	// wall once the runtime exits, such as a commit of what the agent left in the
 	// workspace. The session removes the agent's container first, which ends every
 	// process in it, with nested Docker the inner containers too, and then starts After's
-	// container: the run's image under the run's container runtime, as the wall's user
-	// with no capability and no nested Docker, on the wall's network with the run's proxy,
+	// container: the run's image under the run's container runtime, where After runs as
+	// the wall's user with no capability, and no nested Docker, on the wall's network with the run's proxy,
 	// with the mount that holds Dir and a socket in a directory that no other container
 	// binds, and none of the run's variables, and no installed runtime folder, so a path into
 	// it in After stays as written. Its proxy URL has no password, so it has
@@ -727,10 +735,10 @@ func checkMachine(spec OpenSpec) error {
 // image_registry_unreachable, failed with -1 for a run no session joined, after
 // [Run.FetchImage] returned that refusal, workflow_not_in_harness, failed with -1 for a run no session
 // joined whose workflow is not in the harness, read_needs_wall,
-// read_needs_setup_outside, read_needs_no_nested_docker and read_needs_setup_removed,
-// failed with -1 for a read run (the contract's §The events, How a run ends) no session
-// joined that has no wall, whose setup is set to run inside the agent's container, whose image runs nested
-// Docker, or whose setup container could not be removed, write_needs_wall, failed with
+// read_needs_setup_outside and read_needs_setup_removed, failed with -1 for a read run
+// (the contract's §The events, How a run ends) no session joined that has no wall,
+// whose setup is set to run inside the agent's container, or whose setup container
+// could not be removed, write_needs_wall, failed with
 // -1 for a run no session joined whose access is not read and that has no wall, or a
 // code of the caller's, which is none of Forager's reserved codes; and
 // ExitCode, the run's exit code: the last session's, 124 at the run's time limit, -1
@@ -752,7 +760,7 @@ type Outcome struct {
 // three model key reasons in a run with no join or after a last session that ended
 // with another reason, lastReason; and image_missing, image_user_root, image_access_denied,
 // image_rate_limited, image_registry_unreachable, workflow_not_in_harness, read_needs_wall, read_needs_setup_outside,
-// read_needs_no_nested_docker, read_needs_setup_removed and write_needs_wall other than
+// read_needs_setup_removed and write_needs_wall other than
 // failed with -1 for a run no session joined, the one outcome with each of them that the
 // gateway accepts.
 // joined is true when a join of the run was numbered, or may have been.
@@ -767,8 +775,7 @@ func checkOutcome(o Outcome, joined bool, lastReason string) error {
 	case o.Reason == refusal.ImageMissing, o.Reason == refusal.ImageUserRoot, o.Reason == refusal.ImageAccessDenied,
 		o.Reason == refusal.ImageRateLimited, o.Reason == refusal.ImageRegistryUnreachable, o.Reason == event.ReasonWorkflowNotInHarness,
 		o.Reason == event.ReasonReadNeedsWall, o.Reason == event.ReasonReadNeedsSetupOutside,
-		o.Reason == event.ReasonReadNeedsNoNestedDocker, o.Reason == event.ReasonReadNeedsSetupRemoved,
-		o.Reason == event.ReasonWriteNeedsWall:
+		o.Reason == event.ReasonReadNeedsSetupRemoved, o.Reason == event.ReasonWriteNeedsWall:
 		if o.State != event.StateFailed || o.ExitCode != -1 || joined {
 			return fmt.Errorf("an outcome with the reason %s is failed with the exit code -1, of a run no session joined", o.Reason)
 		}

@@ -54,24 +54,37 @@ const nestWait = 2 * 60
 // measures the enclosure runs as the agent's user, with no capability. It returns
 // only on an error.
 //
-// Its arguments are --user, uid:gid or a name of the image's, then -- and the launch.
-// The caller's binary runs it in a hidden mode, as it runs [Relay].
+// With --no-daemon it starts no daemon and writes no docker configuration: it only
+// drops every capability, becomes the agent's user and executes the launch. The wall
+// starts each container of a run under sysbox-runc that has no daemon that way, since
+// that runtime gives a container the full bounding set whatever the engine asks.
+//
+// Its arguments are --no-daemon or none, --user, uid:gid or a name of the image's, then
+// -- and the launch. The caller's binary runs it in a hidden mode, as it runs [Relay].
 //
 // Experimental: see contracts/forager/v1/README.md §The wall.
 func Nest(args []string) error {
-	user, argv, err := parseNest(args)
+	daemon, user, argv, err := parseNest(args)
 	if err != nil {
 		return err
 	}
-	return nest(user, argv)
+	return nest(daemon, user, argv)
 }
 
-// parseNest reads Nest's arguments.
-func parseNest(args []string) (string, []string, error) {
-	if len(args) < 4 || args[0] != "--user" || args[2] != "--" || args[3] == "" {
-		return "", nil, errors.New("nest: want --user uid:gid -- command [args]")
+// noDaemon is the argument that makes [Nest] start no daemon.
+const noDaemon = "--no-daemon"
+
+// parseNest reads Nest's arguments: whether to start the daemon, the user and the
+// launch.
+func parseNest(args []string) (bool, string, []string, error) {
+	daemon := len(args) == 0 || args[0] != noDaemon
+	if !daemon {
+		args = args[1:]
 	}
-	return args[1], args[3:], nil
+	if len(args) < 4 || args[0] != "--user" || args[2] != "--" || args[3] == "" {
+		return false, "", nil, errors.New("nest: want [--no-daemon] --user uid:gid -- command [args]")
+	}
+	return daemon, args[1], args[3:], nil
 }
 
 // userNamespaced reports whether a uid_map, /proc/self/uid_map's content, maps the

@@ -234,8 +234,8 @@ request:
 openSpec.Image, openSpec.StartImage = "base", "build" // the default, and the build image with nested Docker
 run, err := session.Open(ctx, openSpec)                // opens in "build" when the policy selects no image
 // ...
-_, err = run.Join(ctx, session.SessionSpec{Build: true, Command: "/qory/helper", Args: buildArgs, Dir: work,
-	Mounts: []wall.Mount{{Path: out}}})
+_, err = run.Join(ctx, session.SessionSpec{Build: true, Docker: true, Command: "/qory/helper", Args: buildArgs, Dir: work,
+	Mounts: []wall.Mount{{Path: out}}}) // Docker: the build session gets a Docker daemon
 img, err := run.SwitchImage(ctx, "registry.example/build/app@sha256:…")
 err = run.FetchImage(ctx)                // fetches img.Ref, as for any image by reference
 res, err := run.Join(ctx, agentSpec)     // session 1, in the switched image
@@ -635,7 +635,8 @@ if res.ExitCode != 0 {
 }
 ```
 
-The step container runs as the wall's user with the flags of the setup container, with
+The step container runs as the wall's user with every capability dropped and
+`no-new-privileges`, with
 `Dir` writable at `/workspace` in every run, `Mounts` with the checks of
 `SessionSpec.Mounts` and, for a run with an
 authority, the bundle. The wall mounts no helper in it: a program that the image does
@@ -2106,9 +2107,15 @@ credential the join request asks the gateway for, for this session.
   `Wall`, a place whose path goes through a link inside one of them and does not
   resolve into it is no run, `mount_through_link`. See
   [no file read from a place an agent can write](wall.md#no-file-read-from-a-place-an-agent-can-write).
+- `Docker` starts a Docker daemon in the agent's container for this session alone,
+  in a run whose image has Docker (an `Images` entry or an `ImagePrefixes` entry with
+  `Docker`). In a run whose image has none, `Join` refuses it before the join request
+  with `image_without_docker`, the image as its name, and writes nothing. A session
+  without it gets no daemon, no daemon socket and no capability, also in an image with
+  Docker. See the contract's §The wall, Nested Docker.
 - `WorkspaceReadOnly` binds the workspace, `Dir`, read-only in the agent's container
-  for this session, so a write into it inside fails with `Read-only file system`. Under
-  nested Docker this is unverified: the enclosure's root, which the agent reaches
+  for this session, so a write into it inside fails with `Read-only file system`. With
+  `Docker` this is unverified: the enclosure's root, which the agent reaches
   through the inner Docker daemon, may remount the workspace writable (see the
   contract's §The wall, Nested Docker). In a run that does not call
   `(*session.Run).RemoveSetup`, the setup container of `(*session.Run).Setup` still
@@ -2146,8 +2153,8 @@ credential the join request asks the gateway for, for this session.
   above zero, how long it may run. The session removes the agent's container first
   (`Unwrap`), so no process of the agent is left, background jobs and, with nested Docker,
   inner containers included. It then starts After's container from the run's image,
-  under the run's container runtime, as the wall's user with no capability and no
-  nested Docker, on the inside network with the run's proxy. The container binds the
+  under the run's container runtime, where After runs as the wall's user with no
+  capability, and no nested Docker, on the inside network with the run's proxy. The container binds the
   mount that holds `Dir` and a socket in a directory that no other container binds, and
   none of the run's variables. It binds no installed runtime folder: After runs the
   caller's command, so a path into that folder in `After` is passed as it is. Its proxy URL has no password, so it has no route to the
@@ -2408,12 +2415,10 @@ the refusal `image_missing`, `image_user_root`, `image_access_denied`,
 the harness with `failed`, `workflow_not_in_harness` and `-1`. Close a read run (the
 contract's §The events, How a run ends) that no session joined with `failed` and `-1`,
 and `read_needs_wall` when the run has no wall, `read_needs_setup_outside` when its
-setup is set to run inside the agent's container, `read_needs_no_nested_docker` when its
-image runs nested Docker, which is when `Docker` is true in the image
-`(*session.Run).Image` returns, or `read_needs_setup_removed` when its setup container
-could not be removed. Close a run that no session joined with `failed`,
+setup is set to run inside the agent's container, or `read_needs_setup_removed` when its
+setup container could not be removed. Close a run that no session joined with `failed`,
 `write_needs_wall` and `-1` when its access is not read and it has no wall. `Close`
-refuses each of the eleven codes with another state or exit code, or after a join, as
+refuses each of the ten codes with another state or exit code, or after a join, as
 the gateway does. Close a run whose last session ended with `model_key_limit` with
 `paused`, `model_key_limit` and that session's `ExitCode`: a control plane reads it as a
 pause of the run. Close a run whose last session ended with `model_key_switch` the same
@@ -2425,7 +2430,7 @@ with no join, and after a last session that ended otherwise.
 Close a failed run with `failed` and a code of yours, before or after the gateway
 numbered a join of the run. The code is a lower-case letter, then lower-case letters,
 digits and `_`, up to 64 characters, none of Forager's reserved codes and none of the
-eleven codes from `image_missing` to `write_needs_wall`, which close a run only before
+ten codes from `image_missing` to `write_needs_wall`, which close a run only before
 the gateway numbered a join of it. When qory knows the cause, it closes a failed run
 with one of its end codes, listed in `$defs/end_codes` of integrations'
 `contracts/run/v1/outcome.schema.json`, whether or not a session joined it. The gateway

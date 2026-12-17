@@ -120,7 +120,7 @@ func passes(spec runSpec) []string {
 // the launch's environment: the runtime's declared and reserved variables and the names
 // the runtime denies, lists in its model overrides or as its model endpoint, or the
 // node's deny list removes, that nothing sets. Forager, the wall and the preparation set
-// names too, [wall.Nest] among them for a run with nested Docker, docker, so none of
+// names too, [wall.Nest] among them for a session with Docker, docker, so none of
 // theirs is ever unset; the wall's names for a run with an authority count as set only
 // when the run has one, authority. Without a wall, bundle are the names Forager sets to
 // the run's bundle. When the run has a default model provider credential, key, its
@@ -170,7 +170,7 @@ func resolve(spec runSpec, kind variables.Kind, rt runtimes.Runtime, served map[
 	own := foragerNames(spec, prepared, bundle, key)
 	// What Forager, the preparation and the wall set in this run, which the helper's
 	// exec never unsets: a name the wall sets only for a run with an authority counts
-	// when the run has one, and nested Docker's when the run has it.
+	// when the run has one, and [wall.NestSets] for a session with Docker.
 	walls := slices.Clone(own)
 	if s, ok := spec.Wall.(wall.Setter); ok {
 		own = append(own, s.Sets()...)

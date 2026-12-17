@@ -19,8 +19,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// nest starts the daemon and becomes the agent: see [Nest].
-func nest(user string, argv []string) error {
+// nest starts the daemon when daemon is true, and becomes the agent: see [Nest].
+func nest(daemon bool, user string, argv []string) error {
 	uidMap, err := os.ReadFile("/proc/self/uid_map")
 	if err != nil {
 		return fmt.Errorf("nest: %w", err)
@@ -35,52 +35,15 @@ func nest(user string, argv []string) error {
 	if err != nil {
 		return err
 	}
-	dockerd, err := findDaemon(daemonDirs)
-	if err != nil {
-		return err
-	}
 	command, err := exec.LookPath(argv[0])
 	if err != nil {
 		return fmt.Errorf("nest: the launch: %w", accesskey.ShownError(err))
 	}
-	log, err := os.OpenFile(NestLog, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
-	if err != nil {
-		return fmt.Errorf("nest: the daemon's log: %w", err)
-	}
-	bundle := ""
-	if info, err := os.Stat(BundlePath); err == nil && info.Mode().IsRegular() {
-		bundle = BundlePath
-	}
-	daemon := exec.Command(dockerd, "--host=unix://"+NestSocket, "--group", strconv.Itoa(gid))
-	daemon.Dir, daemon.Stdout, daemon.Stderr = "/", log, log
-	daemon.Env = daemonEnv(os.Getenv, bundle)
-	daemon.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	if err := daemon.Start(); err != nil {
-		return fmt.Errorf("nest: dockerd: %w", err)
-	}
-	log.Close()
-	exited := make(chan error, 1)
-	go func() { exited <- daemon.Wait() }()
-	if err := nestAnswers(exited); err != nil {
-		tail, _ := os.ReadFile(NestLog)
-		if len(tail) > 2048 {
-			tail = tail[len(tail)-2048:]
+	env := os.Environ()
+	if daemon {
+		if env, err = startDaemon(uid, gid); err != nil {
+			return err
 		}
-		return fmt.Errorf("%w; the daemon said:\n%s", err, accesskey.ShownValue(string(bytes.TrimSpace(tail)), false))
-	}
-
-	env, err := nestAgentEnv(os.Environ(), func() (bool, error) {
-		config, err := nestProxies(os.Getenv, net.LookupHost)
-		if err != nil || config == nil {
-			return false, err
-		}
-		if err := writeNestConfig(nestConfig, config, nestOwner{0, 0}, nestOwner{uid, gid}); err != nil {
-			return false, fmt.Errorf("nest: the agent's docker configuration: %w", err)
-		}
-		return true, nil
-	})
-	if err != nil {
-		return err
 	}
 
 	// Capabilities belong to a thread: the bounding set is dropped on the thread that
@@ -118,6 +81,51 @@ func nest(user string, argv []string) error {
 		return fmt.Errorf("nest: clearing the ambient capabilities: %w", err)
 	}
 	return fmt.Errorf("nest: exec %s: %w", accesskey.ShownValue(command, false), syscall.Exec(command, argv, env))
+}
+
+// startDaemon starts dockerd for the agent's group gid, waits until it answers and
+// writes the agent's docker configuration, owned by uid and gid. It returns the agent's
+// environment, [nestAgentEnv].
+func startDaemon(uid, gid int) ([]string, error) {
+	dockerd, err := findDaemon(daemonDirs)
+	if err != nil {
+		return nil, err
+	}
+	log, err := os.OpenFile(NestLog, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("nest: the daemon's log: %w", err)
+	}
+	bundle := ""
+	if info, err := os.Stat(BundlePath); err == nil && info.Mode().IsRegular() {
+		bundle = BundlePath
+	}
+	daemon := exec.Command(dockerd, "--host=unix://"+NestSocket, "--group", strconv.Itoa(gid))
+	daemon.Dir, daemon.Stdout, daemon.Stderr = "/", log, log
+	daemon.Env = daemonEnv(os.Getenv, bundle)
+	daemon.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := daemon.Start(); err != nil {
+		return nil, fmt.Errorf("nest: dockerd: %w", err)
+	}
+	log.Close()
+	exited := make(chan error, 1)
+	go func() { exited <- daemon.Wait() }()
+	if err := nestAnswers(exited); err != nil {
+		tail, _ := os.ReadFile(NestLog)
+		if len(tail) > 2048 {
+			tail = tail[len(tail)-2048:]
+		}
+		return nil, fmt.Errorf("%w; the daemon said:\n%s", err, accesskey.ShownValue(string(bytes.TrimSpace(tail)), false))
+	}
+	return nestAgentEnv(os.Environ(), func() (bool, error) {
+		config, err := nestProxies(os.Getenv, net.LookupHost)
+		if err != nil || config == nil {
+			return false, err
+		}
+		if err := writeNestConfig(nestConfig, config, nestOwner{0, 0}, nestOwner{uid, gid}); err != nil {
+			return false, fmt.Errorf("nest: the agent's docker configuration: %w", err)
+		}
+		return true, nil
+	})
 }
 
 // nestAnswers waits until the daemon answers on its socket, or exits, or the time runs

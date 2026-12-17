@@ -111,7 +111,13 @@ func TestTheWallsUserGetsALine(t *testing.T) {
 		"nested Docker": {
 			rec:  func(t *testing.T) *recorder { return etcRecorder(t, passwd, group) },
 			req:  Request{Runtime: "sysbox-runc", Docker: true},
+			edit: func(l *Launch) { l.Nest = true },
 			want: map[string]string{passwdFile: passwd + "qory:x:1000:1000::/root:/bin/sh\n", groupFile: group + "qory:x:1000:\n"},
+		},
+		"an image with Docker, no Nest": {
+			rec:  func(t *testing.T) *recorder { return etcRecorder(t, passwd, group) },
+			req:  Request{Runtime: "sysbox-runc", Docker: true},
+			want: map[string]string{passwdFile: passwd + "qory:x:1000:1000::/:/bin/sh\n", groupFile: group + "qory:x:1000:\n"},
 		},
 		"an image by reference": {
 			rec: func(t *testing.T) *recorder {
@@ -313,5 +319,57 @@ func TestEachContainerGetsTheLineWithItsHome(t *testing.T) {
 	}
 	if reads != 1 {
 		t.Errorf("the image's /etc/passwd was read %d times; want once", reads)
+	}
+}
+
+// TestAContainerThroughNestGetsTheWallsUsersHome pins HOME of a container that starts
+// as the enclosure's root through Nest with --no-daemon, the agent's without Nest and
+// After's in a run under sysbox-runc: the HOME the wall's user gets, set with
+// --env when the launch sets none, since the engine would set root's. A launch with
+// Nest keeps root's HOME.
+func TestAContainerThroughNestGetsTheWallsUsersHome(t *testing.T) {
+	const passwd = "root:x:0:0:root:/root:/bin/sh\ndev:x:1000:1000::/home/dev:/bin/bash\n"
+	for name, c := range map[string]struct {
+		imageHome string
+		edit      func(l *Launch)
+		after     bool
+		want      string
+	}{
+		"the user's line":     {want: "--env HOME=/home/dev"},
+		"the image's HOME":    {imageHome: "/srv/agent", want: "--env HOME=/srv/agent"},
+		"the launch's HOME":   {edit: func(l *Launch) { l.Env = append(l.Env, "HOME=/home/agent") }},
+		"a launch with Nest":  {edit: func(l *Launch) { l.Nest = true }},
+		"After":               {after: true, want: "--env HOME=/home/dev"},
+		"After's launch HOME": {after: true, edit: func(l *Launch) { l.Env = append(l.Env, "HOME=/home/after") }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rec := etcRecorder(t, passwd, "root:x:0:\ndev:x:1000:\n")
+			rec.imageHome = c.imageHome
+			d := &Docker{Helper: "/opt/qory/qory-linux", RelayArgs: []string{"relay"}, NestArgs: []string{"nest"}, sys: rec}
+			e, err := d.Prepare(context.Background(), Request{RunID: runID, Image: "example.com/agent:1", Runtime: "sysbox-runc", Docker: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer e.Close(context.Background())
+			l := launch()
+			if c.edit != nil {
+				c.edit(&l)
+			}
+			wrap := e.Wrap
+			if c.after {
+				wrap = e.(*dockerEnclosure).WrapAfter
+			}
+			wrapped, err := wrap(context.Background(), l)
+			if err != nil {
+				t.Fatal(err)
+			}
+			run := words(wrapped.Args)
+			if c.want != "" && !strings.Contains(run, c.want+" ") {
+				t.Errorf("the docker run has no %q:\n%s", c.want, run)
+			}
+			if n := strings.Count(run, "--env HOME="); (c.want == "" && n != 0) || (c.want != "" && n != 1) {
+				t.Errorf("the docker run sets HOME %d times:\n%s", n, run)
+			}
+		})
 	}
 }

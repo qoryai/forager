@@ -102,11 +102,12 @@ type Request struct {
 	// Runtime is the container runtime the image is started under, one the engine
 	// has; empty is the engine's default.
 	Runtime string
-	// Docker gives the agent a Docker daemon of its own inside the enclosure. The image
-	// holds dockerd; the wall starts it as the enclosure's root, on a Unix socket alone,
-	// and the agent as its user in the socket's group. It needs a Runtime that runs a
-	// daemon in a container without privileges, whose root is a user of the machine's
-	// that is not root. Experimental: see contracts/forager/v1/README.md §The wall.
+	// Docker says the image holds dockerd, so a launch with [Launch.Nest] gets a Docker
+	// daemon inside the agent's container: the wall starts it as the enclosure's root,
+	// on a Unix socket alone, and the agent as its user in the socket's group. It needs
+	// a Runtime that runs a daemon in a container without privileges, whose root is a
+	// user of the machine's that is not root. Experimental: see
+	// contracts/forager/v1/README.md §The wall.
 	Docker bool
 	// RelayImage is the image the relay starts from, the machine's default; empty is
 	// Image.
@@ -263,6 +264,10 @@ type Launch struct {
 	// agent's container is on that setup's network alone. Empty is the run's inside
 	// network and its first setup.
 	Setup string
+	// Nest, given to Wrap, starts a Docker daemon in the agent's container for this
+	// launch alone: the session's SessionSpec.Docker. It needs a run whose image has
+	// Docker (Request.Docker). Without it the agent has no capability and no daemon.
+	Nest bool
 }
 
 // SessionEnv is the session's environment file: one JSON object of env's NAME=value
@@ -318,6 +323,9 @@ type Transcript struct {
 	// .claude/projects for Claude Code; or absolute, an absolute resume.prefix, such
 	// as /var/lib/agent/sessions. Each without its last /.
 	Under string
+	// Nest is the launch's Nest, which decides the agent's home inside: with it, the
+	// home of the enclosure's root. CheckTranscript reads it; Wrap reads Launch.Nest.
+	Nest bool
 }
 
 // TranscriptChecker is an enclosure that works out, before [Enclosure.Wrap], whether

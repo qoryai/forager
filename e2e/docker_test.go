@@ -738,8 +738,9 @@ func startRelay(t *testing.T, command, helper, image string, args ...string) rel
 	return startEnclosure(t, command, helper, wall.Request{Image: image}, args...)
 }
 
-// startEnclosure is startRelay for the request's image, runtime and Docker of the
-// agent's own; the request's run id is the test's own.
+// startEnclosure is startRelay for the request's image and runtime, with a Docker
+// daemon in the agent's container when the request has Docker; the request's run id
+// is the test's.
 func startEnclosure(t *testing.T, command, helper string, req wall.Request, args ...string) relayRun {
 	t.Helper()
 	dir := t.TempDir()
@@ -765,7 +766,7 @@ func startEnclosureWith(t *testing.T, command, helper string, req wall.Request, 
 	}
 	t.Cleanup(func() { proxy.Close() })
 	agent, err := e.Wrap(ctx, wall.Launch{Command: "sh", Args: args, Dir: dir, Mounts: mounts,
-		Proxy: proxy.Addr().String(), ProxyToken: relaySecret})
+		Proxy: proxy.Addr().String(), ProxyToken: relaySecret, Nest: req.Docker})
 	if err != nil {
 		t.Fatal(err)
 	}

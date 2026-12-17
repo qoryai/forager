@@ -119,6 +119,12 @@ func Decides(code string) bool {
 	return false
 }
 
+// ImageWithoutDocker is a join that asks for a Docker daemon, session.SessionSpec.Docker,
+// in a run whose image has no Docker: its name is the run's image. Forager decides it
+// before the join request and writes nothing, so it is in no event and is not one of
+// [Decides].
+const ImageWithoutDocker = "image_without_docker"
+
 // RunIDUsed is the link's run request whose run_id already names a run at this
 // gateway: the session chooses the run id, and the gateway takes only an unused one. It
 // is also the server's signed 409 to a run's registration whose run id it accepted from

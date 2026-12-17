@@ -247,7 +247,10 @@ func (r parentReport) problem() string {
 // setupFile, and the agent tries to write agentFile. A process in the setup container
 // adds a line to writerFile every second until the container goes.
 const (
-	setupFile  = "setup.txt"
+	setupFile = "setup.txt"
+	// setupCaps is where the setup command of readOnlyWorkspace writes its capability
+	// lines.
+	setupCaps  = "setup-caps.txt"
 	agentFile  = "agent.txt"
 	writerFile = "writer.txt"
 )
