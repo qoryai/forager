@@ -8247,7 +8247,9 @@ The helper reports After on `QORY_RUN_SOCKET` in After's container as records of
 `after` source (§The local socket), and the session writes them as the session's `after`
 step (§The events, Steps): `succeeded` on 0, `failed` otherwise, `cancelled` with
 `reason` `timeout` at `AfterTimeout`, and `failed` with `out_of_memory` when `oom_kill`
-in the cgroup's `memory.events` rose while After ran. The session writes the step's
+in the cgroup's `memory.events` rose while After ran. `SessionSpec.AfterResultExit`, 1
+to 255 but 125, 126 and 127, is a status that also ends the step `succeeded`, with that
+status as its `exit_code`, such as a test suite's result that is not a failure of After. The session writes the step's
 start itself, before it removes the agent's container, so a failure to remove it or to
 start After's container is in the step: `failed` with `-1` and the reason as its line.
 After's socket is in a new directory of the session's, made after the agent's container

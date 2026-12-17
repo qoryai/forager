@@ -128,6 +128,8 @@ type setupSteps struct {
 	kind string
 	// outcome is the after step's, once it ended.
 	outcome *AfterResult
+	// resultExit is SessionSpec.AfterResultExit for the after step, 0 for none.
+	resultExit int
 	// terminal writes a setup line, masked, to the user's terminal.
 	terminal func(stream string, b []byte)
 	// neutral writes a line the setup runner writes when it cannot start or wait for
@@ -168,10 +170,10 @@ func (r *Run) newSetupSteps(n int, commands []SetupCommand, terminal func(stream
 // After when after is true, as newSetupSteps returns its setup steps. The session starts
 // the step itself, with a record of event started, as it starts the After container; the
 // container's records are its lines and its exit. The command's exit status ends the step
-// succeeded on 0 and failed otherwise, cancelled with reason timeout, and failed with
-// reason out_of_memory.
-func (r *Run) newAfterSteps(n int, after bool, terminal func(stream string, b []byte), neutral func(string) string, harness *mask.Harness) *setupSteps {
-	s := &setupSteps{r: r, session: n, commands: []SetupCommand{{Name: afterName}}, kind: event.StepAfter, terminal: terminal, neutral: neutral, harness: harness, next: 1, ended: !after}
+// succeeded on 0 and on resultExit when it is not 0, and failed otherwise; reason timeout
+// ends it cancelled, and reason out_of_memory failed, whatever the status.
+func (r *Run) newAfterSteps(n int, after bool, resultExit int, terminal func(stream string, b []byte), neutral func(string) string, harness *mask.Harness) *setupSteps {
+	s := &setupSteps{r: r, session: n, commands: []SetupCommand{{Name: afterName}}, kind: event.StepAfter, terminal: terminal, neutral: neutral, harness: harness, next: 1, ended: !after, resultExit: resultExit}
 	return s
 }
 
@@ -330,6 +332,8 @@ func (s *setupSteps) handle(rec runtimes.Record) error {
 			state = event.StateCancelled
 		case got.reason == afterReasonOutOfMemo:
 			state = event.StateFailed
+		case s.resultExit != 0 && got.code == s.resultExit:
+			// The caller's reserved status is a result: the step succeeded.
 		case got.code != 0 && s.kind == event.StepSetup && s.stopping():
 			state = event.StateCancelled
 		case got.code != 0:

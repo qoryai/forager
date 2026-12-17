@@ -24,10 +24,15 @@ import (
 const afterName = "after"
 
 // checkAfter returns an error for an After a session cannot have: one without a wall, with no
-// AfterTimeout above zero, with an empty program, or with a NUL in a word. A wall
-// needs Exec, which [checkExec] checks first.
+// AfterTimeout above zero, with an empty program, or with a NUL in a word, and for an
+// AfterResultExit without After or outside 1 to 255, or 125, 126 or 127. A wall needs
+// Exec, which [checkExec] checks first.
 func checkAfter(spec runSpec) error {
 	switch {
+	case spec.AfterResultExit != 0 && len(spec.After) == 0:
+		return errors.New("Set SessionSpec.AfterResultExit only with SessionSpec.After: it is an exit status of After.")
+	case spec.AfterResultExit < 0 || spec.AfterResultExit > 255 || (spec.AfterResultExit >= 125 && spec.AfterResultExit <= 127):
+		return fmt.Errorf("Set SessionSpec.AfterResultExit from 1 to 255, but not 125, 126 or 127, which the helper uses; it is %d.", spec.AfterResultExit)
 	case len(spec.After) == 0:
 		return nil
 	case spec.Wall == nil:
