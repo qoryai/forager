@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/qoryai/forager/accesskey"
@@ -87,8 +88,8 @@ type AppResult struct {
 
 // AppError is the error of [Run.StartApp] when the app did not start: an image of
 // AppSpec.Pull did not pull, the app's command exited before its port opened, or the
-// start ran past AppSpec.Timeout. StartApp removed the app container, or the error says
-// it may still run.
+// start ran past AppSpec.Timeout. StartApp removed the app container, or the error's
+// text states that it may still run.
 type AppError struct {
 	// Name is the app step's name, Step its number.
 	Name string
@@ -113,7 +114,7 @@ type AppError struct {
 	timeout time.Duration
 	answer  string
 	// pulling is true when the time ran out before the pulls' results came, and images
-	// when AppSpec.Pull has any.
+	// when the pulls of that phase have any image.
 	pulling, images bool
 }
 
@@ -322,8 +323,9 @@ func (r *Run) StartApp(ctx context.Context, spec AppSpec) (res *AppResult, err e
 		}
 		return nil
 	}
-	// pulled is true once the pulls' results came.
-	pulled := false
+	// pulled is true once the pulls' results came; images is true when the current
+	// phase of pulls has any image.
+	pulled, images := false, len(first) > 0
 	// stopped ends the step after err: cancelled with reason timeout and an *AppError at
 	// the time limit, cancelled when ctx ended, else failed.
 	stopped := func(err error) (*AppResult, error) {
@@ -332,7 +334,7 @@ func (r *Run) StartApp(ctx context.Context, spec AppSpec) (res *AppResult, err e
 			return end(event.StateCancelled, -1, "", err)
 		case errors.Is(context.Cause(stepCtx), errAppTimeout):
 			e := appError()
-			e.TimedOut, e.pulling, e.images = true, !pulled, len(spec.Pull) > 0
+			e.TimedOut, e.pulling, e.images = true, !pulled, images
 			return end(event.StateCancelled, -1, afterReasonTimeout, e)
 		}
 		return end(event.StateFailed, -1, "", err)
@@ -443,6 +445,7 @@ func (r *Run) StartApp(ctx context.Context, spec AppSpec) (res *AppResult, err e
 		return stopped(fmt.Errorf("Start the app again, or close the run: the relay did not start again after the pulls.\n%w", accesskey.ShownError(err)))
 	}
 	if len(after) > 0 {
+		images = true
 		if failed, out, err := pull(func(c context.Context) ([]wall.AppPull, error) { return app.PullApp(c, after) }); failed {
 			return out, err
 		}
@@ -507,6 +510,13 @@ func checkApp(spec AppSpec) error {
 // one, and each name that cannot be read. The caller holds r.joining.
 func (r *Run) appPulls(pull []string) (first, after []string) {
 	for _, image := range pull {
+		// dockerd reads a first part with upper case and no dot or colon, such as Evil in
+		// Evil/x, as a registry's host, and RegistryManifest as Docker Hub: such a name
+		// goes after.
+		if domain, _, ok := strings.Cut(image, "/"); ok && !strings.ContainsAny(domain, ".:") && strings.ToLower(domain) != domain {
+			after = append(after, image)
+			continue
+		}
 		host, _, _ := wall.RegistryManifest(image)
 		if h, _, err := net.SplitHostPort(host); err == nil {
 			host = h

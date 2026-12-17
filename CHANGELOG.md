@@ -461,7 +461,7 @@ release may change what an existing document does, and says so under Upgrading.
   for the steps. Before the app's files are copied in, its daemon pulls the images of
   `AppSpec.Pull` on the hosts of the run's credentials with those credentials, then
   starts again; the relay starts again too, and the daemon pulls the other images with
-  the unprivileged mark, as the app runs. The start is one step of the new kind `app`. A join,
+  the unprivileged mark, as a step does. The start is one step of the new kind `app`. A join,
   a setup without `Unprivileged` and a switch of the image are refused while the app
   container runs, and `StartApp` is refused while a setup container runs. `wall.Nest`
   takes `--hold`, `--own` and `--pull`, and `--wait`, `--dial` and `--pull` alone for

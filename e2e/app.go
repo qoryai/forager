@@ -60,9 +60,9 @@ func appGet(args []string) int {
 // appScript is the app's start command: it prints whether /workspace/link is a link,
 // whether the step's folder is there, whether the app's user owns the copied files and
 // can write in /workspace, whether its daemon started again after the pull of image,
-// as its events hold no pull of it, and whether they hold the pull of later; whether
-// its daemon pulls image again; then it starts a container of the pulled image that
-// publishes the service at port 8081, and serves appLine at setupServicePort.
+// as its events contain no pull of it, and whether they contain the pull of later;
+// whether its daemon pulls image again; then it starts a container of the pulled image
+// that publishes the service at port 8081, and serves appLine at setupServicePort.
 func appScript(o Options, image, later, stepDir string) string {
 	return `set -e
 cd /workspace
@@ -95,7 +95,7 @@ func appContainers(t *testing.T, o Options) {
 		})
 	case o.Registry.Push == "" || o.Registry.Open == "" || len(o.Recorders) != 3 || !o.Setup:
 		t.Run(name, func(t *testing.T) {
-			Skip(t, "the adapter's test gives no Registry, no Recorders or no step container: the run's proxy trusts the registry's front by the recorders' authority")
+			Skip(t, "the adapter's test gives no Registry with Open, no Recorders or no step container: the run's proxy trusts the registry's front by the recorders' authority")
 		})
 	default:
 		t.Run(name, func(t *testing.T) { appContainer(t, o) })

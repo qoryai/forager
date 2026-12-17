@@ -1373,7 +1373,9 @@ run's image, which must have Docker, between sessions. Steps reach it at
 2. The app container starts, and its daemon pulls each image of `AppSpec.Pull` whose
    registry is on a host of the run's credentials, through the run's proxy. The gateway
    sets the run's credential for the registry, as for a session. The app's files are
-   not in the container yet.
+   not in the container yet. To have an image pulled here with a registry credential,
+   list the registry's host in that credential: `registry-1.docker.io` for Docker Hub,
+   not `docker.io`. An image on any other host is pulled in step 5.
 3. If the daemon pulled any, the daemon and its `containerd` stop and the daemon starts
    again, so no process keeps a token of the pulls.
 4. The window opens again and the relay starts again with another token, so no

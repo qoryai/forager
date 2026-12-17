@@ -295,6 +295,24 @@ func TestStartAppStartsTheAppContainer(t *testing.T) {
 	}
 }
 
+// TestStartAppPullsAnUpperCaseHostAfter pins a name whose first part has upper case and
+// no dot or colon: dockerd reads Evil as a host, not as Docker Hub, so the image is
+// pulled after the window, also with a credential for Docker Hub.
+func TestStartAppPullsAnUpperCaseHostAfter(t *testing.T) {
+	w := newAppWall(t)
+	w.credentialHosts = []string{"registry-1.docker.io"}
+	w.pulls = []wall.AppPull{{Image: "redis:7", Digest: "sha256:aa"}, {Image: "Evil/x:1", Digest: "sha256:bb"}}
+	_, r := openAppRun(t, w)
+	spec := appSpec(t)
+	spec.Pull = []string{"redis:7", "Evil/x:1"}
+	if _, err := r.StartApp(context.Background(), spec); err != nil {
+		t.Fatal(err)
+	}
+	if got := w.called(); !slices.Equal(w.pull, []string{"redis:7"}) || !slices.Contains(got, "pull Evil/x:1") {
+		t.Errorf("the create's pulls %q, the wall's calls %q; want Evil/x:1 after the window", w.pull, got)
+	}
+}
+
 // TestStartAppWithNoCredentialPullsAfterTheWindow pins a run with no credential, the
 // first call of the run: the container is made with no image to pull, so the daemon
 // does not start again, and every image is pulled after the relay's restart, with the
@@ -327,6 +345,7 @@ func TestStartAppEndsAsTheAppEnded(t *testing.T) {
 		name    string
 		stuck   bool
 		noPull  bool
+		hosts   []string
 		pulls   []wall.AppPull
 		then    string
 		timeout time.Duration
@@ -336,29 +355,32 @@ func TestStartAppEndsAsTheAppEnded(t *testing.T) {
 		reason  any
 		text    string
 	}{
-		{"a pull", false, false, []wall.AppPull{{Image: "redis:7", Digest: "sha256:aa"}, {Image: "example.com/db:2", Error: "403 Forbidden: example.com is not allowed"}}, "", time.Minute,
+		{"a pull", false, false, nil, []wall.AppPull{{Image: "redis:7", Digest: "sha256:aa"}, {Image: "example.com/db:2", Error: "403 Forbidden: example.com is not allowed"}}, "", time.Minute,
 			func(e *session.AppError) bool {
 				return e.PullFailed == "example.com/db:2" && e.ExitCode == -1 && len(e.Pulled) == 1
 			}, event.StateFailed, -1, nil, "Fix the image's name, or allow its host in the run's policy: example.com/db:2 did not pull.\n403 Forbidden: example.com is not allowed"},
-		{"an exit", false, false, nil, "exit 3", time.Minute,
+		{"an exit", false, false, nil, nil, "exit 3", time.Minute,
 			func(e *session.AppError) bool { return e.ExitCode == 3 && e.Signal == 0 && !e.TimedOut },
 			event.StateFailed, 3, nil, "Fix the app's start command: app step 1 exited with 3 before port 8080 opened."},
-		{"a signal", false, false, nil, "exit 137", time.Minute,
+		{"a signal", false, false, nil, nil, "exit 137", time.Minute,
 			func(e *session.AppError) bool { return e.ExitCode == 137 && e.Signal == 9 },
 			event.StateFailed, 137, nil, "Fix the app's start command: app step 1 ended on signal 9 before port 8080 opened."},
-		{"a timeout", false, false, nil, "while :; do sleep 0.01; done", 500 * time.Millisecond,
+		{"a timeout", false, false, nil, nil, "while :; do sleep 0.01; done", 500 * time.Millisecond,
 			func(e *session.AppError) bool { return e.TimedOut && e.ExitCode == -1 },
 			event.StateCancelled, -1, "timeout", "Make the app listen on all addresses, not on loopback alone, or give it more than 500ms: port 8080 did not open in time."},
-		{"a timeout in the pulls", true, false, nil, "", 500 * time.Millisecond,
+		{"a timeout in the pulls", true, false, []string{"example.com"}, nil, "", 500 * time.Millisecond,
 			func(e *session.AppError) bool { return e.TimedOut && e.ExitCode == -1 },
 			event.StateCancelled, -1, "timeout", "Give the app's start more than 500ms, or pull fewer images: the images did not pull in time."},
-		{"a timeout before the start", true, true, nil, "", 500 * time.Millisecond,
+		{"a timeout before the start, no image on a credential's host", true, false, nil, nil, "", 500 * time.Millisecond,
+			func(e *session.AppError) bool { return e.TimedOut && e.ExitCode == -1 },
+			event.StateCancelled, -1, "timeout", "Give the app's start more than 500ms: the app container did not start in time."},
+		{"a timeout before the start", true, true, nil, nil, "", 500 * time.Millisecond,
 			func(e *session.AppError) bool { return e.TimedOut && e.ExitCode == -1 },
 			event.StateCancelled, -1, "timeout", "Give the app's start more than 500ms: the app container did not start in time."},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			w := newAppWall(t)
-			w.pulls, w.stuck = c.pulls, c.stuck
+			w.pulls, w.stuck, w.credentialHosts = c.pulls, c.stuck, c.hosts
 			if c.then != "" {
 				w.then = c.then
 			}

@@ -8369,14 +8369,17 @@ is. A start runs in this order:
    `AppSpec.Pull` whose registry host is a host of the run's credentials
    (`credential_hosts`, matched as the gateway's proxy matches them), through the run's
    proxy. The gateway's proxy sets the run's credential for that registry on these
-   requests, as for a session. No file of the app is in the container yet.
+   requests, as for a session. No file of the app is in the container yet. To have an
+   image pulled here with a registry credential, list the registry's host in that
+   credential: `registry-1.docker.io` for Docker Hub, not `docker.io`. An image on any
+   other host is pulled in step 5.
 3. If it pulled any, the helper stops the daemon and its `containerd` and starts the
    daemon again, so no process keeps a token of the pulls.
 4. The mark goes on, and the relay starts again with a new hop token, so no connection of
    the pulls stays.
 5. A `docker exec` of the helper, as the enclosure's root, pulls the other images of
    `AppSpec.Pull` through the daemon, on any host the run's policy allows. These requests
-   carry the mark: they get no credential, but one with `steps: read` on a `GET` or
+   have the mark: they get no credential, but one with `steps: read` on a `GET` or
    `HEAD`. A registry the run has no credential for cannot send the daemon's token
    request to a host the run has one for and get a token of the run's.
 6. The files of `AppSpec.CopyDir` are copied into `/workspace` with `docker cp`, which
