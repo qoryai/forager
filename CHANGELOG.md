@@ -4064,6 +4064,8 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Changed
 
+- CI's nested Docker job installs Sysbox 0.7.2 in place of 0.7.1. It still turns off
+  Docker's time namespaces (nestybox/sysbox#1011).
 - `TestDockerClaudeCodeThroughTheWall` no longer sets
   `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` in the launch: the descriptor's `fixed`
   sets it. A third headless run has a workspace `.claude/settings.json` that sets the
