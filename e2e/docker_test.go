@@ -653,7 +653,7 @@ func pushOnceListening(command, tag string) ([]byte, error) {
 // frontedRegistry starts a registry of the test's, published on this machine's
 // loopback, and its front: the helper with [e2e.RegistryFrontArgs] in a busybox with
 // the suite's authority, which answers HTTPS on the engine's network and passes every
-// request on to the registry. It pushes base to the registry as walltest/base. When
+// request with the suite's registry token on to the registry. It pushes base to the registry as walltest/base. When
 // the test ends it removes both containers, the base's tag and what the engine
 // fetched of walltest/built.
 func frontedRegistry(t *testing.T, command, helper, base string) e2e.Registry {

@@ -314,12 +314,18 @@ func Main() {
 		os.Exit(stepProbe(os.Args[2:]))
 	case modeStepBinds:
 		os.Exit(stepBindsProbe())
+	case modeAppGet:
+		os.Exit(appGet(os.Args[2:]))
 	case modeService:
 		line := setupServiceLine
 		if v := os.Getenv(serviceLineVar); v != "" {
 			line = v
 		}
-		err := http.ListenAndServe(":"+setupServicePort, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		addr := ":" + setupServicePort
+		if v := os.Getenv(serviceAddrVar); v != "" {
+			addr = v
+		}
+		err := http.ListenAndServe(addr, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			io.WriteString(w, line)
 		}))
 		fmt.Fprintln(os.Stderr, "service:", err)
@@ -762,6 +768,7 @@ func Run(t *testing.T, o Options) {
 	afterStep(t, o, origin, outside)
 	runAPIThroughTheWall(t, o, origin, outside)
 	stepContainer(t, o, origin, outside)
+	appContainers(t, o)
 	qoryHostThroughTheWall(t, o, origin, outside)
 	qoryHostFromTheSetup(t, o, origin, outside)
 	transcriptSent(t, o, origin, outside)
