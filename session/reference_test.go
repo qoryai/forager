@@ -163,6 +163,7 @@ func TestARunInAnImageUnderADockerPrefix(t *testing.T) {
 	})
 	prefixes := []session.ImagePrefix{{Prefix: "registry.example/agents/", Runtime: "sysbox-runc", Docker: true}}
 	sp.Wall, sp.Image, sp.Images, sp.ImagesAllow, sp.ImagePrefixes = w, "base", images, []string{"registry.example/other/", "registry.example/other/"}, prefixes
+	sp.SessionSpec.Docker = true
 	res, err := run(context.Background(), sp)
 	if err != nil {
 		t.Fatal(err)

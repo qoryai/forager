@@ -322,8 +322,9 @@ func (w *settingWall) Sets() []string { return w.sets }
 
 // TestANameTheWallSetsIsNeverUnset pins that the helper's exec, which runs after the
 // wall's programs, never unsets a name the wall sets: the nested daemon's DOCKER_CONFIG
-// in a run with nested Docker, though the node's deny list names it, which a run
-// without nested Docker unsets; and a name the runtime declares that the wall sets.
+// in a session with Docker, though the node's deny list names it, which a session
+// without Docker unsets, in an image with Docker too; and a name the runtime declares
+// that the wall sets.
 // DOCKER_CONFIG is the one exception to an image's ENV never setting a name that is
 // unset: with nested Docker, wall.Nest keeps a non-empty value it finds, the image's
 // included, in place of the wall's configuration, as the contract's §The wall says, so
@@ -331,19 +332,20 @@ func (w *settingWall) Sets() []string { return w.sets }
 // that rule.
 func TestANameTheWallSetsIsNeverUnset(t *testing.T) {
 	for _, c := range []struct {
-		image string
-		unset bool
-	}{{"with-docker", false}, {"base", true}} {
+		image         string
+		docker, unset bool
+	}{{"with-docker", true, false}, {"with-docker", false, true}, {"base", false, true}} {
 		w := &openWall{}
 		sp, g := specGateway(t, "FAKE_EXIT=0")
 		selecting(g, c.image)
 		sp.Wall, sp.Image, sp.Images = w, "base", images
 		sp.Variables.Deny = []string{"DOCKER_CONFIG"}
+		sp.SessionSpec.Docker = c.docker
 		if _, err := run(context.Background(), sp); err != nil {
-			t.Fatalf("%s: %v", c.image, err)
+			t.Fatalf("%s, Docker %v: %v", c.image, c.docker, err)
 		}
 		if names, _ := unsetIn(t, w.got); slices.Contains(names, "DOCKER_CONFIG") != c.unset {
-			t.Errorf("%s: unset %q; want DOCKER_CONFIG among them %v", c.image, names, c.unset)
+			t.Errorf("%s, Docker %v: unset %q; want DOCKER_CONFIG among them %v", c.image, c.docker, names, c.unset)
 		}
 	}
 	w := &settingWall{sets: []string{"CLAUDE_CODE_OAUTH_TOKEN"}}
