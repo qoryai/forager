@@ -1357,9 +1357,9 @@ The agent reaches the daemon only through a filter that `wall.Nest` starts on
 `/var/run/docker.sock` as the enclosure's root. The daemon listens on
 `/run/qory/dockerd/docker.sock`, which only that root reaches, and reads its
 configuration from `/run/qory/dockerd/daemon.json`. The daemon does not read the
-image's `/etc/docker/daemon.json`. The filter refuses what would let a container the agent
-starts undo the wall's read-only places, with `403` and one line that the docker command
-prints:
+image's `/etc/docker/daemon.json`. The filter refuses what would let a container the
+agent starts undo the wall's read-only places, with `403` and one line that the docker
+command prints:
 
 ```
 $ docker run --privileged alpine true
@@ -1370,21 +1370,33 @@ It refuses:
 
 - a privileged container or `docker exec --privileged`;
 - `--pid`, `--network`, `--ipc`, `--uts`, `--userns` or `--cgroupns` set to `host`;
-- `--cap-add`, `--device`, `--gpus`, `--device-cgroup-rule`, `--security-opt`, and a
-  `--runtime` other than `runc`;
+- `--cap-add`, `--device`, `--gpus`, `--device-cgroup-rule`, `--security-opt`, a
+  `--runtime` other than `runc`, and `MaskedPaths` or `ReadonlyPaths` in the API;
 - a bind outside the working folder, a bind with `bind-recursive=disabled`, and a
   read-write bind of a path that is read-only or holds a read-only path; bind such a
   path with `:ro` or `readonly`;
 - a `--mount` type other than `bind`, `volume` and `tmpfs`, a volume driver other than
   `local`, and any volume option;
+- a `docker network create --driver` other than `bridge`, such as `macvlan` or
+  `ipvlan`;
 - `docker build --network=host`; BuildKit grants no build the host's network either;
-- the plugin, swarm, service, node, task, secret and config endpoints.
+- the plugin, swarm, service, node, task, secret and config endpoints;
+- in the API: a body on a container's start, and a request body with a key that is not
+  ASCII or a key twice in one object, also in another case, `Labels` included.
+
+The filter checks a create's HostConfig fields at the top level of its body too, and
+passes on each body it checks as it read it, encoded again.
 
 The filter opens each bind's source in the working folder without following a symbolic
-link, creating a missing one as the agent's, as Docker does, and binds what it opened, so a link put in the source's place after the check
-changes nothing. When a container the agent started ends, the filter gives the agent's
-user and group every entry in its binds that another user or group owns, such as files
-written as root, so the agent can change and delete them.
+link and binds what it opened, so a link put in the source's place after the check
+changes nothing. For `-v`, it creates a missing source as the agent's, as Docker does;
+a `--mount` bind of a missing source is refused, as Docker refuses it. When a container
+the agent started ends, or is removed without having started, the filter gives the
+agent's user and group every entry in its binds that another user or group owns, such
+as files written as root, so the agent can change and delete them once `docker run`
+returns. It leaves out what a container that still runs binds, such as a database's
+folder, until the last container that binds it ends. A container that still runs when
+the session ends is not handed back.
 
 ## The details
 

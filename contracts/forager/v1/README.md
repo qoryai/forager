@@ -7847,10 +7847,11 @@ up in its parent, so two binds of one root are allowed:
   `mount_mode_conflict`, since the agent can rename a directory of the writable place
   and the bind moves with it. A writable place inside a read-only one is
   `mount_mode_conflict`. Under nested Docker the filter on the inner daemon's socket
-  refuses a container the agent starts that could change a read-only place: a privileged
-  one, one in the enclosure's PID namespace, and a bind outside the working folder, not
-  recursive, or read-write over a read-only path (Nested Docker, below). A symbolic link on the machine among the names from a
-  place's path down to a place inside it, of either mode, such as a link at
+  refuses a container the agent starts that could change a read-only place: a
+  privileged one, one in the enclosure's PID namespace, and a bind outside the working
+  folder, not recursive, or read-write over a read-only path (Nested Docker, below). A
+  symbolic link on the machine among the names from a place's path down to a place
+  inside it, of either mode, such as a link at
   `/srv/runs/r1/codex-home/hooks.json` that an agent of an earlier session made, is
   `mount_target_conflict`, at the join and again before the wall step: the engine
   follows it. The names below a nearer place are checked from that place's path. Two places at one place inside,
@@ -7864,12 +7865,12 @@ up in its parent, so two binds of one root are allowed:
   container alone, so a write into the workspace inside fails with `Read-only file
   system`. Under nested Docker the filter on the inner daemon's socket refuses a
   container the agent starts with the workspace bound read-write, or privileged, so a
-  write from a container fails as well (Nested Docker, below). In a run that does not call `(*session.Run).RemoveSetup`, the setup
-  container still binds the working folder writable (Setup, below) until the run closes,
-  so a service a setup command starts there, such as one at `qory-setup:5432`, can still
-  write the workspace, for example when the agent asks it to. After `RemoveSetup` the
-  name `qory-setup` no longer resolves and no service of the setup container remains. The
-  host steps still write the workspace, so it keeps every check of a
+  write from a container fails as well (Nested Docker, below). In a run that does not
+  call `(*session.Run).RemoveSetup`, the setup container still binds the working
+  folder writable (Setup, below) until the run closes, so a service a setup command
+  starts there, such as one at `qory-setup:5432`, can still write the workspace, for
+  example when the agent asks it to. After `RemoveSetup` the name `qory-setup` no
+  longer resolves and no service of the setup container remains. The host steps still write the workspace, so it keeps every check of a
   writable place, the links and the way to Forager's files among them; the registry
   lists the workspace as writable when no mount holds it; and a settings file that lies
   in the workspace or in the setup container's folder is not read (§Sequence). A
@@ -8299,11 +8300,11 @@ needs; the wall's helper, not the image, starts it: `dockerd` on a Unix socket a
 `/run/qory/dockerd/docker.sock`, which only the enclosure's root reaches, never a port
 of the enclosure's network, with its configuration in `/run/qory/dockerd/daemon.json`,
 and the daemon's output in a separate file. The daemon does not read the image's
-`/etc/docker/daemon.json`.
-The agent reaches the daemon only through the helper's filter on
-`/var/run/docker.sock`, in the agent's group with mode 0660 (The filter, below). The
-daemon and what it starts run with the system directories §Images lists as their `PATH` and, of the run's environment, only the proxy, with no
-user name or password, and the run's bundle; the rest of the run's environment, such as
+`/etc/docker/daemon.json`. The agent reaches the daemon only through the helper's
+filter on `/var/run/docker.sock`, in the agent's group with mode 0660 (The filter,
+below). The daemon and what it starts run with the system directories §Images lists as
+their `PATH` and, of the run's environment, only the proxy, with no user name or
+password, and the run's bundle; the rest of the run's environment, such as
 a `PATH` into the workspace or `LD_PRELOAD`, reaches the agent alone. Once the daemon
 answers, the helper drops every capability, the bounding set included, becomes the
 agent's user, and clears the inheritable and ambient sets. The daemon's store is a
@@ -8324,8 +8325,8 @@ read differently under it, and every other stands as written:
   the machine's disks, none of which opens.
 
 The containers the agent starts are inside the enclosure's network namespace, so they
-reach the relay and nothing else, and what they reach is decided and recorded as the agent's traffic.
-The daemon pulls through the proxy, so a registry is a host the policy allows. Those
+reach the relay and nothing else, and what they reach is decided and recorded as the
+agent's traffic. The daemon pulls through the proxy, so a registry is a host the policy allows. Those
 containers do not resolve the relay's name: the agent's docker configuration,
 `DOCKER_CONFIG` at `/run/qory/docker` unless the enclosure's environment has a non-empty
 `DOCKER_CONFIG`, the image's included, sets the proxy for them by its address, with no
@@ -8358,25 +8359,48 @@ as `qory: --privileged is not allowed in this session`:
 - a privileged container or exec;
 - the host's PID, network, IPC, UTS, user or cgroup namespace, which are the
   enclosure's;
-- added capabilities, devices, GPUs, device cgroup rules, security options, and a
-  runtime other than `runc`;
+- added capabilities, devices, GPUs, device cgroup rules, security options, a runtime
+  other than `runc`, and `MaskedPaths` or `ReadonlyPaths`, which
+  `--security-opt systempaths=unconfined` sets;
 - a bind whose source lies outside the working folder, `Launch.Dir`; a bind with
   `bind-recursive=disabled`; a read-write bind of a path that is read-only or holds a
   read-only path; a mount type other than bind, volume and tmpfs; a volume driver other
   than `local`, and any volume option;
-- a build with `--network=host`. BuildKit grants no build the host's network either.
+- a network driver other than `bridge`, such as `macvlan` or `ipvlan`, which would put
+  a container on the enclosure's link;
+- a build with `--network=host`, or with its settings in a form body. BuildKit grants no
+  build the host's network either;
+- a body on `POST /containers/{id}/start`, which a daemon older than Engine 25 reads as
+  the container's HostConfig;
+- a body of a create of a container, exec, volume or network that has an object key
+  that is not ASCII, or a key twice in one object, exactly or in another case, at any
+  depth, `Labels` included. The daemon matches keys whatever their case, `ſ` as `s`
+  included, and reads a second key for one field as well, so such a key could carry a
+  value the filter did not check. The filter passes on the body as it read and checked it, encoded again.
+
+The filter checks HostConfig's fields at the top level of a create's body too, where a
+daemon older than Engine 25 reads them.
 
 For each bind it allows, the filter opens the source in the working folder without
 following a symbolic link, binds what it opened under `/run/qory/dockerd/binds`, and
 gives the daemon that path, so a link put in the source's place after the check changes
-nothing. The filter creates a missing source and the folders above it in the working
-folder, as Docker does, owned by the agent's user and group, without following a link.
-The binds stay until the session ends, but those of a create the daemon refuses. When a
-container the agent started ends, the filter gives the agent's user and group every
-entry in its binds that another user or group owns, such as files written as root or as
-a user of the container's image: it changes the owner of a link and never of what the
-link points to, and enters no other mount. gVisor
-breaks the list: its daemon inside starts only with every capability added.
+nothing. For a bind in `Binds` form, `-v`, the filter creates a missing source and the
+folders above it in the working folder, as Docker does, owned by the agent's user and
+group, without following a link; a `--mount` bind of a missing source is refused, as
+Docker refuses it. A bind is removed when its container is removed, or when the daemon
+refuses the create.
+
+When a container the agent started ends, or is removed without having ended, such as
+one that never started, the filter gives the agent's user and group every entry in its
+binds that another user or group owns, such as files written as root or as a user of
+the container's image: it changes the owner of a link and never of what the link points
+to, and enters no other mount. It leaves out what a container that still runs binds,
+which is handed back when the last container that binds it ends, so a database that
+another container runs keeps its files. The answer to the agent's wait for the
+container, which `docker run` sends, comes after this hand-back, so the agent can change
+and delete those entries once `docker run` returns. A container that still runs when
+the session ends is not handed back. gVisor breaks the list: its daemon inside starts
+only with every capability added.
 
 **One conformance suite**, the `e2e` package, checks the list from inside the
 enclosure with a real session behind the adapter, and an adapter ships when the suite
