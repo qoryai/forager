@@ -320,8 +320,10 @@ a time, apart from a join during a `copy` step:
 - Behind a wall, before the first join, `(*session.Run).Setup` writes a `wall` step,
   `start the setup container`, and a `setup` step for each command.
   `(*session.Run).RemoveSetup` writes a `wall` step, `remove the setup container`, before
-  the first join, between joins, or after the last join and before the close. These
-  `wall` steps lie outside every session.
+  the first join, between joins, or after the last join and before the close. A
+  further setup, between joins, writes `start the setup container <name>` and `remove
+  the setup container <name>`. These `wall` steps lie outside every session. A setup
+  step that runs past `SetupSpec.Timeout` ends `cancelled` with the reason `timeout`.
 - Behind a wall, after `dev.qory.session.started`, the join writes an `image` step,
   with the image's reference without its user information as its name, when the
   policy's image is a reference that no step fetched yet, and a `wall` step, `start

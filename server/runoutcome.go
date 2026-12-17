@@ -30,6 +30,9 @@ type Outcome struct {
 	// those codes go only with the state failed belongs to that contract and to the
 	// control plane, not to Forager.
 	Reason string `json:"reason,omitempty"`
+	// Outputs are the names of the outputs that failed qory's check, only with the
+	// Reason outputs_invalid; nil for none.
+	Outputs []string `json:"outputs,omitempty"`
 	// Time is when the outcome was given, RFC 3339 in UTC with whole seconds. Empty,
 	// PostOutcome sets it from the clock; a caller that tries again with the same Time
 	// sends the same bytes, which the server answers with its stored answer.

@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -48,15 +49,15 @@ func TestDockerSetupCommandLines(t *testing.T) {
 		t.Fatal(err)
 	}
 	temp := e.temp
-	env, err := os.ReadFile(e.setupEnv)
+	env, err := os.ReadFile(e.setups[""].env)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info, _ := os.Stat(e.setupEnv); info.Mode().Perm() != 0o600 {
+	if info, _ := os.Stat(e.setups[""].env); info.Mode().Perm() != 0o600 {
 		t.Errorf("the setup container's environment file's mode is %v", info.Mode().Perm())
 	}
 	var stdout, stderr bytes.Buffer
-	code, err := e.ExecSetup(ctx, []string{"make", "deps"}, &stdout, &stderr)
+	code, err := e.ExecSetup(ctx, "", []string{"make", "deps"}, &stdout, &stderr)
 	if err != nil || code != 0 || stdout.String() != "installed\n" || stderr.String() != "warning\n" {
 		t.Errorf("the command: %d, %v, stdout %q, stderr %q", code, err, stdout.String(), stderr.String())
 	}
@@ -124,7 +125,7 @@ func TestDockerRemoveSetup(t *testing.T) {
 			}
 			before := len(rec.lines)
 			rec.fail, rec.failOut = c.fail, c.failOut
-			err = e.RemoveSetup(ctx)
+			err = e.RemoveSetup(ctx, "")
 			if (err == nil) != (c.wantErr == "") || (err != nil && err.Error() != c.wantErr) {
 				t.Errorf("RemoveSetup: %v, want %q", err, c.wantErr)
 			}
@@ -178,7 +179,7 @@ func TestDockerRemoveSetupAfterUnwrap(t *testing.T) {
 	}
 	made := slices.Clone(e.made)
 	before := len(rec.lines)
-	if err := e.RemoveSetup(ctx); err != nil {
+	if err := e.RemoveSetup(ctx, ""); err != nil {
 		t.Fatal(err)
 	}
 	rm := "docker rm --force --volumes qory-" + runID + "-setup"
@@ -462,7 +463,7 @@ func TestDockerSetupRefuses(t *testing.T) {
 	e.Close(ctx)
 
 	e, rec = prepared([]string{"run", "hold"})
-	if _, err := e.ExecSetup(ctx, []string{"true"}, &bytes.Buffer{}, &bytes.Buffer{}); err == nil || err.Error() != "wall docker: start the setup container before its commands" {
+	if _, err := e.ExecSetup(ctx, "", []string{"true"}, &bytes.Buffer{}, &bytes.Buffer{}); err == nil || err.Error() != "wall docker: start the setup container before its commands" {
 		t.Errorf("a command before the start: %v", err)
 	}
 	if err := e.StartSetup(ctx, setupLaunch()); err != nil {
@@ -506,7 +507,7 @@ func TestASetupCommandsExitStatusIsItsOwn(t *testing.T) {
 			if err := e.StartSetup(ctx, setupLaunch()); err != nil {
 				t.Fatal(err)
 			}
-			code, err := e.ExecSetup(ctx, []string{"false"}, &bytes.Buffer{}, &bytes.Buffer{})
+			code, err := e.ExecSetup(ctx, "", []string{"false"}, &bytes.Buffer{}, &bytes.Buffer{})
 			if code != c.code || (err == nil) != (c.wantErr == "") || (err != nil && err.Error() != c.wantErr) {
 				t.Errorf("code %d, err %v; want %d, %q", code, err, c.code, c.wantErr)
 			}
@@ -875,5 +876,149 @@ func TestASetupOrAfterTargetThroughALinkInTheImageIsRefused(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// TestDockerFurtherSetupCommandLines pins the commands of a further setup that starts
+// after a join, beside the first setup: its network, made as the inside network is; its
+// relay, on the outside network and on that network alone with the alias qory-proxy,
+// listening in that network's subnets; its container on that network alone with the
+// aliases qory-setup and its name, with its own environment file and copies of
+// /etc/passwd and /etc/group; its commands; the agent's container of a join that names
+// it, on that network alone, whose addresses are read there; and RemoveSetup, which
+// removes the container, the relay and the network, so Close does not run them again.
+func TestDockerFurtherSetupCommandLines(t *testing.T) {
+	rec := &recorder{t: t, gateway: "172.30.0.1", local_: true, uid: 1000, agentAddrs: endpointIPv4}
+	d := &Docker{Helper: "/opt/qory/qory-linux", RelayArgs: []string{"run", "relay"}, HoldArgs: []string{"run", "hold"}, sys: rec}
+	enc, err := d.Prepare(context.Background(), Request{RunID: runID, Image: "example.com/agent:1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := enc.(*dockerEnclosure)
+	ctx := context.Background()
+	l := setupLaunch()
+	l.Proxy, l.ProxyPeer = "172.30.0.1:50123", true
+	if err := e.StartSetup(ctx, l); err != nil {
+		t.Fatal(err)
+	}
+	agent := launch()
+	agent.Proxy = l.Proxy
+	if _, err := e.Wrap(ctx, agent); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Unwrap(ctx); err != nil {
+		t.Fatal(err)
+	}
+	first := e.setups[""]
+	before := len(rec.lines)
+	further := setupLaunch()
+	further.Proxy, further.ProxyPeer, further.Setup = l.Proxy, true, "verify-3"
+	further.Dir, further.Mounts = "/fresh", []Mount{{Path: "/fresh"}}
+	if err := e.StartSetup(ctx, further); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.StartSetup(ctx, further); err == nil {
+		t.Error("a second start of the setup verify-3 got no error")
+	}
+	if got := e.setups[""]; got != first {
+		t.Errorf("the first setup's place changed to %v, was %v", got, first)
+	}
+	relayEnv, err := os.ReadFile(filepath.Join(e.temp, "relay-verify-3-env"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(relayEnv), RelayInsideEnv+"=10.89.0.0/24\n") || !strings.Contains(string(relayEnv), RelayPeerEnv+"=1\n") {
+		t.Errorf("the further relay's environment:\n%s", relayEnv)
+	}
+	if _, err := e.ExecSetup(ctx, "verify-3", []string{"make", "check"}, io.Discard, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	checks := launch()
+	checks.Proxy, checks.Setup = l.Proxy, "verify-3"
+	wrapped, err := e.Wrap(ctx, checks)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if args := strings.Join(wrapped.Args, " "); strings.Count(args, "--network ") != 1 || !strings.Contains(args, "--network qory-"+runID+"-in-verify-3 ") {
+		t.Errorf("the agent's container of a join that names verify-3 is not on its network alone: %s", args)
+	}
+	if args := strings.Join(wrapped.Args, " "); !strings.Contains(args, ",dst="+SessionEnvPath+",readonly ") {
+		t.Errorf("the agent's container of a join that names verify-3 has no session's environment file: %s", args)
+	}
+	if _, err := e.AgentAddrs(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Unwrap(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.RemoveSetup(ctx, "verify-3"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.ExecSetup(ctx, "verify-3", []string{"true"}, io.Discard, io.Discard); err == nil {
+		t.Error("a command in the removed setup verify-3 got no error")
+	}
+	temp := e.temp
+	if err := e.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.ReplaceAll(strings.Join(rec.lines[before:], "\n"), temp, "PRIVATEDIR")
+	for _, name := range []string{"-setup-verify-3", "-relay-verify-3"} {
+		if n := strings.Count(lines, "rm --force --volumes qory-"+runID+name+"\n"); n != 1 {
+			t.Errorf("qory-%s%s was removed %d times:\n%s", runID, name, n, lines)
+		}
+	}
+	if n := strings.Count(lines, "network rm qory-"+runID+"-in-verify-3\n"); n != 1 {
+		t.Errorf("the network of verify-3 was removed %d times:\n%s", n, lines)
+	}
+	golden(t, "setup-further", lines)
+}
+
+// TestDockerRemoveFurtherSetupKeepsNoContainerForItsRelay pins that a further setup's
+// relay or network that RemoveSetup could not remove is an error that matches
+// ErrNoContainerKept and not ErrContainerKept, and stays for Close, while a setup
+// container that could not be removed matches ErrContainerKept.
+func TestDockerRemoveFurtherSetupKeepsNoContainerForItsRelay(t *testing.T) {
+	ctx := context.Background()
+	for _, c := range []struct {
+		fail string
+		kept bool
+	}{
+		{fail: "docker rm --force --volumes qory-" + runID + "-setup-verify-3", kept: true},
+		{fail: "docker rm --force --volumes qory-" + runID + "-relay-verify-3"},
+		{fail: "docker network rm qory-" + runID + "-in-verify-3"},
+	} {
+		t.Run(c.fail, func(t *testing.T) {
+			rec := &recorder{t: t, gateway: "172.30.0.1", local_: true, uid: 1000}
+			d := &Docker{Helper: "/opt/qory/qory-linux", RelayArgs: []string{"run", "relay"}, HoldArgs: []string{"run", "hold"}, sys: rec}
+			enc, err := d.Prepare(ctx, Request{RunID: runID, Image: "example.com/agent:1"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			e := enc.(*dockerEnclosure)
+			l := setupLaunch()
+			l.Proxy, l.Setup = "172.30.0.1:50123", "verify-3"
+			if err := e.StartSetup(ctx, l); err != nil {
+				t.Fatal(err)
+			}
+			rec.fail = c.fail
+			err = e.RemoveSetup(ctx, "verify-3")
+			if err == nil {
+				t.Fatal("RemoveSetup got no error")
+			}
+			if errors.Is(err, ErrContainerKept) != c.kept || errors.Is(err, ErrNoContainerKept) == c.kept {
+				t.Errorf("RemoveSetup's error %v: ErrContainerKept %v, ErrNoContainerKept %v", err, errors.Is(err, ErrContainerKept), errors.Is(err, ErrNoContainerKept))
+			}
+			if len(e.Kept()) != map[bool]int{true: 1, false: 0}[c.kept] {
+				t.Errorf("Kept lists %v", e.Kept())
+			}
+			rec.fail = ""
+			before := len(rec.lines)
+			if err := e.Close(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Contains(rec.lines[before:], c.fail) {
+				t.Errorf("Close did not run %s again:\n%s", c.fail, strings.Join(rec.lines[before:], "\n"))
+			}
+		})
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"regexp"
 	"strings"
 	"testing"
@@ -983,11 +984,11 @@ func TestTheOutcome(t *testing.T) {
 }
 
 // TestTheEndMember pins the end member through Forager's client: no end before the
-// outcome; once it is recorded, every signed 2xx to a batch of the run carries it, a
-// replayed batch's included, its reason left out when the outcome has none, until the
-// batch that carries the run's dev.qory.run.exited, whose answer holds none, and none
-// after it. With no state the end is cancelled with the reason stopped, and a reason that
-// is reserved, or no code, is dropped and the state kept.
+// outcome; once it is recorded, every signed 2xx to a batch of the run carries it, its
+// outputs included, a replayed batch's included, its reason left out when the outcome
+// has none, until the batch that carries the run's dev.qory.run.exited, whose answer
+// holds none, and none after it. With no state the end is cancelled with the reason
+// stopped, and a reason that is reserved, or no code, is dropped and the state kept.
 func TestTheEndMember(t *testing.T) {
 	s := newStand(t)
 	s.now = time.Now().UTC().Truncate(time.Second)
@@ -1035,12 +1036,12 @@ func TestTheEndMember(t *testing.T) {
 	if d := deliver(event.RunHeartbeat); d.ServerEnd != nil {
 		t.Errorf("an end before the outcome: %+v", d.ServerEnd)
 	}
-	if err := client(poolKey2).PostOutcome(ctx, runURL, ans.RunID, server.Outcome{State: "failed", Reason: "tests_failed", Time: s.at()}); err != nil {
+	if err := client(poolKey2).PostOutcome(ctx, runURL, ans.RunID, server.Outcome{State: "failed", Reason: "outputs_invalid", Outputs: []string{"test-report"}, Time: s.at()}); err != nil {
 		t.Fatal(err)
 	}
-	want := server.ServerEnd{State: "failed", Reason: "tests_failed"}
+	want := &server.ServerEnd{State: "failed", Reason: "outputs_invalid", Outputs: []string{"test-report"}}
 	for i := range 2 {
-		if d := deliver(event.RunHeartbeat); d.ServerEnd == nil || *d.ServerEnd != want {
+		if d := deliver(event.RunHeartbeat); !reflect.DeepEqual(d.ServerEnd, want) {
 			t.Errorf("batch %d after the outcome: %+v", i, d.ServerEnd)
 		}
 	}
@@ -1083,7 +1084,7 @@ func TestTheEndMember(t *testing.T) {
 		if rec.Code != http.StatusAccepted || !jsonEqual(got, wantBody) || rec.Header().Get("Content-Type") != "application/json" {
 			t.Errorf("the end of the outcome %q %q: %d %s", c.state, c.reason, rec.Code, rec.Body.String())
 		}
-		if end := server.ReadEnd(rec.Body.Bytes()); end == nil || *end != c.want {
+		if end := server.ReadEnd(rec.Body.Bytes()); end == nil || !reflect.DeepEqual(*end, c.want) {
 			t.Errorf("the end of the outcome %q %q, as Forager reads it: %+v", c.state, c.reason, end)
 		}
 	}
@@ -1125,7 +1126,7 @@ func TestQorysEndCodesPassTheReceiver(t *testing.T) {
 		if want := map[string]map[string]string{"end": {"state": c.State, "reason": c.Reason}}; rec.Code != http.StatusAccepted || !jsonEqual(got, want) {
 			t.Errorf("the end of the outcome %+v: %d %s", c, rec.Code, rec.Body.String())
 		}
-		if end := server.ReadEnd(rec.Body.Bytes()); end == nil || *end != c {
+		if end := server.ReadEnd(rec.Body.Bytes()); end == nil || !reflect.DeepEqual(*end, c) {
 			t.Errorf("the end of the outcome %+v, as Forager reads it: %+v", c, end)
 		}
 	}

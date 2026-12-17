@@ -10,6 +10,7 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Upgrading
 
+- Give a wall's `ExecSetup` and `RemoveSetup` the setup's name, `""` for the first setup.
 - Send `push_refs` in place of `push_ref` on an `apply` item: 1 to 64 full branch refs,
   none twice, each in the form `push_ref` had. A git push passes when each of its ref
   commands names a listed ref; one other ref gets the whole push `403`, whose first line
@@ -450,6 +451,13 @@ release may change what an existing document does, and says so under Upgrading.
   `session-env.json` in the run directory, which the close removes.
   `wall.Launch.Unset` names the variables the helper unsets, and the file leaves them
   out.
+- Start a further setup after a join with `session.SetupSpec.Name`, join it with `SessionSpec.SetupName` and remove it with `Run.RemoveFurtherSetup`; limit any setup with `SetupSpec.Timeout`.
+- `outputs` on `dev.qory.run.exited`, only with the reason `outputs_invalid`: the names
+  of the outputs that failed qory's check, 1 to 32. The close writes them when its
+  caller closes the run with `(*session.Run).CloseWithOutputs`. The run outcome
+  (`server.Outcome.Outputs`), the batch answer's `end` (`server.ServerEnd.Outputs`) and
+  the `410` `stopped` carry them too, and the gateway writes them in the
+  `dev.qory.run.exited` of a run that its starter's outcome ended.
 - `session.OpenSpec.StartImage` and the run request's `images.start`: the name of one
   of the machine's images that a run starts in when its policy selects none, in place
   of the default. qory sets it for a building run to its machine's build image, so the

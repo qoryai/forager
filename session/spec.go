@@ -472,6 +472,14 @@ type SessionSpec struct {
 	// Dir or one of its writable Mounts is a refused join, workspace_shared_with_build:
 	// the build session could write there.
 	WorkspaceReadOnly bool
+	// SetupName names a further setup ([SetupSpec.Name]) that runs, all of whose commands
+	// exited 0: the agent's container is on that setup's network alone and reaches it by
+	// the names qory-setup and SetupName, and not the first setup. Dir is that setup's
+	// folder, and no other place the join binds, of either mode, is, contains or lies
+	// inside a place that a join, setup or step of the run bound writable, or another
+	// further setup's folder. Empty is the run's network and its first setup; such a join
+	// binds no further setup's folder.
+	SetupName string
 	// Build makes the join the run's build join: the session that builds the run's
 	// image, such as qory's prebuild, before [Run.SwitchImage] switches the run to that
 	// image. A run with a Wall takes one, before any other join, in the image it opened

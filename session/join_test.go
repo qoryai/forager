@@ -333,6 +333,27 @@ func TestANoJoinReasonClosesARunNoSessionJoined(t *testing.T) {
 	}
 }
 
+// TestTheCloseWritesTheOutputs pins a close failed with outputs_invalid and its outputs
+// after a join: CloseWithOutputs posts dev.qory.run.exited with the outputs.
+func TestTheCloseWritesTheOutputs(t *testing.T) {
+	sp, g := specGateway(t, "FAKE_EXIT=0")
+	ctx := context.Background()
+	r, err := session.Open(ctx, opened(sp))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Join(ctx, sp.SessionSpec); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.CloseWithOutputs(ctx, session.Outcome{State: "failed", Reason: "outputs_invalid"}, []string{"test-report", "build-log"}); err != nil {
+		t.Fatal(err)
+	}
+	exited := ofType(g.Events(), "dev.qory.run.exited")
+	if len(exited) != 1 || data(exited[0])["reason"] != "outputs_invalid" || fmt.Sprint(data(exited[0])["outputs"]) != "[test-report build-log]" {
+		t.Errorf("the link got %v", exited)
+	}
+}
+
 // TestAJoinTheGatewayMayHaveNumberedIsAJoin pins the close after a join request whose
 // answer leaves unknown whether the gateway numbered the join, a 200 with a body that
 // is no join answer: a failed outcome with no reason stays failed with no reason, not

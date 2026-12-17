@@ -1,0 +1,8 @@
+{
+  "error": "stopped",
+  "message": "the run has ended: failed, checks failed",
+  "from": "gateway",
+  "state": "failed",
+  "reason": "checks_failed",
+  "outputs": ["test-report"]
+}

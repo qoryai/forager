@@ -507,9 +507,12 @@ func (c *control) withEnd(w http.ResponseWriter, r *http.Request, h http.Handler
 		w.Write(rec.Body.Bytes())
 		return
 	}
-	end := map[string]string{"state": e.State}
+	end := map[string]any{"state": e.State}
 	if e.Reason != "" {
 		end["reason"] = e.Reason
+	}
+	if len(e.Outputs) > 0 {
+		end["outputs"] = e.Outputs
 	}
 	body, _ := json.Marshal(map[string]any{"end": end})
 	maps.Copy(w.Header(), rec.Header())

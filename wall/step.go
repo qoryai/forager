@@ -231,7 +231,7 @@ func stepExit(out string) (StepExit, error) {
 	return StepExit{Started: f[0] != "created", ExitCode: code, OOMKilled: f[2] == "true"}, nil
 }
 
-// Kept lists the containers whose last removal failed, apart from the relay, in the
+// Kept lists the containers whose last removal failed, apart from the relays, in the
 // order the removals failed, each with docker rm -f of its name as Remove. When the
 // run's commands run with an engine selection, Remove starts with its variables, such
 // as DOCKER_HOST=tcp://engine.example:2376, so it reaches the same engine. The selection
@@ -244,7 +244,7 @@ func (e *dockerEnclosure) Kept() []KeptContainer {
 	}
 	var out []KeptContainer
 	for _, name := range e.kept {
-		if name != e.relay() {
+		if name != e.relay() && !strings.HasPrefix(name, e.relay()+"-") {
 			out = append(out, KeptContainer{Name: name, Remove: prefix + shellWord(e.command()) + " rm -f " + name})
 		}
 	}

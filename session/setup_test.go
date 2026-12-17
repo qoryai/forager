@@ -65,7 +65,7 @@ func (w *setupWall) StartSetup(_ context.Context, l wall.Launch) error {
 	return w.startErr
 }
 
-func (w *setupWall) ExecSetup(_ context.Context, args []string, stdout, stderr io.Writer) (int, error) {
+func (w *setupWall) ExecSetup(_ context.Context, _ string, args []string, stdout, stderr io.Writer) (int, error) {
 	w.mu.Lock()
 	w.execs = append(w.execs, args)
 	w.mu.Unlock()
@@ -78,7 +78,7 @@ func (w *setupWall) ExecSetup(_ context.Context, args []string, stdout, stderr i
 	return w.codes[args[0]], nil
 }
 
-func (w *setupWall) RemoveSetup(context.Context) error {
+func (w *setupWall) RemoveSetup(context.Context, string) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.removes++
@@ -332,7 +332,7 @@ func (w *noRemoveWall) Prepare(ctx context.Context, req wall.Request) (wall.Encl
 
 func (*noRemoveWall) StartSetup(context.Context, wall.Launch) error { return nil }
 
-func (*noRemoveWall) ExecSetup(context.Context, []string, io.Writer, io.Writer) (int, error) {
+func (*noRemoveWall) ExecSetup(context.Context, string, []string, io.Writer, io.Writer) (int, error) {
 	return 0, nil
 }
 
@@ -597,11 +597,11 @@ func (w heldSetupWall) Prepare(ctx context.Context, req wall.Request) (wall.Encl
 
 func (heldSetupWall) StartSetup(context.Context, wall.Launch) error { return nil }
 
-func (heldSetupWall) ExecSetup(context.Context, []string, io.Writer, io.Writer) (int, error) {
+func (heldSetupWall) ExecSetup(context.Context, string, []string, io.Writer, io.Writer) (int, error) {
 	return 0, nil
 }
 
-func (heldSetupWall) RemoveSetup(context.Context) error { return nil }
+func (heldSetupWall) RemoveSetup(context.Context, string) error { return nil }
 
 // TestTheRunsEntryListsTheSetupFolderDuringASession pins the run's entry among the walled
 // runs still going while a session runs after Setup: it lists the setup container's
@@ -1299,7 +1299,9 @@ func (w heldRemoveWall) Prepare(ctx context.Context, req wall.Request) (wall.Enc
 	return w, nil
 }
 
-func (w heldRemoveWall) RemoveSetup(ctx context.Context) error { return w.removed.RemoveSetup(ctx) }
+func (w heldRemoveWall) RemoveSetup(ctx context.Context, name string) error {
+	return w.removed.RemoveSetup(ctx, name)
+}
 
 // TestARemovalThatFailsFailsTheRun pins a removal that fails: its step ends failed with
 // -1 after the error's line, or cancelled when the context ended, the error starts with

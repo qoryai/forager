@@ -257,7 +257,8 @@ func (g *Gateway) discover(s *side, w http.ResponseWriter, r *http.Request) {
 
 // linkRefusal is the body of a refusal on the link, link-refusal.schema.json: the code,
 // the names it concerns, the text the user reads of it, and who refused; and of a 410
-// that ends a run, the state and the reason of the gateway's dev.qory.run.exited of it.
+// that ends a run, the state, the reason and the outputs of the gateway's
+// dev.qory.run.exited of it.
 type linkRefusal struct {
 	Error   string   `json:"error"`
 	Names   []string `json:"names,omitempty"`
@@ -265,6 +266,7 @@ type linkRefusal struct {
 	From    string   `json:"from"`
 	State   string   `json:"state,omitempty"`
 	Reason  string   `json:"reason,omitempty"`
+	Outputs []string `json:"outputs,omitempty"`
 	// RetryAfter is the seconds of the Retry-After of Qory Apiary's refusal, read by
 	// [server.ReadRetryAfter]; zero for none, and then the refusal has no retry_after.
 	RetryAfter int64 `json:"retry_after,omitempty"`
@@ -298,14 +300,14 @@ func invalid(w http.ResponseWriter) {
 
 // gone answers the 410 of a run that ended at the gateway: its code, and who ended it,
 // always the gateway, since a server's 410 ends no run; and of an end that ended the run,
-// the state and the reason of the gateway's dev.qory.run.exited of it, which its message
-// says.
+// the state, the reason and the outputs of the gateway's dev.qory.run.exited of it,
+// the state and the reason in its message.
 func gone(w http.ResponseWriter, end runEnd) {
 	text := "the run has ended"
 	if end.state != "" {
 		text += ": " + endWords(end)
 	}
-	answerRefusal(w, http.StatusGone, linkRefusal{Error: end.code, Message: message(text), From: end.from, State: end.state, Reason: end.reason})
+	answerRefusal(w, http.StatusGone, linkRefusal{Error: end.code, Message: message(text), From: end.from, State: end.state, Reason: end.reason, Outputs: end.outputs})
 }
 
 // linkRunOf is the run runID of a link request for one run, the transcript request or a

@@ -3,6 +3,7 @@ package gateway_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"testing"
 
@@ -173,4 +174,52 @@ func TestAStartersEndCodeInTheCloseReachesTheControl(t *testing.T) {
 		})
 		check("the control", ctl.lines(t))
 	}
+}
+
+// TestACloseWithOutputsReachesTheControl pins a session's dev.qory.run.exited failed
+// with outputs_invalid, its outputs and a must_understand that lists /outputs, after a
+// session: the link accepts the batch, and the run's dev.qory.run.exited, in the
+// gateway's record and at the control, has the outputs and the must_understand
+// unchanged.
+func TestACloseWithOutputsReachesTheControl(t *testing.T) {
+	ctl := newControl(t)
+	h := start(t, gateway.Config{Server: ctl.server()})
+	a := h.open(server.LinkRunRequest{})
+	runID := a.RunID
+	if d := h.post(started(runID, nil), applied(runID, a.Applied)); !d.Accepted() {
+		t.Fatalf("the first batch: %+v", d)
+	}
+	n := h.joined(runID)
+	if d := h.post(sessionStarted(runID, n), sessionExited(runID, n)); !d.Accepted() {
+		t.Fatalf("the session's batch: %+v", d)
+	}
+	if d := h.post(exitedWith(runID, map[string]any{"state": event.StateFailed, "exit_code": 0, "reason": "outputs_invalid",
+		"outputs": []string{"test-report", "build-log"}, "must_understand": []string{"/outputs"}})); !d.Accepted() {
+		t.Fatalf("the close's batch: %+v", d)
+	}
+	check := func(where string, rec []recorded) {
+		t.Helper()
+		var exits []map[string]any
+		for _, l := range rec {
+			if l.Type == event.RunExited && l.Subject == runID {
+				exits = append(exits, l.Data)
+			}
+		}
+		if len(exits) != 1 || exits[0]["reason"] != "outputs_invalid" || fmt.Sprint(exits[0]["outputs"]) != "[test-report build-log]" ||
+			fmt.Sprint(exits[0]["must_understand"]) != "[/outputs]" {
+			t.Errorf("%s: run.exited %v; want one with the outputs and must_understand", where, exits)
+		}
+	}
+	rec := h.record(runID)
+	validEvents(t, rec)
+	check("the gateway's record", rec)
+	eventually(t, "the run.exited at the control", func() bool {
+		for _, l := range ctl.lines(t) {
+			if l.Type == event.RunExited && l.Subject == runID {
+				return true
+			}
+		}
+		return false
+	})
+	check("the control", ctl.lines(t))
 }

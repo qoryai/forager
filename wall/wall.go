@@ -258,6 +258,11 @@ type Launch struct {
 	// starts the runtime: the session's Exec. Wrap leaves them out of the session's
 	// environment file.
 	Unset []string
+	// Setup is the name of a further setup container (session.SetupSpec.Name). Given to
+	// StartSetup, it starts that setup on the network qory-<RunID>-in-<name>; given to Wrap, the
+	// agent's container is on that setup's network alone. Empty is the run's inside
+	// network and its first setup.
+	Setup string
 }
 
 // SessionEnv is the session's environment file: one JSON object of env's NAME=value
