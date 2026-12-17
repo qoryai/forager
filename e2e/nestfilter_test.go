@@ -89,10 +89,12 @@ exit 0
 // socket had a filter: a bind of the enclosure's root, a bind that is not recursive, and
 // a privileged container in the enclosure's PID namespace. The enclosure has a writable
 // home at /srv/agent-home with a read-only hooks.json over it, and the same pair inside
-// the working folder. Each way must be refused with the filter's text, and the other
-// refused items too; a read-only bind of the working folder passes and the attack in it
-// fails; a link in a bind's path is refused, and a link put in the path's place after
-// the create changes nothing. Afterwards both hooks.json are unchanged and in place.
+// the working folder, each from its own file on this machine: Sysbox 0.7.2 names a
+// read-only bind's anchor by its source, so a second read-only bind of one file in a
+// container fails its start. Each way must be refused with the filter's text, and the
+// other refused items too; a read-only bind of the working folder passes and the attack
+// in it fails; a link in a bind's path is refused, and a link put in the path's place
+// after the create changes nothing. Afterwards both hooks.json are unchanged and in place.
 func filterRefusesTheWaysPastAReadOnlyBind(t *testing.T, command, helper, image, rt string) {
 	home, inHome, files, dir := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
 	for _, d := range []string{home, inHome, dir} {
@@ -101,9 +103,11 @@ func filterRefusesTheWaysPastAReadOnlyBind(t *testing.T, command, helper, image,
 		}
 	}
 	const want = `{"hooks":{}}`
-	hooks := filepath.Join(files, "hooks.json")
-	if err := os.WriteFile(hooks, []byte(want+"\n"), 0o644); err != nil {
-		t.Fatal(err)
+	hooks, inHooks := filepath.Join(files, "hooks.json"), filepath.Join(files, "in-hooks.json")
+	for _, f := range []string{hooks, inHooks} {
+		if err := os.WriteFile(f, []byte(want+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := os.WriteFile(filepath.Join(dir, "attack.sh"), []byte(readOnlyBindAttack), 0o644); err != nil {
 		t.Fatal(err)
@@ -160,7 +164,7 @@ echo "check mounts ` + p + `: $(grep -c ' ` + p + `/hooks.json ' /proc/self/moun
 		{Path: home, Target: outside},
 		{Path: hooks, ReadOnly: true, Target: outside + "/hooks.json"},
 		{Path: inHome, Target: inside},
-		{Path: hooks, ReadOnly: true, Target: inside + "/hooks.json"},
+		{Path: inHooks, ReadOnly: true, Target: inside + "/hooks.json"},
 	}, cases, after)
 	for _, c := range cases {
 		out := got[c.name]
@@ -181,8 +185,10 @@ echo "check mounts ` + p + `: $(grep -c ' ` + p + `/hooks.json ' /proc/self/moun
 	if !strings.Contains(rest, "check helper mounts: 1\n") {
 		t.Errorf("after the cases the helper is not in place:\n%s", rest)
 	}
-	if b, err := os.ReadFile(hooks); err != nil || string(b) != want+"\n" {
-		t.Errorf("hooks.json on this machine: %q, %v", b, err)
+	for _, f := range []string{hooks, inHooks} {
+		if b, err := os.ReadFile(f); err != nil || string(b) != want+"\n" {
+			t.Errorf("%s on this machine: %q, %v", filepath.Base(f), b, err)
+		}
 	}
 }
 
