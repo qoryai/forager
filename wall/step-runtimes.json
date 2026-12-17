@@ -1,3 +1,4 @@
 {
-  "default_runtimes": ["runc", "io.containerd.runc.v2", "crun"]
+  "default_runtimes": ["runc", "io.containerd.runc.v2", "crun"],
+  "run_runtimes": ["sysbox-runc"]
 }

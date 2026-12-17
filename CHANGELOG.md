@@ -1520,13 +1520,13 @@ release may change what an existing document does, and says so under Upgrading.
   with `docker inspect --size`, and `StepDataDir`, Docker's `DockerRootDir` from the
   engine check's `docker info`, or `""` when that folder is missing here, as on Docker
   Desktop or with a remote daemon.
-- `RunStep` refuses a step in a run whose image starts with nested Docker, or under a
-  container runtime that `wall/step-runtimes.json` does not list, with `Run steps in an
-  image with a runtime that steps support and no nested Docker.` and the image, its
-  runtime and the listed runtimes on the second line. A runtime that lets a process
-  mount, such as `sysbox-runc`, would let the step mount over its read-only places.
-  `wall.StepRuntimes()` returns the list, which the wall checks the engine's default
-  runtime against too.
+- A step runs under the engine's default runtime, never under the run's, also in a run
+  with nested Docker: a runtime such as `sysbox-runc` lets a process mount, so a step
+  could mount over its read-only places. `RunStep` refuses a step in a run whose image
+  sets a runtime that `wall.StepRunRuntimes()` does not list, such as `runsc`, with
+  `Run steps in an image with a runtime that steps support.` and the image, its runtime
+  and the listed runtimes on the second line. `wall.StepRunRuntimes()` returns
+  `default_runtimes` and `run_runtimes` (`sysbox-runc`) of `wall/step-runtimes.json`.
 - `HostProxy` returns `Call RemoveSetup before HostProxy: the setup container with
   Unprivileged can write the run's binds.` while a setup container started with
   `SetupSpec.Unprivileged` runs, so host work with the run's credentials does not read
@@ -2850,11 +2850,14 @@ release may change what an existing document does, and says so under Upgrading.
   daemon set to `unconfined` or to a looser profile does not apply to it. Before a run's
   first step it refuses an engine on which a step could mount over its read-only places.
   It refuses `podman` and `nerdctl` with `Use the docker command for a run with steps:
-  the wall's command is podman.` It refuses a Docker engine that reports no seccomp, and
-  a step runtime, the run's or else the engine's default, that the data file
+  the wall's command is podman.` It refuses a Docker engine that reports no seccomp, an
+  engine's default runtime, under which every step runs, that the data file
   `wall/step-runtimes.json` does not list (`runc`, `io.containerd.runc.v2`, `crun`),
   with `Run steps on an engine with seccomp on and a default runtime that steps
-  support.` and the cause on a second line, which lists the runtimes for the latter.
+  support.` and the cause on a second line, which lists those runtimes for the latter.
+  It refuses a run's runtime that `wall.StepRunRuntimes()` does not list, such as
+  `runsc`, with `Run steps in an image with a runtime that steps support.` and, on a
+  second line, the runtimes a run may have: those three and `sysbox-runc`.
 - The Docker wall checks each mount's `Target` in the image before it starts the setup
   container or After's container, as it does for the agent's container and a step
   container: a name on the way to it that is a symbolic link in the image is refused,

@@ -2626,7 +2626,7 @@ kernel killed a process of the step's container for lack of memory while the ste
 | `merge` | host work that brings the change up to date with its base: for a repository, a merge of the base into the change's branch |
 | `commit` | host work, outside every session, that records what a session left in the workspace and checks it: for a repository, a commit of the files the session left uncommitted; qory checks that commit |
 | `after` | the command `SessionSpec.After` runs inside the wall once the runtime exits (§The wall, After) |
-| `container` | a command of the caller's in a step container, `Run.RunStep`: a new container of the run's image on the wall's inside network, with the unprivileged mark (§The gateway's link, The unprivileged mark), which gets no credential but one with `steps: "read"` on a `GET` or `HEAD` (§Credentials, Steps and package sources); a run whose image sets nested Docker, or a container runtime that `wall/step-runtimes.json` does not list, runs none |
+| `container` | a command of the caller's in a step container, `Run.RunStep`: a new container of the run's image on the wall's inside network, with the unprivileged mark (§The gateway's link, The unprivileged mark), which gets no credential but one with `steps: "read"` on a `GET` or `HEAD` (§Credentials, Steps and package sources); it runs under the engine's default runtime, and a run whose image sets a container runtime that `wall/step-runtimes.json` does not list, such as `runsc`, runs none |
 
 The steps come after `dev.qory.run.started`, numbered from 1 in the order they start,
 one at a time, apart from one case: a session with no runtime, `bare: true` in its

@@ -1059,17 +1059,18 @@ func TestAStepBindsItsPlacesUnderTheWorkspace(t *testing.T) {
 }
 
 // TestRunStepRefusesAnImageWithARuntime pins the refusal of a step in a run whose image
-// starts with nested Docker, or under a container runtime that wall.StepRuntimes does not
-// list: no step container starts and nothing is written. The run's default image, and
-// an image under a listed runtime, run the step.
+// sets a container runtime that wall.StepRunRuntimes does not list, such as runsc: no
+// step container starts and nothing is written. The run's default image, an image
+// under a listed runtime, and one that starts nested Docker under sysbox-runc run the
+// step.
 func TestRunStepRefusesAnImageWithARuntime(t *testing.T) {
-	const fix = "Run steps in an image with a runtime that steps support and no nested Docker.\n"
-	const supported = " Steps run under the engine's default runtime or runc, io.containerd.runc.v2, crun, with no nested Docker."
-	defs := append(slices.Clone(images), session.Image{Name: "other-runtime", Ref: "example.com/agent:1-other", Runtime: "example-runc"},
+	const fix = "Run steps in an image with a runtime that steps support.\n"
+	const supported = " Steps run in an image that sets no runtime or one of runc, io.containerd.runc.v2, crun, sysbox-runc."
+	defs := append(slices.Clone(images), session.Image{Name: "runsc", Ref: "example.com/agent:1-runsc", Runtime: "runsc"},
 		session.Image{Name: "crun", Ref: "example.com/agent:1-crun", Runtime: "crun"})
 	for _, c := range []struct{ selected, want string }{
-		{"with-docker", fix + `The run's image example.com/agent:1-docker sets runtime sysbox-runc and nested Docker.` + supported},
-		{"other-runtime", fix + `The run's image example.com/agent:1-other sets runtime example-runc.` + supported},
+		{"runsc", fix + `The run's image example.com/agent:1-runsc sets runtime runsc.` + supported},
+		{"with-docker", ""},
 		{"crun", ""},
 		{"", ""},
 	} {
@@ -1091,7 +1092,7 @@ func TestRunStepRefusesAnImageWithARuntime(t *testing.T) {
 			_, err = r.RunStep(ctx, session.StepSpec{Name: "x", Command: []string{"true"}, Dir: sp.Dir})
 			switch {
 			case c.want == "" && (err != nil || w.started() != 1):
-				t.Fatalf("a step in the default image: %v, %d step containers", err, w.started())
+				t.Fatalf("a step in a supported image: %v, %d step containers", err, w.started())
 			case c.want != "" && (err == nil || err.Error() != c.want || w.started() != 0):
 				t.Fatalf("RunStep: %v, %d step containers; want %q", err, w.started(), c.want)
 			}

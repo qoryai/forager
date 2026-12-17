@@ -373,11 +373,15 @@ and the cause on a second line, when:
 
 - the engine reports no seccomp in `SecurityOptions`, as on a kernel without it, where
   the engine runs the container with no profile;
-- the step's runtime, the run's or else the engine's `DefaultRuntime`, is not listed in
-  `wall/step-runtimes.json`: `runc`, `io.containerd.runc.v2` and `crun`. The second line
-  lists them. A runtime that applies the seccomp profile as these do joins the list
-  there, with no code change; the session checks a run's runtime against the same
-  list.
+- the engine's `DefaultRuntime`, under which every step runs, is not listed in
+  `default_runtimes` of `wall/step-runtimes.json`: `runc`, `io.containerd.runc.v2` and
+  `crun`. The second line lists them. A runtime that applies the seccomp profile as
+  these do joins the list there, with no code change.
+
+When the run's runtime, such as `runsc`, is in neither `default_runtimes` nor
+`run_runtimes` (`sysbox-runc`), the wall refuses the step with `Run steps in an image
+with a runtime that steps support.` and, on a second line, the runtimes of both lists.
+The session refuses such a run's step first.
 
 The same `docker info` reads `DockerRootDir`, the folder where the engine keeps the
 containers' writable layers. When it is a folder on this machine, `StepDataDir` returns
@@ -407,10 +411,11 @@ starts it again with the new token. A connection with the old token is closed at
 forwarder unanswered; one the forwarder took before the swap keeps its mark. Steps that
 follow one another share one restart.
 
-The step container itself is a container of the run's image on the inside network, as
-the wall's user with the hardening of After's container, no hook socket, no nested Docker
-daemon and no token. The Docker adapter creates it with `docker create`, attaches with
-`docker start --attach`, stops it with `docker stop -t 5`, reads its exit status and
+The step container itself is a container of the run's image on the inside network, under
+the engine's default runtime, as the wall's user with the hardening of After's container,
+no hook socket, no nested Docker daemon and no token. In a run with nested Docker it has
+no root and no store volume. The Docker adapter creates it with `docker create`, attaches
+with `docker start --attach`, stops it with `docker stop -t 5`, reads its exit status and
 `OOMKilled` with `docker inspect`, and removes it with `docker rm --force`.
 
 ### Forager's files
