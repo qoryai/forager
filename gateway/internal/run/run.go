@@ -796,8 +796,8 @@ func (r *Run) buildGoneLocked(name string) bool {
 
 // SwitchImage decides the switch of the run's image to ref, the image its build join
 // made, once: ref must be a reference pinned by digest, image_not_pinned, under one of
-// the machine's allowed prefixes, image_not_allowed; it starts under the runtime of the
-// run's default image, with no Docker ([Images.resolve]). The decision holds the
+// the machine's allowed prefixes, image_not_allowed; it starts under the runtime and
+// Docker that [Images.resolve] gives it. The decision holds the
 // run's credentials again without the build-only one, for the caller to set on the
 // proxy in one step and [Run.Commit]: from then on [Run.Image] is the switched image,
 // every reload keeps it, and the build-only credential's value is gone. The same ref

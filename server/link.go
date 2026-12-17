@@ -194,20 +194,36 @@ type LinkNarrowingEgress struct {
 
 // LinkImages are the session's images: its default, the name of one of Definitions or
 // a reference, the images the machine defines, which a policy selects by name, and the
-// prefixes of the references pinned by digest a policy may name, Allow. A reference
-// may carry a registry's credentials in its user information: neither the session's
-// client nor the gateway logs or reports one.
+// prefixes of the references pinned by digest a policy may name, Allow, and Prefixes,
+// each of those with its runtime and Docker. A reference may carry a registry's
+// credentials in its user information: neither the session's client nor the gateway
+// logs or reports one.
 type LinkImages struct {
 	Default string `json:"default,omitempty"`
 	// Start, when set, is the image a run starts in when its policy selects none, in
 	// place of Default: the name of one of Definitions. A name no definition has is
 	// image_unknown; a reference, or a Start without Definitions, fails the run
 	// request's schema, invalid_request. A reference, the image of a switch
-	// included, still starts under Default's runtime. qory sets it for a building run
+	// included, still starts as any reference does. qory sets it for a building run
 	// to its machine's build image.
 	Start       string      `json:"start,omitempty"`
 	Definitions []LinkImage `json:"definitions,omitempty"`
 	Allow       []string    `json:"allow,omitempty"`
+	// Prefixes are more prefixes like Allow's, each with the runtime and Docker an
+	// image under it starts with. The longest entry of either list that covers a
+	// reference decides; one with no runtime starts the image under Default's, with no
+	// Docker.
+	Prefixes []LinkImagePrefix `json:"prefixes,omitempty"`
+}
+
+// LinkImagePrefix is an entry of [LinkImages.Prefixes]: the prefix, in the grammar of
+// an entry of Allow, the container runtime an image under it starts under, empty for
+// the default's, and whether it gives the agent a nested Docker daemon, which needs a
+// runtime.
+type LinkImagePrefix struct {
+	Prefix  string `json:"prefix"`
+	Runtime string `json:"runtime,omitempty"`
+	Docker  bool   `json:"docker,omitempty"`
 }
 
 // LinkImage is one image: its name, empty for the default given as a reference, its
@@ -1147,8 +1163,8 @@ func (k *Link) Join(ctx context.Context, runURL, runID string, req LinkJoinReque
 
 // SwitchImage switches the run's image to ref, a reference pinned by digest, a POST of
 // a [LinkSwitchImageRequest] to <runURL>/<runID>/image, and returns the gateway's
-// answer: the image it decided, ref under the runtime of the run's default image with
-// no Docker, and the run's credential hosts from now on.
+// answer: the image it decided, ref under the runtime and Docker of the allowed prefix
+// that covers it, and the run's credential hosts from now on.
 // The gateway takes one switch per run, after the build join exited and before any
 // other join. A 410 is the end of the run, [Ended]; a coded refusal, such as
 // image_not_pinned or image_not_allowed, is an [*accesskey.Refusal].

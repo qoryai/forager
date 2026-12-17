@@ -51,7 +51,28 @@
         "allow": {
           "description": "The machine's images.allow: the prefixes of the references pinned by digest a policy may name its image by. An entry covers a reference that starts with it when the entry ends in / or @, or the reference's next character is / or @: registry.example/agents covers registry.example/agents/app@sha256:… and not registry.example/agents-other/app@sha256:…. Nothing is normalised. An entry that is not the start of a reference in lower case up to a whole part of it, and a list without a default, are refused, with no code. Absent means none: a policy names no image by reference.",
           "type": "array",
-          "items": {"type": "string", "minLength": 1, "maxLength": 327, "pattern": "^[a-z0-9][a-z0-9._:/@-]*$"}
+          "items": {"$ref": "#/$defs/image_prefix"}
+        },
+        "prefixes": {
+          "description": "More entries of the machine's images.allow, each with the runtime and nested Docker an image under it starts with. An entry covers references as an entry of allow does, and the longest entry of either list that covers a reference decides. An entry with a runtime starts its images under it, with its docker; one with no runtime starts them under the default's runtime with no nested Docker. docker without a runtime, a prefix listed twice, in one list or in both, an entry of allow's that cannot be one, and a list without a default are refused, with no code. Absent means none.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["prefix"],
+            "properties": {
+              "prefix": {"$ref": "#/$defs/image_prefix"},
+              "runtime": {
+                "description": "The container runtime an image under the prefix starts under, one the machine's engine has: sysbox-runc. Absent is the default image's runtime.",
+                "type": "string",
+                "minLength": 1
+              },
+              "docker": {
+                "description": "True when an image under the prefix gives the agent nested Docker, which needs a runtime that runs a daemon without privileges. The image runs whatever is pushed under the prefix as the enclosure's root, a user of the machine's that is not root. Absent means false.",
+                "type": "boolean"
+              }
+            }
+          }
         }
       }
     },
@@ -74,6 +95,13 @@
     }
   },
   "$defs": {
+    "image_prefix": {
+      "description": "An entry of the machine's images.allow: the start of a reference pinned by digest, in lower case, up to a whole part of it.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 327,
+      "pattern": "^[a-z0-9][a-z0-9._:/@-]*$"
+    },
     "image": {
       "description": "One image: its name, the reference, the container runtime the wall starts it under, whether it gives the agent nested Docker, and in an answer whether the policy named it by its reference.",
       "type": "object",
@@ -99,7 +127,7 @@
           "type": "boolean"
         },
         "reference": {
-          "description": "In an answer alone: true when the policy named the image by its reference pinned by digest, under one of images.allow. Such an image starts under the default's runtime, with no nested Docker, as the wall's user; the wall fetches it, also when the engine holds it by that digest, and refuses one whose user is root, image_user_root; and the run's workspace is at /workspace inside. Absent means false.",
+          "description": "In an answer alone: true when the policy named the image by its reference pinned by digest, under one of images.allow or images.prefixes. Such an image starts under the runtime and docker of the images.prefixes entry that covers it, or else under the default's runtime with no nested Docker, as the wall's user; the wall fetches it, also when the engine holds it by that digest, and refuses one whose user is root, image_user_root; and the run's workspace is at /workspace inside. Absent means false.",
           "const": true
         }
       }

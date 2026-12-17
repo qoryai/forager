@@ -44,7 +44,8 @@ func TestTheKeptFilesReadBack(t *testing.T) {
 	}
 
 	req := &server.LinkRunRequest{Wall: true, Narrowing: &server.LinkNarrowing{Egress: server.LinkNarrowingEgress{Allow: []string{"api.example"}, Deny: []string{"bad.example"}}},
-		Images: &server.LinkImages{Default: "base", Definitions: []server.LinkImage{{Name: "base", Ref: "user:password@registry.example/base:1", Runtime: "runsc"}}, Allow: []string{"registry.example/"}}}
+		Images: &server.LinkImages{Default: "base", Definitions: []server.LinkImage{{Name: "base", Ref: "user:password@registry.example/base:1", Runtime: "runsc"}}, Allow: []string{"registry.example/"},
+			Prefixes: []server.LinkImagePrefix{{Prefix: "registry.example/agents/", Runtime: "sysbox-runc", Docker: true}}}}
 	if err := writeRequest(dir, req); err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +56,8 @@ func TestTheKeptFilesReadBack(t *testing.T) {
 	if b, _ := os.ReadFile(filepath.Join(dir, requestFile)); strings.Contains(string(b), "@") {
 		t.Errorf("request.json: %s", b)
 	}
-	if !k.Wall || !reflect.DeepEqual(images(k.Images), images(imagesWithoutUserInfo(req.Images))) || k.Images.Definitions[0].Ref != "registry.example/base:1" || !reflect.DeepEqual(narrowingOf(k.Narrowing), narrowingOf(req.Narrowing)) {
+	if !k.Wall || !reflect.DeepEqual(images(k.Images), images(imagesWithoutUserInfo(req.Images))) || k.Images.Definitions[0].Ref != "registry.example/base:1" ||
+		!reflect.DeepEqual(k.Images.Prefixes, req.Images.Prefixes) || !reflect.DeepEqual(narrowingOf(k.Narrowing), narrowingOf(req.Narrowing)) {
 		t.Errorf("request.json read back as %+v", k)
 	}
 

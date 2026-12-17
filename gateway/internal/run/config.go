@@ -331,8 +331,9 @@ type Discovery struct {
 
 // Image is one image as the machine defines it: what an agent's enclosure is started
 // from, and how. A run's policy selects one by name, or names one by its reference
-// pinned by digest under one of the machine's allowed prefixes, [Images.Allow], so a
-// repository chooses what it runs under only among what the machine allows.
+// pinned by digest under one of the machine's allowed prefixes, [Images.Allow] and
+// [Images.Prefixes], so a repository chooses what it runs under only among what the
+// machine allows.
 type Image struct {
 	// Name is what a policy, [Images.Start] or [Images.Default] selects it by.
 	Name string
@@ -348,10 +349,11 @@ type Image struct {
 	// contracts/forager/v1/README.md §The wall.
 	Docker bool
 	// Reference says the run's policy named the image by its reference, Ref, rather
-	// than by a name of the machine's: the run starts under the default's Runtime, with
-	// no Docker, and the wall fetches the image, also when the engine holds it by that
-	// digest, and refuses one whose user is root. It is the gateway's answer alone; no
-	// definition sets it.
+	// than by a name of the machine's: the run starts under the Runtime and Docker of
+	// the entry of [Images.Prefixes] that covers it, or else under the default's Runtime
+	// with no Docker, and the wall fetches the image, also when the engine holds it by
+	// that digest, and refuses one whose user is root. It is the gateway's answer
+	// alone; no definition sets it.
 	Reference bool
 }
 
@@ -378,12 +380,13 @@ var imageNameShape = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]{0,63}$`)
 type Images struct {
 	// Default is the image when the policy selects none and Start is empty: the name of
 	// one of Defined, or a reference. A reference, the image of a switch included,
-	// starts under the default's runtime, and the relay starts from the default.
+	// starts under the default's runtime unless an entry of Prefixes gives it one, and
+	// the relay starts from the default.
 	Default string
 	// Start, when set, is the image when the policy selects none, in place of Default:
 	// the name of one of Defined, never a reference. A building run opens in the
-	// machine's build image this way, while the image it switches to still starts under
-	// the default's runtime.
+	// machine's build image this way, while the image it switches to still starts as
+	// any reference does.
 	Start string
 	// Defined are the images the machine defines.
 	Defined []Image
@@ -391,12 +394,27 @@ type Images struct {
 	// its image by ([policy.ImageAllowed]): none, nil, allows no reference. A list
 	// needs a Default, whose runtime such an image starts under.
 	Allow []string
+	// Prefixes are more such prefixes, each with the runtime and Docker an image under
+	// it starts with. An entry with no Runtime starts its images as an entry of Allow
+	// does. A list needs a Default, whose image the relay starts from.
+	Prefixes []ImagePrefix
+}
+
+// ImagePrefix is an entry of [Images.Prefixes]: the prefix, in the grammar of an
+// entry of [Images.Allow], the container runtime an image under it starts under, empty
+// for the default's, and whether it gives the agent nested Docker, which needs a
+// Runtime.
+type ImagePrefix struct {
+	Prefix  string
+	Runtime string
+	Docker  bool
 }
 
 // check refuses an image table that cannot be one: a definition that cannot be one, a
-// name defined twice, an allow entry that cannot be one ([policy.CheckImagePrefix]),
-// an allow list without a default, and a Start that names no definition,
-// image_unknown.
+// name defined twice, an entry of Allow or Prefixes that cannot be one
+// ([policy.CheckImagePrefix]), an entry of Prefixes with Docker and no runtime, a
+// prefix listed twice, in one list or in both, either list without a default, and a
+// Start that names no definition, image_unknown.
 func (im Images) check() error {
 	for _, d := range im.Defined {
 		if err := d.Check(); err != nil {
@@ -410,12 +428,20 @@ func (im Images) check() error {
 		}
 		seen[d.Name] = true
 	}
-	for _, entry := range im.Allow {
-		if err := policy.CheckImagePrefix(entry); err != nil {
+	listed := map[string]bool{}
+	for _, entry := range im.prefixes() {
+		if err := policy.CheckImagePrefix(entry.Prefix); err != nil {
 			return err
 		}
+		if entry.Docker && entry.Runtime == "" {
+			return fmt.Errorf("images.allow holds %s with nested Docker and no runtime: nested Docker needs a runtime that runs it without privileges, such as sysbox-runc", accesskey.ShownValue(entry.Prefix, false))
+		}
+		if listed[entry.Prefix] {
+			return fmt.Errorf("images.allow holds %s twice", accesskey.ShownValue(entry.Prefix, false))
+		}
+		listed[entry.Prefix] = true
 	}
-	if len(im.Allow) > 0 && im.Default == "" {
+	if len(listed) > 0 && im.Default == "" {
 		return errors.New("images.allow needs a default image, whose runtime an image by reference starts under")
 	}
 	if im.Start != "" && !slices.ContainsFunc(im.Defined, func(d Image) bool { return d.Name == im.Start }) {
@@ -428,8 +454,9 @@ func (im Images) check() error {
 // resolve is the image a run starts in: the one its policy selects, or else Start, or
 // else the default, which is the name of one of the definitions or a reference. A
 // selection written as a reference must be pinned by digest, run_configuration_invalid,
-// and under one of Allow, image_not_allowed; it starts under the default's runtime
-// with no Docker.
+// and under an entry of Allow or Prefixes, image_not_allowed. It starts under the
+// runtime and Docker of the longest entry that covers it when that entry has a
+// runtime, and otherwise under the default's runtime with no Docker.
 func (im Images) resolve(selected string) (Image, error) {
 	if err := im.check(); err != nil {
 		return Image{}, err
@@ -438,9 +465,13 @@ func (im Images) resolve(selected string) (Image, error) {
 		return Image{}, err
 	}
 	if policy.ImageReference(selected) {
-		if _, ok := policy.ImageAllowed(im.Allow, selected); !ok {
+		entry, ok := im.covering(selected)
+		if !ok {
 			return Image{}, refusal.New(refusal.ImageNotAllowed, []string{accesskey.ShownName(selected, false)},
 				"the image %s is under none of the machine's allowed prefixes (images.allow)", accesskey.ShownName(selected, false))
+		}
+		if entry.Runtime != "" {
+			return Image{Ref: selected, Runtime: entry.Runtime, Docker: entry.Docker, Reference: true}, nil
 		}
 		def := im.defaultImage()
 		return Image{Ref: selected, Runtime: def.Runtime, Reference: true}, nil
@@ -466,14 +497,37 @@ const (
 )
 
 // switchTo is the image a run switches to after its build join: ref, a reference
-// pinned by digest, image_not_pinned, under one of Allow, image_not_allowed, under the
-// default's runtime with no Docker.
+// pinned by digest, image_not_pinned, under an entry of Allow or Prefixes,
+// image_not_allowed, with the runtime and Docker [Images.resolve] gives it.
 func (im Images) switchTo(ref string) (Image, error) {
 	if !policy.ImageReference(ref) {
 		return Image{}, refusal.New(CodeImageNotPinned, nil,
 			"Switch to the image by its reference pinned by digest, NAME@sha256: and 64 lower-case hexadecimal digits: the value the build reported is not one")
 	}
 	return im.resolve(ref)
+}
+
+// prefixes are the entries of Allow, each with no runtime, then those of Prefixes.
+func (im Images) prefixes() []ImagePrefix {
+	out := make([]ImagePrefix, 0, len(im.Allow)+len(im.Prefixes))
+	for _, p := range im.Allow {
+		out = append(out, ImagePrefix{Prefix: p})
+	}
+	return append(out, im.Prefixes...)
+}
+
+// covering is the longest entry of Allow or Prefixes that covers ref
+// ([policy.ImageAllowed]), and whether one does: registry.example/agents/ with Docker
+// wins over registry.example/ for registry.example/agents/app@sha256:….
+func (im Images) covering(ref string) (ImagePrefix, bool) {
+	var best ImagePrefix
+	found := false
+	for _, entry := range im.prefixes() {
+		if _, ok := policy.ImageAllowed([]string{entry.Prefix}, ref); ok && (!found || len(entry.Prefix) > len(best.Prefix)) {
+			best, found = entry, true
+		}
+	}
+	return best, found
 }
 
 // defaultImage is the machine's default image: the definition Default names, or
