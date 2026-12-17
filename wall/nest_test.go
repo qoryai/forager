@@ -1,6 +1,8 @@
 package wall
 
 import (
+	"archive/tar"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -45,7 +47,11 @@ func TestNestReadsItsArguments(t *testing.T) {
 	if n, err := parseNest([]string{"--pull", "redis:7", "--pull", "example.com/db:2"}); err != nil || !n.pullOnly || !slices.Equal(n.pull, []string{"redis:7", "example.com/db:2"}) {
 		t.Errorf("--pull alone: got %+v %v", n, err)
 	}
+	if n, err := parseNest([]string{"--copy", "/workspace"}); err != nil || n.copy != "/workspace" {
+		t.Errorf("--copy: got %+v %v", n, err)
+	}
 	for _, args := range [][]string{
+		{"--copy", ""}, {"--copy", "workspace"}, {"--copy", "/"}, {"--copy", "/w/../etc"}, {"--copy", "/w", "--", "sh"},
 		nil, {"--user", "1000", "--", "claude"}, {"--dir", "/w", "--user", "1000"}, {"--dir", "/w", "--user", "1000", "claude"},
 		{"--dir", "/w", "--user", "1000", "--"}, {"--dir", "/w", "--user", "1000", "--", ""}, {"--dir", "/w", "-u", "1000", "--", "claude"},
 		{"--dir", "w", "--user", "1000", "--", "claude"}, {"--dir", "/", "--user", "1000", "--", "claude"},
@@ -212,6 +218,73 @@ func TestNestOwnsTheTreeWithoutFollowingLinks(t *testing.T) {
 	}
 	if info, _ := os.Stat(filepath.Join(outside, "f")); info.Sys().(*syscall.Stat_t).Uid == 4321 {
 		t.Error("the link's target changed its owner")
+	}
+}
+
+// TestNestCopiesATreeIntoItsFolder pins --copy: folders, files and links with the tar's
+// modes and times, a link written as a link and not followed, a file or a link of the
+// folder replaced rather than written through, and a name or a link that leads out of
+// the folder refused.
+func TestNestCopiesATreeIntoItsFolder(t *testing.T) {
+	tarOf := func(hs ...tar.Header) io.Reader {
+		var b bytes.Buffer
+		w := tar.NewWriter(&b)
+		for _, h := range hs {
+			w.WriteHeader(&h)
+			if h.Typeflag == tar.TypeReg {
+				w.Write(make([]byte, h.Size))
+			}
+		}
+		w.Close()
+		return &b
+	}
+	when := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	dir, outside := t.TempDir(), t.TempDir()
+	os.WriteFile(filepath.Join(outside, "f"), []byte("kept"), 0o644)
+	os.Symlink(filepath.Join(outside, "f"), filepath.Join(dir, "was-a-link"))
+	err := copyTree(tarOf(
+		tar.Header{Name: "./", Typeflag: tar.TypeDir, Mode: 0o755},
+		tar.Header{Name: "src/", Typeflag: tar.TypeDir, Mode: 0o750, ModTime: when},
+		tar.Header{Name: "src/main.js", Typeflag: tar.TypeReg, Mode: 0o640, Size: 3, ModTime: when},
+		tar.Header{Name: "out", Typeflag: tar.TypeSymlink, Linkname: filepath.Join(outside, "f")},
+		tar.Header{Name: "was-a-link", Typeflag: tar.TypeReg, Mode: 0o600, Size: 1},
+	), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name string
+		mode fs.FileMode
+	}{{"src", fs.ModeDir | 0o750}, {"src/main.js", 0o640}, {"was-a-link", 0o600}} {
+		info, err := os.Lstat(filepath.Join(dir, c.name))
+		if err != nil || info.Mode() != c.mode {
+			t.Errorf("%s: %v %v, want %v", c.name, info.Mode(), err, c.mode)
+		} else if c.name != "was-a-link" && !info.ModTime().Equal(when) {
+			t.Errorf("%s: the time %v, want %v", c.name, info.ModTime(), when)
+		}
+	}
+	if link, err := os.Readlink(filepath.Join(dir, "out")); err != nil || link != filepath.Join(outside, "f") {
+		t.Errorf("the link: %q %v", link, err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(outside, "f")); string(b) != "kept" {
+		t.Errorf("a link of the folder was written through: %q", b)
+	}
+	for _, h := range []tar.Header{
+		{Name: "../escape", Typeflag: tar.TypeReg, Mode: 0o644},
+		{Name: "/etc/escape", Typeflag: tar.TypeReg, Mode: 0o644},
+		{Name: "out/escape", Typeflag: tar.TypeReg, Mode: 0o644},
+		{Name: "src", Typeflag: tar.TypeReg, Mode: 0o644},
+		{Name: "fifo", Typeflag: tar.TypeFifo, Mode: 0o644},
+	} {
+		if err := copyTree(tarOf(h), dir); err == nil {
+			t.Errorf("%s was copied", h.Name)
+		}
+	}
+	if entries, _ := os.ReadDir(outside); len(entries) != 1 {
+		t.Errorf("the copy wrote outside its folder: %v", entries)
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "fifo")); err == nil {
+		t.Error("a fifo was copied")
 	}
 }
 

@@ -90,12 +90,14 @@ const nestWait = 2 * 60
 // daemon and its containerd and starts the daemon again, so no process keeps a
 // registry's token, writes the pulls' results to /run/qory/app/pulled, and waits for the
 // --hold file. It then drops every capability, becomes the agent's user and executes the
-// launch, as with --no-daemon, but with the agent's docker configuration. Three
+// launch, as with --no-daemon, but with the agent's docker configuration. Four
 // more forms serve the host's docker exec into that container, each the whole argument
 // list: --wait file prints the file once it exists; --dial host:port returns once a
-// connection to that address opens; and --pull image, once per image, pulls each
-// through the daemon that runs and prints the results as --wait prints the pulls'. Each
-// of the three exits 0 on success.
+// connection to that address opens; --pull image, once per image, pulls each
+// through the daemon that runs and prints the results as --wait prints the pulls'; and
+// --copy folder writes the tar on its standard input into that folder, which exists:
+// folders, files and links, each link as a link, and nothing outside the folder. Each
+// of the four exits 0 on success.
 //
 // Experimental: see contracts/forager/v1/README.md §The wall.
 func Nest(args []string) error {
@@ -123,6 +125,8 @@ func Nest(args []string) error {
 		return nestDial(n.dial)
 	case n.pullOnly:
 		return nestPullNow(n.pull)
+	case n.copy != "":
+		return nestCopy(n.copy)
 	case !n.daemon || n.hold != "":
 		return nest(n, nil)
 	}
@@ -164,14 +168,14 @@ type nestArgs struct {
 	// hold, own and pull are the app container's: see [Nest].
 	hold, own string
 	pull      []string
-	// wait and dial are two forms of the host's docker exec; pullOnly is the third, with
-	// the images in pull.
-	wait, dial string
-	pullOnly   bool
+	// wait, dial and copy are three forms of the host's docker exec; pullOnly is the
+	// fourth, with the images in pull.
+	wait, dial, copy string
+	pullOnly         bool
 }
 
 // errNestArgs is the error of arguments Nest does not take.
-var errNestArgs = errors.New("nest: want --dir folder or --no-daemon, then --user uid:gid -- command [args]; --user uid:gid --hold file --own dir [--pull image]... -- command [args]; --wait file; --dial host:port; or --pull image [--pull image]...")
+var errNestArgs = errors.New("nest: want --dir folder or --no-daemon, then --user uid:gid -- command [args]; --user uid:gid --hold file --own dir [--pull image]... -- command [args]; --wait file; --dial host:port; --copy folder; or --pull image [--pull image]...")
 
 // parseNest reads Nest's arguments.
 func parseNest(args []string) (nestArgs, error) {
@@ -183,6 +187,13 @@ func parseNest(args []string) (nestArgs, error) {
 			return n, nil
 		case "--dial":
 			n.dial = args[1]
+			return n, nil
+		case "--copy":
+			dir, err := workingFolder(args[1])
+			if err != nil {
+				return nestArgs{}, err
+			}
+			n.copy = dir
 			return n, nil
 		}
 	}

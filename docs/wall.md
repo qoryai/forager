@@ -1438,7 +1438,9 @@ run's image, which must have Docker, between sessions. Steps reach it at
 5. The daemon pulls the other images of `AppSpec.Pull` with the unprivileged mark, as a
    step does: no credential, but one with `steps: read` on a `GET` or `HEAD`. A registry
    that the run has no credential for cannot send the daemon to one that it has.
-6. `docker cp` copies `AppSpec.CopyDir` into `/workspace`, links as links. The app
+6. A `docker exec` of the helper copies `AppSpec.CopyDir` into `/workspace`, links as
+   links. `docker cp` cannot write into a container that runs under `sysbox-runc` when
+   the engine keeps its images in `containerd` (nestybox/sysbox#1017). The app
    changes only this copy.
 7. The app's command starts as the wall's user in `/workspace`.
 8. `StartApp` returns once the port opens on the container's address on the inside

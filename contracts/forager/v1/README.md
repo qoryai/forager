@@ -8470,9 +8470,10 @@ placeholders and `AppSpec.Env`: values from `Run.SetupEnv`, not credentials, ref
    have the mark: they get no credential, but one with `steps: read` on a `GET` or
    `HEAD`. A registry the run has no credential for cannot send the daemon's token
    request to a host the run has one for and get a token of the run's.
-6. The files of `AppSpec.CopyDir` are copied into `/workspace` with `docker cp`, which
-   keeps a link as a link. They are never bound: the app changes only its copy, which
-   goes with the container.
+6. The files of `AppSpec.CopyDir` are copied into `/workspace` as a tar, through a
+   `docker exec` of the helper as the enclosure's root, which keeps a link as a link and
+   writes nothing outside `/workspace`. They are never bound: the app changes only its
+   copy, which goes with the container.
 7. The helper gives `/workspace` to the wall's user, without following a link, and
    starts `AppSpec.Command` as that user there.
 8. A `docker exec` of the helper, as the wall's user, connects to `AppSpec.Port` on the

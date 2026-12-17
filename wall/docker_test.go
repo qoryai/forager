@@ -93,10 +93,13 @@ type recorder struct {
 	setupStopped bool
 	// dirs are the paths the image has, for a docker cp that checks one, each a directory
 	// owned by root of mode 0755, and heads the paths with another first tar header;
-	// copied is the tar of the last docker cp into a container.
+	// copied is the tar of the last command that read one on its standard input, a
+	// docker cp into a container or a docker exec of nest's --copy, and copies are the
+	// tars of all of them, in order.
 	dirs   map[string]bool
 	heads  map[string]tar.Header
 	copied []byte
+	copies [][]byte
 	// rms, when set, are what each docker rm prints, in place of fail and failOut, in
 	// order, the last one again once the others are used: an empty output succeeds, any
 	// other fails with exit status 1.
@@ -154,10 +157,15 @@ func headTar(h tar.Header) []byte {
 	return b.Bytes()
 }
 
-func (r *recorder) input(_ context.Context, argv, env []string, stdin []byte) ([]byte, error) {
+func (r *recorder) input(_ context.Context, argv, env []string, stdin io.Reader) ([]byte, error) {
 	line := words(argv)
 	r.lines, r.envs = append(r.lines, line), append(r.envs, env)
-	r.copied = slices.Clone(stdin)
+	b, err := io.ReadAll(stdin)
+	if err != nil {
+		return nil, err
+	}
+	r.copied = b
+	r.copies = append(r.copies, b)
 	if r.fails(line) {
 		return []byte("Error response from daemon: told to fail"), errors.New("exit status 1")
 	}

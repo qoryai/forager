@@ -1,7 +1,11 @@
 package wall
 
 import (
+	"archive/tar"
+	"bytes"
 	"context"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -36,8 +40,9 @@ func appLaunch() Launch {
 // /etc/group and no other place of this machine; nest's --own, --hold and one --pull per
 // image; the launch is docker start --attach. The pulls' results come from a docker exec
 // as root once docker inspect shows the container running, the later pulls' from a
-// docker exec as root of nest's --pull alone, the copy is docker cp of the folder's content and then the start file, the
-// address comes from docker inspect, and the port's wait is a docker exec as the wall's
+// docker exec as root of nest's --pull alone, the copy is a docker exec as root of nest's
+// --copy with a tar of the folder's content, a link as a link, and then one with the start
+// file alone, the address comes from docker inspect, and the port's wait is a docker exec as the wall's
 // user. A step while the app container may run has qory-app in NO_PROXY and no_proxy;
 // after RemoveApp it has not, and Close does not remove the app container again.
 func TestDockerAppCommandLines(t *testing.T) {
@@ -67,8 +72,35 @@ func TestDockerAppCommandLines(t *testing.T) {
 	if err != nil || len(later) != 1 || later[0] != (AppPull{Image: "example.com/web:3", Error: "403 Forbidden"}) {
 		t.Errorf("PullApp: %+v %v", later, err)
 	}
-	if err := e.CopyApp(ctx, "/work/app/"); err != nil {
+	work := t.TempDir()
+	os.Mkdir(filepath.Join(work, "src"), 0o750)
+	os.WriteFile(filepath.Join(work, "src", "main.js"), []byte("listen()"), 0o640)
+	os.Symlink("/etc/passwd", filepath.Join(work, "out"))
+	if err := e.CopyApp(ctx, work+"/"); err != nil {
 		t.Fatal(err)
+	}
+	if len(rec.copies) != 2 {
+		t.Fatalf("CopyApp sent %d tars, want 2", len(rec.copies))
+	}
+	var entries []string
+	for i, b := range rec.copies {
+		r := tar.NewReader(bytes.NewReader(b))
+		for {
+			h, err := r.Next()
+			if err != nil {
+				break
+			}
+			body, _ := io.ReadAll(r)
+			if h.Typeflag == tar.TypeSymlink {
+				h.Mode = 0 // a link's mode is the system's
+			}
+			entries = append(entries, fmt.Sprintf("%d %s %c %o %d:%d %s %q", i, h.Name, h.Typeflag, h.Mode, h.Uid, h.Gid, h.Linkname, body))
+		}
+	}
+	if want := []string{
+		`0 out 2 0 0:0 /etc/passwd ""`, `0 src/ 5 750 0:0  ""`, `0 src/main.js 0 640 0:0  "listen()"`, `1 start 0 600 0:0  ""`,
+	}; !slices.Equal(entries, want) {
+		t.Errorf("the tars:\n%s\nwant\n%s", strings.Join(entries, "\n"), strings.Join(want, "\n"))
 	}
 	addr, err := e.AppAddr(ctx)
 	if err != nil || addr != "10.89.0.5" {
@@ -197,5 +229,26 @@ func TestDockerRemoveAppKeepsAFailedRemoval(t *testing.T) {
 	}
 	if err := e.RemoveApp(ctx); err != nil || len(e.Kept()) != 0 || e.appUp {
 		t.Errorf("the second removal: %v, kept %v, appUp %v", err, e.Kept(), e.appUp)
+	}
+}
+
+// TestDockerAppCopyStartsNothingAfterAFailure pins CopyApp's order: no start file after
+// a copy of the files that failed, or after a folder that cannot be copied.
+func TestDockerAppCopyStartsNothingAfterAFailure(t *testing.T) {
+	work := t.TempDir()
+	os.WriteFile(filepath.Join(work, "main.js"), nil, 0o644)
+	rec := &recorder{t: t, gateway: "172.30.0.1", local_: true, uid: 1000, fail: "--copy /workspace"}
+	if err := appRun(t, rec).CopyApp(context.Background(), work); err == nil || !strings.Contains(err.Error(), "told to fail") {
+		t.Errorf("a failed copy: %v", err)
+	}
+	if slices.ContainsFunc(rec.lines, func(l string) bool { return strings.Contains(l, "--copy /run/qory/app") }) {
+		t.Error("the start file went after a failed copy")
+	}
+	rec = &recorder{t: t, gateway: "172.30.0.1", local_: true, uid: 1000}
+	if err := appRun(t, rec).CopyApp(context.Background(), filepath.Join(work, "gone")); err == nil {
+		t.Error("a folder that is gone was copied")
+	}
+	if slices.ContainsFunc(rec.lines, func(l string) bool { return strings.Contains(l, "--copy /run/qory/app") }) {
+		t.Error("the start file went after a folder that is gone")
 	}
 }

@@ -1,6 +1,7 @@
 package wall
 
 import (
+	"archive/tar"
 	"context"
 	"encoding/json"
 	"errors"
@@ -82,6 +83,101 @@ func nestPullNow(images []string) error {
 	}
 	os.Stdout.Write(append(b, '\n'))
 	os.Exit(0)
+	return nil
+}
+
+// nestCopy writes the tar on standard input into dir and exits 0: the host's docker exec
+// that copies the app's files in, and then the start file.
+func nestCopy(dir string) error {
+	if err := copyTree(os.Stdin, dir); err != nil {
+		return fmt.Errorf("nest: the copy into %s: %w", accesskey.ShownValue(dir, false), err)
+	}
+	os.Exit(0)
+	return nil
+}
+
+// copyTree writes the tar r into dir, which exists: folders, files and links, with the
+// mode and the time of the tar, owned by whoever runs it. A link is written as a link
+// and never followed out of dir, and no name leads out of it. An entry of another kind
+// is an error, and so is a file or a link in place of a folder that dir holds.
+func copyTree(r io.Reader, dir string) error {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	type dirTime struct {
+		name string
+		t    time.Time
+	}
+	var dirs []dirTime
+	tr := tar.NewReader(r)
+	for {
+		h, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		name := filepath.Clean(filepath.FromSlash(h.Name))
+		if name == "." {
+			continue
+		}
+		mode := fs.FileMode(h.Mode).Perm()
+		info, err := root.Lstat(name)
+		switch {
+		case err != nil && !errors.Is(err, fs.ErrNotExist):
+			return err
+		case err == nil && info.IsDir() && h.Typeflag != tar.TypeDir:
+			return fmt.Errorf("%s is a folder", accesskey.ShownValue(h.Name, true))
+		case err == nil && !info.IsDir():
+			// A file or a link of the folder is replaced, never written through.
+			if err := root.Remove(name); err != nil {
+				return err
+			}
+		}
+		switch h.Typeflag {
+		case tar.TypeDir:
+			if err := root.Mkdir(name, mode); err != nil && !errors.Is(err, fs.ErrExist) {
+				return err
+			}
+			if err := root.Chmod(name, mode); err != nil {
+				return err
+			}
+			dirs = append(dirs, dirTime{name, h.ModTime})
+		case tar.TypeReg:
+			f, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+			if err != nil {
+				return err
+			}
+			_, err = io.Copy(f, tr)
+			if cerr := f.Close(); err == nil {
+				err = cerr
+			}
+			if err != nil {
+				return err
+			}
+			if err := root.Chmod(name, mode); err != nil {
+				return err
+			}
+			if err := root.Chtimes(name, h.ModTime, h.ModTime); err != nil {
+				return err
+			}
+		case tar.TypeSymlink:
+			if err := root.Symlink(h.Linkname, name); err != nil {
+				return err
+			}
+		default:
+			return fmt.Errorf("%s is not a folder, a file or a link", accesskey.ShownValue(h.Name, true))
+		}
+	}
+	// A folder's time changes as entries are written into it.
+	for i := len(dirs) - 1; i >= 0; i-- {
+		if err := root.Chtimes(dirs[i].name, dirs[i].t, dirs[i].t); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 

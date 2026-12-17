@@ -921,8 +921,8 @@ if errors.As(err, &appErr) {
 }
 ```
 
-The container gets `/workspace`, a copy of `CopyDir` made with `docker cp`, and no other
-place of the machine: remove `CopyDir` once `StartApp` returns. Its daemon pulls `Pull`
+The container gets `/workspace`, a copy of `CopyDir` with links kept as links, and no
+other place of the machine: remove `CopyDir` once `StartApp` returns. Its daemon pulls `Pull`
 with the run's credentials before the copy, then starts again; an image the app pulls
 later gets no credential. `Env` is values only, refused as `SetupSpec.Env` is. The app
 listens on all addresses: one on `127.0.0.1` alone ends at `Timeout`.

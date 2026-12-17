@@ -1,10 +1,14 @@
 package wall
 
 import (
+	"archive/tar"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"net"
 	"os"
 	"path/filepath"
@@ -178,22 +182,107 @@ func (e *dockerEnclosure) appPulls(ctx context.Context, argv []string) ([]AppPul
 	return pulls, nil
 }
 
-// CopyApp copies what dir holds into [appWorkspace] of the app container with docker
-// cp, which keeps a link as a link, and then the start file, so nest starts the app's
-// command.
+// CopyApp copies what dir holds into [appWorkspace] of the app container, and then the
+// start file, so nest starts the app's command. Each copy is a tar on the standard input
+// of a docker exec, as the enclosure's root, of nest's --copy, which keeps a link as a
+// link and writes nothing outside its folder. The start file goes only after the files
+// were all copied. docker cp cannot write into a container that runs under sysbox-runc
+// once the engine keeps its images in containerd (nestybox/sysbox#1017).
 func (e *dockerEnclosure) CopyApp(ctx context.Context, dir string) error {
-	if _, err := e.docker(ctx, "cp", filepath.Clean(dir)+string(filepath.Separator)+".", e.app()+":"+appWorkspace); err != nil {
+	pr, pw := io.Pipe()
+	written := make(chan error, 1)
+	go func() {
+		err := writeTree(pw, filepath.Clean(dir))
+		pw.CloseWithError(err)
+		written <- err
+	}()
+	_, err := e.appCopy(ctx, appWorkspace, pr)
+	pr.CloseWithError(errors.New("the copy ended"))
+	if werr := <-written; werr != nil && !errors.Is(werr, io.ErrClosedPipe) {
+		return fmt.Errorf("wall docker: the app's files: %w", accesskey.ShownError(werr))
+	}
+	if err != nil {
 		return err
 	}
-	if err := e.makeTemp(); err != nil {
+	var start bytes.Buffer
+	w := tar.NewWriter(&start)
+	if err := w.WriteHeader(&tar.Header{Name: filepath.Base(appStart), Typeflag: tar.TypeReg, Mode: 0o600, ModTime: time.Now()}); err != nil {
 		return err
 	}
-	start := filepath.Join(e.temp, "app-start")
-	if err := os.WriteFile(start, nil, 0o600); err != nil {
+	if err := w.Close(); err != nil {
 		return err
 	}
-	_, err := e.docker(ctx, "cp", start, e.app()+":"+appStart)
+	_, err = e.appCopy(ctx, filepath.Dir(appStart), &start)
 	return err
+}
+
+// appCopy runs nest's --copy into dir of the app container with tree, a tar, on its
+// standard input.
+func (e *dockerEnclosure) appCopy(ctx context.Context, dir string, tree io.Reader) ([]byte, error) {
+	argv := append([]string{e.command(), "exec", "--interactive", "--user", "0:0", e.app(), HelperPath}, e.d.NestArgs...)
+	argv = append(argv, "--copy", dir)
+	out, err := e.sys.input(ctx, argv, e.env, tree)
+	if err != nil {
+		return out, fmt.Errorf("wall docker: docker exec %s: %w: %s", accesskey.ShownValue(dir, false), accesskey.ShownError(err), accesskey.ShownValue(e.withoutLogins(string(bytes.TrimSpace(out))), false))
+	}
+	return out, nil
+}
+
+// writeTree writes what dir holds to w as a tar, as docker cp of dir/. would: folders,
+// files and links, each link as a link, names relative to dir. Any other kind of entry
+// is an error.
+func writeTree(w io.Writer, dir string) error {
+	tw := tar.NewWriter(w)
+	root := dir + string(filepath.Separator) + "."
+	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(root, p)
+		if err != nil || rel == "." {
+			return err
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		var link string
+		switch {
+		case info.Mode().IsDir(), info.Mode().IsRegular():
+		case info.Mode()&fs.ModeSymlink != 0:
+			if link, err = os.Readlink(p); err != nil {
+				return err
+			}
+		default:
+			return fmt.Errorf("%s is not a folder, a file or a link", accesskey.ShownValue(rel, true))
+		}
+		h, err := tar.FileInfoHeader(info, link)
+		if err != nil {
+			return err
+		}
+		h.Name = filepath.ToSlash(rel)
+		if info.IsDir() {
+			h.Name += "/"
+		}
+		h.Uid, h.Gid, h.Uname, h.Gname = 0, 0, "", ""
+		if err := tw.WriteHeader(h); err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() {
+			return nil
+		}
+		f, err := os.Open(p)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		_, err = io.Copy(tw, f)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	return tw.Close()
 }
 
 // AppAddr is the app container's IPv4 address on the inside network, read with docker
