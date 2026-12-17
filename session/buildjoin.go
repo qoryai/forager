@@ -197,6 +197,8 @@ func (r *Run) SwitchImage(ctx context.Context, ref string) (img Image, err error
 		return Image{}, fmt.Errorf("Open a new run to switch to another image: the run switched to %s, and switches once.", r.imageShown())
 	case r.setupUp != nil:
 		return Image{}, errors.New("Call RemoveSetup before the switch: the setup container runs in the wall of the opening image.")
+	case r.appUp != nil:
+		return Image{}, errors.New("Call RemoveApp before the switch: the app container runs in the wall of the opening image.")
 	case r.wallFailed.Load():
 		// A wall with no Unwrap keeps the build session's container until the wall is
 		// removed, which the switch does; a removal that failed is another matter.

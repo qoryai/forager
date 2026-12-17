@@ -70,9 +70,10 @@ const (
 // base into the change's branch), host work that records what a session left in the
 // workspace and checks it (for a repository, a commit of the files the session left
 // uncommitted; qory checks that commit), the command SessionSpec.After runs inside the
-// wall once the runtime exits, a command in a step container of the wall, and the build
+// wall once the runtime exits, a command in a step container of the wall, the build
 // join: the session that builds the run's image, from its join until it exits, with no
-// session number.
+// session number, and the start of the app container, from its creation until its port
+// opens.
 const (
 	StepFetch     = "fetch"
 	StepCompose   = "compose"
@@ -89,6 +90,7 @@ const (
 	StepAfter     = "after"
 	StepContainer = "container"
 	StepBuildJoin = "build_join"
+	StepApp       = "app"
 )
 
 // The states of a write, the state of dev.qory.run.target_write: it began, the system

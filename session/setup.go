@@ -337,13 +337,15 @@ func (r *Run) Setup(ctx context.Context, spec SetupSpec) (err error) {
 		return wall.ContainerKeptError(r.keptError())
 	case r.hostStep != nil:
 		return fmt.Errorf("Exit step %d before the setup: one host step is open at a time.", r.hostStep.n)
+	case r.appUp != nil && !spec.Unprivileged:
+		return errors.New("Call RemoveApp before a setup without Unprivileged: that setup container gets credentials, and the app container runs without.")
 	case len(spec.Commands) == 0:
 		return errors.New("Give the setup at least one command.")
 	}
 	if err := checkSetupCommands(spec.Commands); err != nil {
 		return err
 	}
-	env, err := r.setupEnv(spec.Env, spec.Unprivileged)
+	env, err := r.setupEnv(spec.Env, spec.Unprivileged, "setup")
 	if err != nil {
 		return err
 	}
@@ -709,16 +711,16 @@ func (r *Run) removeSetupContainer(ctx context.Context, name string) error {
 }
 
 // setupEnv is the part of the setup container's environment that comes after the
-// wall's variables: QORY_RUN_API for a run with a control plane, unless unprivileged
-// is true, the run's placeholders,
+// wall's variables, and of the app container's, who: QORY_RUN_API for a run with a
+// control plane, unless unprivileged is true, the run's placeholders,
 // then env, which [checkSetupEnv] checks first, without the access key's variables and
 // QORY_RUN_KEY. A
 // value is refused when it contains, in a form the run's masker replaces, the password
 // of one of the run's forwarders or of OpenSpec.EngineProxy: the run's masker gets the
 // engine proxy's password only in the image step, which comes after this check. A value
 // that contains a value of OpenSpec.Masker or a server's variable value is not refused.
-func (r *Run) setupEnv(env []string, unprivileged bool) ([]string, error) {
-	if err := checkSetupEnv(env, r.answer.Placeholders, r.reserved); err != nil {
+func (r *Run) setupEnv(env []string, unprivileged bool, who string) ([]string, error) {
+	if err := checkSetupEnv(env, r.answer.Placeholders, r.reserved, who); err != nil {
 		return nil, err
 	}
 	kept := accesskey.WithoutVariables(env)
@@ -729,7 +731,7 @@ func (r *Run) setupEnv(env []string, unprivileged bool) ([]string, error) {
 	for _, kv := range kept {
 		name, value, _ := strings.Cut(kv, "=")
 		if r.passwords.Replace(value) != value || engine.Replace(value) != value {
-			return nil, fmt.Errorf("Leave the host proxy's URL out of the setup's variables: %s contains its password, which the setup container never gets.", accesskey.ShownName(name, false))
+			return nil, fmt.Errorf("Leave the host proxy's URL out of the %s's variables: %s contains its password, which the %s container never gets.", who, accesskey.ShownName(name, false), who)
 		}
 	}
 	var runAPI []string
@@ -739,8 +741,8 @@ func (r *Run) setupEnv(env []string, unprivileged bool) ([]string, error) {
 	return slices.Concat(runAPI, placeholders(r.answer.Placeholders, keyed{}), kept), nil
 }
 
-// checkSetupEnv refuses a setup variable of env by the rules that hold for every
-// session of a walled run, each text starting with the fix. A QORY_ name, in any case,
+// checkSetupEnv refuses a variable of env of who, the setup or the app, by the rules
+// that hold for every session of a walled run, each text starting with the fix. A QORY_ name, in any case,
 // is [refusal.VariableReserved], QORY_RUN_ID, QORY_SESSION and QORY_RUN_SOCKET among
 // them; only QORY_RUN_SYSTEM and QORY_RUN_REPOSITORIES, the server's names a setup
 // command may use, are not refused. A name of reserved, the names the machine's
@@ -751,7 +753,7 @@ func (r *Run) setupEnv(env []string, unprivileged bool) ([]string, error) {
 // the fix of removing it, as the agent gets the credential from the gateway. The deny
 // entries of a session, Variables.Deny and the runtime's denies, apply in
 // [Run.SetupEnv].
-func checkSetupEnv(env, placeholders, reserved []string) error {
+func checkSetupEnv(env, placeholders, reserved []string, who string) error {
 	checked := names(withoutNames(env, []string{envRunSystem, envRunRepositories}))
 	slices.Sort(checked)
 	checked = slices.Compact(checked)
@@ -770,9 +772,9 @@ func checkSetupEnv(env, placeholders, reserved []string) error {
 	leave := func(code string, names []string, one, many string) error {
 		r := refusal.New(code, names, "")
 		if len(names) == 1 {
-			r.Text = "Leave " + names[0] + " out of the setup's variables: " + one + "."
+			r.Text = "Leave " + names[0] + " out of the " + who + "'s variables: " + one + "."
 		} else {
-			r.Text = "Leave these out of the setup's variables, " + many + ": " + orList(names, ", ", " and ") + "."
+			r.Text = "Leave these out of the " + who + "'s variables, " + many + ": " + orList(names, ", ", " and ") + "."
 		}
 		return r
 	}
@@ -796,13 +798,13 @@ func checkSetupEnv(env, placeholders, reserved []string) error {
 	for _, name := range checked {
 		is := func(c string) bool { return strings.EqualFold(c, name) }
 		if slices.ContainsFunc(builtin.ForgeTokens, is) {
-			return fmt.Errorf("Remove %s from the setup's variables: the gateway gives the agent its forge token.\nWithout a run key, define the token under gateway.credentials in forager.yaml.", accesskey.ShownName(name, false))
+			return fmt.Errorf("Remove %s from the %s's variables: the gateway gives the agent its forge token.\nWithout a run key, define the token under gateway.credentials in forager.yaml.", accesskey.ShownName(name, false), who)
 		}
 		if slices.ContainsFunc(builtin.ModelKeys, is) {
-			return fmt.Errorf("Remove %s from the setup's variables: the gateway gives the agent its model key.\nWithout a run key, define the key under gateway.credentials in forager.yaml.", accesskey.ShownName(name, false))
+			return fmt.Errorf("Remove %s from the %s's variables: the gateway gives the agent its model key.\nWithout a run key, define the key under gateway.credentials in forager.yaml.", accesskey.ShownName(name, false), who)
 		}
 		if deny.Matches(name) {
-			return fmt.Errorf("Leave %s out of the setup's variables: denied-variables.json lists it.", accesskey.ShownName(name, false))
+			return fmt.Errorf("Leave %s out of the %s's variables: denied-variables.json lists it.", accesskey.ShownName(name, false), who)
 		}
 	}
 	return nil
