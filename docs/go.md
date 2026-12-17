@@ -768,9 +768,9 @@ In a run with `HarnessHidden`, set `HarnessHome` to the harness's home when the 
 can read it, such as through `Mounts`. `RunStep` then reads the home's files before the
 step, as a join does, and masks their text in the step's lines, `Output` and error,
 after the run's secrets. When the home fails the join's checks, such as a link in it,
-`RunStep` returns the join's error and starts no step.
-`RunStep` refuses a `HarnessHome` that is not an absolute path, also without
-`HarnessHidden`.
+`RunStep` returns the error that `Join` returns for that home, with "step" in place of
+"session", and starts no step. `RunStep` refuses a `HarnessHome` that is not an
+absolute path, also without `HarnessHidden`.
 
 Before a step starts, `RunStep` adds up the disk space that the files in the step's
 writable places take, `Dir` and each writable mount: the baseline. Every 2 seconds while

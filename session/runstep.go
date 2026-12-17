@@ -85,7 +85,7 @@ type StepSpec struct {
 	// absolute path, as in SessionSpec.HarnessHome; empty means none. In a run with
 	// OpenSpec.HarnessHidden, RunStep reads its files before the step, as a join does,
 	// and masks their text in the step's lines, Output and error, after the run's
-	// masker. Without HarnessHidden nothing is masked. A path that is not absolute is
+	// secrets. Without HarnessHidden nothing is masked. A path that is not absolute is
 	// refused either way. RunStep does not bind it: list it in Mounts for the step.
 	HarnessHome string
 }
@@ -109,8 +109,8 @@ type StepResult struct {
 	// OOMKilled is true when the engine ended the command at the memory limit.
 	OOMKilled bool
 	// Output is the first 1 MiB of the command's standard output and standard error,
-	// in the order they arrived, after the run's masker replaced the run's secrets in
-	// them, and a hidden harness's text, StepSpec.HarnessHome. The step's log lines have
+	// in the order they arrived, with the run's secrets masked and, in a run with a
+	// hidden harness, the text of StepSpec.HarnessHome's files. The step's log lines have
 	// all of it.
 	Output []byte
 	// OutputCut is true when the command wrote more than Output has.
@@ -192,10 +192,7 @@ func (r *Run) RunStep(ctx context.Context, spec StepSpec) (res *StepResult, err 
 	// then, and for a harness not hidden.
 	var hidden *mask.Harness
 	defer func() {
-		err = maskError(r.masker, err)
-		if hidden != nil {
-			err = maskErrorBy(hidden.Replace, err)
-		}
+		err = maskErrorBy(texts{secrets: r.masker, harness: hidden}.replace, err)
 	}()
 	if r.open.Wall == nil {
 		return nil, errors.New("Open the run with a wall to run a step: a step runs in a container of the run's image.")
@@ -271,7 +268,7 @@ func (r *Run) RunStep(ctx context.Context, spec StepSpec) (res *StepResult, err 
 	// A run whose harness is hidden masks the text of the harness's files, as they are
 	// at this point, in what the step reports, as a join does.
 	if r.open.HarnessHidden && spec.HarnessHome != "" {
-		if hidden, err = readHarness(spec.HarnessHome, r.open.Report); err != nil {
+		if hidden, err = readHarness(spec.HarnessHome, "step", r.open.Report); err != nil {
 			return nil, err
 		}
 	}
@@ -457,7 +454,7 @@ func (r *Run) checkStep(spec StepSpec) error {
 		return fmt.Errorf("Leave Image empty: a step runs in the run's image %s alone.", accesskey.ShownName(r.imageShown(), false))
 	}
 	if err := checkHarnessHome(spec.HarnessHome); err != nil {
-		return err
+		return fmt.Errorf("Set the step's HarnessHome to an absolute path: %w.", err)
 	}
 	return r.stepRuntime()
 }
@@ -544,13 +541,13 @@ func (r *Run) keptError() error {
 }
 
 // stepFailure writes err's failure line as a line of the step on stderr, with the run's
-// secrets and then, when hidden is not nil, its text replaced.
+// secrets and then, when hidden is not nil, the harness's text replaced.
 func (r *Run) stepFailure(step int, err error, hidden *mask.Harness) {
 	if hidden == nil {
 		r.writeLog("stderr", 0, step, failureLine(err))
 		return
 	}
-	r.writeMasked("stderr", 0, step, []byte(hidden.Replace(r.masker.Replace(string(failureLine(err))))))
+	r.writeMasked("stderr", 0, step, []byte(texts{r.masker, hidden}.replace(string(failureLine(err)))))
 }
 
 // stepLines is what writes one stream of the step's output: through the run's masker,

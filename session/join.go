@@ -742,7 +742,7 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 	// A run whose harness is hidden masks the text of the harness's files, as they are
 	// at this point, in what the session reports.
 	if r.open.HarnessHidden && spec.HarnessHome != "" {
-		if hidden, err = readHarness(spec.HarnessHome, r.open.Report); err != nil {
+		if hidden, err = readHarness(spec.HarnessHome, "session", r.open.Report); err != nil {
 			return fail(err)
 		}
 	}

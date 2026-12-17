@@ -36,11 +36,12 @@ func harnessLinkText(rel string) string {
 // out of it, or to nothing. A file that contains a zero byte is binary: it is skipped,
 // and report gets a line for it. An error means as well that the home, one of its
 // directories or one of its files cannot be read, that a file changed between the walk
-// and its read, or that the home is over a limit; its text starts with the fix.
-func readHarness(home string, report func(string)) (*mask.Harness, error) {
+// and its read, or that the home is over a limit; its text starts with the fix. who
+// is the reader of the home in that fix: "session" for a join, "step" for a step.
+func readHarness(home, who string, report func(string)) (*mask.Harness, error) {
 	root, err := os.OpenRoot(home)
 	if err != nil {
-		return nil, fmt.Errorf("give the session a harness home it can read: the run masks the harness's text, and reading the home failed: %w", accesskey.ShownError(err))
+		return nil, fmt.Errorf("give the %s a harness home it can read: the run masks the harness's text, and reading the home failed: %w", who, accesskey.ShownError(err))
 	}
 	defer root.Close()
 	var files []mask.HarnessFile
@@ -49,7 +50,7 @@ func readHarness(home string, report func(string)) (*mask.Harness, error) {
 		shown := accesskey.ShownValue(rel, false)
 		switch {
 		case err != nil && rel == ".":
-			return fmt.Errorf("give the session a harness home it can read: the run masks the harness's text, and reading the home failed: %w", accesskey.ShownError(err))
+			return fmt.Errorf("give the %s a harness home it can read: the run masks the harness's text, and reading the home failed: %w", who, accesskey.ShownError(err))
 		case err != nil:
 			return fmt.Errorf("make each directory of the harness home readable: reading %s failed: %w", shown, accesskey.ShownError(err))
 		case d.Type()&fs.ModeSymlink != 0:

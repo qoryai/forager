@@ -422,7 +422,7 @@ func TestRunStepRefuses(t *testing.T) {
 		{session.StepSpec{Name: "x"}, "Give the step a command"},
 		{session.StepSpec{Name: "x", Command: []string{"true"}, Timeout: -time.Second}, "Give the step a time limit of 0 or more"},
 		{session.StepSpec{Name: "x", Command: []string{"true"}, Image: "example.com/other:1"}, "Leave Image empty: a step runs in the run's image"},
-		{session.StepSpec{Name: "x", Command: []string{"true"}, HarnessHome: "harness/home"}, "the harness home"},
+		{session.StepSpec{Name: "x", Command: []string{"true"}, HarnessHome: "harness/home"}, "Set the step's HarnessHome to an absolute path: "},
 	} {
 		c.spec.Dir = sp.Dir
 		if _, err := r.RunStep(ctx, c.spec); err == nil || !strings.HasPrefix(err.Error(), c.want) {
@@ -1242,11 +1242,12 @@ func openHarnessStepRun(t *testing.T, w wall.Wall, hidden bool) (runSpec, *sessi
 	return sp, r
 }
 
-// harnessStep runs a step that prints the implement skill, the plan and a last line
-// from home, and returns its Output and its run.log chunks, joined.
+// harnessStep runs a step that prints the implement skill on stdout, the plan on
+// stderr and a last line, from home, and returns its Output and its run.log chunks,
+// joined.
 func harnessStep(t *testing.T, r *session.Run, dir, home string) (string, string) {
 	t.Helper()
-	script := `cat "$1/skills/implement/SKILL.md" "$1/skills/implement/plan.md"; echo the step ends`
+	script := `cat "$1/skills/implement/SKILL.md"; cat "$1/skills/implement/plan.md" >&2; echo the step ends`
 	res, err := r.RunStep(context.Background(), session.StepSpec{Name: "resolve", Command: []string{"/bin/sh", "-c", script, "sh", home}, Dir: dir, HarnessHome: home})
 	if err != nil {
 		t.Fatal(err)
@@ -1263,8 +1264,8 @@ func harnessStep(t *testing.T, r *session.Run, dir, home string) (string, string
 
 // TestRunStepMasksAHiddenHarness pins a step in a run whose harness is hidden: its
 // Output and its run.log chunks have [harness text: <path>] in place of the harness's
-// lines, the plan at the end of the stream included, and the step's other lines as
-// they are.
+// lines, and the step's last line, which the harness writer keeps back until the
+// stream ends, as it is.
 func TestRunStepMasksAHiddenHarness(t *testing.T) {
 	w := newStepWall(t)
 	w.exit = wall.StepExit{Started: true}
@@ -1291,13 +1292,13 @@ func TestAStepWithAHiddenHarnessWhoseWrapFails(t *testing.T) {
 	w := newStepWall(t)
 	w.wrapErr = errors.New(implementSkill)
 	sp, r := openHarnessStepRun(t, w, true)
-	_, err := r.RunStep(context.Background(), session.StepSpec{Name: "resolve", Command: []string{"true"}, Dir: sp.Dir, HarnessHome: harnessHome(t)})
+	res, err := r.RunStep(context.Background(), session.StepSpec{Name: "resolve", Command: []string{"true"}, Dir: sp.Dir, HarnessHome: harnessHome(t)})
 	if err == nil {
 		t.Fatal("RunStep: no error")
 	}
 	var stderr strings.Builder
 	for _, e := range ofType(events(t, &session.Result{Dir: r.Dir()}), event.RunLog) {
-		if d := data(e); d["step"] == float64(1) && d["stream"] == "stderr" {
+		if d := data(e); d["step"] == float64(res.Step) && d["stream"] == "stderr" {
 			b, _ := base64.StdEncoding.DecodeString(d["bytes"].(string))
 			stderr.Write(b)
 		}
@@ -1339,13 +1340,13 @@ func TestRunStepShowsAHarnessNotHidden(t *testing.T) {
 }
 
 // TestRunStepRefusesAHarnessItCannotRead pins a hidden harness whose home cannot be
-// read: RunStep returns the join's error and starts no step container.
+// read: RunStep returns the error of the read and starts no step container.
 func TestRunStepRefusesAHarnessItCannotRead(t *testing.T) {
 	w := newStepWall(t)
 	sp, r := openHarnessStepRun(t, w, true)
 	home := filepath.Join(t.TempDir(), "missing")
 	_, err := r.RunStep(context.Background(), session.StepSpec{Name: "resolve", Command: []string{"true"}, Dir: sp.Dir, HarnessHome: home})
-	if err == nil || !strings.HasPrefix(err.Error(), "give the session a harness home it can read") {
+	if err == nil || !strings.HasPrefix(err.Error(), "give the step a harness home it can read") {
 		t.Errorf("RunStep: %v", err)
 	}
 	if w.started() != 0 {
