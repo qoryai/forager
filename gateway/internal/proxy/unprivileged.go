@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 
@@ -59,6 +60,41 @@ func stepRead(r *http.Request) bool {
 	return true
 }
 
+// pullOnly reports whether a request of an unprivileged connection with rawQuery may get
+// a credential with [Credential.StepRead]. A registry's token request is a GET whose
+// query asks for scopes, such as scope=repository:app:pull; a token that can push, or
+// a refresh token (offline_token), must never reach a step. So a query with a scope
+// parameter (a name that starts with "scope", case ignored, such as scope[]) passes
+// only when each of its values is one or more scopes separated by spaces, each a pull
+// of one repository; a query with offline_token never passes. Any other query passes.
+func pullOnly(rawQuery string) bool {
+	// httputil.ReverseProxy sends upstream only the pairs that url.ParseQuery reads,
+	// so the pairs it cannot read never reach the host.
+	q, _ := url.ParseQuery(rawQuery)
+	for name, values := range q {
+		name = strings.ToLower(name)
+		if strings.HasPrefix(name, "offline_token") {
+			return false
+		}
+		if !strings.HasPrefix(name, "scope") {
+			continue
+		}
+		for _, v := range values {
+			scopes := strings.Fields(v)
+			if len(scopes) == 0 {
+				return false
+			}
+			for _, s := range scopes {
+				parts := strings.Split(s, ":")
+				if len(parts) != 3 || parts[0] != "repository" || parts[1] == "" || parts[2] != "pull" {
+					return false
+				}
+			}
+		}
+	}
+	return true
+}
+
 // stepWrite reports whether r of an unprivileged connection is one the proxy refuses
 // with [StepReadRule]: a credential of its host, of any path, has [Credential.StepRead],
 // and [stepRead] reports false for r, for its method or a method-override header.
@@ -81,7 +117,8 @@ func hasHeader(h http.Header, name string) bool {
 // unprivileged is a connection that opened with link.UnprivilegedPreamble: from a step
 // container or a setup container started with Unprivileged. The proxy's server finds it
 // by its type, [unprivilegedContext]. Its requests get only credentials with
-// [Credential.StepRead], and those only on an exact GET or HEAD.
+// [Credential.StepRead], and those only on an exact GET or HEAD whose query [pullOnly]
+// lets through.
 type unprivileged struct{ net.Conn }
 
 // unprivilegedKey marks the context of a request that came on an [unprivileged]
@@ -107,7 +144,8 @@ func isUnprivileged(ctx context.Context) bool {
 // ServeUnprivileged hands c to a proxy [New] made as [Proxy.ServeConn] does, as a
 // connection that opened with link.UnprivilegedPreamble: the run's allow list and the
 // record apply to its requests, the proxy sets no credential on them but one with
-// [Credential.StepRead] on an exact GET or HEAD ([stepRead]), returns 403 for any other
+// [Credential.StepRead] on an exact GET or HEAD ([stepRead]) whose query asks for no
+// scope but a repository's pull ([pullOnly]), returns 403 for any other
 // method, and for a method-override header, to such a credential's hosts, sends none of
 // them to a tool and returns 403 for each run API request.
 func (p *Proxy) ServeUnprivileged(c net.Conn) { p.ServeConn(&unprivileged{Conn: c}) }

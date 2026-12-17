@@ -2613,6 +2613,12 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Security
 
+- A step's `GET` or `HEAD` to a host of a credential with `steps: "read"` gets the
+  credential only when each scope in its query is a pull of one repository, such as
+  `scope=repository:app:pull`. Before this change a step could ask a registry's token
+  endpoint for a push scope, or an `offline_token`, and get a token that can push. A
+  request with another scope or with `offline_token` now passes with no credential,
+  and the registry answers `401`. A query without a scope parameter is unchanged.
 - The proxy denies a request whose path has a segment that is `.`, `..` or empty
   before its first `;` or `%3B`, such as `/allowed/..;/secret`, with
   `wall:ambiguous-path` and a `403`, in either mode, and sets no credential on it. A
