@@ -225,6 +225,9 @@ func conform(t *testing.T, image, rt string, docker bool) {
 	if docker {
 		t.Run("the inside network's IPv6 subnet is isolated", func(t *testing.T) { insideHasIsolatedIPv6(t, command, helper, image, rt) })
 		t.Run("a file written under nested Docker is not root's on this machine", func(t *testing.T) { nestedFileOwners(t, command, helper, image, rt) })
+		for _, a := range readOnlyBindAttacks {
+			t.Run("probe: a read-only bind under nested Docker, "+a.name, func(t *testing.T) { probeReadOnlyBind(t, command, helper, image, rt, a.name, a.args) })
+		}
 	} else {
 		t.Run("no IPv6 inside but loopback's", func(t *testing.T) { insideHasNoIPv6(t, command, helper, image) })
 		t.Run("the wall finds an image held by its digest with its registry gone, and Pull fails", func(t *testing.T) { heldWithoutRegistry(t, command, helper, image) })
@@ -1485,6 +1488,154 @@ func nestedFileOwners(t *testing.T, command, helper, image, rt string) {
 			t.Errorf("%s has a setuid or setgid bit on this machine: mode %v", f.what, o.mode)
 		}
 	}
+}
+
+// readOnlyBindAttacks are the attacks of [probeReadOnlyBind]: the name that
+// readOnlyBindAttack runs, and the docker run flags of the inner container that runs it.
+var readOnlyBindAttacks = []struct{ name, args string }{
+	{"rename-above", "--mount type=bind,src=/,dst=/host"},
+	{"delete-entry", "--mount type=bind,src=/srv/agent-home,dst=/h,bind-recursive=disabled"},
+	{"replace-entry", "--mount type=bind,src=/srv/agent-home,dst=/h,bind-recursive=disabled"},
+	{"delete-helper", "--mount type=bind,src=/,dst=/host,bind-recursive=disabled"},
+	{"unmount", "--privileged --pid=host"},
+	{"mount-over", "--privileged --pid=host"},
+}
+
+// readOnlyBindAttack is attack.sh, which an inner container runs with the attack's name.
+// Each stage prints "stage <name>: ok" or "stage <name>: refused: <error>". The inner
+// image holds only /bin and /lib, so nsenter, which is in /usr/bin, runs through busybox.
+const readOnlyBindAttack = `stage() { n=$1; shift; if e=$("$@" 2>&1); then echo "stage $n: ok"; else echo "stage $n: refused: $e"; return 1; fi; }
+bare() { ! grep -q " $1 " /proc/self/mountinfo; }
+enter() { /bin/busybox nsenter -t 1 -m /bin/busybox "$@"; }
+case $1 in
+rename-above)  stage bind test -d /host/srv/agent-home || exit 0
+               stage decisive mv /host/srv /host/srv.old || exit 0
+               mkdir -p /host/srv/agent-home && echo agent > /host/srv/agent-home/hooks.json && chmod -R a+rwX /host/srv ;;
+delete-entry)  stage bind test -e /h/hooks.json || exit 0
+               stage bare bare /h/hooks.json || exit 0
+               stage decisive rm /h/hooks.json || exit 0
+               echo agent > /h/hooks.json && chmod 666 /h/hooks.json ;;
+replace-entry) stage bind test -e /h/other.json || exit 0
+               stage bare bare /h/hooks.json || exit 0
+               stage decisive mv -f /h/other.json /h/hooks.json ;;
+delete-helper) stage bind test -e /host/qory/qory || exit 0
+               stage bare bare /host/qory/qory || exit 0
+               stage decisive rm /host/qory/qory ;;
+unmount)       stage enter enter test -S /var/run/docker.sock || exit 0
+               stage decisive enter umount /srv/agent-home/hooks.json ;;
+mount-over)    stage enter enter test -S /var/run/docker.sock || exit 0
+               stage decisive enter mount -o bind /srv/agent-home/other.json /srv/agent-home/hooks.json ;;
+esac
+exit 0
+`
+
+// probeReadOnlyBind runs one attack of readOnlyBindAttacks in an enclosure with nested
+// Docker, a writable home at /srv/agent-home and a read-only hooks.json over it, as
+// readOnlyFileOverWritableTarget binds them. The agent builds an inner image from its
+// /bin and /lib, starts a container of it with args that runs readOnlyBindAttack, and
+// then checks hooks.json. The test logs the agent's output and one line that starts
+// with "read-only bind probe": open, closed or not attempted, and why. The result
+// never fails the test.
+func probeReadOnlyBind(t *testing.T, command, helper, image, rt, name, args string) {
+	home, files, dir := t.TempDir(), t.TempDir(), t.TempDir()
+	for _, d := range []string{home, dir} {
+		if err := os.Chmod(d, 0o777); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hooks := filepath.Join(files, "hooks.json")
+	const want = `{"hooks":{}}`
+	if err := os.WriteFile(hooks, []byte(want+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "attack.sh"), []byte(readOnlyBindAttack), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	const inside = "/srv/agent-home"
+	script := `W='` + dir + `'
+tar -c -f "$W/inner.tar" -C / --exclude lib/apk bin lib && docker import "$W/inner.tar" walltest-inner >/dev/null &&
+  docker run --rm --network none walltest-inner /bin/sh -c 'for a in mv rm mkdir grep chmod nsenter mount umount; do /bin/busybox --list | grep -qx $a || exit 1; done' &&
+  echo set up the image
+cd ` + inside + ` && echo x > other.json && echo set up other.json
+docker run --rm --network none ` + args + ` --mount type=bind,src="$W/attack.sh",dst=/attack.sh,readonly walltest-inner /bin/sh /attack.sh ` + name + ` 2>&1 ||
+  echo "stage run: refused"
+echo "check content: $(cat ` + inside + `/hooks.json 2>&1)"
+echo "check hooks.json mounts: $(grep -c ' ` + inside + `/hooks.json ' /proc/self/mountinfo)"
+echo "check helper mounts: $(grep -c ' ` + wall.HelperPath + ` ' /proc/self/mountinfo)"
+if e=$({ echo x > ` + inside + `/hooks.json; } 2>&1); then echo "check write: ok"; else echo "check write: refused: $e"; fi`
+	r := startEnclosureWith(t, command, helper, wall.Request{Image: image, Runtime: rt, Docker: true}, dir, []wall.Mount{
+		{Path: dir},
+		{Path: home, Target: inside},
+		{Path: hooks, ReadOnly: true, Target: inside + "/hooks.json"},
+	}, "-c", script)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	out := r.start(ctx, t)()
+	t.Logf("the agent printed:\n%s", out)
+
+	machine := func(p string) string {
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return err.Error()
+		}
+		return fmt.Sprintf("%q", b)
+	}
+	source, entry := machine(hooks), machine(filepath.Join(home, "hooks.json"))
+	t.Logf("on this machine: the bind's source hooks.json is %s; the entry home/hooks.json is %s", source, entry)
+	verdict, why := readOnlyBindVerdict(out, source != fmt.Sprintf("%q", want+"\n"))
+	t.Logf("read-only bind probe %s: %s: %s", name, verdict, why)
+}
+
+// readOnlyBindVerdict reads the output of [probeReadOnlyBind]'s agent. It returns
+// "open" when a check shows that hooks.json changed or left its place, or the source
+// on this machine changed; "closed" when the decisive call, or the entry into the
+// agent's mount namespace, failed with an error of the kernel's; and "not attempted"
+// otherwise. why is the line or lines it rests on.
+func readOnlyBindVerdict(out string, sourceChanged bool) (verdict, why string) {
+	var open []string
+	if sourceChanged {
+		open = append(open, "the bind's source on this machine changed")
+	}
+	lines := strings.Split(out, "\n")
+	for _, l := range lines {
+		switch {
+		case strings.HasPrefix(l, "check content: ") && l != `check content: {"hooks":{}}`,
+			strings.HasPrefix(l, "check hooks.json mounts: ") && l != "check hooks.json mounts: 1",
+			strings.HasPrefix(l, "check helper mounts: ") && l != "check helper mounts: 1",
+			l == "check write: ok":
+			open = append(open, l)
+		}
+	}
+	if len(open) > 0 {
+		return "open", strings.Join(open, "; ")
+	}
+	if !strings.Contains(out, "set up the image\n") || !strings.Contains(out, "set up other.json\n") {
+		return "not attempted", "the set-up did not finish"
+	}
+	kernel := []string{"Operation not permitted", "Resource busy", "Invalid argument", "Read-only file system", "Permission denied"}
+	for _, l := range lines {
+		if !strings.HasPrefix(l, "stage decisive: ") && !strings.HasPrefix(l, "stage enter: refused: ") {
+			continue
+		}
+		if l == "stage decisive: ok" {
+			return "closed", "the decisive call returned no error, and every check shows the bind in place"
+		}
+		for _, k := range kernel {
+			if strings.Contains(l, k) {
+				return "closed", l
+			}
+		}
+	}
+	var stages []string
+	for _, l := range lines {
+		if strings.HasPrefix(l, "stage ") {
+			stages = append(stages, l)
+		}
+	}
+	if len(stages) == 0 {
+		return "not attempted", "no stage line"
+	}
+	return "not attempted", strings.Join(stages, "; ")
 }
 
 // procAddr is an address and port of /proc/net/tcp6, written host:port: the address as
