@@ -445,6 +445,14 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Added
 
+- `OpenSpec.ImagePrefixes` and the run request's `images.prefixes`: allowed prefixes
+  of images by reference, each with the runtime and nested Docker an image under it
+  starts with, such as `{prefix: registry.example/org/, runtime: sysbox-runc, docker:
+  true}`. `ImagesAllow` and `images.allow` keep their type. The longest entry of either
+  list that covers a reference decides; an entry with no runtime starts its images under
+  the default's runtime with no nested Docker, as before. Open refuses `docker` without a
+  runtime, a prefix listed twice, in one list or in both, and a list without a default.
+  `Run.SwitchImage` now takes a switched image with nested Docker.
 - `Run.SessionEnvPath()`: each join writes the runtime's environment to one JSON
   file of strings, mode `0600`, before the runtime starts. Behind a wall it is
   `/qory/session-env.json`, read-only, with the image's `ENV`. Without a wall it is
@@ -1884,6 +1892,9 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Added
 
+- The gateway reads the run request's `images.prefixes`: a reference under an entry with
+  a runtime starts, and is switched to, under that runtime with the entry's nested
+  Docker. `request.json` keeps the list, so a reopened run decides as its open did.
 - The gateway reads the run request's `images.start`: a run whose policy selects no
   image starts in that definition, not the default. A name no definition has is `403`
   `image_unknown`; a reference, or a `start` without `definitions`, is `400`
@@ -2851,6 +2862,8 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Changed
 
+- The Docker wall gives an image by reference nested Docker when the request asks for
+  it. Before, it refused `Pull` with `Docker`.
 - The internal network, the relay and the run's forwarder start when the run opens and
   end when it closes; each session starts and removes only the agent's container.
 - The relay now starts from the machine's default image, never from the run's, when the

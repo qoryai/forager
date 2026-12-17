@@ -522,7 +522,8 @@ const beyondLinkSchema = "-beyond-schema-"
 // prefix whose bytes are all in the alphabet, 65 shapes, and an alphabet with a -
 // inside that joins no range, a - first, a range down or a range to -; and, beyond the
 // schema, which the gateway refuses, image_unknown, a link run request whose start
-// image names none of its definitions.
+// image names none of its definitions, and, with no code, one whose images.prefixes
+// entry has docker and no runtime and one whose prefix is in both lists.
 // A fixture whose name contains -beyond-schema- breaks a rule only the gateway checks,
 // or for a descriptor the session, or for key shapes mask.Merge, and passes its schema.
 // The longest schema name the file name starts with is the schema, so
