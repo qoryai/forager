@@ -77,13 +77,39 @@ func TestNestPassesOnTheSignals(t *testing.T) {
 // startProc starts argv as a daemon of nest's would be: exited gets its end.
 func startProc(t *testing.T, argv ...string) *daemonProc {
 	t.Helper()
+	return startProcTo(t, nil, argv...)
+}
+
+// startProcTo is startProc with the process's standard output on stdout.
+func startProcTo(t *testing.T, stdout *os.File, argv ...string) *daemonProc {
+	t.Helper()
 	cmd := exec.Command(argv[0], argv[1:]...)
+	if stdout != nil {
+		cmd.Stdout = stdout
+	}
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
 	d := &daemonProc{cmd: cmd, exited: make(chan error, 1)}
 	go func() { d.exited <- cmd.Wait() }()
 	t.Cleanup(func() { cmd.Process.Kill() })
+	return d
+}
+
+// startIgnoringTerm starts a shell that ignores SIGTERM and returns once its trap is
+// set: a SIGTERM sent before that would end it.
+func startIgnoringTerm(t *testing.T) *daemonProc {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	d := startProcTo(t, w, "sh", "-c", `trap "" TERM; echo ready; while :; do sleep 0.05; done`)
+	w.Close()
+	if line, err := bufio.NewReader(r).ReadString('\n'); line != "ready\n" {
+		t.Fatalf("the shell said %q, %v", line, err)
+	}
 	return d
 }
 
@@ -108,8 +134,8 @@ func TestNestStopsTheDaemon(t *testing.T) {
 	}
 
 	// A dockerd and a containerd that stay until they are killed.
-	d = startProc(t, "sh", "-c", `trap "" TERM; while :; do sleep 0.05; done`)
-	containerd := startProc(t, "sh", "-c", `trap "" TERM; while :; do sleep 0.05; done`)
+	d = startIgnoringTerm(t)
+	containerd := startIgnoringTerm(t)
 	var gone atomic.Bool
 	go func() { <-containerd.exited; gone.Store(true) }()
 	start := time.Now()
