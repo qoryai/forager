@@ -79,8 +79,8 @@ func (e *dockerEnclosure) step() string { return e.base + "-step" }
 // mounts at their paths or their Targets, the working directory, with l.CA the bundle,
 // and the launch's limits; the helper is not mounted, since nothing in the step
 // container runs it. Its environment, through a file, is l.Env, the proxy variables, set
-// to the relay's address with no password, and, with l.CA, the variables that point at
-// the bundle. It has no --rm, so UnwrapStep reads its exit before it removes it, and no
+// to the relay's address with no password, with [AppAlias] in NO_PROXY and no_proxy while
+// the app container may run, and, with l.CA, the variables that point at the bundle. It has no --rm, so UnwrapStep reads its exit before it removes it, and no
 // hook socket. With nested Docker it has no root, no daemon, no store volume and no IPv6
 // sysctl. It pins the engine's built-in seccomp profile. The entrypoint is l.Command.
 // Before anything starts, it refuses an engine on which a step could mount,

@@ -2606,9 +2606,10 @@ of `dev.qory.run.started`, apart from the run's first step, which may start befo
 run opened. `(*session.Run).StartStepAt` and `(*session.Step).ExitAt` write nothing for
 a zero time, a time after the machine's clock, an end before the step's start, or a
 start or an end before the end of a step that ended, such as a join's step inside a
-`copy` step. `reason` is on an `after` or a `container` step alone: `timeout`, cancelled at
-`SessionSpec.AfterTimeout` or the step's time limit, or `out_of_memory`, failed when the
-kernel killed a process of the step's container for lack of memory while the step ran.
+`copy` step. `reason` is on an `after`, a `container` or an `app` step alone: `timeout`,
+cancelled at `SessionSpec.AfterTimeout`, the step's time limit or `AppSpec.Timeout`, or
+`out_of_memory`, failed when the kernel killed a process of the step's container for lack
+of memory while the step ran.
 
 | `kind` | The step |
 |---|---|
@@ -2618,7 +2619,7 @@ kernel killed a process of the step's container for lack of memory while the ste
 | `setup` | a setup command, on the machine or inside the wall |
 | `join` | the join of a session |
 | `build_join` | the build join: the session that builds the run's image, before the switch (§The gateway's link, The build join) |
-| `wall` | the start of a wall, or the start or the removal of a setup container |
+| `wall` | the start of a wall, the start or the removal of a setup container, or the removal of the app container |
 | `build` | a build of an image |
 | `push` | host work that sends the run's commits |
 | `machine` | the start of the machine the run runs on |
@@ -2627,6 +2628,7 @@ kernel killed a process of the step's container for lack of memory while the ste
 | `commit` | host work, outside every session, that records what a session left in the workspace and checks it: for a repository, a commit of the files the session left uncommitted; qory checks that commit |
 | `after` | the command `SessionSpec.After` runs inside the wall once the runtime exits (§The wall, After) |
 | `container` | a command of the caller's in a step container, `Run.RunStep`: a new container of the run's image on the wall's inside network, with the unprivileged mark (§The gateway's link, The unprivileged mark), which gets no credential but one with `steps: "read"` on a `GET` or `HEAD` (§Credentials, Steps and package sources); it runs under the engine's default runtime, and a run whose image sets a container runtime that `wall/step-runtimes.json` does not list, such as `runsc`, runs none |
+| `app` | the start of the app container, `Run.StartApp`, from its creation until its port opens (§The wall, The app container): `succeeded` with `-1` when the port opens, `failed` with the exit status when the app's command exits first, `failed` with `-1` when an image to pull does not pull, `cancelled` with reason `timeout` at `AppSpec.Timeout` |
 
 The steps come after `dev.qory.run.started`, numbered from 1 in the order they start,
 one at a time, apart from one case: a session with no runtime, `bare: true` in its
@@ -2654,7 +2656,9 @@ The caller writes the steps of its host work, `fetch`, `compose`, `build`, `push
 the last join and before the close (`(*session.Run).StartStep`), the image's, `image`
 (`(*session.Run).FetchImage`, §Images), the setup's, `wall` and `setup`
 (`(*session.Run).Setup`, §The wall, Setup), and the removal of the setup container,
-`wall` (`(*session.Run).RemoveSetup`, §The wall, Setup). The `wall` steps of the setup
+`wall` (`(*session.Run).RemoveSetup`, §The wall, Setup), and the app container's, `app`
+(`(*session.Run).StartApp`) and `wall` (`(*session.Run).RemoveApp`), between sessions
+(§The wall, The app container). The `wall` steps of the setup
 lie outside every session, before the first join, and those of a further setup between
 joins (§The wall, Further setups). The `wall` step of the removal lies
 outside every session, before the first join, between joins, or after the last join and
@@ -6263,8 +6267,9 @@ on a closed run; its forwarder ends at the next `Join`, at `Setup` before
 the setup container starts, and at `Run.Close`. No wall, relay or container gets the push proxy secret or the run key, so
 a session, the setup step and After reach the run's proxy alone.
 
-**The unprivileged mark.** A step container of `Run.RunStep`, and a setup container
-started with `SetupSpec.Unprivileged`, reach the run's proxy through the wall's relay.
+**The unprivileged mark.** A step container of `Run.RunStep`, a setup container
+started with `SetupSpec.Unprivileged`, and the app container of `Run.StartApp` once its
+images are pulled, reach the run's proxy through the wall's relay.
 While one may run, the run's forwarder opens every connection of the relay to the
 gateway's proxy with `QORY-UNPRIVILEGED` in place of `QORY-RELAY`: on one machine
 followed by the run's proxy secret, and behind a separate gateway by the run key, over
@@ -6278,10 +6283,11 @@ method-override header, to that credential's hosts gets a `403` with the rule
 gets a `403` with the rule `wall:unprivileged`,
 whose first line is `qory: run this from the session: steps and unprivileged setup
 containers reach no tool.`; and the run API returns `403` `unprivileged` (§The run API).
-A connection the forwarder took while the mark was on keeps it. The next join, or setup
-without `Unprivileged`, ends the mark: the forwarder takes a new hop token and the wall
-starts the relay again with it, so a connection of the old relay never reaches the
-gateway.
+A connection the forwarder took while the mark was on keeps it. The next join, setup
+without `Unprivileged` or `StartApp` ends the mark: the forwarder takes a new hop token and
+the wall starts the relay again with it, so a connection of the old relay never reaches
+the gateway. `StartApp` turns the mark on again after the app's pulls, with another hop
+token and another start of the relay, before the app's files are copied in.
 
 ## The run API
 
@@ -8286,7 +8292,8 @@ next session gets a new one only when it asks too. A session that does not ask g
 none: its agent's container starts as the wall's user, with no capability, no daemon
 and no daemon socket, under the image's runtime. A join that asks for
 one in a run whose image has no Docker is refused before its join request,
-`image_without_docker` with the image as its name, and writes nothing. The daemon needs
+`image_without_docker` with the image as its name, and writes nothing; so is `StartApp`
+in such a run (§The wall, The app container). The daemon needs
 a runtime that runs a daemon in a container without privileges: `sysbox-runc`, whose
 container has a separate root, in a user namespace, mapped to a user of the machine's
 that is not root. The helper refuses to start the daemon where the enclosure's root is
@@ -8341,6 +8348,45 @@ The containers the agent starts get the run's bundle only when the agent mounts 
 them, and they inherit `no-new-privileges`, so a setuid program in them gains nothing.
 Docker in Docker with `--privileged`, and the machine's socket, stay refused. gVisor
 breaks the list: its daemon inside starts only with every capability added.
+
+**The app container.** *Experimental*, as nested Docker is. `(*session.Run).StartApp`
+starts the app a pass checks in a container of the run's image, which must have Docker
+(`image_without_docker` otherwise), between sessions, outside every host step, and with no
+setup container running. The container runs under the image's runtime as the enclosure's
+root, with `no-new-privileges`, an init and a Docker daemon of its own, as the agent's
+container of a session with `SessionSpec.Docker` does. It is on the inside network alone,
+by the name `qory-app`, with the helper, the bundle and the copies of `/etc/passwd` and
+`/etc/group`, and no other place of the machine. Its environment is the relay's proxy
+variables with no password, the bundle's variables, the run's placeholders and
+`AppSpec.Env`: values from `Run.SetupEnv`, not credentials, refused as `SetupSpec.Env`
+is. A start runs in this order:
+
+1. The window of unprivileged containers ends (§The gateway's link, The unprivileged mark).
+2. The container starts. The helper starts its daemon and pulls each image of
+   `AppSpec.Pull` through the run's proxy, on any host the run's policy allows. The gateway's
+   proxy sets the run's credential for a registry's host on these requests, as for a
+   session. No file of the app is in the container yet.
+3. The helper stops the daemon and its `containerd` and starts the daemon again, so no
+   process keeps a token of the pulls.
+4. The mark goes on, and the relay starts again with a new hop token, so no connection of
+   the pulls stays.
+5. The files of `AppSpec.CopyDir` are copied into `/workspace` with `docker cp`, which
+   keeps a link as a link. They are never bound: the app changes only its copy, which
+   goes with the container.
+6. The helper gives `/workspace` to the wall's user, without following a link, and
+   starts `AppSpec.Command` as that user there.
+7. A `docker exec` of the helper, as the wall's user, connects to `AppSpec.Port` on the
+   container's address on the inside network until the port opens.
+
+An app that listens on loopback alone does not start: its start ends at the time limit.
+An image the app pulls later goes through the proxy with no credential. The start is one
+`app` step, whose lines are the container's output until the port opens; nothing after
+it is read. While the app container runs, no session joins (`Call RemoveApp before the
+join`), no setup without `Unprivileged` starts, and the image is not switched. A step
+container reaches the app at `qory-app:<port>`, with `qory-app` in its `NO_PROXY` and
+`no_proxy`, since the gateway's proxy does not reach the inside network.
+`(*session.Run).RemoveApp` removes it with a `wall` step, `remove the app container`; a
+removal that fails keeps the joins out until one succeeds, and the close removes it.
 
 **One conformance suite**, the `e2e` package, checks the list from inside the
 enclosure with a real session behind the adapter, and an adapter ships when the suite

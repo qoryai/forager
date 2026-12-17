@@ -456,6 +456,15 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Added
 
+- `Run.StartApp` and `Run.RemoveApp`, experimental: the app container, which runs the
+  app of a pass in a run whose image has Docker, between sessions, at `qory-app:<port>`
+  for the steps. Its daemon pulls `AppSpec.Pull` with the run's credentials before the
+  app's files are copied in, then starts again; the relay starts again too, and the app
+  runs with the unprivileged mark. The start is one step of the new kind `app`. A join,
+  a setup without `Unprivileged` and a switch of the image are refused while the app
+  container runs, and `StartApp` is refused while a setup container runs. `wall.Nest`
+  takes `--hold`, `--own` and `--pull`, and `--wait` and `--dial` for the wall's
+  `docker exec`.
 - `OpenSpec.ImagePrefixes` and the run request's `images.prefixes`: allowed prefixes
   of images by reference, each with the runtime and nested Docker an image under it
   starts with, such as `{prefix: registry.example/org/, runtime: sysbox-runc, docker:

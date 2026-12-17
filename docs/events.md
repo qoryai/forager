@@ -273,7 +273,7 @@ and the log lines of each step.
 - `dev.qory.run.step_started` has `step`, the step's number in the run from 1, `name`,
   a readable name such as `fetch github.com/example-org/app`, and `kind`: `fetch`,
   `compose`, `image`, `setup`, `join`, `build_join`, `wall`, `build`, `push`,
-  `machine`, `copy`, `merge`, `commit`, `after` or `container`. It has `started_at`,
+  `machine`, `copy`, `merge`, `commit`, `after`, `container` or `app`. It has `started_at`,
   the step's start in RFC 3339 and UTC, only when the step started before the event was
   written (`(*session.Run).StartStepAt`). The run's first step may start before the
   run opened; any other step starts at or after the end of the step before it and the
