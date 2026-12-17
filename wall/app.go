@@ -150,7 +150,24 @@ func (e *dockerEnclosure) AppPulled(ctx context.Context) ([]AppPull, error) {
 		}
 	}
 	argv := append([]string{"exec", "--user", "0:0", e.app(), HelperPath}, e.d.NestArgs...)
-	out, err := e.docker(ctx, append(argv, "--wait", appPulled)...)
+	return e.appPulls(ctx, append(argv, "--wait", appPulled))
+}
+
+// PullApp pulls each of pull through the app container's daemon, with a docker exec as
+// the enclosure's root of nest's --pull, and returns the results in order, up to the
+// first that failed. Call it after AppPulled, before CopyApp.
+func (e *dockerEnclosure) PullApp(ctx context.Context, pull []string) ([]AppPull, error) {
+	argv := append([]string{"exec", "--user", "0:0", e.app(), HelperPath}, e.d.NestArgs...)
+	for _, p := range pull {
+		argv = append(argv, "--pull", p)
+	}
+	return e.appPulls(ctx, argv)
+}
+
+// appPulls runs the docker command argv and reads the pulls' results from the last line
+// it prints.
+func (e *dockerEnclosure) appPulls(ctx context.Context, argv []string) ([]AppPull, error) {
+	out, err := e.docker(ctx, argv...)
 	if err != nil {
 		return nil, err
 	}

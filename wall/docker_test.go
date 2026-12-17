@@ -111,6 +111,8 @@ type recorder struct {
 	appPulled  string
 	appStates  []string
 	appRunning bool
+	// appLater is what the docker exec of nest's --pull alone prints.
+	appLater string
 	// stepState is what the inspect of the step container's state prints, "exited 0
 	// false" when empty.
 	stepState string
@@ -279,6 +281,8 @@ func (r *recorder) run(_ context.Context, argv, env []string) ([]byte, error) {
 		return []byte("Error response from daemon: container " + strings.Fields(line)[4] + " is not running"), errors.New("exit status 1")
 	case strings.Contains(line, " --wait "+appPulled):
 		return []byte(r.appPulled + "\n"), nil
+	case strings.Contains(line, " nest --pull "):
+		return []byte(r.appLater + "\n"), nil
 	case strings.Contains(line, " logs ") && strings.HasSuffix(line, "-setup"):
 		return []byte("hold: told to stop\n"), nil
 	case strings.Contains(line, " logs "):

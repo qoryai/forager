@@ -35,14 +35,16 @@ func appLaunch() Launch {
 // alias qory-app, with the helper, the bundle and the copies of /etc/passwd and
 // /etc/group and no other place of this machine; nest's --own, --hold and one --pull per
 // image; the launch is docker start --attach. The pulls' results come from a docker exec
-// as root once docker inspect shows the container running, the copy is docker cp of the folder's content and then the start file, the
+// as root once docker inspect shows the container running, the later pulls' from a
+// docker exec as root of nest's --pull alone, the copy is docker cp of the folder's content and then the start file, the
 // address comes from docker inspect, and the port's wait is a docker exec as the wall's
 // user. A step while the app container may run has qory-app in NO_PROXY and no_proxy;
 // after RemoveApp it has not, and Close does not remove the app container again.
 func TestDockerAppCommandLines(t *testing.T) {
 	rec := &recorder{t: t, gateway: "172.30.0.1", local_: true, uid: 1000,
 		agentAddrs: `{"IPAddress":"10.89.0.5","GlobalIPv6Address":"fd8a:1b2c:3d4e:5f60::5"}`,
-		appPulled:  `[{"image":"redis:7","digest":"sha256:aa"}]`, appStates: []string{"created", "running"}}
+		appPulled:  `[{"image":"redis:7","digest":"sha256:aa"}]`, appStates: []string{"created", "running"},
+		appLater: `[{"image":"example.com/web:3","error":"403 Forbidden"}]`}
 	e := appRun(t, rec)
 	ctx := context.Background()
 	got, err := e.CreateApp(ctx, appLaunch(), []string{"redis:7", "example.com/db@sha256:bb"})
@@ -60,6 +62,10 @@ func TestDockerAppCommandLines(t *testing.T) {
 	pulls, err := e.AppPulled(ctx)
 	if err != nil || len(pulls) != 1 || pulls[0] != (AppPull{Image: "redis:7", Digest: "sha256:aa"}) {
 		t.Errorf("AppPulled: %+v %v", pulls, err)
+	}
+	later, err := e.PullApp(ctx, []string{"example.com/web:3", "busybox"})
+	if err != nil || len(later) != 1 || later[0] != (AppPull{Image: "example.com/web:3", Error: "403 Forbidden"}) {
+		t.Errorf("PullApp: %+v %v", later, err)
 	}
 	if err := e.CopyApp(ctx, "/work/app/"); err != nil {
 		t.Fatal(err)

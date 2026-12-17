@@ -59,18 +59,19 @@ func appGet(args []string) int {
 
 // appScript is the app's start command: it prints whether /workspace/link is a link,
 // whether the step's folder is there, whether the app's user owns the copied files and
-// can write in /workspace, whether its daemon started again after the pulls, as its
-// events hold no pull, and whether its daemon pulls the image again; then it starts a
-// container of the pulled image that publishes the service at port 8081, and serves
-// appLine at setupServicePort.
-func appScript(o Options, image, stepDir string) string {
+// can write in /workspace, whether its daemon started again after the pull of image,
+// as its events hold no pull of it, and whether they hold the pull of later; whether
+// its daemon pulls image again; then it starts a container of the pulled image that
+// publishes the service at port 8081, and serves appLine at setupServicePort.
+func appScript(o Options, image, later, stepDir string) string {
 	return `set -e
 cd /workspace
 if [ -L link ]; then echo link; else echo no-link; fi
 if [ -e ` + stepDir + ` ]; then echo seen; else echo unseen; fi
 if [ -O index ] && : > written 2>/dev/null; then echo owned; else echo not-owned; fi
-pulls=$(docker events --since 1h --until "$(date +%s)" --filter type=image --filter event=pull --format '{{.Action}}')
-if [ -z "$pulls" ]; then echo restarted; else echo same-daemon; fi
+pulls=$(docker events --since 1h --until "$(date +%s)" --filter type=image --filter event=pull --format '{{.Actor.ID}}')
+case "$pulls" in *'` + image + `'*) echo same-daemon;; *) echo restarted;; esac
+case "$pulls" in *'` + later + `'*) echo pulled-later;; *) echo not-pulled-later;; esac
 if docker pull ` + image + ` >/dev/null 2>&1; then echo pulled-again; else echo no-pull; fi
 docker run --detach --publish 8081:` + setupServicePort + ` --mount type=bind,src=` + o.Probe + `,dst=/probe,readonly --env ` + serviceLineVar + `='` + innerLine + `' --entrypoint /probe ` + image + ` ` + modeService + ` >/dev/null
 exec ` + o.Probe + ` ` + modeService
@@ -78,8 +79,9 @@ exec ` + o.Probe + ` ` + modeService
 
 // appContainers checks, with nested Docker, the app container of
 // (*session.Run).StartApp: its daemon pulls a private image with the run's credential
-// and starts again before the app's files arrive, and the app pulls nothing more with
-// it; a step reaches the app at qory-app:<port>, and a container the app starts with a
+// and starts again before the app's files arrive, then pulls an image of a registry on
+// another host with no credential, after the window opens, and the app pulls nothing
+// more with the credential; a step reaches the app at qory-app:<port>, and a container the app starts with a
 // published port, with the proxy variables set; the app has its files, owned by its
 // user, with a link as a link, and not the step's folder; a join is refused while it
 // runs; an image on a host the policy refuses, an app that exits, and one that listens
@@ -91,7 +93,7 @@ func appContainers(t *testing.T, o Options) {
 		t.Run(name, func(t *testing.T) {
 			t.Skip("the image has no Docker inside; the run of the suite with nested Docker checks this")
 		})
-	case o.Registry.Push == "" || len(o.Recorders) != 3 || !o.Setup:
+	case o.Registry.Push == "" || o.Registry.Open == "" || len(o.Recorders) != 3 || !o.Setup:
 		t.Run(name, func(t *testing.T) {
 			Skip(t, "the adapter's test gives no Registry, no Recorders or no step container: the run's proxy trusts the registry's front by the recorders' authority")
 		})
@@ -110,10 +112,13 @@ func appContainer(t *testing.T, o Options) {
 		t.Fatal(err)
 	}
 	front, _, _ := strings.Cut(o.Registry.Push, ":")
+	open, _, _ := strings.Cut(o.Registry.Open, ":")
 	t.Setenv(registryTokenVar, registryToken)
 	runID := event.NewRunID()
+	// The path rule makes the run's proxy answer the open front with the run's
+	// authority, which the app container's daemon trusts, and record each request.
 	g, closeGateway := startGateway(t, gateway.Config{Version: "walltest", Server: variablesServer(t, nil),
-		Policy: &gateway.Policy{Version: 1, Egress: gateway.PolicyEgress{Mode: "enforce", Allow: []string{front}},
+		Policy: &gateway.Policy{Version: 1, Egress: gateway.PolicyEgress{Mode: "enforce", Allow: []string{front, open}, Paths: map[string][]string{open: {"/v2/*"}}},
 			Credentials: []gateway.PolicyCredential{{Name: registryCred}}},
 		Credentials: []gateway.Credential{{Name: registryCred, Env: registryTokenVar, Hosts: []string{front}, Scheme: "bearer"}}}, runs)
 	defer closeGateway()
@@ -134,7 +139,7 @@ func appContainer(t *testing.T, o Options) {
 			t.Fatal(err)
 		}
 	}
-	image := o.Registry.Push + "/" + o.Registry.Base
+	image, later := o.Registry.Push+"/"+o.Registry.Base, o.Registry.Open+"/"+o.Registry.Base
 	start := func(t *testing.T, spec session.AppSpec) (*session.AppResult, *session.AppError) {
 		t.Helper()
 		spec.Name, spec.CopyDir = "app start/first", files
@@ -166,15 +171,16 @@ func appContainer(t *testing.T, o Options) {
 		}
 	})
 
-	res, e := start(t, session.AppSpec{Command: []string{"sh", "-c", appScript(o, image, dir)}, Port: 8080, Timeout: 5 * time.Minute,
-		Env: []string{serviceLineVar + "=" + appLine}, Pull: []string{image}})
+	res, e := start(t, session.AppSpec{Command: []string{"sh", "-c", appScript(o, image, later, dir)}, Port: 8080, Timeout: 5 * time.Minute,
+		Env: []string{serviceLineVar + "=" + appLine}, Pull: []string{later, image}})
 	if e != nil {
 		t.Fatalf("the app did not start: %+v\n%s", e, e.Output)
 	}
-	if res.Address != wall.AppAlias+":8080" || len(res.Pulled) != 1 || res.Pulled[0].Image != image || !strings.HasPrefix(res.Pulled[0].Digest, "sha256:") {
+	if res.Address != wall.AppAlias+":8080" || len(res.Pulled) != 2 || res.Pulled[0].Image != later || res.Pulled[1].Image != image ||
+		!strings.HasPrefix(res.Pulled[0].Digest, "sha256:") || !strings.HasPrefix(res.Pulled[1].Digest, "sha256:") {
 		t.Errorf("the result: %+v", res)
 	}
-	if want := "link\nunseen\nowned\nrestarted\nno-pull\n"; !strings.Contains(string(res.Output), want) {
+	if want := "link\nunseen\nowned\nrestarted\npulled-later\nno-pull\n"; !strings.Contains(string(res.Output), want) {
 		t.Errorf("the app's output:\n%s\nwant it to have:\n%s", res.Output, want)
 	}
 	if _, err := r.Join(ctx, session.SessionSpec{Command: "sh", Args: []string{"-c", "true"}, Dir: dir, Exec: o.Exec, Stdin: strings.NewReader("")}); err == nil || !strings.HasPrefix(err.Error(), "Call RemoveApp before the join") {
@@ -206,13 +212,14 @@ func appContainer(t *testing.T, o Options) {
 	if _, err := r.Close(ctx, session.Outcome{State: event.StateSucceeded}); err != nil {
 		t.Fatal(err)
 	}
-	// The pull went through the run's proxy, which set the credential the front needs.
+	// The pull of image went through the run's proxy, which set the credential the front
+	// needs; the pull of later came after it, and got no credential.
 	record, err := os.ReadFile(filepath.Join(r.Dir(), "events.jsonl"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	pulled := false
-	for _, line := range strings.Split(strings.TrimSpace(string(record)), "\n") {
+	pulled, lastFront, firstOpen, openCredential, openAnswered := false, -1, -1, false, false
+	for i, line := range strings.Split(strings.TrimSpace(string(record)), "\n") {
 		var ev struct {
 			Type string         `json:"type"`
 			Data map[string]any `json:"data"`
@@ -220,9 +227,27 @@ func appContainer(t *testing.T, o Options) {
 		if err := json.Unmarshal([]byte(line), &ev); err != nil {
 			t.Fatal(err)
 		}
-		pulled = pulled || ev.Type == "dev.qory.run.egress" && ev.Data["host"] == front && ev.Data["credential"] == registryCred && fmt.Sprint(ev.Data["status"]) == "200"
+		if ev.Type != "dev.qory.run.egress" {
+			continue
+		}
+		switch ev.Data["host"] {
+		case front:
+			if ev.Data["credential"] == registryCred {
+				lastFront = i
+				pulled = pulled || fmt.Sprint(ev.Data["status"]) == "200"
+			}
+		case open:
+			if firstOpen < 0 {
+				firstOpen = i
+			}
+			openCredential = openCredential || ev.Data["credential"] != nil && ev.Data["credential"] != ""
+			openAnswered = openAnswered || fmt.Sprint(ev.Data["status"]) == "200"
+		}
 	}
 	if !pulled {
 		t.Errorf("the record has no request to %s with the credential %s answered 200", front, registryCred)
+	}
+	if !openAnswered || openCredential || firstOpen < lastFront {
+		t.Errorf("the requests to %s: answered 200 %v, with a credential %v, first at line %d, after the last with the credential at line %d", open, openAnswered, openCredential, firstOpen+1, lastFront+1)
 	}
 }

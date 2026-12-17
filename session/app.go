@@ -1,18 +1,23 @@
 package session
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"time"
 
 	"github.com/qoryai/forager/accesskey"
 	"github.com/qoryai/forager/event"
+	"github.com/qoryai/forager/policy"
 	"github.com/qoryai/forager/refusal"
+	"github.com/qoryai/forager/server"
 	"github.com/qoryai/forager/wall"
 )
 
@@ -45,10 +50,10 @@ type AppSpec struct {
 	// SetupSpec.Env.
 	Env []string
 	// Pull are the images the app container's daemon pulls before the app's files are
-	// copied in, each a name as docker pull takes it, on any host: while they are
-	// pulled, the gateway's proxy sets the run's credential for their registry, and the
-	// run's allow list decides each host. An image the app pulls later goes through the
-	// proxy with no credential.
+	// copied in, each a name as docker pull takes it, on any host the run's allow list
+	// allows. An image whose registry is on a host of the run's credentials is pulled
+	// first, with the run's credential for that registry; every other one after the
+	// window opens, with no credential, as an image the app pulls later.
 	Pull []string
 	// Limits are the resources the app container may use, as SetupSpec.Limits are the
 	// setup container's.
@@ -74,7 +79,7 @@ type AppResult struct {
 	OutputCut bool
 	// Started and Ended are when the app step started and ended.
 	Started, Ended time.Time
-	// Pulled are the images of AppSpec.Pull, in order, with their digests.
+	// Pulled are the images of AppSpec.Pull, in its order, with their digests.
 	Pulled []PulledImage
 }
 
@@ -130,13 +135,15 @@ func (e *AppError) Error() string {
 
 // appContainer is an enclosure that runs the app container: the Docker wall's. CreateApp
 // creates it and returns the launch that starts it and attaches to its output; nest in
-// it pulls pull, and AppPulled waits for the results. CopyApp copies the app's files in
+// it pulls pull, and AppPulled waits for the results; PullApp pulls more through the
+// daemon that runs and returns their results. CopyApp copies the app's files in
 // and lets nest start the command; AppAddr is the container's address on the inside
 // network and DialApp returns once a connection to the port opens from inside it.
 // RemoveApp removes it, and a container that is gone is not an error.
 type appContainer interface {
 	CreateApp(ctx context.Context, l wall.Launch, pull []string) (wall.Launch, error)
 	AppPulled(ctx context.Context) ([]wall.AppPull, error)
+	PullApp(ctx context.Context, pull []string) ([]wall.AppPull, error)
 	CopyApp(ctx context.Context, dir string) error
 	AppAddr(ctx context.Context) (string, error)
 	DialApp(ctx context.Context, addr string, port int) error
@@ -155,11 +162,14 @@ var errAppTimeout = errors.New("the app's start ran past its time limit")
 // SetupSpec.Env; no QORY_RUN_API.
 //
 // StartApp ends the window of unprivileged containers, as a join does, then creates the
-// container and starts its daemon, which pulls spec.Pull while the relay's connections
-// get the run's credentials. With images to pull, it stops the daemon and starts it
-// again, so no process keeps a token of the pulls. It opens the window and restarts
-// the relay, so no connection of the pulls stays, and only then copies spec.CopyDir
-// into /workspace and starts spec.Command as the wall's user there. It returns once a
+// container and starts its daemon, which pulls the images of spec.Pull whose registry
+// is on a host of the run's credentials while the relay's connections get them. With
+// such images, it stops the daemon and starts it again, so no process keeps a token of
+// the pulls. It opens the window and restarts the relay, so no connection of the pulls
+// stays. The daemon then pulls the other images of spec.Pull with no credential, so a
+// registry the run holds no credential for cannot send the daemon to one that it does.
+// Only then does StartApp copy spec.CopyDir into /workspace and start spec.Command as
+// the wall's user there. It returns once a
 // connection to spec.Port opens on the container's address on the inside network.
 // From then until [Run.RemoveApp], every connection of the relay is unprivileged, as
 // while a step container runs, no session joins and no setup without Unprivileged
@@ -238,6 +248,7 @@ func (r *Run) StartApp(ctx context.Context, spec AppSpec) (res *AppResult, err e
 	if err != nil {
 		return nil, fmt.Errorf("Set CopyDir to a folder of this machine: %s cannot be copied (%v).", pathShown(spec.CopyDir), accesskey.ShownError(err))
 	}
+	first, after := r.appPulls(spec.Pull)
 	// The pulls get the run's credentials: no connection of an earlier step container
 	// reaches the proxy unmarked once they start.
 	if err := r.endWindow(ctx, "app's start"); err != nil {
@@ -293,6 +304,20 @@ func (r *Run) StartApp(ctx context.Context, spec AppSpec) (res *AppResult, err e
 	appError := func() *AppError {
 		detach()
 		return &AppError{Name: r.stepName(spec.Name), Step: step.n, ExitCode: -1, Pulled: res.Pulled, Output: res.Output, OutputCut: res.OutputCut, port: spec.Port, timeout: spec.Timeout}
+	}
+	// pullFailed adds pulls to res.Pulled up to the first that failed, and returns that
+	// one's *AppError after its line.
+	pullFailed := func(pulls []wall.AppPull) *AppError {
+		for _, p := range pulls {
+			if p.Error != "" {
+				e := appError()
+				e.PullFailed, e.answer = p.Image, p.Error
+				r.writeLog("stderr", 0, step.n, failureLine(e))
+				return e
+			}
+			res.Pulled = append(res.Pulled, PulledImage{Image: p.Image, Digest: p.Digest})
+		}
+		return nil
 	}
 	// pulled is true once the pulls' results came.
 	pulled := false
@@ -363,7 +388,7 @@ func (r *Run) StartApp(ctx context.Context, spec AppSpec) (res *AppResult, err e
 	launch, err := app.CreateApp(stepCtx, wall.Launch{
 		Command: spec.Command[0], Args: spec.Command[1:], Env: env, CA: r.authority, Limits: spec.Limits,
 		Proxy: r.wallFwd.Addr(), ProxyToken: r.relayToken, ProxyPeer: r.relayPeer,
-	}, spec.Pull)
+	}, first)
 	if err != nil {
 		return stopped(accesskey.ShownError(err))
 	}
@@ -375,27 +400,32 @@ func (r *Run) StartApp(ctx context.Context, spec AppSpec) (res *AppResult, err e
 	running = true
 	go func() { exited <- cmd.Wait() }()
 
-	var pulls []wall.AppPull
-	ended, err := during(func(c context.Context) (err error) {
-		pulls, err = app.AppPulled(c)
-		return err
-	})
-	switch {
-	case err != nil:
-		return stopped(accesskey.ShownError(err))
-	case ended:
-		return stopped(fmt.Errorf("Check the run's image: the app container stopped with %d before the app's command started; its lines are in step %d.", exitCode(), step.n))
-	}
-	pulled = true
-	for _, p := range pulls {
-		if p.Error != "" {
-			e := appError()
-			e.PullFailed, e.answer = p.Image, p.Error
-			r.writeLog("stderr", 0, step.n, failureLine(e))
-			return end(event.StateFailed, -1, "", e)
+	// pull runs f, a wait for pulls' results; failed is true when the step ended, as f
+	// failed, the container stopped or an image did not pull, with StartApp's returns.
+	pull := func(f func(context.Context) ([]wall.AppPull, error)) (failed bool, out *AppResult, err error) {
+		var pulls []wall.AppPull
+		ended, err := during(func(c context.Context) (err error) {
+			pulls, err = f(c)
+			return err
+		})
+		switch {
+		case err != nil:
+			out, err = stopped(accesskey.ShownError(err))
+			return true, out, err
+		case ended:
+			out, err = stopped(fmt.Errorf("Check the run's image: the app container stopped with %d before the app's command started; its lines are in step %d.", exitCode(), step.n))
+			return true, out, err
 		}
-		res.Pulled = append(res.Pulled, PulledImage{Image: p.Image, Digest: p.Digest})
+		if e := pullFailed(pulls); e != nil {
+			out, err = end(event.StateFailed, -1, "", e)
+			return true, out, err
+		}
+		return false, nil, nil
 	}
+	if failed, out, err := pull(app.AppPulled); failed {
+		return out, err
+	}
+	pulled = len(after) == 0
 
 	// No connection of the pulls stays: the relay starts again with a new hop token, and
 	// every connection from then on is unprivileged.
@@ -409,9 +439,19 @@ func (r *Run) StartApp(ctx context.Context, spec AppSpec) (res *AppResult, err e
 	if err := restarter.RestartRelay(stepCtx, wall.Launch{Proxy: r.wallFwd.Addr(), ProxyToken: hop, ProxyPeer: r.relayPeer}); err != nil {
 		return stopped(fmt.Errorf("Start the app again, or close the run: the relay did not start again after the pulls.\n%w", accesskey.ShownError(err)))
 	}
+	if len(after) > 0 {
+		if failed, out, err := pull(func(c context.Context) ([]wall.AppPull, error) { return app.PullApp(c, after) }); failed {
+			return out, err
+		}
+		pulled = true
+		// In the order of spec.Pull.
+		slices.SortStableFunc(res.Pulled, func(a, b PulledImage) int {
+			return cmp.Compare(slices.Index(spec.Pull, a.Image), slices.Index(spec.Pull, b.Image))
+		})
+	}
 
 	var addr string
-	ended, err = during(func(c context.Context) (err error) {
+	ended, err := during(func(c context.Context) (err error) {
 		if err = app.CopyApp(c, dir); err == nil {
 			addr, err = app.AppAddr(c)
 		}
@@ -457,6 +497,24 @@ func checkApp(spec AppSpec) error {
 		}
 	}
 	return nil
+}
+
+// appPulls splits pull: first are the images whose registry is on a host of the run's
+// credentials, which the gateway's proxy sets the credential on, and after every other
+// one, and each name that cannot be read. The caller holds r.joining.
+func (r *Run) appPulls(pull []string) (first, after []string) {
+	for _, image := range pull {
+		host, _, _ := wall.RegistryManifest(image)
+		if h, _, err := net.SplitHostPort(host); err == nil {
+			host = h
+		}
+		if slices.ContainsFunc(r.answer.CredentialHosts, func(c server.LinkCredentialHosts) bool { return policy.CredentialFor(c.Hosts, host) }) {
+			first = append(first, image)
+		} else {
+			after = append(after, image)
+		}
+	}
+	return first, after
 }
 
 // RemoveApp removes the app container and returns once it is gone, so a session can join

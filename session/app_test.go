@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -13,7 +14,9 @@ import (
 	"time"
 
 	"github.com/qoryai/forager/event"
+	"github.com/qoryai/forager/internal/linktest"
 	refusals "github.com/qoryai/forager/refusal"
+	"github.com/qoryai/forager/server"
 	"github.com/qoryai/forager/session"
 	"github.com/qoryai/forager/wall"
 )
@@ -23,8 +26,9 @@ import (
 // appWall is a stepWall whose enclosure runs an app container as the Docker adapter
 // does, in calls: CreateApp notes its launch and pulls and returns a shell that prints
 // "pulling", waits for the start file CopyApp writes, then runs then; AppPulled returns
-// pulls once the shell printed, unless stuck, DialApp returns once the shell wrote its
-// listening file, and RemoveApp writes the stop file the shell waits for after it
+// the results of pulls for the images CreateApp got once the shell printed, unless
+// stuck, and PullApp those of the images it gets; DialApp returns once the shell wrote
+// its listening file, and RemoveApp writes the stop file the shell waits for after it
 // listens. calls lists each call in order, RestartRelay among them, with its token.
 type appWall struct {
 	*stepWall
@@ -38,10 +42,13 @@ type appWall struct {
 	removeErr error
 	removes   int
 	files     string
-	// run is the run the wall serves; markedAt notes, for each call of create, pulled
-	// and RestartRelay, whether its forwarder marked connections then.
+	// run is the run the wall serves; markedAt notes, for each call of create, pulled,
+	// pull and RestartRelay, whether its forwarder marked connections then.
 	run      *session.Run
 	markedAt []bool
+	// credentialHosts, when set, are the hosts of a credential of the run's answer,
+	// beside a model key.
+	credentialHosts []string
 	// stuck has the shell never write its pulled file, as when the pulls take longer
 	// than the start's time limit.
 	stuck bool
@@ -93,7 +100,30 @@ func (w *appWall) AppPulled(ctx context.Context) ([]wall.AppPull, error) {
 	if err := w.await(ctx, "pulled"); err != nil {
 		return nil, err
 	}
-	return w.pulls, nil
+	return w.results(w.pull), nil
+}
+
+func (w *appWall) PullApp(_ context.Context, pull []string) ([]wall.AppPull, error) {
+	w.note("pull " + strings.Join(pull, " "))
+	w.markedAt = append(w.markedAt, session.Marking(w.run))
+	return w.results(pull), nil
+}
+
+// results are the pulls of images, in order, up to the first that failed, as nest
+// returns them.
+func (w *appWall) results(images []string) []wall.AppPull {
+	var out []wall.AppPull
+	for _, image := range images {
+		i := slices.IndexFunc(w.pulls, func(p wall.AppPull) bool { return p.Image == image })
+		if i < 0 {
+			continue
+		}
+		out = append(out, w.pulls[i])
+		if w.pulls[i].Error != "" {
+			break
+		}
+	}
+	return out
 }
 
 // await returns once the shell wrote the file name, or ctx ended.
@@ -156,6 +186,14 @@ func openAppRun(t *testing.T, w *appWall, masked ...string) (runSpec, *session.R
 	t.Helper()
 	sp, g := specGateway(t, "FAKE_EXIT=0")
 	hasRunAPI(g)
+	if w.credentialHosts != nil {
+		g.OnRun(func(req server.LinkRunRequest) linktest.Reply {
+			a := linktest.RunAnswer(req)
+			a["certificate_authority"] = authority
+			a["credential_hosts"] = []any{model(), map[string]any{"name": "registry", "hosts": w.credentialHosts, "placeholders": []string{}}}
+			return linktest.Reply{Status: http.StatusOK, Body: a}
+		})
+	}
 	sp.Wall, sp.Image, sp.Images = w, "with-docker", images
 	sp.RunID = event.NewRunID()
 	if len(masked) > 0 {
@@ -181,18 +219,22 @@ func appSpec(t *testing.T) session.AppSpec {
 // TestStartAppStartsTheAppContainer pins StartApp after a step: the window ends with a
 // restart of the relay before the app container exists; the container gets the new
 // token, the run's placeholders and the caller's values, no QORY_RUN_API, and the
-// images; the relay starts again with another token after the pulls and before the copy
-// of the files, and the port's wait comes last. The result has qory-app:<port>, the
-// pulled images and the output until the port opened, masked; one step of kind app ends
+// images on a host of the run's credential, a port included; the relay starts again
+// with another token after those pulls, then the other images are pulled, a name that
+// only starts with the credential's host among them, before the copy of the files, and
+// the port's wait comes last. The result has qory-app:<port>, the pulled images in the
+// spec's order and the output until the port opened, masked; one step of kind app ends
 // succeeded. The connections of the relay are not marked while the window ends, the
 // container is made and pulls, and are marked from the relay's restart after the pulls
-// on. While the app runs a join is refused
+// on, the other pulls included. While the app runs a join is refused
 // and a step runs; after RemoveApp, with its wall step, the join ends the window with
 // one more restart and the marking.
 func TestStartAppStartsTheAppContainer(t *testing.T) {
 	w := newAppWall(t)
 	w.exit = wall.StepExit{Started: true}
-	w.pulls = []wall.AppPull{{Image: "redis:7", Digest: "sha256:aa"}, {Image: "example.com/db:2", Digest: "sha256:bb"}}
+	w.credentialHosts = []string{"registry.example"}
+	w.pulls = []wall.AppPull{{Image: "redis:7", Digest: "sha256:aa"}, {Image: "registry.example:5000/db:2", Digest: "sha256:bb"},
+		{Image: "registry.example.evil.test/db:2", Digest: "sha256:cc"}}
 	w.then = "echo not-a-real-secret; " + w.then
 	sp, r := openAppRun(t, w, "not-a-real-secret")
 	ctx := context.Background()
@@ -200,25 +242,27 @@ func TestStartAppStartsTheAppContainer(t *testing.T) {
 		t.Fatal(err)
 	}
 	spec := appSpec(t)
+	spec.Pull = []string{"redis:7", "registry.example:5000/db:2", "registry.example.evil.test/db:2"}
 	res, err := r.StartApp(ctx, spec)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"restart A", "create A", "pulled", "restart B", "copy", "dial 10.89.0.5:8080"}
+	want := []string{"restart A", "create A", "pulled", "restart B", "pull redis:7 registry.example.evil.test/db:2", "copy", "dial 10.89.0.5:8080"}
 	if got := w.called(); !slices.Equal(got, want) {
 		t.Errorf("the wall's calls %q, want %q", got, want)
 	}
-	if !slices.Equal(w.markedAt, []bool{false, false, false, true}) || !session.Marking(r) {
-		t.Errorf("marked at the restart, the create, the pulls and the restart after them %v, after the start %v; want unmarked until the second restart", w.markedAt, session.Marking(r))
+	if !slices.Equal(w.markedAt, []bool{false, false, false, true, true}) || !session.Marking(r) {
+		t.Errorf("marked at the restart, the create, the pulls, the restart after them and the other pulls %v, after the start %v; want unmarked until the second restart", w.markedAt, session.Marking(r))
 	}
-	if res.Address != "qory-app:8080" || res.Step != 2 || !slices.Equal(res.Pulled, []session.PulledImage{{Image: "redis:7", Digest: "sha256:aa"}, {Image: "example.com/db:2", Digest: "sha256:bb"}}) || res.Ended.Before(res.Started) {
+	if res.Address != "qory-app:8080" || res.Step != 2 || !slices.Equal(res.Pulled, []session.PulledImage{{Image: "redis:7", Digest: "sha256:aa"},
+		{Image: "registry.example:5000/db:2", Digest: "sha256:bb"}, {Image: "registry.example.evil.test/db:2", Digest: "sha256:cc"}}) || res.Ended.Before(res.Started) {
 		t.Errorf("the result %+v", res)
 	}
 	if out := string(res.Output); !strings.Contains(out, "pulling\nstarted\n") || strings.Contains(out, "not-a-real-secret") || !strings.Contains(out, "***") {
 		t.Errorf("Output %q", out)
 	}
 	l := w.app
-	if l.Command != "sh" || !slices.Equal(l.Args, []string{"-c", "npm start"}) || !slices.Equal(w.pull, spec.Pull) || w.copied != spec.CopyDir {
+	if l.Command != "sh" || !slices.Equal(l.Args, []string{"-c", "npm start"}) || !slices.Equal(w.pull, []string{"registry.example:5000/db:2"}) || w.copied != spec.CopyDir {
 		t.Errorf("the app's launch %+v, pulls %q, copied %q", l, w.pull, w.copied)
 	}
 	if !slices.Contains(l.Env, "APP_MODE=test") || slices.ContainsFunc(l.Env, func(kv string) bool { return strings.HasPrefix(kv, session.EnvRunAPI+"=") }) {
@@ -239,7 +283,7 @@ func TestStartAppStartsTheAppContainer(t *testing.T) {
 	if _, err := r.Join(ctx, sp.SessionSpec); err != nil {
 		t.Fatal(err)
 	}
-	if got := w.called(); len(got) != 8 || got[6] != "remove" || got[7] != "restart C" || session.Marking(r) {
+	if got := w.called(); len(got) != 9 || got[7] != "remove" || got[8] != "restart C" || session.Marking(r) {
 		t.Errorf("after the app: %q, marked %v", got, session.Marking(r))
 	}
 	evs := events(t, &session.Result{Dir: r.Dir()})
@@ -248,6 +292,27 @@ func TestStartAppStartsTheAppContainer(t *testing.T) {
 		if !slices.Contains(got, s) {
 			t.Errorf("the record has no %q:\n%q", s, got)
 		}
+	}
+}
+
+// TestStartAppWithNoCredentialPullsAfterTheWindow pins a run with no credential, the
+// first call of the run: the container is made with no image to pull, so the daemon
+// does not start again, and every image is pulled after the relay's restart, with the
+// mark on.
+func TestStartAppWithNoCredentialPullsAfterTheWindow(t *testing.T) {
+	w := newAppWall(t)
+	w.pulls = []wall.AppPull{{Image: "redis:7", Digest: "sha256:aa"}, {Image: "example.com/db:2", Digest: "sha256:bb"}}
+	_, r := openAppRun(t, w)
+	res, err := r.StartApp(context.Background(), appSpec(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"create A", "pulled", "restart B", "pull redis:7 example.com/db:2", "copy", "dial 10.89.0.5:8080"}
+	if got := w.called(); !slices.Equal(got, want) || len(w.pull) != 0 || !slices.Equal(w.markedAt, []bool{false, false, true, true}) {
+		t.Errorf("the wall's calls %q, want %q; the create's pulls %q; marked %v", got, want, w.pull, w.markedAt)
+	}
+	if len(res.Pulled) != 2 || res.Pulled[1].Image != "example.com/db:2" {
+		t.Errorf("the result %+v", res)
 	}
 }
 

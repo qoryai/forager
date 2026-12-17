@@ -73,6 +73,18 @@ func nestWaitFile(file string) error {
 	return nil
 }
 
+// nestPullNow pulls images through the daemon that runs, prints the results as one line
+// of JSON and exits 0: the host's docker exec of the pulls after the window opens.
+func nestPullNow(images []string) error {
+	b, err := json.Marshal(nestPulls(nestClient(), images))
+	if err != nil {
+		return fmt.Errorf("nest: the pulls' results: %w", err)
+	}
+	os.Stdout.Write(append(b, '\n'))
+	os.Exit(0)
+	return nil
+}
+
 // waitFile reads file once it exists, looking every interval.
 func waitFile(file string, interval time.Duration) ([]byte, error) {
 	for {

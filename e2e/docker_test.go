@@ -653,8 +653,9 @@ func pushOnceListening(command, tag string) ([]byte, error) {
 // frontedRegistry starts a registry of the test's, published on this machine's
 // loopback, and its front: the helper with [e2e.RegistryFrontArgs] in a busybox with
 // the suite's authority, which answers HTTPS on the engine's network and passes every
-// request with the suite's registry token on to the registry. It pushes base to the registry as walltest/base. When
-// the test ends it removes both containers, the base's tag and what the engine
+// request with the suite's registry token on to the registry; and a second front with
+// [e2e.RegistryOpenArgs], which passes every request on. It pushes base to the registry as walltest/base. When
+// the test ends it removes the containers, the base's tag and what the engine
 // fetched of walltest/built.
 func frontedRegistry(t *testing.T, command, helper, base string) e2e.Registry {
 	t.Helper()
@@ -669,19 +670,25 @@ func frontedRegistry(t *testing.T, command, helper, base string) e2e.Registry {
 		}
 		return strings.TrimSpace(string(ip))
 	}
-	front := name + "-front"
-	args := []string{"run", "--detach", "--name", front, "--mount", "type=bind,src=" + helper + ",dst=/walltest,readonly"}
-	for _, kv := range e2e.RecorderEnv() {
-		args = append(args, "--env", kv)
+	startFront := func(front string, mode []string) {
+		t.Helper()
+		args := []string{"run", "--detach", "--name", front, "--mount", "type=bind,src=" + helper + ",dst=/walltest,readonly"}
+		for _, kv := range e2e.RecorderEnv() {
+			args = append(args, "--env", kv)
+		}
+		args = append(append(append(args, "--entrypoint", "/walltest", busybox), mode...), "http://"+address(name)+":5000")
+		if out, err := exec.Command(command, args...).CombinedOutput(); err != nil {
+			t.Fatalf("the registry's front %s: %v: %s", front, err, out)
+		}
+		t.Cleanup(func() { exec.Command(command, "rm", "--force", front).Run() })
+		e2e.AwaitRecorder(t, command, front)
 	}
-	args = append(append(append(args, "--entrypoint", "/walltest", busybox), e2e.RegistryFrontArgs...), "http://"+address(name)+":5000")
-	if out, err := exec.Command(command, args...).CombinedOutput(); err != nil {
-		t.Fatalf("the registry's front: %v: %s", err, out)
-	}
-	t.Cleanup(func() { exec.Command(command, "rm", "--force", front).Run() })
-	e2e.AwaitRecorder(t, command, front)
+	front, open := name+"-front", name+"-open"
+	startFront(front, e2e.RegistryFrontArgs)
+	startFront(open, e2e.RegistryOpenArgs)
 	pull := "localhost:" + port
-	reg := e2e.Registry{Push: address(front) + ":" + e2e.RegistryFrontPort, Pull: pull, Base: fmt.Sprintf("walltest/base:%d", os.Getpid())}
+	reg := e2e.Registry{Push: address(front) + ":" + e2e.RegistryFrontPort, Pull: pull, Base: fmt.Sprintf("walltest/base:%d", os.Getpid()),
+		Open: address(open) + ":" + e2e.RegistryFrontPort}
 	tag := pull + "/" + reg.Base
 	if out, err := exec.Command(command, "tag", base, tag).CombinedOutput(); err != nil {
 		t.Fatalf("the tag %s: %v: %s", tag, err, out)

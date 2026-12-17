@@ -6269,7 +6269,8 @@ a session, the setup step and After reach the run's proxy alone.
 
 **The unprivileged mark.** A step container of `Run.RunStep`, a setup container
 started with `SetupSpec.Unprivileged`, and the app container of `Run.StartApp` once its
-images are pulled, reach the run's proxy through the wall's relay.
+images on the hosts of the run's credentials are pulled, reach the run's proxy through
+the wall's relay.
 While one may run, the run's forwarder opens every connection of the relay to the
 gateway's proxy with `QORY-UNPRIVILEGED` in place of `QORY-RELAY`: on one machine
 followed by the run's proxy secret, and behind a separate gateway by the run key, over
@@ -6286,8 +6287,10 @@ containers reach no tool.`; and the run API returns `403` `unprivileged` (§The 
 A connection the forwarder took while the mark was on keeps it. The next join, setup
 without `Unprivileged` or `StartApp` ends the mark: the forwarder takes a new hop token and
 the wall starts the relay again with it, so a connection of the old relay never reaches
-the gateway. `StartApp` turns the mark on again after the app's pulls, with another hop
-token and another start of the relay, before the app's files are copied in.
+the gateway. `StartApp` turns the mark on again after the pulls of the app's images on
+the hosts of the run's credentials, with another hop token and another start of the
+relay; the app's other images are pulled with the mark, before the app's files are
+copied in.
 
 ## The run API
 
@@ -8363,19 +8366,25 @@ is. A start runs in this order:
 
 1. The window of unprivileged containers ends (§The gateway's link, The unprivileged mark).
 2. The container starts. The helper starts its daemon and pulls each image of
-   `AppSpec.Pull` through the run's proxy, on any host the run's policy allows. The gateway's
-   proxy sets the run's credential for a registry's host on these requests, as for a
-   session. No file of the app is in the container yet.
-3. With images to pull, the helper stops the daemon and its `containerd` and starts the
+   `AppSpec.Pull` whose registry host is a host of the run's credentials
+   (`credential_hosts`, matched as the gateway's proxy matches them), through the run's
+   proxy. The gateway's proxy sets the run's credential for that registry on these
+   requests, as for a session. No file of the app is in the container yet.
+3. If it pulled any, the helper stops the daemon and its `containerd` and starts the
    daemon again, so no process keeps a token of the pulls.
 4. The mark goes on, and the relay starts again with a new hop token, so no connection of
    the pulls stays.
-5. The files of `AppSpec.CopyDir` are copied into `/workspace` with `docker cp`, which
+5. A `docker exec` of the helper, as the enclosure's root, pulls the other images of
+   `AppSpec.Pull` through the daemon, on any host the run's policy allows. These requests
+   carry the mark: they get no credential, but one with `steps: read` on a `GET` or
+   `HEAD`. A registry the run has no credential for cannot send the daemon's token
+   request to a host the run has one for and get a token of the run's.
+6. The files of `AppSpec.CopyDir` are copied into `/workspace` with `docker cp`, which
    keeps a link as a link. They are never bound: the app changes only its copy, which
    goes with the container.
-6. The helper gives `/workspace` to the wall's user, without following a link, and
+7. The helper gives `/workspace` to the wall's user, without following a link, and
    starts `AppSpec.Command` as that user there.
-7. A `docker exec` of the helper, as the wall's user, connects to `AppSpec.Port` on the
+8. A `docker exec` of the helper, as the wall's user, connects to `AppSpec.Port` on the
    container's address on the inside network until the port opens.
 
 An app that listens on loopback alone does not start: its start ends at the time limit.

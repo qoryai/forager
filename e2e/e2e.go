@@ -267,7 +267,9 @@ func Main() {
 	case modeRecorder:
 		os.Exit(serveRecorder())
 	case modeRegistryFront:
-		os.Exit(serveRegistryFront(os.Args[2:]))
+		os.Exit(serveRegistryFront(os.Args[2:], false))
+	case modeRegistryOpen:
+		os.Exit(serveRegistryFront(os.Args[2:], true))
 	case modeSealed:
 		os.Exit(sealedProbe(os.Args[2:]))
 	case modeHold:

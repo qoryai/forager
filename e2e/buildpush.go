@@ -32,6 +32,14 @@ const modeRegistryFront = "registry-front"
 // [AwaitRecorder] waits for it.
 var RegistryFrontArgs = []string{modeRegistryFront}
 
+// modeRegistryOpen is the program of a registry's front that asks for no token,
+// [serveRegistryFront] with open.
+const modeRegistryOpen = "registry-open"
+
+// RegistryOpenArgs are as [RegistryFrontArgs], for [Registry]'s Open: a front that
+// passes every request on, with no token.
+var RegistryOpenArgs = []string{modeRegistryOpen}
+
 // RegistryFrontPort is the port a registry's front listens on.
 const RegistryFrontPort = recorderTLS
 
@@ -47,12 +55,16 @@ type Registry struct {
 	// Base is a repository and tag of the registry's, an image with a shell at sh,
 	// which the build join's image starts from.
 	Base string
+	// Open is the host:port of a second front of the registry, [RegistryOpenArgs], at
+	// another IPv4 address: a registry that asks for no token.
+	Open string
 }
 
 // serveRegistryFront is a registry's front: it passes every request with the bearer
 // token [registryToken] on to the registry at its argument, and answers 401 to any
-// other, over HTTPS on [RegistryFrontPort] with [ownCertificate].
-func serveRegistryFront(args []string) int {
+// other, over HTTPS on [RegistryFrontPort] with [ownCertificate]. An open front passes
+// every request on.
+func serveRegistryFront(args []string, open bool) int {
 	fail := func(err error) int {
 		fmt.Fprintln(os.Stderr, "registry front:", err)
 		return 1
@@ -75,7 +87,7 @@ func serveRegistryFront(args []string) int {
 	fmt.Println(RecorderReady)
 	pass := httputil.NewSingleHostReverseProxy(target)
 	return fail(http.Serve(ln, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer "+registryToken {
+		if !open && r.Header.Get("Authorization") != "Bearer "+registryToken {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}

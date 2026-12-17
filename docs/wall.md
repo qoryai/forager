@@ -1370,17 +1370,20 @@ run's image, which must have Docker, between sessions. Steps reach it at
 `qory-app:<port>`.
 
 1. The window of unprivileged containers ends: the relay starts again with a new token.
-2. The app container starts, and its daemon pulls each image of `AppSpec.Pull` through
-   the run's proxy. The gateway sets the run's credential for the registry, as for a
-   session. The app's files are not in the container yet.
-3. With images to pull, the daemon and its `containerd` stop and the daemon starts
+2. The app container starts, and its daemon pulls each image of `AppSpec.Pull` whose
+   registry is on a host of the run's credentials, through the run's proxy. The gateway
+   sets the run's credential for the registry, as for a session. The app's files are
+   not in the container yet.
+3. If the daemon pulled any, the daemon and its `containerd` stop and the daemon starts
    again, so no process keeps a token of the pulls.
 4. The window opens again and the relay starts again with another token, so no
    connection of the pulls stays.
-5. `docker cp` copies `AppSpec.CopyDir` into `/workspace`, links as links. The app
+5. The daemon pulls the other images of `AppSpec.Pull`, with no credential. A registry
+   that the run has no credential for cannot send the daemon to one that it has.
+6. `docker cp` copies `AppSpec.CopyDir` into `/workspace`, links as links. The app
    changes only this copy.
-6. The app's command starts as the wall's user in `/workspace`.
-7. `StartApp` returns once the port opens on the container's address on the inside
+7. The app's command starts as the wall's user in `/workspace`.
+8. `StartApp` returns once the port opens on the container's address on the inside
    network.
 
 What to know:

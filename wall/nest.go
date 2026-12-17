@@ -62,10 +62,12 @@ const nestWait = 2 * 60
 // agent's user then, without following a link; and --pull, once per image. It pulls
 // each image through the daemon, stops the daemon and its containerd and starts the
 // daemon again, so no process keeps a registry's token, writes the pulls' results to
-// /run/qory/app/pulled, and waits for the --hold file before it starts the launch. Two
+// /run/qory/app/pulled, and waits for the --hold file before it starts the launch. Three
 // more forms serve the host's docker exec into that container, each the whole argument
-// list: --wait file prints the file once it exists, and --dial host:port returns once
-// a connection to that address opens. Each of the two exits 0 on success.
+// list: --wait file prints the file once it exists; --dial host:port returns once a
+// connection to that address opens; and --pull image, once per image, pulls each
+// through the daemon that runs and prints the results as --wait prints the pulls'. Each
+// of the three exits 0 on success.
 //
 // Experimental: see contracts/forager/v1/README.md §The wall.
 func Nest(args []string) error {
@@ -78,6 +80,8 @@ func Nest(args []string) error {
 		return nestWaitFile(n.wait)
 	case n.dial != "":
 		return nestDial(n.dial)
+	case n.pullOnly:
+		return nestPullNow(n.pull)
 	}
 	return nest(n)
 }
@@ -90,12 +94,14 @@ type nestArgs struct {
 	// hold, own and pull are the app container's: see [Nest].
 	hold, own string
 	pull      []string
-	// wait and dial are the two forms of the host's docker exec.
+	// wait and dial are two forms of the host's docker exec; pullOnly is the third, with
+	// the images in pull.
 	wait, dial string
+	pullOnly   bool
 }
 
 // errNestArgs is the error of arguments Nest does not take.
-var errNestArgs = errors.New("nest: want --user uid:gid [--hold file --own dir [--pull image]...] -- command [args], --wait file or --dial host:port")
+var errNestArgs = errors.New("nest: want --user uid:gid [--hold file --own dir [--pull image]...] -- command [args], --wait file, --dial host:port or --pull image [--pull image]...")
 
 // parseNest reads Nest's arguments.
 func parseNest(args []string) (nestArgs, error) {
@@ -134,6 +140,10 @@ func parseNest(args []string) (nestArgs, error) {
 		default:
 			return nestArgs{}, errNestArgs
 		}
+	}
+	if n.user == "" && n.hold == "" && n.own == "" && len(n.pull) > 0 {
+		n.pullOnly = true
+		return n, nil
 	}
 	return nestArgs{}, errNestArgs
 }

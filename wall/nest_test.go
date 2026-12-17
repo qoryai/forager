@@ -19,8 +19,8 @@ import (
 )
 
 // TestNestReadsItsArguments pins the shapes Nest takes: the user, then the launch after
-// --; the app container's --hold, --own and --pull before --; and the two whole forms of
-// the host's docker exec, --wait and --dial.
+// --; the app container's --hold, --own and --pull before --; and the three whole forms
+// of the host's docker exec, --wait, --dial and --pull alone.
 func TestNestReadsItsArguments(t *testing.T) {
 	n, err := parseNest([]string{"--user", "1000:1000", "--", "claude", "-p", "hi"})
 	if err != nil || n.user != "1000:1000" || !slices.Equal(n.argv, []string{"claude", "-p", "hi"}) || n.hold != "" {
@@ -36,12 +36,16 @@ func TestNestReadsItsArguments(t *testing.T) {
 	if n, err := parseNest([]string{"--dial", "172.25.0.4:8080"}); err != nil || n.dial != "172.25.0.4:8080" {
 		t.Errorf("--dial: got %+v %v", n, err)
 	}
+	if n, err := parseNest([]string{"--pull", "redis:7", "--pull", "example.com/db:2"}); err != nil || !n.pullOnly || !slices.Equal(n.pull, []string{"redis:7", "example.com/db:2"}) {
+		t.Errorf("--pull alone: got %+v %v", n, err)
+	}
 	for _, args := range [][]string{
 		nil, {"--user", "1000"}, {"--user", "1000", "claude"}, {"--user", "1000", "--"}, {"--user", "1000", "--", ""}, {"-u", "1000", "--", "claude"},
 		{"--user", "1000", "--user", "1001", "--", "sh"}, {"--hold", "/f", "--own", "/w", "--", "sh"},
 		{"--user", "1000", "--hold", "/f", "--", "sh"}, {"--user", "1000", "--own", "/w", "--", "sh"},
 		{"--user", "1000", "--pull", "redis", "--", "sh"}, {"--user", "1000", "--pull", "", "--hold", "/f", "--own", "/w", "--", "sh"},
 		{"--wait", ""}, {"--dial", ""}, {"--wait", "/f", "--", "sh"},
+		{"--pull"}, {"--pull", ""}, {"--pull", "redis", "--hold", "/f"}, {"--pull", "redis", "--wait", "/f"},
 	} {
 		if n, err := parseNest(args); err == nil {
 			t.Errorf("%q was read: %+v", args, n)
