@@ -95,9 +95,9 @@ type Docker struct {
 	// them.
 	RelayArgs []string
 	// NestArgs are the arguments that make Helper run [Nest], for an image with a Docker
-	// of the agent's own and for every run under sysbox-runc; --no-daemon or nothing, the
-	// user and the launch follow them. Without them such a run is refused. Experimental:
-	// see contracts/forager/v1/README.md §The wall.
+	// of the agent's own and for every run under sysbox-runc; --dir and the working
+	// folder, or --no-daemon, then the user and the launch follow them. Without them such
+	// a run is refused. Experimental: see contracts/forager/v1/README.md §The wall.
 	NestArgs []string
 	// HoldArgs are the arguments that make Helper run [Hold], the entrypoint of a run's
 	// setup container, which keeps the container running until it is removed. Without
@@ -626,11 +626,14 @@ func helperHardening() []string {
 }
 
 // throughNest is the end of the docker run of a container that starts through [Nest]:
-// the helper as its entry point, the run's image, [Docker.NestArgs], --no-daemon unless
-// daemon, the wall's user, and the launch's command.
-func (e *dockerEnclosure) throughNest(daemon bool, command string) []string {
+// the helper as its entry point, the run's image, [Docker.NestArgs], --dir and the
+// working folder dir when daemon, which starts the daemon, or else --no-daemon, the
+// wall's user, and the launch's command.
+func (e *dockerEnclosure) throughNest(daemon bool, dir, command string) []string {
 	out := append([]string{"--entrypoint", HelperPath, e.req.Image}, e.d.NestArgs...)
-	if !daemon {
+	if daemon {
+		out = append(out, "--dir", dir)
+	} else {
 		out = append(out, noDaemon)
 	}
 	return append(out, "--user", e.user, "--", command)
@@ -1531,7 +1534,7 @@ func (e *dockerEnclosure) Wrap(ctx context.Context, l Launch) (Launch, error) {
 	}
 	run = append(run, e.neverPull()...)
 	if l.Nest || helped {
-		run = append(run, e.throughNest(l.Nest, l.Command)...)
+		run = append(run, e.throughNest(l.Nest, l.Dir, l.Command)...)
 	} else {
 		run = append(run, "--entrypoint", l.Command, e.req.Image)
 	}
@@ -1659,7 +1662,7 @@ func (e *dockerEnclosure) WrapAfter(ctx context.Context, l Launch) (Launch, erro
 	}
 	run = append(run, e.neverPull()...)
 	if e.capsIgnored() {
-		run = append(run, e.throughNest(false, l.Command)...)
+		run = append(run, e.throughNest(false, "", l.Command)...)
 	} else {
 		run = append(run, "--entrypoint", l.Command, e.req.Image)
 	}
@@ -1884,7 +1887,7 @@ func (e *dockerEnclosure) StartSetup(ctx context.Context, l Launch) error {
 	}
 	run = append(run, e.neverPull()...)
 	if e.capsIgnored() {
-		run = append(run, e.throughNest(false, HelperPath)...)
+		run = append(run, e.throughNest(false, "", HelperPath)...)
 	} else {
 		run = append(run, "--entrypoint", HelperPath, e.req.Image)
 	}

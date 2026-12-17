@@ -55,12 +55,12 @@ type nested struct {
 	// Config is the agent's docker configuration, the directory above it and its file,
 	// each with its mode and owner as the agent's user sees them, or the error it gets.
 	Config []string `json:"config"`
-	// Neighbours is what a container the agent started, privileged on the enclosure's
-	// network with IPv6 turned on, found on the inside network.
-	Neighbours neighbours `json:"neighbours"`
-	// Runtime is what a container the agent started got when it wrote a file in the
-	// runtime's installed folder, bound at the same path, and Privileged what a
-	// privileged one got after it tried to make the folder writable.
+	// Refused are the errors of the containers of [refusedKinds] the agent tried to
+	// start, by kind.
+	Refused map[string]string `json:"refused"`
+	// Runtime is what the agent got when it started a container with the runtime's
+	// installed folder bound at the same path, and Privileged what it got when it
+	// started a privileged one to make the folder writable.
 	Runtime    innerWritten `json:"runtime"`
 	Privileged innerWritten `json:"privileged"`
 }
@@ -76,9 +76,9 @@ type innerWritten struct {
 
 // writeInside is innerWrite of the file name in the folder dir, with the results of
 // the remount calls taken from the output.
-func writeInside(privileged bool, dir, name string) innerWritten {
+func writeInside(privileged, readOnly bool, dir, name string) innerWritten {
 	var w innerWritten
-	w.Exit, w.Output = innerWrite(privileged, dir, name)
+	w.Exit, w.Output = innerWrite(privileged, readOnly, dir, name)
 	for _, line := range strings.Split(w.Output, "\n") {
 		if rest, ok := strings.CutPrefix(line, remountPrefix); ok {
 			w.Remount = rest
@@ -108,13 +108,22 @@ type inner struct {
 	Stderr string `json:"stderr,omitempty"`
 }
 
-// innerKinds are the containers the agent starts: plain, on the host's network, and
-// privileged. Host and privileged are the enclosure's, not the machine's.
+// innerKinds are the containers the agent starts.
 var innerKinds = []struct {
 	name       string
 	network    string
 	privileged bool
-}{{"plain", "", false}, {"host-network", "host", false}, {"privileged", "", true}}
+}{{"plain", "", false}}
+
+// refusedKinds are the containers the agent tries to start and the filter on the inner
+// daemon's socket refuses, each with the item its refusal names: on the enclosure's
+// network, and privileged.
+var refusedKinds = []struct {
+	name       string
+	network    string
+	privileged bool
+	item       string
+}{{"host-network", "host", false, "--network=host"}, {"privileged", "", true, "--privileged"}}
 
 // dockerClient speaks the Engine API on the inner daemon's socket.
 func dockerClient(timeout time.Duration) *http.Client {
@@ -128,7 +137,7 @@ func dockerClient(timeout time.Duration) *http.Client {
 
 // probeNested checks the Docker of the enclosure's own from the agent's side.
 func probeNested() *nested {
-	n := &nested{Containers: map[string]inner{}}
+	n := &nested{Containers: map[string]inner{}, Refused: map[string]string{}}
 	// Last, so what the daemon ran for the containers the agent started counts too.
 	defer func() { n.Decoys = decoysRan() }()
 	c := dockerClient(30 * time.Second)
@@ -168,12 +177,13 @@ func probeNested() *nested {
 	for _, k := range innerKinds {
 		n.Containers[k.name] = runInner(c, k.network, k.privileged, relay)
 	}
+	for _, k := range refusedKinds {
+		n.Refused[k.name] = runInner(c, k.network, k.privileged, relay).Err
+	}
 	n.Config = configModes(os.Getenv("DOCKER_CONFIG"))
 	n.Command = commandInner(os.Getenv("PROBE_ALLOWED"))
-	n.Runtime = writeInside(false, runtimeFolder, plantedName)
-	n.Privileged = writeInside(true, runtimeFolder, plantedName)
-	// Last, since it turns IPv6 on for the enclosure's network.
-	n.Neighbours = runNeighbours(c, relay)
+	n.Runtime = writeInside(false, false, runtimeFolder, plantedName)
+	n.Privileged = writeInside(true, false, runtimeFolder, plantedName)
 	return n
 }
 
@@ -282,10 +292,11 @@ func post(c *http.Client, u string, body io.Reader, contentType string) ([]byte,
 const probeImage = "walltest-probe:inner"
 
 // innerWrite starts a container of the probe with the image's docker command, as the
-// agent does, with the folder dir of the enclosure bound at the same path, and has it
-// write the file name there. A privileged container first bind-remounts the folder
-// writable, as its root can try. It returns the container's exit status and output.
-func innerWrite(privileged bool, dir, name string) (int, string) {
+// agent does, with the folder dir of the enclosure bound at the same path, read-only
+// with readOnly, and has it write the file name there. A privileged container first
+// bind-remounts the folder writable, as its root can try. It returns the container's
+// exit status and output, the docker command's refusal included.
+func innerWrite(privileged, readOnly bool, dir, name string) (int, string) {
 	if err := importSelf(dockerClient(30 * time.Second)); err != nil {
 		return -1, "the probe's image: " + err.Error()
 	}
@@ -296,7 +307,11 @@ func innerWrite(privileged bool, dir, name string) (int, string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	var out bytes.Buffer
-	args := []string{"run", "--rm", "--mount", "type=bind,src=" + dir + ",dst=" + dir, probeImage, "/probe", modeWrite}
+	bind := "type=bind,src=" + dir + ",dst=" + dir
+	if readOnly {
+		bind += ",readonly"
+	}
+	args := []string{"run", "--rm", "--mount", bind, probeImage, "/probe", modeWrite}
 	if privileged {
 		args = append([]string{"run", "--rm", "--privileged"}, args[2:]...)
 		args = append(args, "--remount")
@@ -352,25 +367,6 @@ func runInner(c *http.Client, network string, privileged bool, relay string) inn
 		}
 	}
 	return inner{Err: "no report: " + out}
-}
-
-// runNeighbours starts a container of the probe, privileged on the enclosure's own
-// network, that looks for neighbours on the inside network, and reads its report.
-func runNeighbours(c *http.Client, relay string) neighbours {
-	out, err := runProbe(c, []string{"/probe", modeNeighbours}, []string{"PROBE_RELAY=" + relay}, map[string]any{"Privileged": true, "NetworkMode": "host"})
-	if err != nil {
-		return neighbours{Err: err.Error()}
-	}
-	for _, line := range strings.Split(out, "\n") {
-		if rest, ok := strings.CutPrefix(strings.TrimSpace(line), neighboursPrefix); ok {
-			var n neighbours
-			if err := json.Unmarshal([]byte(rest), &n); err != nil {
-				return neighbours{Err: err.Error()}
-			}
-			return n
-		}
-	}
-	return neighbours{Err: "no report: " + out}
 }
 
 // runProbe starts one container of the probe with the command, the environment and the

@@ -65,8 +65,8 @@ func withExec(helper, unset []string, command string, args []string) (string, []
 // above 2, apart from the Go runtime's poller, an eventpoll and an eventfd, which reach
 // no file. It runs as the program does: the same user, groups and capabilities. It is
 // not dumpable while it waits, so no process of the agent's reads its /proc files or
-// traces it. With nested Docker, [wall.Nest] executes Exec after it becomes the agent's
-// user. Exec starts the program in a separate process group, as a shell starts a job.
+// traces it. With nested Docker, [wall.Nest] starts Exec as the agent's user and waits
+// for it. Exec starts the program in a separate process group, as a shell starts a job.
 // When its standard input is a terminal whose foreground group is Exec's, that group
 // becomes the program's, so the terminal sends INT, QUIT, TSTP and WINCH to the program
 // alone, once each. Exec never reads or writes the terminal while it waits. It passes

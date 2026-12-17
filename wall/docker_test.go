@@ -711,10 +711,11 @@ func TestDockerReapsWhatARunLeft(t *testing.T) {
 // TestDockerNestedCommandLine pins the agent's command for an image with Docker, for
 // a launch with Nest and one without, under the named runtime either way. Either way it
 // starts as the enclosure's root with the helper as its entry point. With Nest the
-// helper starts the daemon and then the launch as the run's user. Without Nest it
-// starts no daemon: with --no-daemon it drops every capability, the bounding set
-// included, and starts the launch as the run's user, in a container with no daemon store
-// and HOME as the run's user gets it. The relay is the same as for any image.
+// helper starts the daemon and the filter for the working folder and then the launch as
+// the run's user. Without Nest it starts no daemon: with --no-daemon it drops every
+// capability, the bounding set included, and starts the launch as the run's user, in a
+// container with no daemon store and HOME as the run's user gets it. The relay is the
+// same as for any image.
 func TestDockerNestedCommandLine(t *testing.T) {
 	for _, c := range []struct {
 		golden string
@@ -724,12 +725,12 @@ func TestDockerNestedCommandLine(t *testing.T) {
 	}{
 		{"nested", true, []string{
 			"--runtime sysbox-runc --user 0:0 --security-opt no-new-privileges --init --mount type=volume,dst=/var/lib/docker",
-			"--entrypoint /qory/qory example.com/agent:1-docker run nest --user 1000:1000 -- claude --settings",
+			"--entrypoint /qory/qory example.com/agent:1-docker run nest --dir /work --user 1000:1000 -- claude --settings",
 		}, []string{"--cap-drop", "--privileged", "--no-daemon", "--env HOME"}},
 		{"nested-off", false, []string{
 			"--runtime sysbox-runc --user 0:0 --cap-drop ALL --security-opt no-new-privileges --init --env HOME=/ --no-healthcheck",
 			"--entrypoint /qory/qory example.com/agent:1-docker run nest --no-daemon --user 1000:1000 -- claude --settings",
-		}, []string{"--user 1000:1000 --cap-drop", "/var/lib/docker", "--privileged"}},
+		}, []string{"--user 1000:1000 --cap-drop", "/var/lib/docker", "--privileged", "--dir"}},
 	} {
 		t.Run(c.golden, func(t *testing.T) {
 			rec := &recorder{t: t, gateway: "172.30.0.1", local_: true, uid: 1000}
