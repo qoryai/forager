@@ -49,7 +49,7 @@ func writeHome(t *testing.T, files map[string]string) string {
 func readHome(t *testing.T, home string) (*mask.Harness, []string) {
 	t.Helper()
 	var lines []string
-	h, err := readHarness(home, func(l string) { lines = append(lines, l) })
+	h, err := readHarness(home, "session", func(l string) { lines = append(lines, l) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +101,7 @@ func TestALinkInTheHarnessHomeFailsTheRead(t *testing.T) {
 				t.Fatal(err)
 			}
 			var lines []string
-			h, err := readHarness(home, func(l string) { lines = append(lines, l) })
+			h, err := readHarness(home, "session", func(l string) { lines = append(lines, l) })
 			want := "Replace the link " + c.link + " in the harness home with a copy; the mask reads only files there."
 			if err == nil || err.Error() != want {
 				t.Errorf("the error %v, masker %v, want %q", err, h, want)
@@ -160,7 +160,7 @@ func TestAFileSwappedForAPipeFailsTheRead(t *testing.T) {
 // readHomeError is the error of readHarness of home, which must fail.
 func readHomeError(t *testing.T, home string) string {
 	t.Helper()
-	h, err := readHarness(home, func(string) {})
+	h, err := readHarness(home, "session", func(string) {})
 	if err == nil {
 		t.Fatalf("readHarness read %v, want an error", h)
 	}

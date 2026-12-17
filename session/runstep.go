@@ -81,6 +81,13 @@ type StepSpec struct {
 	// Limits are the resources the step container may use, as SetupSpec.Limits are the
 	// setup container's.
 	Limits wall.Limits
+	// HarnessHome is the harness's home on this machine that the step can read, an
+	// absolute path, as in SessionSpec.HarnessHome; empty means none. In a run with
+	// OpenSpec.HarnessHidden, RunStep reads its files before the step, as a join does,
+	// and masks their text in the step's lines, Output and error, after the run's
+	// secrets. Without HarnessHidden nothing is masked. A path that is not absolute is
+	// refused either way. RunStep does not bind it: list it in Mounts for the step.
+	HarnessHome string
 }
 
 // StepResult is what a step's command did. An exit status other than 0 is a result,
@@ -102,8 +109,9 @@ type StepResult struct {
 	// OOMKilled is true when the engine ended the command at the memory limit.
 	OOMKilled bool
 	// Output is the first 1 MiB of the command's standard output and standard error,
-	// in the order they arrived, after the run's masker replaced the run's secrets in
-	// them. The step's log lines have all of it.
+	// in the order they arrived, with the run's secrets masked and, in a run with a
+	// hidden harness, the text of StepSpec.HarnessHome's files. The step's log lines have
+	// all of it.
 	Output []byte
 	// OutputCut is true when the command wrote more than Output has.
 	OutputCut bool
@@ -140,7 +148,10 @@ type runningStep struct {
 //
 // RunStep writes one step, numbered on from the run's last step, of kind
 // event.StepContainer, with the run's masker applied to spec.Name, the command's output
-// as its lines on stdout and stderr, and its exit status. It ends succeeded for exit
+// as its lines on stdout and stderr, and its exit status. In a run with a hidden
+// harness, the text of spec.HarnessHome's files is masked in the lines, the result's
+// Output and the error, after the run's secrets; an error of reading the files is
+// returned before the step. It ends succeeded for exit
 // status 0; failed for any other, and with reason out_of_memory when the engine ended
 // the command at the memory limit; cancelled with reason timeout when spec.Timeout
 // ended it; and cancelled when ctx ended or the run was closed, which stop the command
@@ -177,7 +188,12 @@ type runningStep struct {
 // removed may still run: ContainerKept is true from then on, and no session joins. The
 // run's masker replaces the run's secrets in the error, as in Open's.
 func (r *Run) RunStep(ctx context.Context, spec StepSpec) (res *StepResult, err error) {
-	defer func() { err = maskError(r.masker, err) }()
+	// hidden masks the text of a hidden harness, once RunStep read its files; nil until
+	// then, and for a harness not hidden.
+	var hidden *mask.Harness
+	defer func() {
+		err = maskErrorBy(texts{secrets: r.masker, harness: hidden}.replace, err)
+	}()
 	if r.open.Wall == nil {
 		return nil, errors.New("Open the run with a wall to run a step: a step runs in a container of the run's image.")
 	}
@@ -249,6 +265,13 @@ func (r *Run) RunStep(ctx context.Context, spec StepSpec) (res *StepResult, err 
 	if err != nil {
 		return nil, err
 	}
+	// A run whose harness is hidden masks the text of the harness's files, as they are
+	// at this point, in what the step reports, as a join does.
+	if r.open.HarnessHidden && spec.HarnessHome != "" {
+		if hidden, err = readHarness(spec.HarnessHome, "step", r.open.Report); err != nil {
+			return nil, err
+		}
+	}
 	if r.listed != nil {
 		if err := r.listed.update(append(slices.Clone(r.openBinds), plan.sources...)); err != nil {
 			return nil, err
@@ -267,7 +290,7 @@ func (r *Run) RunStep(ctx context.Context, spec StepSpec) (res *StepResult, err 
 	// A panic that a caller recovers leaves no step open.
 	defer step.end(event.StateFailed, -1)
 	fail := func(err error) (*StepResult, error) {
-		r.writeLog("stderr", 0, step.n, failureLine(err))
+		r.stepFailure(step.n, err, hidden)
 		state := event.StateFailed
 		if runCtx.Err() != nil {
 			state = event.StateCancelled
@@ -319,7 +342,7 @@ func (r *Run) RunStep(ctx context.Context, spec StepSpec) (res *StepResult, err 
 	places := writablePlaces(again.sources)
 	baseline := stepBaseline(runCtx, places)
 	out := &limitedBuffer{limit: stepOutputLimit}
-	stdout, stderr := r.stepLines("stdout", step.n, out), r.stepLines("stderr", step.n, out)
+	stdout, stderr := r.stepLines("stdout", step.n, out, hidden), r.stepLines("stderr", step.n, out, hidden)
 	cmd := exec.Command(launch.Command, launch.Args...)
 	cmd.Env, cmd.Dir, cmd.Stdout, cmd.Stderr = launch.Env, launch.Dir, stdout, stderr
 	if err := cmd.Start(); err != nil {
@@ -379,7 +402,7 @@ func (r *Run) RunStep(ctx context.Context, spec StepSpec) (res *StepResult, err 
 		step.end(event.StateCancelled, res.ExitCode)
 		return res, context.Cause(runCtx)
 	case diskErr != nil:
-		r.writeLog("stderr", 0, step.n, failureLine(diskErr))
+		r.stepFailure(step.n, diskErr, hidden)
 		step.endWith(event.StateCancelled, res.ExitCode, afterReasonTimeout)
 		return res, diskErr
 	case res.TimedOut:
@@ -429,6 +452,9 @@ func (r *Run) checkStep(spec StepSpec) error {
 		return fmt.Errorf("Give the step a time limit of 0 or more, not %s.", spec.Timeout)
 	case spec.Image != "" && spec.Image != r.img.Name && spec.Image != r.img.Ref:
 		return fmt.Errorf("Leave Image empty: a step runs in the run's image %s alone.", accesskey.ShownName(r.imageShown(), false))
+	}
+	if err := checkHarnessHome(spec.HarnessHome); err != nil {
+		return fmt.Errorf("Set the step's HarnessHome to an absolute path: %w.", err)
 	}
 	return r.stepRuntime()
 }
@@ -514,28 +540,51 @@ func (r *Run) keptError() error {
 	return errors.New("Close the run: a container of the run could not be removed and may still run.")
 }
 
+// stepFailure writes err's failure line as a line of the step on stderr, with the run's
+// secrets and then, when hidden is not nil, the harness's text replaced.
+func (r *Run) stepFailure(step int, err error, hidden *mask.Harness) {
+	if hidden == nil {
+		r.writeLog("stderr", 0, step, failureLine(err))
+		return
+	}
+	r.writeMasked("stderr", 0, step, []byte(texts{r.masker, hidden}.replace(string(failureLine(err)))))
+}
+
 // stepLines is what writes one stream of the step's output: through the run's masker,
-// once, then into the step's log lines and into out, which both streams share.
-func (r *Run) stepLines(stream string, step int, out io.Writer) *stepStream {
+// once, then through hidden's writer when hidden is not nil, then into the step's log
+// lines and into out, which both streams share.
+func (r *Run) stepLines(stream string, step int, out io.Writer, hidden *mask.Harness) *stepStream {
 	masker := r.masker
 	if masker.Empty() {
 		masker = nil
 	}
 	chunks := chunk.New(r.logEmit(stream, 0, step))
-	return &stepStream{chunks: chunks, masked: mask.NewWriter(io.MultiWriter(chunks, out), masker)}
+	var next io.Writer = io.MultiWriter(chunks, out)
+	s := &stepStream{chunks: chunks}
+	if hidden != nil {
+		s.harness = hidden.Writer(next)
+		next = s.harness
+	}
+	s.masked = mask.NewWriter(next, masker)
+	return s
 }
 
 // stepStream is one stream of a step's output, masked once.
 type stepStream struct {
-	chunks *chunk.Writer
-	masked *mask.Writer
+	chunks  *chunk.Writer
+	harness *mask.HarnessWriter
+	masked  *mask.Writer
 }
 
 func (s *stepStream) Write(p []byte) (int, error) { return s.masked.Write(p) }
 
-// flush writes what the masker and the chunks hold back, once the stream ended.
+// flush writes what the masker, then the harness writer, then the chunks hold back,
+// once the stream ended.
 func (s *stepStream) flush() {
 	s.masked.Flush()
+	if s.harness != nil {
+		s.harness.Flush()
+	}
 	s.chunks.Flush()
 }
 

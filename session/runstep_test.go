@@ -3,6 +3,7 @@ package session_test
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"os"
@@ -421,6 +422,7 @@ func TestRunStepRefuses(t *testing.T) {
 		{session.StepSpec{Name: "x"}, "Give the step a command"},
 		{session.StepSpec{Name: "x", Command: []string{"true"}, Timeout: -time.Second}, "Give the step a time limit of 0 or more"},
 		{session.StepSpec{Name: "x", Command: []string{"true"}, Image: "example.com/other:1"}, "Leave Image empty: a step runs in the run's image"},
+		{session.StepSpec{Name: "x", Command: []string{"true"}, HarnessHome: "harness/home"}, "Set the step's HarnessHome to an absolute path: "},
 	} {
 		c.spec.Dir = sp.Dir
 		if _, err := r.RunStep(ctx, c.spec); err == nil || !strings.HasPrefix(err.Error(), c.want) {
@@ -1219,5 +1221,135 @@ func TestADiskCapReadsPastAnUnreadableFolder(t *testing.T) {
 	res, err := r.RunStep(context.Background(), session.StepSpec{Name: "x", Dir: sp.Dir, Command: []string{"sleep", "0.3"}})
 	if err != nil || res.TimedOut {
 		t.Errorf("RunStep: %v, %+v", err, res)
+	}
+}
+
+// openHarnessStepRun opens a walled run with w, with HarnessHidden set to hidden, and
+// closes it at the end.
+func openHarnessStepRun(t *testing.T, w wall.Wall, hidden bool) (runSpec, *session.Run) {
+	t.Helper()
+	sp, g := specGateway(t, "FAKE_EXIT=0")
+	hasRunAPI(g)
+	sp.Wall, sp.Image = w, "example.com/agent:1"
+	sp.RunID = event.NewRunID()
+	sp.HarnessHidden = hidden
+	ctx := context.Background()
+	r, err := session.Open(ctx, opened(sp))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { r.Close(ctx, session.Outcome{State: event.StateSucceeded}) })
+	return sp, r
+}
+
+// harnessStep runs a step that prints the implement skill on stdout, the plan on
+// stderr and a last line, from home, and returns its Output and its run.log chunks,
+// joined.
+func harnessStep(t *testing.T, r *session.Run, dir, home string) (string, string) {
+	t.Helper()
+	script := `cat "$1/skills/implement/SKILL.md"; cat "$1/skills/implement/plan.md" >&2; echo the step ends`
+	res, err := r.RunStep(context.Background(), session.StepSpec{Name: "resolve", Command: []string{"/bin/sh", "-c", script, "sh", home}, Dir: dir, HarnessHome: home})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var chunks strings.Builder
+	for _, e := range ofType(events(t, &session.Result{Dir: r.Dir()}), event.RunLog) {
+		if d := data(e); d["step"] == float64(res.Step) {
+			b, _ := base64.StdEncoding.DecodeString(d["bytes"].(string))
+			chunks.Write(b)
+		}
+	}
+	return string(res.Output), chunks.String()
+}
+
+// TestRunStepMasksAHiddenHarness pins a step in a run whose harness is hidden: its
+// Output and its run.log chunks have [harness text: <path>] in place of the harness's
+// lines, and the step's last line, which the harness writer keeps back until the
+// stream ends, as it is.
+func TestRunStepMasksAHiddenHarness(t *testing.T) {
+	w := newStepWall(t)
+	w.exit = wall.StepExit{Started: true}
+	sp, r := openHarnessStepRun(t, w, true)
+	out, chunks := harnessStep(t, r, sp.Dir, harnessHome(t))
+	for name, text := range map[string]string{"Output": out, "the run.log chunks": chunks} {
+		for _, line := range harnessLines {
+			if strings.Contains(text, line) {
+				t.Errorf("%s contains %q:\n%s", name, line, text)
+			}
+		}
+		for _, want := range []string{implementPut, planPut, "the step ends\n"} {
+			if !strings.Contains(text, want) {
+				t.Errorf("%s has no %q:\n%s", name, want, text)
+			}
+		}
+	}
+}
+
+// TestAStepWithAHiddenHarnessWhoseWrapFails pins the failure of a step in a run whose
+// harness is hidden: its error and its line on stderr have [harness text: <path>] in
+// place of the harness's lines.
+func TestAStepWithAHiddenHarnessWhoseWrapFails(t *testing.T) {
+	w := newStepWall(t)
+	w.wrapErr = errors.New(implementSkill)
+	sp, r := openHarnessStepRun(t, w, true)
+	res, err := r.RunStep(context.Background(), session.StepSpec{Name: "resolve", Command: []string{"true"}, Dir: sp.Dir, HarnessHome: harnessHome(t)})
+	if err == nil {
+		t.Fatal("RunStep: no error")
+	}
+	var stderr strings.Builder
+	for _, e := range ofType(events(t, &session.Result{Dir: r.Dir()}), event.RunLog) {
+		if d := data(e); d["step"] == float64(res.Step) && d["stream"] == "stderr" {
+			b, _ := base64.StdEncoding.DecodeString(d["bytes"].(string))
+			stderr.Write(b)
+		}
+	}
+	for name, text := range map[string]string{"the error": err.Error(), "the stderr line": stderr.String()} {
+		if !strings.Contains(text, implementPut) || strings.Contains(text, harnessLines[0]) {
+			t.Errorf("%s: %q", name, text)
+		}
+	}
+}
+
+// TestRunStepShowsAHarnessNotHidden pins a step that masks no harness text: in a run
+// whose harness is not hidden, and in a hidden one when the step has no HarnessHome.
+func TestRunStepShowsAHarnessNotHidden(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		hidden bool
+		home   bool
+	}{{"not hidden", false, true}, {"no HarnessHome", true, false}} {
+		t.Run(c.name, func(t *testing.T) {
+			w := newStepWall(t)
+			w.exit = wall.StepExit{Started: true}
+			sp, r := openHarnessStepRun(t, w, c.hidden)
+			home := harnessHome(t)
+			script := `cat "$1/skills/implement/SKILL.md" "$1/skills/implement/plan.md"`
+			spec := session.StepSpec{Name: "resolve", Command: []string{"/bin/sh", "-c", script, "sh", home}, Dir: sp.Dir}
+			if c.home {
+				spec.HarnessHome = home
+			}
+			res, err := r.RunStep(context.Background(), spec)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := string(res.Output); got != implementSkill+implementPlan {
+				t.Errorf("Output %q", got)
+			}
+		})
+	}
+}
+
+// TestRunStepRefusesAHarnessItCannotRead pins a hidden harness whose home cannot be
+// read: RunStep returns the error of the read and starts no step container.
+func TestRunStepRefusesAHarnessItCannotRead(t *testing.T) {
+	w := newStepWall(t)
+	sp, r := openHarnessStepRun(t, w, true)
+	home := filepath.Join(t.TempDir(), "missing")
+	_, err := r.RunStep(context.Background(), session.StepSpec{Name: "resolve", Command: []string{"true"}, Dir: sp.Dir, HarnessHome: home})
+	if err == nil || !strings.HasPrefix(err.Error(), "give the step a harness home it can read") {
+		t.Errorf("RunStep: %v", err)
+	}
+	if w.started() != 0 {
+		t.Errorf("a refused step made %d step containers", w.started())
 	}
 }

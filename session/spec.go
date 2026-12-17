@@ -156,9 +156,10 @@ type OpenSpec struct {
 	// not masked: the session.started command and args; the failure line of a join that
 	// fails before the home is read; the lines of the run's setup outside a session; the
 	// lines of the host's steps, which Step.Log writes with no session number; the copy
-	// of the runtime's output to Stdout and Stderr; and the error of Join. False, the
-	// default, masks no harness text, and a session with no HarnessHome masks none
-	// either.
+	// of the runtime's output to Stdout and Stderr; and the error of Join. A step
+	// container's lines, Output and error are masked when its StepSpec.HarnessHome is
+	// set. False, the default, masks no harness text, and a session with no HarnessHome
+	// masks none either.
 	HarnessHidden bool
 	// Masker is the run's masker: it replaces the run's secrets with *** (mask.Secret),
 	// as they are, percent-encoded and JSON-escaped, from the open to the close, before

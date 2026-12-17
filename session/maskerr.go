@@ -38,21 +38,29 @@ func (e *maskedError) As(target any) bool {
 // text or a refusal's members in it; err as it is otherwise, nil included. The masked
 // text is made now, so a Clear of m after the call leaves it masked.
 func maskError(m *mask.Masker, err error) error {
-	if err == nil || m == nil {
+	if m == nil {
+		return err
+	}
+	return maskErrorBy(m.Replace, err)
+}
+
+// maskErrorBy is maskError with replace in place of a masker's Replace.
+func maskErrorBy(replace func(string) string, err error) error {
+	if err == nil {
 		return err
 	}
 	text := err.Error()
-	masked := m.Replace(text)
+	masked := replace(text)
 	var copied *Refusal
 	if ref := (*Refusal)(nil); errors.As(err, &ref) {
 		c := *ref
-		if t := ref.Error(); m.Replace(t) != t {
-			c.Text = m.Replace(t)
+		if t := ref.Error(); replace(t) != t {
+			c.Text = replace(t)
 		}
-		c.Detail = m.Replace(ref.Detail)
+		c.Detail = replace(ref.Detail)
 		c.Names = nil
 		for _, n := range ref.Names {
-			c.Names = append(c.Names, m.Replace(n))
+			c.Names = append(c.Names, replace(n))
 		}
 		if c.Text != ref.Text || c.Detail != ref.Detail || !slices.Equal(c.Names, ref.Names) {
 			copied = &c
