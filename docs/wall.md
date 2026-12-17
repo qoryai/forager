@@ -320,10 +320,9 @@ the image's `ENV` gives one never reaches the runtime, and neither does an empty
 Then it starts the runtime as its child, passes on the signals that reach it, waits,
 and sends the enclosure's peak memory and CPU time to the session (see
 [the measure of the enclosure](#the-measure-of-the-enclosure)). A name Forager or the wall sets is never unset. One
-exception limits this: with nested Docker, `DOCKER_CONFIG` is never unset, and a
-non-empty value, the image's included, takes the place of the wall's docker
-configuration, as [Nested Docker](#nested-docker) says. Only an image the machine
-defines has nested Docker. A `Wall` needs an `Exec`.
+exception limits this: in a session with nested Docker, `DOCKER_CONFIG` is never unset,
+and a non-empty value, the image's included, takes the place of the wall's docker
+configuration, as [Nested Docker](#nested-docker) says. A `Wall` needs an `Exec`.
 
 Sizes are written the way Docker writes them: a number, and optionally `b`, `k`, `m` or
 `g`, in either case. A number alone is bytes. So `8g` is 8 GB. `8GB` or `8GiB` is
@@ -917,8 +916,8 @@ The helper is the caller's binary:
 - It runs there as the relay the agent reaches the proxy through.
 - It runs there as the hook forwarder.
 - It runs there as `session.Exec`, which starts the runtime and waits for it.
-- For an image with nested Docker, it also runs as `wall.Nest`. That starts the daemon
-  inside, then becomes the agent's user and executes `session.Exec`.
+- For a session with nested Docker, it also runs as `wall.Nest`. That starts the
+  daemon inside, then becomes the agent's user and executes `session.Exec`.
 
 So the wall needs no separate image.
 
@@ -1306,11 +1305,16 @@ err = run.RemoveFurtherSetup(ctx, "verify-3")
 
 ## Nested Docker
 
-*Experimental.* An image with `Docker` gets nested Docker: a Docker daemon inside the
-wall, separate from the machine's:
+*Experimental.* In an image with `Docker`, a session with `SessionSpec.Docker` gets
+nested Docker: a Docker daemon inside its agent's container, separate from the
+machine's. The daemon is the session's and ends with it. A session without `Docker`
+gets none, and its agent's container starts as in an image without Docker: as the
+wall's user, with no capability and no daemon socket. A join with `Docker` in a run
+whose image has no Docker is refused before its join request with
+`image_without_docker`, and writes nothing.
 
-- The enclosure runs under a runtime that runs a daemon without privileges:
-  `sysbox-runc`.
+- The run's containers run under a runtime that runs a daemon without privileges:
+  `sysbox-runc`, for every session of the run.
 - The enclosure's root is then a user of the machine's that is not root.
 - The agent is not root.
 - `wall.Nest` refuses a runtime that maps the enclosure's root to the machine's.

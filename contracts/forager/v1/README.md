@@ -2062,7 +2062,7 @@ run's bundle, and the runtime's `denies` and `overrides`, which `runtimes.json` 
 | `SSL_CERT_DIR`, `GIT_SSL_CAPATH` | they point the same programs at another store beside the bundle the wall sets |
 | every name the wall sets for the run's bundle | the node's names for the run's bundle |
 | `DOCKER_HOST`, `DOCKER_CONTEXT`, `DOCKER_CERT_PATH`, `DOCKER_TLS_VERIFY` | they choose the daemon the agent's Docker client reaches under nested Docker (a Docker daemon inside the wall, separate from the machine's), and how |
-| `DOCKER_CONFIG` | the wall sets it for nested Docker |
+| `DOCKER_CONFIG` | the wall sets it for a session with nested Docker |
 | `PATH` | the enclosure resolves the launch's program through it, and which program runs is the node's choice (§Images) |
 | `NODE_OPTIONS`, `BUN_OPTIONS`, `LD_PRELOAD`, `BASH_ENV` | they load code into node, into Bun, as in a runtime built with Bun such as Claude Code's native binary, into any dynamically linked program, or into bash before the launch's program starts |
 | `HOME` | the image sets it to a writable place (§Images), and the agent and its tools read their configuration under it |
@@ -2192,8 +2192,8 @@ inside the enclosure, so an image's `ENV` cannot set one, and the runtime never 
 empty, which a program may read as set. So is every name the runtime `denies` or lists
 in its model `overrides` or as its model `endpoint`, or the node's deny list removes, by
 its exact name, that nothing sets: a pattern unsets none, and a name Forager, the wall
-or the preparation sets keeps its value. One exception limits this: with nested Docker,
-`DOCKER_CONFIG` is never unset, and a non-empty value in the enclosure's environment,
+or the preparation sets keeps its value. One exception limits this: in a session with
+nested Docker, `DOCKER_CONFIG` is never unset, and a non-empty value in the enclosure's environment,
 the image's included, takes the place of the wall's docker configuration (§The wall,
 Nested Docker).
 
@@ -7411,7 +7411,7 @@ runtime's program: the wall binds the folder the caller installed it in, read-on
 | name | what a policy, the machine's start image or its default selects it by, in a credential's grammar |
 | reference | the image, pinned by digest where the machine requires the same image every time |
 | runtime | the container runtime the wall starts it under, one the machine's engine has: `sysbox-runc`. Absent is the engine's default |
-| docker | the agent gets nested Docker (§The wall). It needs a runtime that runs a Docker daemon without privileges. Experimental |
+| docker | a session that asks for it, `SessionSpec.Docker`, gets nested Docker (§The wall). It needs a runtime that runs a Docker daemon without privileges. Experimental |
 
 ```yaml
 version: 1
@@ -7439,9 +7439,9 @@ name of one of the machine's images, never a reference, and it needs a wall. A p
 that selects an image wins over it. Only the run's start changes: an image by
 reference, the image of a switch included, starts as any image by reference does, and
 the relay starts from the default. qory sets it for a building run to its machine's
-build image, so the build join has nested Docker while the image it switches to starts
-under the runtime of its `images.prefixes` entry or of the machine's normal default.
-Forager reads nothing more into it.
+build image, so a build join that asks for it has nested Docker while the image it
+switches to starts under the runtime of its `images.prefixes` entry or of the
+machine's normal default. Forager reads nothing more into it.
 
 - A start image that names none of the machine's images, a reference included, is
   `image_unknown`, with the start image as its name. The session refuses it before the
@@ -7562,7 +7562,7 @@ sees its workspace at the same path as on the machine.
 **The record.** `dev.qory.session.started` contains `image`, the reference without its
 user information (§The gateway's link, the run request's `images`), and when the
 image is one the machine defines `image_name`; `container_runtime` when the image
-starts under one, and `docker: true` when the enclosure has nested Docker. For an image
+starts under one, and `docker: true` when the session has nested Docker. For an image
 by reference, the run's image step spans the check of the image's manifest, its fetch
 and the check of its user; its `duration_ms` includes how long the wall took to fetch
 the image (§The events, Steps).
@@ -7713,8 +7713,9 @@ with an authority, such as a CA bundle's, counts as set only when the run has on
 image's `ENV` cannot set a name that is unset, with one exception: with nested Docker,
 `DOCKER_CONFIG` is never unset, and a non-empty value in the environment, the image's
 included, takes the place of the wall's docker configuration (Nested Docker, below).
-An image by reference has nested Docker only under an `images.prefixes` entry with
-`docker: true` (§Images). A
+A session has nested Docker only with `SessionSpec.Docker`, in an image the machine
+defines with `docker: true` or an image by reference under an `images.prefixes` entry
+with `docker: true` (§Images). A
 name outside a variable's grammar is refused, and a program it does not find or cannot
 execute ends the run with 127 or 126, as a shell's would. A run with no names to unset
 starts its launch through the helper too, with no `--unset`. `dev.qory.session.started`
@@ -8038,8 +8039,8 @@ steps follow the run's last step (§The events, Steps): the image step when the 
 image is a reference no step fetched yet; the wall step, `start the setup container`;
 and a `setup` step for each command, with the command's name, its standard output and
 standard error as the step's lines, with no `session`, and its exit status as the
-step's `exit_code`. The setup container runs as the agent's container does without
-nested Docker: as the wall's user, with no capability and none to gain, under `--init`,
+step's `exit_code`. The setup container runs as the agent's container does in an image
+without Docker: as the wall's user, with no capability and none to gain, under `--init`,
 with no health check of the image's and no IPv6 address but loopback's, and with the
 limit flags the agent's container gets, for `SetupSpec.Limits`. It gets the working
 folder, writable, at `/workspace` for an image by reference (§Images), with a
@@ -8278,13 +8279,20 @@ unverified, so the option is experimental: it may change, and a run that uses it
 nothing the machine's root must protect.
 
 An image the machine defines with a daemon, or an image by reference under an
-`images.prefixes` entry with `docker: true` (§Images), provides the agent a Docker daemon
-inside the enclosure, never the machine's. It needs a runtime that runs a daemon in a
-container without privileges: `sysbox-runc`, whose container has a separate root, in a
-user namespace, mapped to a user of the machine's that is not root. The helper refuses
-to start the daemon where the enclosure's root is the machine's, which it reads from
-`/proc/self/uid_map`, so a runtime without a user namespace is no run. The enclosure
-starts as that root, with no privileged mode and `no-new-privileges`, and with the whole
+`images.prefixes` entry with `docker: true` (§Images), has a Docker daemon, never the
+machine's, for each session that asks for one with `SessionSpec.Docker`. The daemon is
+the session's: it starts in that session's agent's container and ends with it, and the
+next session gets a new one only when it asks too. A session that does not ask gets
+none: its agent's container starts as in an image without Docker, as the wall's user
+with no capability and no daemon socket, under the image's runtime. A join that asks for
+one in a run whose image has no Docker is refused before its join request,
+`image_without_docker` with the image as its name, and writes nothing. The daemon needs
+a runtime that runs a daemon in a container without privileges: `sysbox-runc`, whose
+container has a separate root, in a user namespace, mapped to a user of the machine's
+that is not root. The helper refuses to start the daemon where the enclosure's root is
+the machine's, which it reads from `/proc/self/uid_map`, so a runtime without a user
+namespace is no run. The agent's container of a session with Docker starts as that root,
+with no privileged mode and `no-new-privileges`, and with the whole
 set of capabilities the runtime grants it inside its user namespace, which the daemon
 needs; the wall's helper, not the image, starts it: `dockerd` on its Unix socket alone,
 never a port of the enclosure's network, the socket in the agent's group, the daemon's

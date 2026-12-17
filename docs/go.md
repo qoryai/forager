@@ -234,8 +234,8 @@ request:
 openSpec.Image, openSpec.StartImage = "base", "build" // the default, and the build image with nested Docker
 run, err := session.Open(ctx, openSpec)                // opens in "build" when the policy selects no image
 // ...
-_, err = run.Join(ctx, session.SessionSpec{Build: true, Command: "/qory/helper", Args: buildArgs, Dir: work,
-	Mounts: []wall.Mount{{Path: out}}})
+_, err = run.Join(ctx, session.SessionSpec{Build: true, Docker: true, Command: "/qory/helper", Args: buildArgs, Dir: work,
+	Mounts: []wall.Mount{{Path: out}}}) // Docker: the build session gets a Docker daemon
 img, err := run.SwitchImage(ctx, "registry.example/build/app@sha256:…")
 err = run.FetchImage(ctx)                // fetches img.Ref, as for any image by reference
 res, err := run.Join(ctx, agentSpec)     // session 1, in the switched image
@@ -2107,9 +2107,15 @@ credential the join request asks the gateway for, for this session.
   `Wall`, a place whose path goes through a link inside one of them and does not
   resolve into it is no run, `mount_through_link`. See
   [no file read from a place an agent can write](wall.md#no-file-read-from-a-place-an-agent-can-write).
+- `Docker` starts a Docker daemon in the agent's container for this session alone,
+  in a run whose image has Docker (an `Images` entry or an `ImagePrefixes` entry with
+  `Docker`). In a run whose image has none, `Join` refuses it before the join request
+  with `image_without_docker`, the image as its name, and writes nothing. A session
+  without it gets no daemon, no daemon socket and no capability, also in an image with
+  Docker. See the contract's §The wall, Nested Docker.
 - `WorkspaceReadOnly` binds the workspace, `Dir`, read-only in the agent's container
-  for this session, so a write into it inside fails with `Read-only file system`. Under
-  nested Docker this is unverified: the enclosure's root, which the agent reaches
+  for this session, so a write into it inside fails with `Read-only file system`. With
+  `Docker` this is unverified: the enclosure's root, which the agent reaches
   through the inner Docker daemon, may remount the workspace writable (see the
   contract's §The wall, Nested Docker). In a run that does not call
   `(*session.Run).RemoveSetup`, the setup container of `(*session.Run).Setup` still
