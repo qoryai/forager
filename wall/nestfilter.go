@@ -158,6 +158,10 @@ type nestFilter struct {
 // nestContainer is a container the filter made binds for.
 type nestContainer struct {
 	binds *bindsMade
+	// name is the name the create gave the container, or "".
+	name string
+	// removed is set once the daemon removed the container.
+	removed bool
 	// owed is set from the container's create or start until its hand-back starts.
 	owed bool
 	// running is set from the container's start until it ends.
@@ -187,6 +191,7 @@ type hostConfig struct {
 	MaskedPaths       json.RawMessage
 	ReadonlyPaths     json.RawMessage
 	Binds             []string
+	VolumesFrom       []string
 }
 
 // mountSpec is what the filter checks of an entry of HostConfig.Mounts.
@@ -354,11 +359,13 @@ func (f *nestFilter) source(src string) (string, error) {
 }
 
 // bindsMade are the binds a create's check made: their paths in the working folder, the
-// paths the daemon gets, and the functions that remove them.
+// paths the daemon gets, and the functions that remove them. from are the create's
+// VolumesFrom entries, whose binds the container uses as well.
 type bindsMade struct {
 	rels    []string
 	targets []string
 	removes []func()
+	from    []string
 }
 
 // remove removes the binds.
@@ -426,7 +433,7 @@ func (f *nestFilter) checkCreate(body []byte) (out []byte, binds *bindsMade, err
 	if out, err = json.Marshal(top); err != nil {
 		return nil, nil, err
 	}
-	if len(made.targets) == 0 {
+	if len(made.targets) == 0 && len(made.from) == 0 {
 		return out, nil, nil
 	}
 	return out, made, nil
@@ -446,6 +453,7 @@ func (f *nestFilter) checkHostConfig(raw json.RawMessage, made *bindsMade) (json
 	if err := checkHost(h); err != nil {
 		return nil, err
 	}
+	made.from = append(made.from, h.VolumesFrom...)
 	if bk := key(host, "Binds"); bk != "" && len(h.Binds) > 0 {
 		binds := make([]string, len(h.Binds))
 		for i, b := range h.Binds {
@@ -628,7 +636,11 @@ type waitOf struct {
 }
 
 // created records the binds of the container a create made, by the ID in the daemon's
-// answer, resp, whose body it reads and puts back.
+// answer, resp, whose body it reads and puts back, and by the name the create gave. The
+// container also uses the binds of the recorded containers its VolumesFrom names, by ID
+// or name, and hands them back when it ends; their removal stays with those containers.
+// shortcut: a VolumesFrom entry with a prefix of an ID is not followed; docker and
+// compose name the container in full. Resolve prefixes when a client uses one.
 func (f *nestFilter) created(resp *http.Response, made *bindsMade) error {
 	body, err := io.ReadAll(io.LimitReader(resp.Body, nestBodyLimit))
 	resp.Body.Close()
@@ -645,7 +657,24 @@ func (f *nestFilter) created(resp *http.Response, made *bindsMade) error {
 	if f.containers == nil {
 		f.containers = map[string]*nestContainer{}
 	}
-	f.containers[c.ID] = &nestContainer{binds: made, owed: true}
+	name := ""
+	if resp.Request != nil {
+		name = strings.TrimPrefix(resp.Request.URL.Query().Get("name"), "/")
+	}
+	binds := &bindsMade{rels: made.rels, targets: made.targets, removes: made.removes}
+	for _, from := range made.from {
+		from, _, _ = strings.Cut(strings.TrimPrefix(from, "/"), ":")
+		for id, o := range f.containers {
+			if id == from || o.name != "" && o.name == from {
+				binds.rels = append(binds.rels, o.binds.rels...)
+				binds.targets = append(binds.targets, o.binds.targets...)
+				break
+			}
+		}
+	}
+	if len(binds.rels) > 0 {
+		f.containers[c.ID] = &nestContainer{binds: binds, name: name, owed: true}
+	}
 	return nil
 }
 
@@ -699,18 +728,22 @@ func (f *nestFilter) startedSince(s waitOf) {
 func (f *nestFilter) ended(id string) <-chan struct{} {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.endedLocked(id)
+	return f.endedLocked(id, false)
 }
 
-// endedLocked is [nestFilter.ended] with f.mu held.
-func (f *nestFilter) endedLocked(id string) <-chan struct{} {
+// endedLocked is [nestFilter.ended] with f.mu held. When removed is set, the container
+// was removed, and its binds are handed back once more, after any hand-back before, for
+// what was written into them since its end, such as with docker cp.
+func (f *nestFilter) endedLocked(id string, removed bool) <-chan struct{} {
 	c := f.containers[id]
 	if c == nil {
 		return nil
 	}
-	if !c.owed {
+	if !c.owed && (!removed || c.removed) {
 		return c.handed
 	}
+	before := c.handed
+	c.removed = c.removed || removed
 	c.owed, c.running, c.exits, c.handed = false, false, c.exits+1, make(chan struct{})
 	var inUse []string
 	for other, o := range f.containers {
@@ -728,15 +761,18 @@ func (f *nestFilter) endedLocked(id string) <-chan struct{} {
 			parts = append(parts, part{c.binds.targets[i], skip})
 		}
 	}
-	go func(done chan struct{}) {
+	go func(done, before chan struct{}) {
 		defer close(done)
+		if before != nil {
+			<-before
+		}
 		if f.handBack == nil {
 			return
 		}
 		for _, p := range parts {
 			f.handBack(p.target, p.skip)
 		}
-	}(c.handed)
+	}(c.handed, before)
 	return c.handed
 }
 
@@ -748,13 +784,13 @@ func (f *nestFilter) endedSince(w waitOf) <-chan struct{} {
 	if c := f.containers[w.id]; c != nil && c.exits > w.exits {
 		return c.handed
 	}
-	return f.endedLocked(w.id)
+	return f.endedLocked(w.id, false)
 }
 
 // event follows an event of the daemon's for the container id, in the order the daemon
-// sent them; each may come twice. A container that starts uses its binds.
-// One that ends hands them back. One that is removed hands them back if it did not end,
-// such as one that never started, and then its binds are removed.
+// sent them; each may come twice. A container that starts uses its binds. One that ends
+// hands them back. One that is removed hands them back again, once, and then its binds
+// are removed.
 func (f *nestFilter) event(action, id string) {
 	switch action {
 	case "start":
@@ -762,7 +798,9 @@ func (f *nestFilter) event(action, id string) {
 	case "die":
 		f.ended(id)
 	case "destroy":
-		done := f.ended(id)
+		f.mu.Lock()
+		done := f.endedLocked(id, true)
+		f.mu.Unlock()
 		if done == nil {
 			return
 		}

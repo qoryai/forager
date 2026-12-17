@@ -7870,7 +7870,8 @@ up in its parent, so two binds of one root are allowed:
   folder writable (Setup, below) until the run closes, so a service a setup command
   starts there, such as one at `qory-setup:5432`, can still write the workspace, for
   example when the agent asks it to. After `RemoveSetup` the name `qory-setup` no
-  longer resolves and no service of the setup container remains. The host steps still write the workspace, so it keeps every check of a
+  longer resolves and no service of the setup container remains. The host steps still
+  write the workspace, so it keeps every check of a
   writable place, the links and the way to Forager's files among them; the registry
   lists the workspace as writable when no mount holds it; and a settings file that lies
   in the workspace or in the setup container's folder is not read (§Sequence). A
@@ -8326,7 +8327,8 @@ read differently under it, and every other stands as written:
 
 The containers the agent starts are inside the enclosure's network namespace, so they
 reach the relay and nothing else, and what they reach is decided and recorded as the
-agent's traffic. The daemon pulls through the proxy, so a registry is a host the policy allows. Those
+agent's traffic. The daemon pulls through the proxy, so a registry is a host the policy
+allows. Those
 containers do not resolve the relay's name: the agent's docker configuration,
 `DOCKER_CONFIG` at `/run/qory/docker` unless the enclosure's environment has a non-empty
 `DOCKER_CONFIG`, the image's included, sets the proxy for them by its address, with no
@@ -8374,9 +8376,10 @@ as `qory: --privileged is not allowed in this session`:
   the container's HostConfig;
 - a body of a create of a container, exec, volume or network that has an object key
   that is not ASCII, or a key twice in one object, exactly or in another case, at any
-  depth, `Labels`, `Volumes` and `Tmpfs` included. The daemon matches keys whatever their case, `ſ` as `s`
-  included, and reads a second key for one field as well, so such a key could carry a
-  value the filter did not check. The filter passes on the body as it read and checked it, encoded again.
+  depth, `Labels`, `Volumes` and `Tmpfs` included. The daemon matches keys whatever
+  their case, `ſ` as `s` included, and reads a second key for one field as well, so such
+  a key could carry a value the filter did not check. The filter passes on the body as
+  it read and checked it, encoded again.
 
 The filter checks HostConfig's fields at the top level of a create's body too, where a
 daemon older than Engine 25 reads them.
@@ -8390,17 +8393,17 @@ group, without following a link; a `--mount` bind of a missing source is refused
 Docker refuses it. A bind is removed when its container is removed, or when the daemon
 refuses the create.
 
-When a container the agent started ends, or is removed without having ended, such as
-one that never started, the filter gives the agent's user and group every entry in its
-binds that another user or group owns, such as files written as root or as a user of
-the container's image: it changes the owner of a link and never of what the link points
-to, and enters no other mount. It leaves out what a container that still runs binds,
-which is handed back when the last container that binds it ends, so a database that
-another container runs keeps its files. The answer to the agent's wait for the
-container, which `docker run` sends, comes after this hand-back, so the agent can change
-and delete those entries once `docker run` returns. A container that still runs when
-the session ends is not handed back. gVisor breaks the list: its daemon inside starts
-only with every capability added.
+When a container the agent started ends, and again when it is removed, such as after
+`docker cp` into it, the filter gives the agent's user and group every entry in its
+binds that another user or group owns, such as files written as root or as a user of the
+container's image: it changes the owner of a link and never of what the link points to,
+and enters no other mount. It leaves out what a container that still runs binds or takes
+with `--volumes-from`, which is handed back when the last container that uses it ends,
+so a database that another container runs keeps its files. The answer to the agent's
+wait for the container, which `docker run` sends, comes after this hand-back, so the
+agent can change and delete those entries once `docker run` returns. A container that
+still runs when the session ends is not handed back. gVisor breaks the list: its daemon
+inside starts only with every capability added.
 
 **One conformance suite**, the `e2e` package, checks the list from inside the
 enclosure with a real session behind the adapter, and an adapter ships when the suite

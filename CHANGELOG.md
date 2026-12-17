@@ -1801,11 +1801,12 @@ release may change what an existing document does, and says so under Upgrading.
   grants no build the host's network. The filter opens each bind's source in the
   working folder without following a link and gives the daemon a bind of what it
   opened, so a link put in the source's place after the check changes nothing, and
-  removes that bind with the container. When a container the agent started ends, or is
-  removed without having ended, the filter gives the agent's user and group every entry
-  in its binds that another user or group owns, a link itself and never what it points
+  removes that bind with the container. When a container the agent started ends, and
+  again when it is removed, the filter gives the agent's user and group every entry in
+  its binds that another user or group owns, a link itself and never what it points
   to, before it passes on the answer to the agent's wait for the container. It leaves
-  out what a container that still runs binds until the last such container ends.
+  out what a container that still runs binds or takes with `--volumes-from` until the
+  last such container ends.
 - `denied-variables.json` lists `IS_SANDBOX` and `CLAUDE_CODE_BUBBLEWRAP`: either one
   lets Claude Code started as root run in its `bypassPermissions` mode, which asks
   before no tool call. A value of the server's, the run's, the machine's or the

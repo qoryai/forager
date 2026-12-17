@@ -601,9 +601,11 @@ func TestNestFilterLeavesWhatRunningContainersUse(t *testing.T) {
 	}
 }
 
-// TestNestFilterHandsBackOnARemoval pins that a container removed without an end, such
-// as one created, written into with docker cp and removed, hands its binds back, that
-// one that ended hands them back once, and that the removal removes its binds.
+// TestNestFilterHandsBackOnARemoval pins that a removed container hands its binds back:
+// one removed without an end, such as one created, written into with docker cp and
+// removed, and one that ended and was written into with docker cp before its removal,
+// once more for the removal however often its event comes. The removal leaves out what a
+// running container binds, and removes the container's binds.
 func TestNestFilterHandsBackOnARemoval(t *testing.T) {
 	h, b := &handBacks{}, &fakeBinds{}
 	f := &nestFilter{dir: "/workspace", bind: b.bind, handBack: h.handBack}
@@ -630,14 +632,70 @@ func TestNestFilterHandsBackOnARemoval(t *testing.T) {
 	createIn(t, f, "ran", "out")
 	f.event("start", "ran")
 	f.event("die", "ran")
+	<-f.ended("ran")
+	if got := h.take(); got != "out-rw skip " {
+		t.Errorf("ran ended: handed back %q, want out", got)
+	}
 	f.event("destroy", "ran")
 	f.event("destroy", "ran")
 	removed("ran")
 	if got := h.take(); got != "out-rw skip " || b.removedNow() != "src out" {
-		t.Errorf("ran ended and removed: handed back %q and removed %q, want out once", got, b.removedNow())
+		t.Errorf("ran removed after its end: handed back %q and removed %q, want out once more", got, b.removedNow())
 	}
 	if f.ended("ran") != nil {
 		t.Errorf("ran is still recorded")
+	}
+
+	createIn(t, f, "db", "all/pgdata")
+	createIn(t, f, "app", "all")
+	f.event("start", "db")
+	f.event("start", "app")
+	f.event("die", "app")
+	<-f.ended("app")
+	h.take()
+	f.event("destroy", "app")
+	removed("app")
+	if got := h.take(); got != "all-rw skip pgdata" {
+		t.Errorf("app removed while db runs: handed back %q, want all but pgdata", got)
+	}
+}
+
+// TestNestFilterFollowsVolumesFrom pins that a container created with VolumesFrom, by
+// the ID or the name of a recorded container, uses that container's binds: they are not
+// handed back while it runs, and it hands them back when it ends.
+func TestNestFilterFollowsVolumesFrom(t *testing.T) {
+	h := &handBacks{}
+	f := &nestFilter{dir: "/workspace", bind: (&fakeBinds{}).bind, handBack: h.handBack}
+	create := func(name, id, body string) {
+		t.Helper()
+		_, made, err := f.checkCreate([]byte(body))
+		if err != nil || made == nil {
+			t.Fatalf("%s: %v %v", id, made, err)
+		}
+		r, _ := http.NewRequest("POST", "http://docker/v1.47/containers/create?name="+name, nil)
+		resp := &http.Response{Request: r, Body: io.NopCloser(strings.NewReader(`{"Id":"` + id + `"}`))}
+		if err := f.created(resp, made); err != nil {
+			t.Fatal(err)
+		}
+	}
+	create("data", "d1", `{"HostConfig":{"Binds":["/workspace/data:/data"]}}`)
+	create("", "u1", `{"HostConfig":{"VolumesFrom":["d1:ro"]}}`)
+	create("", "u2", `{"HostConfig":{"VolumesFrom":["data"]}}`)
+	create("", "u3", `{"HostConfig":{"VolumesFrom":["unknown"]}}`)
+	for _, id := range []string{"d1", "u1", "u2"} {
+		f.event("start", id)
+	}
+	if f.ended("u3") != nil {
+		t.Errorf("u3, with VolumesFrom of a container the filter made no binds for, is recorded")
+	}
+	<-f.ended("d1")
+	<-f.ended("u1")
+	if got := h.take(); got != "" {
+		t.Errorf("d1 and u1 ended while u2 runs with d1's binds: handed back %q, want nothing", got)
+	}
+	<-f.ended("u2")
+	if got := h.take(); got != "data-rw skip " {
+		t.Errorf("u2 ended: handed back %q, want d1's bind of data", got)
 	}
 }
 

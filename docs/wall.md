@@ -1392,11 +1392,12 @@ The filter opens each bind's source in the working folder without following a sy
 link and binds what it opened, so a link put in the source's place after the check
 changes nothing. For `-v`, it creates a missing source as the agent's, as Docker does;
 a `--mount` bind of a missing source is refused, as Docker refuses it. When a container
-the agent started ends, or is removed without having started, the filter gives the
-agent's user and group every entry in its binds that another user or group owns, such
-as files written as root, so the agent can change and delete them once `docker run`
-returns. It leaves out what a container that still runs binds, such as a database's
-folder, until the last container that binds it ends. A container that still runs when
+the agent started ends, and again when it is removed, the filter gives the agent's user
+and group every entry in its binds that another user or group owns, such as files
+written as root or copied in with `docker cp`, so the agent can change and delete them
+once `docker run` returns. It leaves out what a container that still runs binds or
+takes with `--volumes-from`, such as a database's folder, until the last container that
+uses it ends. A container that still runs when
 the session ends is not handed back.
 
 ## The details
