@@ -182,8 +182,9 @@ func (m *Masker) Add(find, put []byte) {
 // it is: Secret has no character JSON escapes, and * is a character a URL may have
 // unencoded, so *** also stands in a percent-encoded text, such as a query value. A
 // form the masker has a find for already keeps that find's put, so a proxy password
-// keeps ProxyPassword. An empty value adds nothing. AddSecret returns an error, and
-// adds nothing, for a value of more than MaxSecretSize bytes, and for a value the
+// keeps ProxyPassword. A value with a line break is also looked for as a terminal
+// writes it, each \n as \r\n. An empty value adds nothing. AddSecret returns an error,
+// and adds nothing, for a value of more than MaxSecretSize bytes, and for a value the
 // masker does not have yet once it has MaxSecrets different values; a value it has
 // already does not count again. The error contains no value. value stays the caller's
 // to clear; AddSecret keeps copies.
@@ -204,6 +205,9 @@ func (m *Masker) AddSecret(value []byte) error {
 	}
 	for _, form := range forms {
 		m.addPair(form(value), []byte(Secret))
+	}
+	if bytes.IndexByte(value, '\n') >= 0 {
+		m.addPair(bytes.ReplaceAll(value, []byte("\n"), []byte("\r\n")), []byte(Secret))
 	}
 	return nil
 }

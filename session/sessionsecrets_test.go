@@ -17,6 +17,7 @@ import (
 	"github.com/qoryai/forager/server"
 	"github.com/qoryai/forager/session"
 	"github.com/qoryai/forager/sink"
+	"github.com/qoryai/forager/wall"
 )
 
 // TestASessionSecretReachesTheAgentAndTheSetupMasked pins the run answer's session
@@ -98,4 +99,72 @@ func TestASessionSecretReachesTheAgentThroughARealGateway(t *testing.T) {
 	if b, _ := json.Marshal(record(t, res)); bytes.Contains(b, []byte("key-from-the-receiver")) {
 		t.Error("the gateway's record holds the value")
 	}
+}
+
+// pemLike is a session secret with line breaks, as a private key has them, and
+// bigValue one of one line over a line record's 4096 bytes.
+var (
+	pemLike  = "-----BEGIN FIXTURE KEY-----\nfake-pem-line-one-0123456789\nfake-pem-line-two-0123456789\n-----END FIXTURE KEY-----"
+	bigValue = "fake-big-" + strings.Repeat("0123456789", 500)
+)
+
+// answerSessionSecrets makes g answer the run with pemLike and bigValue as session
+// secrets.
+func answerSessionSecrets(g *linktest.Fake) {
+	g.OnRun(func(req server.LinkRunRequest) linktest.Reply {
+		a := linktest.RunAnswer(req)
+		a["session_secrets"] = map[string]any{"SIGNING_KEY": map[string]any{"value": pemLike}, "BIG_VALUE": map[string]any{"value": bigValue}}
+		return linktest.Reply{Status: 200, Body: a}
+	})
+}
+
+// TestASetupInTheWallPrintsSessionSecretsMasked pins a setup command in the agent's
+// container that prints a session secret with line breaks and one over 4096 bytes:
+// the run.log chunks of the record and of what the gateway received have *** in their
+// places, and no line of either.
+func TestASetupInTheWallPrintsSessionSecretsMasked(t *testing.T) {
+	sp, g := specGateway(t)
+	answerSessionSecrets(g)
+	sp.Wall, sp.Image, sp.Mounts = &openWall{}, "example.com/agent:1", []wall.Mount{{Path: sp.Dir}}
+	sp.Forwarder = nil
+	sp.Command, sp.Args = installedShell, []string{"-c", "true"}
+	sp.SetupRunner = setupRunner
+	sp.SessionSpec.Setup = []session.SetupCommand{{Name: "print", Args: []string{"/bin/sh", "-c", `printf 'key %s\nbig %s\n' "$SIGNING_KEY" "$BIG_VALUE"`}}}
+	res, err := run(context.Background(), sp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	finds := []string{"fake-pem-line-one", "fake-pem-line-two", "0123456789012345678901234567890123456789"}
+	sent := noneSent(t, g, finds...)
+	if !strings.Contains(sent, "key ***\nbig ***\n") {
+		t.Errorf("the run.log chunks %q, want key *** and big ***", sent)
+	}
+	noneIn(t, "the record's run.log chunks", runLogText(t, events(t, res)), finds...)
+}
+
+// TestASetupContainerPrintsSessionSecretsMasked pins Setup's container printing a
+// session secret with line breaks and one over 4096 bytes: its step's lines have ***
+// in their places, and no line of either.
+func TestASetupContainerPrintsSessionSecretsMasked(t *testing.T) {
+	sp, g := specGateway(t, "FAKE_EXIT=0")
+	answerSessionSecrets(g)
+	w := &setupWall{}
+	sp.Wall, sp.Image = w, "example.com/agent:1"
+	ctx := context.Background()
+	r, err := session.Open(ctx, opened(sp))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Setup(ctx, session.SetupSpec{Dir: sp.Dir, Commands: []session.SetupCommand{{Name: "print", Args: []string{"print", pemLike, bigValue}}}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Close(ctx, session.Outcome{State: event.StateSucceeded}); err != nil {
+		t.Fatal(err)
+	}
+	finds := []string{"fake-pem-line-one", "fake-pem-line-two", "0123456789012345678901234567890123456789"}
+	sent := noneSent(t, g, finds...)
+	if !strings.Contains(sent, "out print *** ***\n") {
+		t.Errorf("the run.log chunks %q, want out print *** ***", sent)
+	}
+	noneIn(t, "the record's run.log chunks", runLogText(t, events(t, &session.Result{Dir: r.Dir()})), finds...)
 }

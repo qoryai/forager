@@ -584,3 +584,27 @@ func TestAddSecretRefusesPastTheCaps(t *testing.T) {
 		t.Errorf("a value after Clear: %v", err)
 	}
 }
+
+// TestAValueWithALineBreakIsMaskedAsATerminalWritesIt pins AddSecret's terminal form:
+// a value with \n is masked as it is and with each \n written \r\n, a \r\n of the value
+// included, in one write and in writes of 1 byte.
+func TestAValueWithALineBreakIsMaskedAsATerminalWritesIt(t *testing.T) {
+	m := mask.New()
+	if err := m.AddSecret([]byte("fake-line-one\nfake-line-two\r\nend")); err != nil {
+		t.Fatal(err)
+	}
+	for _, in := range []string{"a fake-line-one\nfake-line-two\r\nend b", "a fake-line-one\r\nfake-line-two\r\r\nend b"} {
+		if got := m.Replace(in); got != "a *** b" {
+			t.Errorf("Replace(%q) = %q", in, got)
+		}
+		var out bytes.Buffer
+		w := mask.NewWriter(&out, m)
+		for i := range len(in) {
+			w.Write([]byte{in[i]})
+		}
+		w.Flush()
+		if out.String() != "a *** b" {
+			t.Errorf("writes of 1 byte of %q: %q", in, out.String())
+		}
+	}
+}

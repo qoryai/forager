@@ -137,8 +137,8 @@ type setupSteps struct {
 	// placeholders of neutralPaths.
 	neutral func(string) string
 	// harness masks the text of a hidden harness in the lines, nil for a harness that
-	// is not hidden; lines are then the open step's streams, each through the harness
-	// writer, from the step's first line to its end.
+	// is not hidden. lines are the open step's streams, from the step's first line to
+	// its end, each through the run's masker and then the harness writer.
 	harness *mask.Harness
 	lines   map[string]*setupStream
 	// base is the number of the last step before the setup's, the wall step's.
@@ -184,9 +184,11 @@ func (s *setupSteps) result() *AfterResult {
 	return s.outcome
 }
 
-// setupStream is one stream of a setup step whose lines go through the harness writer:
-// the harness writer writes to the step's chunks and to the terminal.
+// setupStream is one stream of a setup step: the run's masker masks the stream whole,
+// so a value with a line break, or longer than a line record, is masked too; then the
+// harness writer, for a hidden harness, and the step's chunks and the terminal.
 type setupStream struct {
+	masked  *mask.Writer
 	harness *mask.HarnessWriter
 	chunks  *chunk.Writer
 }
@@ -197,10 +199,20 @@ func (s *setupSteps) streamOf(stream string) *setupStream {
 		return l
 	}
 	chunks := chunk.New(s.r.logEmit(stream, s.session, s.open.n))
-	l := &setupStream{chunks: chunks, harness: s.harness.Writer(writerFunc(func(b []byte) {
+	l := &setupStream{chunks: chunks}
+	var out io.Writer = writerFunc(func(b []byte) {
 		chunks.Write(b)
 		s.terminal(stream, b)
-	}))}
+	})
+	if s.harness != nil {
+		l.harness = s.harness.Writer(out)
+		out = l.harness
+	}
+	masker := s.r.masker
+	if masker.Empty() {
+		masker = nil
+	}
+	l.masked = mask.NewWriter(out, masker)
 	if s.lines == nil {
 		s.lines = map[string]*setupStream{}
 	}
@@ -208,13 +220,21 @@ func (s *setupSteps) streamOf(stream string) *setupStream {
 	return l
 }
 
-// endStep writes what the harness writers of the open step keep back, then ends the
-// step with state, code and reason.
+// flush writes what the stream keeps back.
+func (l *setupStream) flush() {
+	l.masked.Flush()
+	if l.harness != nil {
+		l.harness.Flush()
+	}
+	l.chunks.Flush()
+}
+
+// endStep writes what the streams of the open step keep back, then ends the step with
+// state, code and reason.
 func (s *setupSteps) endStep(state string, code int, reason string) {
 	for _, stream := range []string{"stdout", "stderr"} {
 		if l, ok := s.lines[stream]; ok {
-			l.harness.Flush()
-			l.chunks.Flush()
+			l.flush()
 		}
 	}
 	s.lines = nil
@@ -301,28 +321,23 @@ func (s *setupSteps) handle(rec runtimes.Record) error {
 		return nil
 	case got.event == setupLine && running:
 		// The record has the line once, through the sink, and the terminal has it once,
-		// masked the same way. A line about the runner's failure has the placeholders of
-		// a run with a run key in the record; the terminal has it without them. With a hidden
-		// harness, the command's lines go through the stream's harness writer; a runner's
-		// line ends that writer's stream, follows what it kept back, and is masked by itself.
-		masked := s.r.masker.Replace(string(got.bytes))
-		if s.harness != nil && !got.runner {
-			s.streamOf(got.stream).harness.Write([]byte(masked))
+		// masked the same way. The command's lines go through the stream, masked as one
+		// text. A line about the runner's failure has the placeholders of a run with a
+		// run key in the record; the terminal has it without them. A runner's line ends
+		// the stream, follows what it kept back, and is masked by itself.
+		if !got.runner {
+			s.streamOf(got.stream).masked.Write(got.bytes)
 			return nil
 		}
+		if l, ok := s.lines[got.stream]; ok {
+			l.flush()
+			delete(s.lines, got.stream)
+		}
+		masked := s.r.masker.Replace(string(got.bytes))
 		if s.harness != nil {
-			if l, ok := s.lines[got.stream]; ok {
-				l.harness.Flush()
-				l.chunks.Flush()
-				delete(s.lines, got.stream)
-			}
 			masked = s.harness.Replace(masked)
 		}
-		recorded := masked
-		if got.runner {
-			recorded = s.neutral(masked)
-		}
-		s.r.writeMasked(got.stream, s.session, s.open.n, []byte(recorded))
+		s.r.writeMasked(got.stream, s.session, s.open.n, []byte(s.neutral(masked)))
 		s.terminal(got.stream, []byte(masked))
 		return nil
 	case got.event == setupExited && running:

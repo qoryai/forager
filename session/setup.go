@@ -538,10 +538,19 @@ func (r *Run) Setup(ctx context.Context, spec SetupSpec) (err error) {
 		begin(event.StepSetup, c.Name)
 		step := open.n
 		var mu sync.Mutex
-		line := func(stream string, b []byte) { r.writeLog(stream, 0, step, b) }
+		// Each stream is masked whole before it is cut into lines, so a value with a
+		// line break, or longer than a line record, is masked too.
+		line := func(stream string, b []byte) { r.writeMasked(stream, 0, step, b) }
 		stdout := &setupLines{mu: &mu, stream: "stdout", line: line}
 		stderr := &setupLines{mu: &mu, stream: "stderr", line: line}
-		code, err := container.ExecSetup(stepCtx, name, c.Args, stdout, stderr)
+		masker := r.masker
+		if masker.Empty() {
+			masker = nil
+		}
+		maskedOut, maskedErr := mask.NewWriter(stdout, masker), mask.NewWriter(stderr, masker)
+		code, err := container.ExecSetup(stepCtx, name, c.Args, maskedOut, maskedErr)
+		maskedOut.Flush()
+		maskedErr.Flush()
 		stdout.flush()
 		stderr.flush()
 		if err != nil {
