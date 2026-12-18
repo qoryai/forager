@@ -69,3 +69,25 @@ func TestClearMaskersLeavesTheCallersMasker(t *testing.T) {
 		t.Error("clearMaskers left a forwarder's password")
 	}
 }
+
+// TestTheRunMasksItsSessionSecrets pins addSessionSecrets: every value of 8 characters
+// or more is masked, line breaks and all, by any name, QORY_RUN_SYSTEM included; a
+// shorter one is left out; and a value past the masker's cap is a Report line with its
+// name.
+func TestTheRunMasksItsSessionSecrets(t *testing.T) {
+	var lines []string
+	r := &Run{masker: mask.New(), madeMasker: true, passwords: &mask.Masker{}, open: OpenSpec{Report: func(l string) { lines = append(lines, l) }}}
+	r.addSessionSecrets(map[string]string{"SIGNING_KEY": "line-one\r\nline-two", envRunSystem: "fake-host.example", "SHORT": "short"})
+	if got := r.masker.Replace("a line-one\r\nline-two b fake-host.example short"); got != "a *** b *** short" {
+		t.Errorf("Replace: %q", got)
+	}
+	full := map[string]string{}
+	for i := range mask.MaxSecrets - 1 {
+		full[fmt.Sprintf("EXAMPLE_%04d", i)] = fmt.Sprintf("fake-value-%04d", i)
+	}
+	r.addSessionSecrets(full)
+	want := []string{"the session secret EXAMPLE_1022 is not masked: the run's masker has 1024 values already"}
+	if !slices.Equal(lines, want) {
+		t.Errorf("the Report lines %q, want %q", lines, want)
+	}
+}

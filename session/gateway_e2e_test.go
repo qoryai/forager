@@ -288,6 +288,10 @@ type control struct {
 
 	mu  sync.Mutex
 	run []byte
+	// sessionValues, set before the gateway starts, are the values the control seals
+	// for the run configuration's session secrets, by name; nil serves no secrets
+	// endpoint.
+	sessionValues map[string]string
 }
 
 func newControl(t *testing.T) *control {
@@ -300,7 +304,9 @@ func newControl(t *testing.T) *control {
 	c := &control{key: key, store: store, pin: accesskey.Pin{{Alg: "ed25519", PublicKey: signer.PublicKey().String()}}}
 	h := &receiver.Handler{
 		Keys: func(k string) (receiver.AccessKey, bool) {
-			return receiver.AccessKey{PublicKey: key.PublicKey()}, k == testKeyID
+			c.mu.Lock()
+			defer c.mu.Unlock()
+			return receiver.AccessKey{PublicKey: key.PublicKey(), StoredSecrets: c.sessionValues != nil}, k == testKeyID
 		},
 		Signer: signer,
 		Store:  store,
@@ -308,9 +314,24 @@ func newControl(t *testing.T) *control {
 		Stop:   func(string) bool { return c.stop.Load() },
 		Configuration: func() ([]byte, string) {
 			pin, _ := json.Marshal(c.pin)
+			secrets := ""
+			c.mu.Lock()
+			if c.sessionValues != nil {
+				secrets = `,"secrets":{"url":"` + c.srv.URL + receiver.DefaultSecretsPath + `"}`
+			}
+			c.mu.Unlock()
 			doc := `{"version":1,"node_id":"nd_f1xt0re000000000","workspaces":["ws_f1xt0re000000000"],"apiary_public_key":` + string(pin) +
-				`,"events":{"url":"` + c.srv.URL + `/v1/events","types":["*"]},"run":{"url":"` + c.srv.URL + receiver.DefaultRunPath + `"}}`
+				`,"events":{"url":"` + c.srv.URL + `/v1/events","types":["*"]},"run":{"url":"` + c.srv.URL + receiver.DefaultRunPath + `"}` + secrets + `}`
 			return []byte(doc), "sha256=" + fmt.Sprint(len(doc))
+		},
+		SessionSecrets: func(_ receiver.Run, names []string) ([]receiver.Value, *receiver.Refusal) {
+			c.mu.Lock()
+			defer c.mu.Unlock()
+			var values []receiver.Value
+			for _, n := range names {
+				values = append(values, receiver.NewValue([]byte(c.sessionValues[n])))
+			}
+			return values, nil
 		},
 		RunConfiguration: func(receiver.Run) ([]byte, string, *receiver.Refusal) {
 			switch {

@@ -87,6 +87,7 @@ type Loss struct {
 // name would do, as [AppliedVariable] and [Loss] contain them.
 const (
 	FromFixed   = variables.FromFixed
+	FromSecret  = variables.FromSecret
 	FromApiary  = variables.FromApiary
 	FromRun     = variables.FromRun
 	FromMachine = variables.FromMachine
