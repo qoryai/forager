@@ -232,3 +232,86 @@ func TestAValueWithALineBreakIsRefusedWhereNoHelperSetsIt(t *testing.T) {
 		t.Errorf("a refused launch started a container:\n%s", strings.Join(rec.lines, "\n"))
 	}
 }
+
+// TestUnderSysboxAValueWithALineBreakIsSetAsTheWallsUser pins the order where a
+// container starts through Nest as the enclosure's root: the --env-lines form follows
+// Nest's own --, so it reads the file as the wall's user, for the agent's container
+// with and without nested Docker, After's, a setup command and the app container. No
+// value is in the docker command's environment.
+func TestUnderSysboxAValueWithALineBreakIsSetAsTheWallsUser(t *testing.T) {
+	rec := &recorder{t: t, gateway: "172.30.0.1", local_: true, uid: 1000, appStates: []string{"running"}}
+	d := &Docker{Helper: "/opt/qory/qory-linux", RelayArgs: []string{"run", "relay"}, NestArgs: []string{"run", "nest"}, HoldArgs: []string{"run", "hold"}, sys: rec}
+	enc, err := d.Prepare(context.Background(), Request{RunID: runID, Image: "example.com/agent:1-docker", Runtime: "sysbox-runc", Docker: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := enc.(*dockerEnclosure)
+	ctx := context.Background()
+	t.Cleanup(func() { e.Close(ctx) })
+	const lines = "/qory/qory run nest --env-lines /qory/env-lines --"
+	var envs [][]string
+	has := func(who string, argv []string, want ...string) {
+		t.Helper()
+		line := words(argv)
+		for _, w := range want {
+			if !strings.Contains(line, w) {
+				t.Errorf("%s: no %q in\n%s", who, w, line)
+			}
+		}
+	}
+	for _, nest := range []bool{true, false} {
+		agent := launch()
+		agent.Env, agent.Nest = lineValues, nest
+		wrapped, err := e.Wrap(ctx, agent)
+		if err != nil {
+			t.Fatal(err)
+		}
+		envs = append(envs, wrapped.Env)
+		if nest {
+			has("the agent's container with nested Docker", wrapped.Args, "dst=/qory/env-lines,readonly", "--dir /work --user 1000:1000 -- "+lines+" claude --settings")
+		} else {
+			has("the agent's container", wrapped.Args, "dst=/qory/env-lines,readonly", "--no-daemon --user 1000:1000 -- "+lines+" claude --settings")
+		}
+		if err := e.Unwrap(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	after := Launch{Command: "/opt/qory/qory-linux", Args: []string{"exec", "--after-only"}, Env: lineValues, Dir: "/work", Proxy: "127.0.0.1:50123", ProxyToken: "not-a-real-token", Mounts: []Mount{{Path: "/work"}}}
+	wrapped, err := e.WrapAfter(ctx, after)
+	if err != nil {
+		t.Fatal(err)
+	}
+	envs = append(envs, wrapped.Env)
+	has("After's container", wrapped.Args, "dst=/qory/env-lines,readonly", "--no-daemon --user 1000:1000 -- "+lines+" /opt/qory/qory-linux exec --after-only")
+	setup := setupLaunch()
+	setup.Env = lineValues
+	if err := e.StartSetup(ctx, setup); err != nil {
+		t.Fatal(err)
+	}
+	rec.lines = nil
+	if _, err := e.ExecSetup(ctx, "", []string{"make", "deps"}, &bytes.Buffer{}, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	if want := "--user 0:0 --workdir /work --env-file SETUPENVFILE qory-" + runID + "-setup /qory/qory run nest --no-daemon --user 1000:1000 -- " + lines + " make deps"; len(rec.lines) == 0 || !strings.HasSuffix(rec.lines[0], want) {
+		t.Errorf("the setup command: %q; want it to end with %q", rec.lines, want)
+	}
+	app := appLaunch()
+	app.Env = lineValues
+	rec.lines = nil
+	got, err := e.CreateApp(ctx, app, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	envs = append(envs, got.Env)
+	create := strings.Join(rec.lines, "\n")
+	if !strings.Contains(create, "dst=/qory/env-lines,readonly") || !strings.Contains(create, "--hold "+appStart+" -- "+lines+" sh -c 'npm start'") {
+		t.Errorf("the app container:\n%s", create)
+	}
+	for _, env := range append(envs, rec.envs...) {
+		for _, kv := range env {
+			if strings.Contains(kv, "not-a-real-key") || strings.Contains(kv, "one\rtwo") {
+				t.Errorf("the docker command's environment has a value of the run's: %q", kv)
+			}
+		}
+	}
+}
