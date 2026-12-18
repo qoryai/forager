@@ -32,6 +32,7 @@ import (
 	"github.com/qoryai/forager/event"
 	"github.com/qoryai/forager/link"
 	"github.com/qoryai/forager/policy"
+	"github.com/qoryai/forager/sealed"
 )
 
 // LocalOrigin is the origin of every URL of the local link: the session sends every
@@ -262,8 +263,9 @@ type LinkCredentialHosts struct {
 
 // LinkRunAnswer is what the gateway answers a run request it accepts,
 // contracts/forager/v1/link-run-answer.schema.json. A member Forager does not know is
-// ignored. Its ProxySecret, StackProxySecret and PushProxySecret are never printed:
-// fmt, log/slog and encoding/json show each as [redacted].
+// ignored. Its ProxySecret, StackProxySecret, PushProxySecret and the values of its
+// SessionSecrets are never printed: fmt, log/slog and encoding/json show each as
+// [redacted].
 type LinkRunAnswer struct {
 	Version int    `json:"version"`
 	RunID   string `json:"run_id"`
@@ -274,6 +276,9 @@ type LinkRunAnswer struct {
 	Digest string          `json:"digest,omitempty"`
 	// Variables are the run's variables by name; nil when the answer has none.
 	Variables map[string]Variable `json:"variables,omitzero"`
+	// SessionSecrets are the run's session secrets by name, each with its value, which
+	// may hold line breaks; nil when the answer has none, and for a run without a wall.
+	SessionSecrets map[string]Variable `json:"session_secrets,omitzero"`
 	// ProxySecret is the run's proxy secret on the local link, which opens every
 	// connection to the gateway's proxy after the relay's preamble. A separate gateway
 	// gives none: the run key opens its proxy connections.
@@ -343,6 +348,10 @@ type LinkResume struct {
 // Values are the answer's variables as values by name; nil when it has none.
 func (a *LinkRunAnswer) Values() map[string]string { return values(a.Variables) }
 
+// SessionValues are the answer's session secrets as values by name; nil when it has
+// none.
+func (a *LinkRunAnswer) SessionValues() map[string]string { return values(a.SessionSecrets) }
+
 // redactedSecret is what a secret is printed as.
 const redactedSecret = "[redacted]"
 
@@ -360,6 +369,12 @@ func (a LinkRunAnswer) shown() shownRunAnswer {
 	}
 	if s.PushProxySecret != "" {
 		s.PushProxySecret = redactedSecret
+	}
+	if a.SessionSecrets != nil {
+		s.SessionSecrets = make(map[string]Variable, len(a.SessionSecrets))
+		for name := range a.SessionSecrets {
+			s.SessionSecrets[accesskey.ShownName(name, false)] = Variable{Value: redactedSecret}
+		}
 	}
 	// A name or a value that contains qak_, qrk_, qecr_, qecn_, qecp_, qecg_, qeci_ or
 	// qecd_ in any case prints its phrase.
@@ -416,7 +431,7 @@ func shownDocument(d json.RawMessage) json.RawMessage {
 }
 
 // Format prints a as fmt prints a struct, under every verb and flag, with its
-// ProxySecret, StackProxySecret and PushProxySecret redacted.
+// ProxySecret, StackProxySecret, PushProxySecret and session secrets' values redacted.
 func (a LinkRunAnswer) Format(f fmt.State, verb rune) {
 	out := fmt.Sprintf(fmt.FormatString(f, verb), a.shown())
 	if verb == 'v' && f.Flag('#') {
@@ -425,23 +440,24 @@ func (a LinkRunAnswer) Format(f fmt.State, verb rune) {
 	io.WriteString(f, out)
 }
 
-// String is a as %v prints it, its ProxySecret, StackProxySecret and PushProxySecret
-// redacted.
+// String is a as %v prints it, its ProxySecret, StackProxySecret, PushProxySecret and
+// session secrets' values redacted.
 func (a LinkRunAnswer) String() string { return fmt.Sprintf("%v", a) }
 
-// GoString is a as %#v prints it, its ProxySecret, StackProxySecret and PushProxySecret
-// redacted.
+// GoString is a as %#v prints it, its ProxySecret, StackProxySecret, PushProxySecret
+// and session secrets' values redacted.
 func (a LinkRunAnswer) GoString() string { return fmt.Sprintf("%#v", a) }
 
 // LogValue is a as log/slog logs it: its run id, digest and the names it carries,
-// never a variable's value, the proxy secret, the stack proxy secret, the push proxy
-// secret or the certificate.
+// never a variable's or a session secret's value, the proxy secret, the stack proxy
+// secret, the push proxy secret or the certificate.
 func (a LinkRunAnswer) LogValue() slog.Value {
 	names := slices.Sorted(maps.Keys(a.Variables))
 	return slog.GroupValue(
 		slog.String("run_id", a.RunID),
 		slog.String("digest", a.Digest),
 		slog.Any("variables", accesskey.ShownNames(names)),
+		slog.Any("session_secrets", accesskey.ShownNames(slices.Sorted(maps.Keys(a.SessionSecrets)))),
 		slog.String("proxy_secret", a.shown().ProxySecret),
 		slog.String("stack_proxy_secret", a.shown().StackProxySecret),
 		slog.String("push_proxy_secret", a.shown().PushProxySecret),
@@ -451,7 +467,7 @@ func (a LinkRunAnswer) LogValue() slog.Value {
 }
 
 // MarshalJSON is a as encoding/json writes a struct, with its ProxySecret,
-// StackProxySecret and PushProxySecret redacted, for a log or a dump that writes it so. The gateway writes
+// StackProxySecret, PushProxySecret and session secrets' values redacted, for a log or a dump that writes it so. The gateway writes
 // the run answer from a struct in package gateway, not through this method; reading
 // one back is as encoding/json reads a struct.
 func (a LinkRunAnswer) MarshalJSON() ([]byte, error) { return json.Marshal(a.shown()) }
@@ -1025,6 +1041,18 @@ func checkRunMembers(vars map[string]Variable, placeholders, reserved []string, 
 	return nil
 }
 
+// checkSessionSecrets refuses what the schema does not hold of a run answer's session
+// secrets: a value over [sealed.MaxValueBytes] bytes, which the schema's count of
+// characters lets through. The error has the name and never the value.
+func checkSessionSecrets(secrets map[string]Variable) error {
+	for name, v := range secrets {
+		if len(v.Value) > sealed.MaxValueBytes {
+			return fmt.Errorf("the session secret %s holds more than %d bytes", accesskey.ShownName(name, false), sealed.MaxValueBytes)
+		}
+	}
+	return nil
+}
+
 // Discover fetches the link's discovery: from the well-known path on the local link,
 // and from [link.RemoteDiscoveryPath] behind a separate gateway. It refuses a discovery
 // whose events or run URL is not on the link, http://localhost and a path on the local
@@ -1097,6 +1125,9 @@ func (k *Link) OpenRun(ctx context.Context, runURL string, req LinkRunRequest) (
 		return nil, &DocumentError{"the run answer", k.at(runURL), errors.New("its run_id is not the request's")}
 	}
 	if err := checkRunMembers(a.Variables, a.Placeholders, a.Reserved, a.Image); err != nil {
+		return nil, &DocumentError{"the run answer", k.at(runURL), err}
+	}
+	if err := checkSessionSecrets(a.SessionSecrets); err != nil {
 		return nil, &DocumentError{"the run answer", k.at(runURL), err}
 	}
 	if err := CheckLabels(a.Labels); err != nil {

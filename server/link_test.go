@@ -28,14 +28,15 @@ import (
 
 // A run of the tests and its proxy secret.
 const (
-	proxySecret = "proxy-secret-BBBBBBBBBBBBBBBBBBBBBBBB"
-	stackSecret = "stack-secret-CCCCCCCCCCCCCCCCCCCCCCCC"
-	pushSecret  = "push-secret-DDDDDDDDDDDDDDDDDDDDDDDDD"
-	runID       = "0192f0c1-7d4e-7a2b-8c3d-4e5f6a7b8c9d"
-	userAgent   = "qory-forager/test"
-	runDigest   = "sha256=" + "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
-	confDigest  = "sha256=" + "c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0"
-	policyHex   = "0083089af881510432ef44e416ccef8c5e84f33678e1de98411520b97f277c78"
+	proxySecret   = "proxy-secret-BBBBBBBBBBBBBBBBBBBBBBBB"
+	stackSecret   = "stack-secret-CCCCCCCCCCCCCCCCCCCCCCCC"
+	pushSecret    = "push-secret-DDDDDDDDDDDDDDDDDDDDDDDDD"
+	sessionSecret = "fixture-session-secret-EEEEEEEEEEEEEEE"
+	runID         = "0192f0c1-7d4e-7a2b-8c3d-4e5f6a7b8c9d"
+	userAgent     = "qory-forager/test"
+	runDigest     = "sha256=" + "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+	confDigest    = "sha256=" + "c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0"
+	policyHex     = "0083089af881510432ef44e416ccef8c5e84f33678e1de98411520b97f277c78"
 )
 
 // discovery is the local link's discovery the fake gateway answers with.
@@ -526,6 +527,47 @@ func TestARunAnswerHasTheResumeItCarries(t *testing.T) {
 	}
 }
 
+// TestARunAnswerHasTheSessionSecretsItCarries pins that the session reads
+// session_secrets into SessionSecrets, a value with CR and LF and one of 16384 bytes as
+// the gateway sent them; that an answer without it has none; and that a value of 16385
+// bytes, a NUL and an empty value fail the run answer, with an error that has the
+// name and not the value.
+func TestARunAnswerHasTheSessionSecretsItCarries(t *testing.T) {
+	member := func(value string) string {
+		return `"session_secrets":{"SIGNING_KEY":{"value":"` + value + `"}},"reserved":`
+	}
+	pem := `-----BEGIN FIXTURE KEY-----\r\nnot-a-real-key\n-----END FIXTURE KEY-----`
+	for name, c := range map[string]struct {
+		body string
+		want string
+		fail bool
+	}{
+		"with line breaks": {strings.Replace(runAnswer, `"reserved":`, member(pem), 1), "-----BEGIN FIXTURE KEY-----\r\nnot-a-real-key\n-----END FIXTURE KEY-----", false},
+		"16384 bytes":      {strings.Replace(runAnswer, `"reserved":`, member(strings.Repeat("é", 8192)), 1), strings.Repeat("é", 8192), false},
+		"without":          {runAnswer, "", false},
+		"16385 bytes":      {strings.Replace(runAnswer, `"reserved":`, member(strings.Repeat("é", 8192)+"x"), 1), "", true},
+		"a NUL":            {strings.Replace(runAnswer, `"reserved":`, member(`x\u0000`), 1), "", true},
+		"empty":            {strings.Replace(runAnswer, `"reserved":`, member(""), 1), "", true},
+	} {
+		g := linktest.Start(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { answer(w, 200, c.body) }))
+		k, _ := newLink(t, g)
+		a, err := k.OpenRun(context.Background(), "http://localhost/v1/run-configuration", server.LinkRunRequest{RunID: runID})
+		if (err != nil) != c.fail {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		if err != nil {
+			if !strings.Contains(err.Error(), "SIGNING_KEY") || strings.Contains(err.Error(), "éé") {
+				t.Errorf("%s: the error %v has no name, or a value", name, err)
+			}
+			continue
+		}
+		if got := a.SessionValues()["SIGNING_KEY"]; got != c.want {
+			t.Errorf("%s: the value %q, want %q", name, got, c.want)
+		}
+	}
+}
+
 // TestTheLinkReadsATranscript pins the transcript request on the local link: a GET of
 // <run.url>/<run_id>/transcript whose 200 is the transcript's bytes; a 404, as the
 // gateway returns for a run that continues no paused run, is an error with its status; a
@@ -637,9 +679,9 @@ func TestTheLinkSendsABuildJoinAndASwitch(t *testing.T) {
 }
 
 // TestTheRunAnswerNeverShowsItsProxySecret pins that a run answer prints and logs
-// without its proxy secret, its stack proxy secret and its push proxy secret under every
-// verb, and that a link
-// prints by the place it speaks to.
+// without its proxy secret, its stack proxy secret, its push proxy secret and its
+// session secrets' values under every verb, with the session secrets' names, and that a
+// link prints by the place it speaks to.
 func TestTheRunAnswerNeverShowsItsProxySecret(t *testing.T) {
 	if _, err := server.NewLocalLink(link.Local{}, userAgent, nil); err == nil {
 		t.Error("a local link with no socket")
@@ -648,7 +690,8 @@ func TestTheRunAnswerNeverShowsItsProxySecret(t *testing.T) {
 	k, _ := server.NewLocalLink(g.Local(), userAgent, nil)
 	var out bytes.Buffer
 	log := slog.New(slog.NewJSONHandler(&out, nil))
-	a := server.LinkRunAnswer{RunID: runID, ProxySecret: proxySecret, StackProxySecret: stackSecret, PushProxySecret: pushSecret}
+	a := server.LinkRunAnswer{RunID: runID, ProxySecret: proxySecret, StackProxySecret: stackSecret, PushProxySecret: pushSecret,
+		SessionSecrets: map[string]server.Variable{"SIGNING_KEY": {Value: sessionSecret}}}
 	for _, verb := range []string{"%v", "%+v", "%#v", "%s"} {
 		fmt.Fprintf(&out, verb+"\n", a)
 		fmt.Fprintf(&out, verb+"\n", &a)
@@ -656,8 +699,12 @@ func TestTheRunAnswerNeverShowsItsProxySecret(t *testing.T) {
 		fmt.Fprintf(&out, verb+"\n", *k)
 	}
 	log.Info("answer", "answer", a, "link", k)
-	if strings.Contains(out.String(), proxySecret) || strings.Contains(out.String(), stackSecret) || strings.Contains(out.String(), pushSecret) {
+	if strings.Contains(out.String(), proxySecret) || strings.Contains(out.String(), stackSecret) || strings.Contains(out.String(), pushSecret) ||
+		strings.Contains(out.String(), "fixture-session") {
 		t.Errorf("a secret is shown:\n%s", out.String())
+	}
+	if !strings.Contains(out.String(), "SIGNING_KEY") {
+		t.Errorf("the session secret's name is not shown:\n%s", out.String())
 	}
 	if !strings.Contains(out.String(), "[redacted]") || !strings.Contains(out.String(), "server.LinkRunAnswer{") || !strings.Contains(out.String(), "server.Link{the gateway's local link "+g.Socket+"}") {
 		t.Errorf("the run answer is not shown redacted, or the link not by its socket:\n%s", out.String())
@@ -665,11 +712,12 @@ func TestTheRunAnswerNeverShowsItsProxySecret(t *testing.T) {
 }
 
 // TestTheRunAnswerNeverWritesItsProxySecretAsJSON pins that a run answer writes its
-// proxy secret, its stack proxy secret and its push proxy secret redacted under
-// encoding/json, nested in a value log/slog's JSONHandler logs as well, and that a run
-// answer read from the wire keeps the three.
+// proxy secret, its stack proxy secret, its push proxy secret and its session secrets'
+// values redacted under encoding/json, nested in a value log/slog's JSONHandler logs as
+// well, and that a run answer read from the wire keeps them.
 func TestTheRunAnswerNeverWritesItsProxySecretAsJSON(t *testing.T) {
-	a := server.LinkRunAnswer{Version: 1, RunID: runID, ProxySecret: proxySecret, StackProxySecret: stackSecret, PushProxySecret: pushSecret}
+	a := server.LinkRunAnswer{Version: 1, RunID: runID, ProxySecret: proxySecret, StackProxySecret: stackSecret, PushProxySecret: pushSecret,
+		SessionSecrets: map[string]server.Variable{"SIGNING_KEY": {Value: sessionSecret}}}
 	var out bytes.Buffer
 	log := slog.New(slog.NewJSONHandler(&out, nil))
 	log.Info("nested", "both", struct {
@@ -677,17 +725,19 @@ func TestTheRunAnswerNeverWritesItsProxySecretAsJSON(t *testing.T) {
 		B *server.LinkRunAnswer
 	}{a, &a})
 	if strings.Contains(out.String(), proxySecret) || strings.Contains(out.String(), stackSecret) || strings.Contains(out.String(), pushSecret) ||
+		strings.Contains(out.String(), "fixture-session") || !strings.Contains(out.String(), `"session_secrets":{"SIGNING_KEY":{"value":"[redacted]"}}`) ||
 		!strings.Contains(out.String(), `"proxy_secret":"[redacted]"`) || !strings.Contains(out.String(), `"stack_proxy_secret":"[redacted]"`) ||
 		!strings.Contains(out.String(), `"push_proxy_secret":"[redacted]"`) {
 		t.Errorf("the nested log: %s", out.String())
 	}
 	b, err := json.Marshal(a)
-	if err != nil || string(b) != `{"version":1,"run_id":"`+runID+`","proxy_secret":"[redacted]","stack_proxy_secret":"[redacted]","push_proxy_secret":"[redacted]"}` {
+	if err != nil || string(b) != `{"version":1,"run_id":"`+runID+`","session_secrets":{"SIGNING_KEY":{"value":"[redacted]"}},"proxy_secret":"[redacted]","stack_proxy_secret":"[redacted]","push_proxy_secret":"[redacted]"}` {
 		t.Errorf("json.Marshal of the run answer: %s, %v", b, err)
 	}
 	var back server.LinkRunAnswer
-	withStack := strings.Replace(runAnswer, `"proxy_secret":`, `"stack_proxy_secret":"`+stackSecret+`","push_proxy_secret":"`+pushSecret+`","proxy_secret":`, 1)
-	if err := json.Unmarshal([]byte(withStack), &back); err != nil || back.ProxySecret != proxySecret || back.StackProxySecret != stackSecret || back.PushProxySecret != pushSecret {
+	withStack := strings.Replace(runAnswer, `"proxy_secret":`, `"session_secrets":{"SIGNING_KEY":{"value":"`+sessionSecret+`"}},"stack_proxy_secret":"`+stackSecret+`","push_proxy_secret":"`+pushSecret+`","proxy_secret":`, 1)
+	if err := json.Unmarshal([]byte(withStack), &back); err != nil || back.ProxySecret != proxySecret || back.StackProxySecret != stackSecret || back.PushProxySecret != pushSecret ||
+		back.SessionValues()["SIGNING_KEY"] != sessionSecret {
 		t.Errorf("the run answer read back: %v", err)
 	}
 }

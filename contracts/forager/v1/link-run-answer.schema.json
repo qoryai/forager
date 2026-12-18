@@ -35,6 +35,21 @@
       "description": "The run's variables, as a run configuration contains them: in a walled run, only those whose name starts with AGENT_ reach the agent's container, by the rest of the name (run-configuration.schema.json).",
       "$ref": "run-configuration.schema.json#/properties/variables"
     },
+    "session_secrets": {
+      "description": "The run's session secrets, by name, each with its value, as the gateway opened them from the secrets answer when the run started: an object with the value each, as variables has. Present only for a walled run. Each value reaches the agent's container and the setup container under its name, never a build session's container, and the session adds each value of 8 characters or more to the run's masker. Never logged; the reload answer has none.",
+      "type": "object",
+      "minProperties": 1,
+      "maxProperties": 128,
+      "propertyNames": {"$ref": "run-configuration.schema.json#/$defs/variable_name"},
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": true,
+        "required": ["value"],
+        "properties": {
+          "value": {"description": "The value: UTF-8 text of 1 to 16384 bytes with no NUL, line breaks allowed; the schema's maxLength counts characters and bounds it from above.", "type": "string", "minLength": 1, "maxLength": 16384, "pattern": "^[^\\x00]+$"}
+        }
+      }
+    },
     "placeholders": {
       "description": "The variables the agent sees in place of a credential or a tool's secret the gateway holds: the session sets each to a value that is no credential, and a session that passes a value for one fails its join, placeholder_conflict. Names alone, never a value. Absent means none.",
       "type": "array",
