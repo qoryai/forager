@@ -766,7 +766,7 @@ gateway:
 A session secret is a value the agent's process reads from its environment, such as a
 signing key or a database password that a test needs. The proxy cannot set it on a
 request, so the container gets the value itself. List the names in `session_secrets`;
-the control plane stores the values:
+Qory Apiary stores the values:
 
 ```json
 {"version": 1,
@@ -775,8 +775,9 @@ the control plane stores the values:
 ```
 
 - Only a walled run takes session secrets. A run without a wall stops with
-  `wall_required`: "run it with a wall: the run configuration has session secrets,
-  which reach only the containers of a walled run".
+  `wall_required`. When its policy selects no tools and has no path rules, the text is
+  "run it with a wall: the run configuration has session secrets, which reach only the
+  containers of a walled run".
 - The gateway asks for the values once, when the run starts, in the same sealed
   request as the credentials. A reload or a reopen asks for none: the values are fixed
   when the run starts.

@@ -337,7 +337,7 @@ func Decide(cfg Config) (*Run, error) {
 	}
 	if r.fetchesSession() && cfg.SessionSecrets == nil {
 		return nil, refusal.New(refusal.RunConfigurationInvalid, nil,
-			"run configuration %s: enrol an access key allowed stored secrets: the document has session secrets, and the control plane's configuration document lists no secrets endpoint for this access key", accesskey.ShownValue(cfg.Fetched.URL, false))
+			"run configuration %s: enrol an access key allowed stored secrets: the document has session secrets, and Qory Apiary's configuration document lists no secrets endpoint for this access key", accesskey.ShownValue(cfg.Fetched.URL, false))
 	}
 	if cfg.Wall {
 		img, err := cfg.Images.resolve(pol.Policy.Image)
