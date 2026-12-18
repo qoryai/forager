@@ -7820,8 +7820,9 @@ container and the app container, and the helper's `nest` mode with `--env-lines`
 sets its values before the command, or each setup command, starts. No value is on a
 command line. The file holds each `NAME=value` with a NUL after it. Of a name set twice,
 the last value wins. Such a value needs the wall's `NestArgs` and a wall user that can
-read the file, Forager's user. The step container refuses such a value, and every
-container refuses a value with a NUL.
+read the file, Forager's user: with another uid the wall refuses the value before the
+container starts. The step container refuses such a value, and every container refuses
+a value with a NUL.
 
 **Forager's files.** A walled run, one without a server included, refuses a mount,
 or the workspace, that is, contains or lies inside one of Forager's files: no run,

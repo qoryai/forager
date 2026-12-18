@@ -3013,6 +3013,14 @@ func (e *dockerEnclosure) envFiles(name string, env []string) (file, lines strin
 		n, _, _ := strings.Cut(broken[0], "=")
 		return "", "", fmt.Errorf("wall docker: set the helper's NestArgs to pass the value of %s: it holds a line break, which the helper sets", accesskey.ShownName(n, false))
 	}
+	// The helper reads the file of values with a line break as the wall's user, and only
+	// this process's user can read it.
+	if uid, _, _ := strings.Cut(e.user, ":"); len(broken) > 0 && uidShape.MatchString(uid) {
+		if own, _ := e.sys.ids(); strings.TrimLeft(uid, "0") != strconv.Itoa(own) {
+			n, _, _ := strings.Cut(broken[0], "=")
+			return "", "", fmt.Errorf("wall docker: set the wall's user to uid %d, this machine's user, to pass the value of %s: a value with a line break is in a file only that user reads", own, accesskey.ShownName(n, false))
+		}
+	}
 	if err := e.makeTemp(); err != nil {
 		return "", "", err
 	}

@@ -341,8 +341,9 @@ container, After's, the setup container's commands and the app container. Docker
 file, mode `0600`, beside the others in the run's private directory, and binds it
 read-only at `/qory/env-lines`. The command then starts through the helper's `nest`
 mode with `--env-lines`, which sets them and executes the command in its place. Such a
-value needs `NestArgs`, and a wall user that can read a file of Forager's user, mode
-`0600`. The step container has no helper and refuses such a value.
+value needs `NestArgs`, and the wall's user must be Forager's user: the file has mode
+`0600`. A wall whose user is another uid refuses such a value before the container
+starts. The step container has no helper and refuses such a value.
 
 Sizes are written the way Docker writes them: a number, and optionally `b`, `k`, `m` or
 `g`, in either case. A number alone is bytes. So `8g` is 8 GB. `8GB` or `8GiB` is

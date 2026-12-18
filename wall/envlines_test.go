@@ -233,6 +233,37 @@ func TestAValueWithALineBreakIsRefusedWhereNoHelperSetsIt(t *testing.T) {
 	}
 }
 
+// TestAValueWithALineBreakNeedsTheMachinesUser pins the refusal, before any container
+// starts, of a value with a line break when the wall's user is a uid other than this
+// process's: the helper, as the wall's user, could not read the file of such values.
+// The same uid, with leading zeros, and a value with no line break pass.
+func TestAValueWithALineBreakNeedsTheMachinesUser(t *testing.T) {
+	ctx := context.Background()
+	for user, refused := range map[string]bool{"2000:2000": true, "2000": true, "01000:1000": false} {
+		rec := &recorder{t: t, gateway: "172.30.0.1", local_: true, uid: 1000}
+		d := &Docker{Helper: "/opt/qory/qory-linux", RelayArgs: []string{"run", "relay"}, NestArgs: []string{"run", "nest"}, User: user, sys: rec}
+		enc, err := d.Prepare(ctx, Request{RunID: runID, Image: "example.com/agent:1"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		e := enc.(*dockerEnclosure)
+		agent := launch()
+		agent.Env = []string{"PEM=a\nb"}
+		_, err = e.Wrap(ctx, agent)
+		want := "wall docker: set the wall's user to uid 1000, this machine's user, to pass the value of PEM: a value with a line break is in a file only that user reads"
+		if refused && (err == nil || err.Error() != want) || !refused && err != nil {
+			t.Errorf("user %s: %v", user, err)
+		}
+		if refused {
+			agent.Env = []string{"PEM=a b"}
+			if _, err := e.Wrap(ctx, agent); err != nil {
+				t.Errorf("user %s, a value with no line break: %v", user, err)
+			}
+		}
+		e.Close(ctx)
+	}
+}
+
 // TestUnderSysboxAValueWithALineBreakIsSetAsTheWallsUser pins the order where a
 // container starts through Nest as the enclosure's root: the --env-lines form follows
 // Nest's own --, so it reads the file as the wall's user, for the agent's container
