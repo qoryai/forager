@@ -2386,8 +2386,11 @@ the record, as every `dev.qory.run.log` and `dev.qory.run.resized` of a session 
 Every runtime event may contain `agent_id` when it happened inside a subagent, and
 every one but `dev.qory.runtime.tool_result` `agent_type` too; absent means the main
 conversation. `dev.qory.runtime.result` contains neither. The schema of each type, under
-`events/`, defines which fields are required and what each contains. Values are copied
-from the runtime unchanged: `input`, `response` and `content` have the tool's shape,
+`events/`, defines which fields are required and what each contains. The session does
+not send an event that its type's schema refuses, such as a `dev.qory.runtime.tool_denied`
+with no `tool`, from a tool call with no name: the gateway would refuse the batch and
+end the run. `dev.qory.run.log` still has the line. Values are copied from the runtime
+unchanged, but for the cuts below: `input`, `response` and `content` have the tool's shape,
 `error` and a denial's `message` are display text, and the enumerations in `source`,
 `reason`, `kind`, `outcome` are the runtime's words. Four members are the session's to
 set, and the descriptor schema refuses a rule that maps one: `session`, `line`,
@@ -2565,8 +2568,11 @@ it keeps the JSON encoding of `content`, as the event contains it, at 65536 byte
 less: it keeps the array's elements in order while the encoding fits; it cuts the first
 element that does not fit, a string or the `text` of a block, at a character boundary
 to the longest that fits, and leaves out the elements after it; an element of another
-shape that does not fit is left out with the elements after it. An event the session
-did not cut has no `truncated`. The session masks every string of a runtime event,
+shape that does not fit is left out with the elements after it. The session cuts
+every other string of a runtime event's data, at any depth of its objects and arrays,
+such as a denial's `message`, a failure's `error` and the strings of `response` and
+`input`, at 65536 bytes in the same way. It sets `truncated: true` only on the two
+types whose schema lists it. An event the session did not cut has no `truncated`. The session masks every string of a runtime event,
 `text`, `content` and `summary` included, before it cuts one. `dev.qory.run.log` keeps
 every byte.
 
