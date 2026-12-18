@@ -772,7 +772,7 @@ func TestCodePrefixes(t *testing.T) {
 // or in groups, normalises to the prefix in lower case and the published characters, I
 // and L read as 1 and O as 0, the fingerprints as issued; qec_ alone, an unknown
 // prefix, U, another character, a wrong length and a third fingerprint are refused,
-// with the error listing the six prefixes when the prefix is wrong.
+// with the error listing the seven prefixes when the prefix is wrong.
 func TestNormaliseCode(t *testing.T) {
 	for _, p := range codePrefixes {
 		want := p.prefix + "F1XT0RE0000000000000000000.uoES-kuj1vk0sq0qoGlmAg"

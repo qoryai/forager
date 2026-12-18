@@ -858,11 +858,11 @@ Call `Built` once per run, with no host step open, before the first `Join` or af
 
 | When | Error |
 |---|---|
-| an image that contains `qak_`, `qrk_`, `qecr_`, `qecn_`, `qecp_`, `qecg_`, `qeci_`, `qecd_` or `qecm_` | `set the built image to a reference without qak_, qrk_ or qec[npgidr]_: each starts a secret` |
+| an image that contains `qak_`, `qrk_`, `qecr_`, `qecn_`, `qecp_`, `qecg_`, `qeci_`, `qecd_` or `qecm_` | `set the built image to a reference without qak_, qrk_ or qec[npgidmr]_: each starts a secret` |
 | an image with a tag, in upper case or without a digest | `set the built image to NAME@sha256: and 64 hexadecimal digits, all in lower case, with no tag` |
-| an `EnvironmentImage` that contains `qak_`, `qrk_`, `qecr_`, `qecn_`, `qecp_`, `qecg_`, `qeci_`, `qecd_` or `qecm_` | `set the environment image to a reference without qak_, qrk_ or qec[npgidr]_: each starts a secret` |
+| an `EnvironmentImage` that contains `qak_`, `qrk_`, `qecr_`, `qecn_`, `qecp_`, `qecg_`, `qeci_`, `qecd_` or `qecm_` | `set the environment image to a reference without qak_, qrk_ or qec[npgidmr]_: each starts a secret` |
 | an `EnvironmentImage` with a tag, in upper case or without a digest | `set the environment image to NAME@sha256: and 64 hexadecimal digits, all in lower case, with no tag` |
-| a `Base` that contains `qak_`, `qrk_`, `qecr_`, `qecn_`, `qecp_`, `qecg_`, `qeci_`, `qecd_` or `qecm_` | `set the base image to a reference without qak_, qrk_ or qec[npgidr]_: each starts a secret` |
+| a `Base` that contains `qak_`, `qrk_`, `qecr_`, `qecn_`, `qecp_`, `qecg_`, `qeci_`, `qecd_` or `qecm_` | `set the base image to a reference without qak_, qrk_ or qec[npgidmr]_: each starts a secret` |
 | a `Base` with a tag, in upper case or without a digest | `set the base image to NAME@sha256: and 64 hexadecimal digits, all in lower case, with no tag` |
 | a size of 0 | `set the built image's size to its size in bytes, 1 or more, not 0` |
 | a commit that is not a full commit id | `set the commit of the build to a full commit id, 40 or 64 hexadecimal characters in lower case` |
