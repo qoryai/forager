@@ -171,7 +171,8 @@ type OpenSpec struct {
 	// with one set of values. The run adds to it the server's variable values of 8
 	// characters or more, apart from QORY_RUN_SYSTEM's and QORY_RUN_REPOSITORIES', which
 	// are not secrets, the run answer's at the open and each reload's from that reload
-	// on, and each forwarder's password, replaced with mask.ProxyPassword, before the
+	// on, the run answer's session secrets of 8 characters or more, whatever their
+	// names, and each forwarder's password, replaced with mask.ProxyPassword, before the
 	// forwarder starts. Another variable with the same value still adds it. AddSecret
 	// refuses a value of more than mask.MaxSecretSize bytes, and a new value once the
 	// masker has mask.MaxSecrets different values: a server's value it refuses is a Report

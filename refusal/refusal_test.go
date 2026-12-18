@@ -53,15 +53,19 @@ func TestByGateway(t *testing.T) {
 
 // TestNeedsWallSaysWhatARunAlwaysSaid pins the text of a run without a wall whose policy
 // selects what needs one, rebuilt from the link's names word for word: the fix for
-// tools and path rules first, and the image's text for an image alone.
+// tools and path rules first, the fix for session secrets without them, and the image's
+// text for an image alone.
 func TestNeedsWallSaysWhatARunAlwaysSaid(t *testing.T) {
 	const selects = "run it with a wall: the policy selects tools or has path rules, and without a wall a program that ignores the proxy is bound by neither"
 	for names, want := range map[string]string{
-		"tools":            selects,
-		"paths":            selects,
-		"tools,paths":      selects,
-		"tools,image=base": selects,
-		"image=base":       `the policy selects the image "base", which needs a wall: without one the runtime is this machine's process`,
+		"tools":                      selects,
+		"paths":                      selects,
+		"tools,paths":                selects,
+		"tools,image=base":           selects,
+		"tools,session_secrets":      selects,
+		"session_secrets":            "run it with a wall: the run configuration has session secrets, which reach only the containers of a walled run",
+		"image=base,session_secrets": "run it with a wall: the run configuration has session secrets, which reach only the containers of a walled run",
+		"image=base":                 `the policy selects the image "base", which needs a wall: without one the runtime is this machine's process`,
 		// A name the gateway's link sends as its phrase prints as the image's phrase does.
 		"image=qrk_FAKE":                          `the policy selects the image (a name that contains a run key), which needs a wall: without one the runtime is this machine's process`,
 		"image=(a name that contains a run key)":  `the policy selects the image (a name that contains a run key), which needs a wall: without one the runtime is this machine's process`,

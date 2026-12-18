@@ -67,8 +67,10 @@ const (
 )
 
 // The sources of a variable, the highest rung first, as the record names them.
+// FromSecret is a session secret of the server's run configuration.
 const (
 	FromFixed   = "fixed"
+	FromSecret  = "secret"
 	FromApiary  = "apiary"
 	FromRun     = "run"
 	FromMachine = "machine"
@@ -140,6 +142,10 @@ const KeptEndpointCovered = "endpoint_covered"
 type Inputs struct {
 	// Fixed is the values the harness computes itself, the launch's fixed values.
 	Fixed []string
+	// Secrets are the values of the server's session secrets, by name; nil when the run
+	// has none. Behind a wall each reaches the agent's and the setup container under its
+	// name, with no AGENT_ rule, and none reaches the build session's container.
+	Secrets map[string]string
 	// Server is the server's variables, by name; nil when the run has none.
 	Server map[string]string
 	// Run is the run's own variables, --env for qory.
@@ -206,9 +212,9 @@ type Credential struct {
 
 // Resolved is what a run applies of the variables, and the record of it.
 type Resolved struct {
-	// Env is the values of the server, the run, the machine and the harness's defaults
-	// the run applies, NAME=value, sorted by name. What wins of the inherited
-	// environment stays in it, and the fixed names go over both.
+	// Env is the values of the session secrets, the server, the run, the machine and the
+	// harness's defaults the run applies, NAME=value, sorted by name. What wins of the
+	// inherited environment stays in it, and the fixed names go over both.
 	Env []string
 	// Fixed is the harness's computed values the built-in list leaves in, in order.
 	Fixed []string
@@ -323,7 +329,10 @@ func checkAgentNames(env []string) error {
 // read from, and are left out.
 //
 // Then, name by name, the highest rung that sets it wins. The fixed names win over
-// every other source. The server's value is left out in an unwalled run under
+// every other source, and the server's session secrets over every source below them:
+// a session secret is left out under the rules of the server's variables, but without
+// the exemptions of QORY_RUN_SYSTEM and QORY_RUN_REPOSITORIES, in an unwalled run
+// always, and for [Build] as [WhyBuild]; it is not split by AGENT_. The server's value is left out in an unwalled run under
 // [Ignore], when the deny list matches the name, and when the runtime declares or
 // reserves it or a value of the machine's is read from it; of QORY_RUN_SYSTEM and
 // QORY_RUN_REPOSITORIES, only the runtime's denies and the node's entries of the deny
@@ -471,6 +480,14 @@ func Resolve(in Inputs) (Resolved, error) {
 	// the machine's values under their names as passed, then the values of their AGENT_
 	// names by the rest of the name, then the harness's defaults and the inherited
 	// environment, which are not split.
+	secrets := map[string]value{}
+	for name, v := range in.Secrets {
+		secret := value{v: v, given: name}
+		if in.Walled && in.Kind == Build {
+			secret.why = WhyBuild
+		}
+		secrets[name] = secret
+	}
 	serverPlain, serverAgent := split(in.Kind, in.Walled, true, in.Server)
 	runPlain, runAgent := split(in.Kind, in.Walled, false, byName(in.Run))
 	machinePlain, machineAgent := split(in.Kind, in.Walled, false, byName(in.Machine))
@@ -487,6 +504,7 @@ func Resolve(in Inputs) (Resolved, error) {
 		m     map[string]value
 		agent bool
 	}{
+		{FromSecret, secrets, false},
 		{FromApiary, serverPlain, false}, {FromRun, runPlain, false}, {FromMachine, machinePlain, false},
 		{FromApiary, serverAgent, true}, {FromRun, runAgent, true}, {FromMachine, machineAgent, true},
 		{FromHarness, harness, false},
@@ -562,6 +580,10 @@ func Resolve(in Inputs) (Resolved, error) {
 		// credential whose hosts include a kept endpoint's host.
 		rule := func(from string, v value) (why, credential string) {
 			switch {
+			case from == FromSecret && !in.Walled:
+				return WhyUnwalled, ""
+			case from == FromSecret && slices.Contains(setOtherwise, name):
+				return WhyDenied, ""
 			case from != FromApiary:
 				return left(name, v.v)
 			case !in.Walled && in.Unwalled != Accept:
@@ -612,13 +634,13 @@ func Resolve(in Inputs) (Resolved, error) {
 				unprefixed[r.from] = pending{v, len(e.Lost) - 1}
 			}
 		}
-		if _, _, valid := AgentName(name); prefixable && valid && e.Given == "" {
+		if _, _, valid := AgentName(name); prefixable && valid && e.Given == "" && e.From != FromSecret {
 			out.ToPrefix = append(out.ToPrefix, name)
 		}
 		v, ok := shell[name]
 		take(FromShell, value{v: v, given: name}, ok, "", "")
 		switch e.From {
-		case FromApiary, FromRun, FromMachine, FromHarness:
+		case FromSecret, FromApiary, FromRun, FromMachine, FromHarness:
 			out.Env = append(out.Env, name+"="+applies)
 		}
 		out.Applied = append(out.Applied, e)

@@ -162,6 +162,7 @@ and for each name the run takes the value of the highest that sets it:
 | Source, highest first | What it is | In the spec |
 | --- | --- | --- |
 | `fixed` | the session's, the proxy's, the wall's and the preparation's names, the placeholders, the values the harness computes | `HarnessHome`, `LaunchFixed` |
+| `secret` | the server's session secrets, in a walled run ([Credentials](credentials.md#session-secrets)) | |
 | `apiary` | the server's run configuration, resolved by the server | |
 | `run` | the run's, `qory run --env` | `Variables.Run` |
 | `machine` | the machine's, `wall.env` | `Variables.Machine` |

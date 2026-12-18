@@ -1466,7 +1466,7 @@ func TestRunStepRefusesItsVariables(t *testing.T) {
 		{"QORY_EXAMPLE=x", "Leave QORY_EXAMPLE out of the step's variables: the QORY_ names are Forager's."},
 		{"LD_PRELOAD=/x", "Leave LD_PRELOAD out of the step's variables: denied-variables.json lists it."},
 		{"TOOL_TOKEN=x", "Leave TOOL_TOKEN out of the step's variables: the run's placeholder takes its place."},
-		{"LONG_VALUE=" + strings.Repeat("v", 4097), "Leave LONG_VALUE out of the step's variables: its value has over 4096 bytes to mask."},
+		{"LONG_VALUE=" + strings.Repeat("v", 16385), "Leave LONG_VALUE out of the step's variables: its value has over 16384 bytes to mask."},
 		{"NoEqualsSign" + stepValue, "Write entry 2 of the step's variables as NAME=value."},
 		{"1X=" + stepValue, "Write entry 2 of the step's variables as NAME=value, with a variable's name."},
 		{"https://demo:" + stepValue + "@db.example.com/x?sslmode=require", "Write entry 2 of the step's variables as NAME=value, with a variable's name."},

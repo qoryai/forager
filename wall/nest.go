@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -100,8 +101,18 @@ const nestWait = 2 * 60
 // folders, files and links, each link as a link, and nothing outside the folder. Each
 // of the four exits 0 on success.
 //
+// One more form, --env-lines file -- command [args], starts the launch as the wall's
+// user, after any other form: it reads the file, the container's values with a line
+// break in [encodeLines]'s format, which the wall binds read-only, since an --env-file
+// cannot hold them; sets each; and executes the command in its place, found in PATH as
+// the environment then has it. For a file it cannot read or that is not in that format
+// it returns an error and starts nothing.
+//
 // Experimental: see contracts/forager/v1/README.md §The wall.
 func Nest(args []string) error {
+	if len(args) >= 4 && args[0] == linesFlag && args[2] == "--" && args[3] != "" {
+		return nestLines(args[1], args[3:])
+	}
 	if len(args) == 5 && args[0] == "--filter" && args[1] == "--dir" && args[3] == "--owner" {
 		dir, err := workingFolder(args[2])
 		if err != nil {
@@ -158,6 +169,64 @@ func nestExitCode(ws syscall.WaitStatus) int {
 // noDaemon is the argument that makes [Nest] start no daemon.
 const noDaemon = "--no-daemon"
 
+// linesFlag is the argument of [Nest]'s form that sets the values of a file the wall
+// wrote and executes the launch.
+const linesFlag = "--env-lines"
+
+// encodeLines is the file of the variables env, NAME=value each, as [nestLines] reads
+// it: each variable and a NUL after it. A value may hold any byte but NUL, as a
+// process's environment may.
+func encodeLines(env []string) []byte {
+	var b []byte
+	for _, kv := range env {
+		b = append(append(b, kv...), 0)
+	}
+	return b
+}
+
+// parseLines reads the file [encodeLines] wrote: NAME=value entries, each ended by a
+// NUL. It refuses a file with no entry, one whose last entry has no NUL after it, and
+// an entry that is not NAME=value.
+func parseLines(b []byte) ([]string, error) {
+	if len(b) == 0 || b[len(b)-1] != 0 {
+		return nil, errors.New("nest: the file of values with a line break does not end with a NUL")
+	}
+	var env []string
+	for _, kv := range strings.Split(string(b[:len(b)-1]), "\x00") {
+		if !envShape.MatchString(kv) {
+			name, _, _ := strings.Cut(kv, "=")
+			return nil, fmt.Errorf("nest: the file of values with a line break has an entry %s that is not NAME=value", accesskey.ShownName(name, true))
+		}
+		env = append(env, kv)
+	}
+	return env, nil
+}
+
+// nestLines sets the variables of file, [parseLines]'s, in its environment and
+// executes argv in its place. It returns only on an error.
+func nestLines(file string, argv []string) error {
+	b, err := os.ReadFile(file)
+	if err != nil {
+		return fmt.Errorf("nest: reading the values with a line break: %w", accesskey.ShownError(err))
+	}
+	env, err := parseLines(b)
+	if err != nil {
+		return err
+	}
+	for _, kv := range env {
+		name, value, _ := strings.Cut(kv, "=")
+		if err := os.Setenv(name, value); err != nil {
+			return fmt.Errorf("nest: setting %s: %w", accesskey.ShownName(name, false), err)
+		}
+	}
+	program := accesskey.ShownValue(argv[0], false)
+	path, err := exec.LookPath(argv[0])
+	if err != nil {
+		return fmt.Errorf("nest: %s: not found or not run: %w", program, accesskey.ShownError(err))
+	}
+	return fmt.Errorf("nest: exec %s: %w", program, syscall.Exec(path, argv, os.Environ()))
+}
+
 // nestArgs are Nest's arguments, read.
 type nestArgs struct {
 	// daemon is false with --no-daemon; dir is --dir, the working folder.
@@ -176,7 +245,7 @@ type nestArgs struct {
 }
 
 // errNestArgs is the error of arguments Nest does not take.
-var errNestArgs = errors.New("nest: want --dir folder or --no-daemon, then --user uid:gid -- command [args]; --user uid:gid --hold file --own dir [--pull image]... -- command [args]; --wait file; --dial host:port; --copy folder; or --pull image [--pull image]...")
+var errNestArgs = errors.New("nest: want --dir folder or --no-daemon, then --user uid:gid -- command [args]; --user uid:gid --hold file --own dir [--pull image]... -- command [args]; --env-lines file -- command [args]; --wait file; --dial host:port; --copy folder; or --pull image [--pull image]...")
 
 // parseNest reads Nest's arguments.
 func parseNest(args []string) (nestArgs, error) {

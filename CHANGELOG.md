@@ -474,6 +474,31 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Added
 
+- Session secrets: a run configuration's `session_secrets` lists the names of values
+  the agent's process reads from its environment, such as a signing key; the server
+  stores the values. The secrets request carries `session_secrets` beside
+  `credentials`, or alone, when the run starts; the sealed plaintext has the pair
+  `session_secrets` and `session_values`, whose values may have line breaks; the run
+  answer has `session_secrets`, and the reload answer never does. A walled run's agent
+  and setup container get each value under its name, with no `AGENT_` rule, above
+  every source but the fixed names; the build session gets none. The run's masker
+  masks each value of 8 characters or more, and `policy_applied` records the name with
+  `from: "secret"`. Variables and session secrets together have 128 names at most.
+  In Go: `server.RunConfiguration.SessionSecrets`, `server.CheckSessionSecrets`,
+  `server.MaxRunNames`, `server.SecretsRequest.SessionSecrets`,
+  `server.LinkRunAnswer.SessionSecrets` and `SessionValues`, `sealed.OpenSession`,
+  `sealed.PlaintextSession`, `sealed.MaxSessionSecrets`, `sealed.Sealing.SessionValues`,
+  `sealed.Values.Session` and `SessionSecrets`, `receiver.Handler.SessionSecrets`, and
+  `session.Run.SessionSecrets`, the names alone, sorted.
+- `mask.MaxShapeSize`, 4096: the most `Min` and `Max` of a key shape, which
+  `mask.MaxSecretSize` was.
+- The Docker wall passes a value with a line break, such as a key or a certificate, to
+  the agent's container, After's, the setup container's commands and the app container.
+  Such values go to a second file, mode `0600`, beside the `--env-file`, bound read-only
+  at `/qory/env-lines`, and `wall.Nest` with `--env-lines` sets them before the command
+  starts. Such a value needs `NestArgs` and the wall's user as Forager's uid; with
+  another uid, given in numbers, the wall refuses it before the container starts, and a
+  user given by name is not checked. Before, the wall refused it.
 - Enrolment: an access key can be a member key, `node_kind` `member` with an `mb_` id,
   enrolled with a `qecm_` code, `accesskey.CodePrefixMember`. Forager catches and
   phrases `qecm_` as it does the other enrolment codes, and the error of a malformed
@@ -481,7 +506,7 @@ release may change what an existing document does, and says so under Upgrading.
 - `StepSpec.Env`: the values of `Run.SetupEnv` that a step's command gets, `NAME=value`.
   Before the step starts, `RunStep` refuses them as `Setup` refuses `SetupSpec.Env`, and
   also refuses an entry that is not `NAME=value`, a value with a line break, a value that
-  is not UTF-8 text, and a value it cannot mask: more than 4096 bytes, or past
+  is not UTF-8 text, and a value it cannot mask: more than 16384 bytes, or past
   `mask.MaxSecrets` values. It masks each value that is not empty in the step's lines,
   `StepResult.Output` and the error of `RunStep`, with the run's secrets, so a value
   that contains one is masked whole.
@@ -1596,6 +1621,14 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Changed
 
+- `mask.MaxSecretSize` is 16384, the largest sealed value, so a session secret can be
+  masked; key shapes keep 4096 under `mask.MaxShapeSize`.
+- `mask.Masker.AddSecret` also looks for a value with a line break as a terminal writes
+  it, each `\n` as `\r\n`. A setup command's output is masked as one text before it
+  is cut into lines, so a value with a line break, or over 4096 bytes, is masked too.
+- A secrets request's `credentials` is optional: a request has `credentials`,
+  `session_secrets` or both. The sealed plaintext's `credentials` and `values` are
+  optional the same way, present together.
 - With nested Docker, a container the agent starts with `--security-opt
   no-new-privileges`, `no-new-privileges=true` or `no-new-privileges:true` now starts.
   Before, the filter on the inner daemon's socket refused every security option, so a
@@ -1992,6 +2025,13 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Added
 
+- The gateway asks for a walled run's session secrets with its credentials when the run
+  starts, never at a renewal, a reload or a reopen, and passes the values in the run
+  answer. A run without a wall whose run configuration has session secrets is
+  `wall_required` with `session_secrets`, before any secrets request. A session secret
+  named like a machine's credential's placeholder is `placeholder_conflict`, and one
+  named like a variable a machine's credential is read from is `variable_reserved`. A
+  run answer of more than 1 MiB is `run_configuration_invalid`.
 - The gateway reads the run request's `images.prefixes`: a reference under an entry with
   a runtime starts, and is switched to, under that runtime with the entry's nested
   Docker. `request.json` keeps the list, so a reopened run decides as its open did.

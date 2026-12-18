@@ -53,7 +53,7 @@ func TestNewMasksEveryShape(t *testing.T) {
 		"ghp_" + strings.Repeat("a", 36) + "-tail":                   "***-tail",
 		"AKIA" + strings.Repeat("A", 16) + "lower":                   "***lower",
 		"Authorization: Bearer abc.DEF_ghi~jkl+mno/pq=rs-tu":         "Authorization: ***",
-		"Bearer " + strings.Repeat("t", mask.MaxSecretSize+3):        "***ttt",
+		"Bearer " + strings.Repeat("t", mask.MaxShapeSize+3):         "***ttt",
 		"Bearer " + jwt(905):                                         "***",
 		"AKIA" + strings.Repeat("X", 259):                            "***XXX",
 		"ASIA" + strings.Repeat("X", 259):                            "***XXX",
@@ -83,7 +83,7 @@ func jwt(n int) string {
 // *** and then the characters past the 4096th.
 func TestTheWriterAgreesWithReplaceOnALongToken(t *testing.T) {
 	m := mask.New()
-	text := "Authorization: Bearer " + strings.Repeat("t", mask.MaxSecretSize+3) + "\n"
+	text := "Authorization: Bearer " + strings.Repeat("t", mask.MaxShapeSize+3) + "\n"
 	want := m.Replace(text)
 	if want != "Authorization: ***ttt\n" {
 		t.Fatalf("Replace = %q", want)

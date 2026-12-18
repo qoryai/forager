@@ -651,7 +651,7 @@ Set `Env` to the values of `Run.SetupEnv` that the step's command needs, `NAME=v
 Before the step starts, `RunStep` refuses them as `Setup` refuses `SetupSpec.Env`, with
 "step" in place of "setup". It also refuses an entry that is not `NAME=value`, a value
 with a line break, a value that is not UTF-8 text, and a value that it cannot mask: one
-of more than 4096 bytes, or one past `mask.MaxSecrets` values in the run's masker. It
+of more than 16384 bytes, or one past `mask.MaxSecrets` values in the run's masker. It
 masks each value that is not empty, a short one too, with `***` in the step's lines,
 `Output` and error, with the same masker as the run's secrets, so a value that contains
 a run secret, such as a URL with a password, is one `***`. It does not mask the files
@@ -1897,16 +1897,20 @@ password, replaced with `qory-proxy-password`, before the forwarder starts, so y
 writers mask them too. The run leaves out the values of `QORY_RUN_SYSTEM` and
 `QORY_RUN_REPOSITORIES` by name: they are not secrets, and a step's name contains them,
 such as `fetch github.com/example-org/app`. Another variable with the same value still
-adds it. `AddSecret` adds at most `mask.MaxSecrets` (1024) different values to one
-masker, each of at most `mask.MaxSecretSize` (4096) bytes, and returns an
-error that starts with the fix and contains no value past either bound: `add at most
+adds it. `AddSecret` also looks for a value with a line break as a terminal writes it,
+each `\n` as `\r\n`. `AddSecret` adds at most `mask.MaxSecrets` (1024) different
+values to one masker, each of at most `mask.MaxSecretSize` (16384) bytes, and returns
+an error that starts with the fix and contains no value past either bound: `add at most
 1024 values to the masker: it has 1024 already, and this value is not masked`. A
 server's value past the count is not masked, and the run reports `the server's variable
-<name> is not masked: the run's masker has 1024 values already`. `AddSecret` does not
+<name> is not masked: the run's masker has 1024 values already`, and for a session
+secret `the session secret <name> is not masked: the run's masker has 1024 values
+already`. `AddSecret` does not
 filter by length, so leave out a value that would replace ordinary text. `Close` leaves
 a masker you pass as it is: call its `Clear` once your writers are flushed. With no
 `Masker`, the run makes one with `mask.New()`, which masks the server's values, apart
-from `QORY_RUN_SYSTEM`'s and `QORY_RUN_REPOSITORIES`', and the forwarders' passwords, and
+from `QORY_RUN_SYSTEM`'s and `QORY_RUN_REPOSITORIES`', the values of the run's session
+secrets of 8 characters or more, whatever their names, and the forwarders' passwords, and
 `Close` overwrites its copies.
 
 A masker from `mask.New()` also replaces text in the shape of a known key with a bare
@@ -1933,13 +1937,13 @@ The `***` covers at most `Max` characters of a token: the characters after them 
 written, so a writer keeps back at most the prefix, the blanks and `Max`-1 characters.
 Between two writes, a `mask.Writer` keeps back at most the longest find less one byte,
 and a copy of the 6 bytes written right before them. The longest find of a value
-`AddSecret` adds is 24576 bytes: a value of `mask.MaxSecretSize` (4096) control bytes,
+`AddSecret` adds is 98304 bytes: a value of `mask.MaxSecretSize` (16384) control bytes,
 each JSON-escaped as `\u00XX`. The longest find of a shape is 4176 bytes: a prefix of
 64, 16 blanks and a `max` of 4096. The keys' tokens stop at 256 characters, because real
 keys of those shapes have 20 to about 160 characters, and a longer cap makes a stream of
 a repeated prefix, such as `AKIAAKIA…` or `ASIAASIA…`, slow to mask. A bearer token,
 such as a JSON web token, can have thousands of characters, so its cap is 4096,
-`mask.MaxSecretSize`. A shape is looked for as written, not percent-encoded or
+`mask.MaxShapeSize`. A shape is looked for as written, not percent-encoded or
 JSON-escaped; a JSON-escaped `\/` ends a bearer token. Shapes whose prefixes start
 alike, such as `sk-` and `sk-ant-`, give one `***`: of the finds at one place the
 longest wins. `Clear` leaves the shapes. A masker that `mask.New()` or `mask.NewWith`

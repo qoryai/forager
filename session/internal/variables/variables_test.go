@@ -1137,3 +1137,49 @@ func TestTheBuildGetsNoValueOfTheRunsSources(t *testing.T) {
 		"SHELL_NAME<-shell run:build",
 	})
 }
+
+// TestASessionSecretWinsBelowTheFixedNames pins the server's session secrets in a walled
+// run: each reaches the agent's and the setup container under its name, line breaks
+// kept, with no AGENT_ rule and nothing to prefix; it wins over a value of the same name
+// from every source below it, which is out of Env as overridden; a name of the deny
+// list, the runtime's names or the fixed names is left out; the build session's
+// container gets none, as build.
+func TestASessionSecretWinsBelowTheFixedNames(t *testing.T) {
+	const key = "line one\r\nline two\n"
+	in := variables.Inputs{
+		Walled:  true,
+		Deny:    []string{"DENIED_*"},
+		Runtime: []string{"RUNTIME_KEY"},
+		Secrets: map[string]string{"SIGNING_KEY": key, "PLAIN": "secret", "DENIED_ONE": "x", "FIXED_NAME": "x", "RUNTIME_KEY": "x"},
+		Server:  map[string]string{"PLAIN": "server", "AGENT_PLAIN": "agent"},
+		Run:     []string{"SIGNING_KEY=run"},
+		Fixed:   []string{"FIXED_NAME=f"},
+	}
+	for kind, record := range map[variables.Kind][]string{
+		variables.Agent: {"DENIED_ONE secret:denied", "FIXED_NAME<-fixed secret:fixed",
+			"PLAIN<-secret apiary:not_agent apiary:overridden~AGENT_PLAIN", "RUNTIME_KEY secret:denied", "SIGNING_KEY<-secret run:not_agent"},
+		variables.Setup: {"DENIED_ONE secret:denied", "FIXED_NAME<-fixed secret:fixed",
+			"PLAIN<-secret apiary:overridden apiary:overridden~AGENT_PLAIN", "RUNTIME_KEY secret:denied", "SIGNING_KEY<-secret run:overridden"},
+	} {
+		in.Kind = kind
+		got := resolveAsPassed(t, in)
+		want(t, "env", got.Env, []string{"PLAIN=secret", "SIGNING_KEY=" + key})
+		want(t, "record", fullRecord(got.Applied), record)
+		if len(got.ToPrefix) != 0 {
+			t.Errorf("to prefix: %q, want none", got.ToPrefix)
+		}
+		for _, e := range got.Applied {
+			for _, l := range e.Lost {
+				if e.Name == "SIGNING_KEY" && l.WithPrefix != "" && l.WithPrefix != variables.WhyOverridden {
+					t.Errorf("kind %v: the run's SIGNING_KEY has with_prefix %q, want %q or none", kind, l.WithPrefix, variables.WhyOverridden)
+				}
+			}
+		}
+	}
+	in.Kind = variables.Build
+	got := resolveAsPassed(t, in)
+	want(t, "build env", got.Env, nil)
+	if lines := fullRecord(got.Applied); !slices.Contains(lines, "SIGNING_KEY run:build secret:build") && !slices.Contains(lines, "SIGNING_KEY secret:build run:build") {
+		t.Errorf("build record %q", lines)
+	}
+}

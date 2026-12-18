@@ -329,6 +329,10 @@ type RunConfiguration struct {
 	// starts with, an API credential of Credentials or a local model provider credential;
 	// empty when the document names none, which a run with one model key may.
 	DefaultModelProviderCredentialName string `json:"default_model_provider_credential_name,omitzero"`
+	// SessionSecrets are the names of the run's session secrets, in the document's
+	// order, each a variable name and each once; nil when the document has none. The
+	// gateway fetches their values with the secrets request, when the run starts.
+	SessionSecrets []string `json:"session_secrets,omitzero"`
 	// StackHosts are the hosts the run's stack proxy allows beside the gateway's
 	// gateway.stack_hosts, each a lower-case host name, an IPv4 address or a *. suffix,
 	// in the document's order; nil when the document has none.

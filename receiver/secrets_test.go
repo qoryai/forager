@@ -469,3 +469,76 @@ func TestAValuePrintsNoneOfItsBytes(t *testing.T) {
 		}
 	}
 }
+
+// TestTheSecretsEndpointSealsTheRunsSessionSecrets pins a secrets request with session
+// secrets: alone and beside credentials, the answer opens with sealed.OpenSession to the
+// SessionSecrets hook's values, line breaks kept, and the hook is handed the names in
+// the request's order; a name the run configuration does not list, or out of its order,
+// is 409 credentials_differ; a request of session secrets with no SessionSecrets hook,
+// or of credentials with no Secrets hook, is a signed 500; and with neither hook the
+// receiver serves no secrets endpoint. No value is left in the hook's slices.
+func TestTheSecretsEndpointSealsTheRunsSessionSecrets(t *testing.T) {
+	const pem = "-----BEGIN FIXTURE KEY-----\r\nnot-a-real-key\n-----END FIXTURE KEY-----"
+	ss := newSecretsStand(t)
+	ss.doc = []byte(`{"version":1,"credentials":[{"name":"model","apply":[{"hosts":["api.model.example"],"scheme":"header","header":"x-api-key"}]}],"session_secrets":["SIGNING_KEY","DB_PASSWORD"]}`)
+	digest := digestOf(ss.doc)
+	var handed [][]string
+	ss.h.SessionSecrets = func(_ receiver.Run, names []string) ([]receiver.Value, *receiver.Refusal) {
+		handed = append(handed, names)
+		out := make([]receiver.Value, len(names))
+		for i := range names {
+			b := []byte(pem)
+			ss.returned = append(ss.returned, b)
+			out[i] = receiver.NewValue(b)
+		}
+		return out, nil
+	}
+	body := func(runID string, credentials, session []string) []byte {
+		b, err := server.SecretsRequest{Version: 1, RunID: runID, RunConfiguration: digest, Credentials: credentials, SessionSecrets: session, Timestamp: ss.now.Unix()}.Body()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	runID := ss.direct()
+	for name, credentials := range map[string][]string{"alone": nil, "beside a credential": {"model"}} {
+		session := []string{"SIGNING_KEY", "DB_PASSWORD"}
+		req, rec := ss.secrets(directKey, inst, body(runID, credentials, session))
+		if rec.Code != http.StatusOK || !signedAnswer(req, rec) {
+			t.Fatalf("%s: %d %s", name, rec.Code, rec.Body.String())
+		}
+		values, err := sealed.OpenSession(rec.Body.Bytes(), sealed.AccessKey{ID: directKey, Key: secrets[directKey]}, pin, runID, digest, credentials, session, ss.now)
+		if err != nil {
+			t.Fatalf("%s: the answer does not open: %v", name, err)
+		}
+		for _, n := range session {
+			if v, ok := values.Session(n); !ok || string(v) != pem {
+				t.Errorf("%s: the session value of %s %q", name, n, v)
+			}
+		}
+		if v, ok := values.Value("model"); (credentials != nil) != (ok && string(v) == modelValue) {
+			t.Errorf("%s: the value of model %q, %v", name, v, ok)
+		}
+		values.Clear()
+	}
+	if len(handed) != 2 || !slices.Equal(handed[0], []string{"SIGNING_KEY", "DB_PASSWORD"}) {
+		t.Errorf("the hook was handed %q", handed)
+	}
+	for name, session := range map[string][]string{"not listed": {"OTHER"}, "out of order": {"DB_PASSWORD", "SIGNING_KEY"}} {
+		if _, rec := ss.secrets(directKey, inst, body(runID, nil, session)); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "credentials_differ") {
+			t.Errorf("%s: %d %s", name, rec.Code, rec.Body.String())
+		}
+	}
+	ss.h.Secrets = nil
+	if _, rec := ss.secrets(directKey, inst, body(runID, nil, []string{"SIGNING_KEY"})); rec.Code != http.StatusOK {
+		t.Errorf("session secrets with no Secrets hook: %d %s", rec.Code, rec.Body.String())
+	}
+	if _, rec := ss.secrets(directKey, inst, body(runID, []string{"model"}, nil)); rec.Code != http.StatusInternalServerError {
+		t.Errorf("credentials with no Secrets hook: %d %s", rec.Code, rec.Body.String())
+	}
+	ss.h.SessionSecrets = nil
+	if _, rec := ss.secrets(directKey, inst, body(runID, nil, []string{"SIGNING_KEY"})); rec.Code != http.StatusNotFound {
+		t.Errorf("no hook: %d %s", rec.Code, rec.Body.String())
+	}
+	ss.noValueKept()
+}

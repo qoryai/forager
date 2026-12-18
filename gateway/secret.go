@@ -39,3 +39,30 @@ func (s secretValue) GoString() string { return redacted }
 
 // LogValue is [redacted].
 func (s secretValue) LogValue() slog.Value { return slog.StringValue(redacted) }
+
+// secretBytes holds a secret of the gateway's as bytes, the run answer, which the one
+// place that hands it on clears once it is written. It prints as a secretValue does.
+type secretBytes func() []byte
+
+// newSecretBytes holds b, not a copy.
+func newSecretBytes(b []byte) secretBytes { return func() []byte { return b } }
+
+// reveal is the secret itself, for the one place that hands it on.
+func (s secretBytes) reveal() []byte {
+	if s == nil {
+		return nil
+	}
+	return s()
+}
+
+// String is [redacted].
+func (s secretBytes) String() string { return redacted }
+
+// Format prints [redacted] under every verb and flag.
+func (s secretBytes) Format(f fmt.State, _ rune) { io.WriteString(f, redacted) }
+
+// GoString is [redacted].
+func (s secretBytes) GoString() string { return redacted }
+
+// LogValue is [redacted].
+func (s secretBytes) LogValue() slog.Value { return slog.StringValue(redacted) }

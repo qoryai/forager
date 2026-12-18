@@ -229,9 +229,13 @@ func (g *Gateway) openRun(s *side, w http.ResponseWriter, r *http.Request) {
 	g.mu.Lock()
 	g.runs[lr.id] = lr
 	g.mu.Unlock()
+	// The answer is served once: the run keeps no copy, and its bytes are cleared once
+	// written.
 	lr.mu.Lock()
-	answer, digest := lr.answer, lr.reloadDigest
+	answer, digest := lr.answer.reveal(), lr.reloadDigest
+	lr.answer = nil
 	lr.mu.Unlock()
+	defer clear(answer)
 	if s.remote {
 		// The record is marked answered before the answer goes, so a gateway that starts
 		// again keeps it, and the run request that comes again is run_attached.
@@ -247,7 +251,7 @@ func (g *Gateway) openRun(s *side, w http.ResponseWriter, r *http.Request) {
 	g.answerHeaders(s, w, r, digest)
 	w.Header().Set("Content-Type", server.LinkContentType)
 	w.WriteHeader(http.StatusOK)
-	io.WriteString(w, answer.reveal())
+	w.Write(answer)
 	if r.Context().Err() != nil && !s.remote {
 		// The answer is not sent whole before the handler returns: a session that has
 		// gone now never has it.

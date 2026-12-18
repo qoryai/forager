@@ -7,6 +7,7 @@ import (
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"io/fs"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -25,12 +26,16 @@ import (
 // holds. The schema's maxLength counts characters, so it is not the check.
 const MaxVariableValue = 4096
 
+// MaxRunNames is the most names a run configuration has in its variables and its
+// session secrets together.
+const MaxRunNames = 128
+
 // readRunConfiguration reads a run configuration document: through encoding/json/v2
 // first, which refuses a member name that appears twice and invalid UTF-8, then its
 // image ([CheckConfigurationImage]), then against the schema, then against the limits
 // the schema cannot state: a variable's size, a credential's name twice or its header
-// one [ReservedHeader] reports, and a resume whose runs end in another run than its
-// run_id. It sets [RunConfiguration.Computed] to the digest of body. Every refusal is a
+// one [ReservedHeader] reports, the session secrets as [CheckSessionSecrets] checks
+// them, and a resume whose runs end in another run than its run_id. It sets [RunConfiguration.Computed] to the digest of body. Every refusal is a
 // refusal with [refusal.RunConfigurationInvalid] whose message contains where in the
 // document it is and which rule refused it, and never a value but the image's: a
 // variable's value may be anything the server holds, and no decoder's message is
@@ -79,6 +84,9 @@ func readRunConfiguration(body []byte) (*RunConfiguration, error) {
 		}
 	}
 	if err := CheckCredentials(rc.Credentials, rc.DefaultModelProviderCredentialName); err != nil {
+		return nil, err
+	}
+	if err := CheckSessionSecrets(&rc); err != nil {
 		return nil, err
 	}
 	if r := rc.Resume; r != nil && len(r.Runs) > 0 && r.Runs[len(r.Runs)-1] != r.RunID {
@@ -186,6 +194,60 @@ func CheckCredentials(creds []RunCredential, model string) error {
 			"Set default_model_provider_credential_name to a credential that has a format.\nThe credential %s has no format, so it is not a model key", accesskey.ShownName(model, true))
 	}
 	return nil
+}
+
+// sessionSecretShape is a session secret's name, as the schema's variable_name states
+// it.
+var sessionSecretShape = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,127}$`)
+
+// CheckSessionSecrets refuses what the schema cannot state of a run configuration's
+// session secrets, each [refusal.RunConfigurationInvalid] with the name: more than
+// [MaxRunNames] names in the variables and the session secrets together; a name of a
+// variable too; a name of a placeholder of one of the credentials; and a name the
+// built-in deny list, denied-variables.json, covers, case ignored, its forge tokens and
+// model keys included, since the session leaves such a value out. For a document not
+// read from bytes it refuses too, as the schema does, a name that is not a variable's
+// and a name twice. The reader of a document calls it, and so does whoever holds a
+// document not read from bytes.
+func CheckSessionSecrets(rc *RunConfiguration) error {
+	if n := len(rc.Variables) + len(rc.SessionSecrets); n > MaxRunNames {
+		return refusal.New(refusal.RunConfigurationInvalid, nil,
+			"Remove variables or session secrets until the run has %d names at most.\nThe document lists %d", MaxRunNames, n)
+	}
+	for i, name := range rc.SessionSecrets {
+		shown := accesskey.ShownName(name, false)
+		switch {
+		case !sessionSecretShape.MatchString(name):
+			return refusal.New(refusal.RunConfigurationInvalid, refusal.Shown(name),
+				"Give the session secret %s a variable's name: a letter or _, then letters, digits or _, 128 at most", accesskey.ShownName(name, true))
+		case slices.Contains(rc.SessionSecrets[:i], name):
+			return refusal.New(refusal.RunConfigurationInvalid, refusal.Shown(name), "List the session secret %s once.\nThe document lists it twice", shown)
+		}
+		if _, ok := rc.Variables[name]; ok {
+			return refusal.New(refusal.RunConfigurationInvalid, refusal.Shown(name),
+				"List %s once, as a variable or as a session secret.\nThe document lists it as both", shown)
+		}
+		for _, c := range rc.Credentials {
+			if slices.Contains(c.Placeholders, name) {
+				return refusal.New(refusal.RunConfigurationInvalid, refusal.Shown(name),
+					"Give the session secret %s another name.\nThe credential %s has a placeholder of that name", shown, accesskey.ShownName(c.Name, true))
+			}
+		}
+		if deniedSessionSecret(name) {
+			return refusal.New(refusal.RunConfigurationInvalid, refusal.Shown(name),
+				"Give the session secret %s another name.\nThe built-in deny list, denied-variables.json, covers that variable", shown)
+		}
+	}
+	return nil
+}
+
+// deniedSessionSecret reports whether an entry of the built-in deny list,
+// denied-variables.json, covers the name, case ignored: its names, its patterns, its
+// forge tokens and its model keys.
+func deniedSessionSecret(name string) bool {
+	n := strings.ToUpper(name)
+	list := denied()
+	return DeniedPlaceholder(name) || slices.Contains(list.ForgeTokens, n) || slices.Contains(list.ModelKeys, n)
 }
 
 // checkBuildOnly refuses what a build-only credential cannot be, each
@@ -308,11 +370,13 @@ func KeyGroupDiffers(a, b RunCredential) string {
 	return ""
 }
 
-// denied is the contract's built-in deny list, denied-variables.json: its names and
-// its patterns, upper case.
+// denied is the contract's built-in deny list, denied-variables.json: its names,
+// its patterns, its forge tokens and its model keys, upper case.
 var denied = sync.OnceValue(func() (list struct {
-	Names    []string `json:"names"`
-	Patterns []string `json:"patterns"`
+	Names       []string `json:"names"`
+	Patterns    []string `json:"patterns"`
+	ForgeTokens []string `json:"forge_tokens"`
+	ModelKeys   []string `json:"model_keys"`
 }) {
 	b, err := fs.ReadFile(contracts.FS, "denied-variables.json")
 	if err != nil {

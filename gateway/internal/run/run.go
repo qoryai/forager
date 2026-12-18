@@ -100,6 +100,17 @@ type Config struct {
 	// when the server's discovery lists no secrets endpoint; a run configuration with
 	// credentials is then refused.
 	Secrets func(ctx context.Context, digest string, credentials, unauthorized []string) (sealed.Values, error)
+	// SessionSecrets is [Config.Secrets] for the start's request of a run configuration
+	// with session secrets: it fetches and opens the values of credentials and of
+	// session, the run configuration's session secrets, in the document's order, with one
+	// secrets request. The run sends it once, when it starts; a reopened run sends none
+	// for its session secrets, whose values its sessions hold already. Nil when the
+	// server's discovery lists no secrets endpoint; a run configuration with session
+	// secrets is then refused.
+	SessionSecrets func(ctx context.Context, digest string, credentials, session []string) (sealed.Values, error)
+	// Reopened says the run is reopened by a gateway that started again: its session
+	// secrets are not fetched again.
+	Reopened bool
 	// Clock is the time renewals are judged by; nil is this machine's clock.
 	Clock Clock
 	// Revoked are the model keys a reopened run's record has out of the key group after
@@ -195,7 +206,12 @@ type Run struct {
 	// names none.
 	stored        []server.RunCredential
 	storedDefault string
-	values        sealed.Values
+	// session are the session secrets of the run configuration the run started with,
+	// in the document's order, fixed for the run: a reload's run configuration that has
+	// others changes nothing. Their values are in values, from the open on, and never
+	// renewed.
+	session []string
+	values  sealed.Values
 	// unopened is true while values is the zero Values of a reopened run that sent no
 	// secrets request, every credential being left out ([Run.leftOut]): the first
 	// value a renewal brings becomes values ([Run.replaceValue]).
@@ -289,6 +305,7 @@ func Decide(cfg Config) (*Run, error) {
 		r.stack = r.takeStack(fetched)
 		if cfg.Fetched.Document != nil {
 			r.served = cfg.Fetched.Document.Values()
+			r.session = slices.Clone(cfg.Fetched.Document.SessionSecrets)
 			r.computed = cfg.Fetched.Document.Computed
 			r.hidden = cfg.Fetched.Document.HarnessHidden
 		}
@@ -308,13 +325,19 @@ func Decide(cfg Config) (*Run, error) {
 		r.runDigest = pol.RunConfiguration
 	}
 	if !cfg.Wall {
-		if err := needsWall(pol, len(r.beside) > 0); err != nil {
+		// Before any secrets request: no value of the run's leaves the server for a run
+		// that is refused.
+		if err := needsWall(pol, len(r.beside) > 0, len(r.session) > 0); err != nil {
 			return nil, err
 		}
 	}
 	if len(r.stored) > 0 && cfg.Secrets == nil {
 		return nil, refusal.New(refusal.RunConfigurationInvalid, nil,
 			"run configuration %s: enrol an access key allowed stored secrets: the document has credentials, and the control plane's configuration document lists no secrets endpoint for this access key", accesskey.ShownValue(cfg.Fetched.URL, false))
+	}
+	if r.fetchesSession() && cfg.SessionSecrets == nil {
+		return nil, refusal.New(refusal.RunConfigurationInvalid, nil,
+			"run configuration %s: enrol an access key allowed stored secrets: the document has session secrets, and Qory Apiary's configuration document lists no secrets endpoint for this access key", accesskey.ShownValue(cfg.Fetched.URL, false))
 	}
 	if cfg.Wall {
 		img, err := cfg.Images.resolve(pol.Policy.Image)
@@ -337,9 +360,11 @@ func Decide(cfg Config) (*Run, error) {
 
 // needsWall refuses what a policy selects that needs a wall, a [*refusal.NeedsWall]
 // naming it: tools and path rules, the node's beside a server's and the sides beside
-// the node's policy, beside, included, and an image. Credentials need none: a program
-// that ignores the proxy sends only their placeholders.
-func needsWall(pol *policy.Loaded, beside bool) error {
+// the node's policy, beside, included, an image, and, when session is true, the run
+// configuration's session secrets, which reach only the containers of a walled run.
+// Credentials need none: a program that ignores the proxy sends only their
+// placeholders.
+func needsWall(pol *policy.Loaded, beside, session bool) error {
 	var names []string
 	if len(pol.Policy.Tools) > 0 {
 		names = append(names, "tools")
@@ -349,6 +374,9 @@ func needsWall(pol *policy.Loaded, beside bool) error {
 	}
 	if pol.Policy.Image != "" {
 		names = append(names, "image="+pol.Policy.Image)
+	}
+	if session {
+		names = append(names, "session_secrets")
 	}
 	if names == nil {
 		return nil
@@ -360,10 +388,17 @@ func needsWall(pol *policy.Loaded, beside bool) error {
 // beside them: a credential that does not resolve, a tool that cannot be chosen or
 // that cannot be beside the credentials, and a placeholder [Config.Passes] says the run
 // passes a value for, are no run. When the run configuration the run starts with has
-// credentials, it first fetches and opens their values with [Config.Secrets], and
-// refuses a value that a header cannot hold. It is called once, after [Decide].
+// credentials or session secrets, it first fetches and opens their values with
+// [Config.Secrets], or [Config.SessionSecrets], and refuses a credential's value that a
+// header cannot hold. A session secret's name the machine's credentials are read from
+// is variable_reserved, before any fetch, and one that is a placeholder of a credential
+// or a tool the gateway holds is placeholder_conflict. It is called once, after
+// [Decide].
 func (r *Run) Hold(ctx context.Context) error {
-	if len(r.stored) > 0 {
+	if err := r.checkReserved(); err != nil {
+		return err
+	}
+	if len(r.stored) > 0 || r.fetchesSession() {
 		if err := r.open(ctx); err != nil {
 			return err
 		}
@@ -379,6 +414,11 @@ func (r *Run) Hold(ctx context.Context) error {
 		r.clearValues()
 		return err
 	}
+	if err := r.checkPlaceholders(slices.Concat(held.Placeholders, tool.Placeholders(chosen))); err != nil {
+		held.Close()
+		r.clearValues()
+		return err
+	}
 	r.mu.Lock()
 	r.held = held
 	r.mu.Unlock()
@@ -386,6 +426,37 @@ func (r *Run) Hold(ctx context.Context) error {
 	r.chosen = chosen
 	pol := r.start
 	r.terminates = len(held.Uses) > 0 || len(chosen) > 0 || len(pol.Policy.Egress.Paths) > 0 || nodePaths(pol) > 0 || len(r.beside) > 0 || r.server || r.hasHarness()
+	return nil
+}
+
+// fetchesSession says the run fetches the values of its session secrets when it opens:
+// it has some, and it is not a reopened run.
+func (r *Run) fetchesSession() bool { return len(r.session) > 0 && !r.cfg.Reopened }
+
+// checkReserved refuses a session secret's name the machine's credentials are read
+// from, variable_reserved.
+func (r *Run) checkReserved() error {
+	reserved := r.Reserved()
+	for _, name := range r.session {
+		if slices.Contains(reserved, name) {
+			shown := accesskey.ShownName(name, false)
+			return refusal.New(refusal.VariableReserved, refusal.Shown(name),
+				"Give the session secret %s another name.\nThe machine's credentials are read from %s", shown, shown)
+		}
+	}
+	return nil
+}
+
+// checkPlaceholders refuses a session secret's name that is one of placeholders, the
+// placeholders of the credentials and the tools the gateway holds, placeholder_conflict.
+func (r *Run) checkPlaceholders(placeholders []string) error {
+	for _, name := range r.session {
+		if slices.Contains(placeholders, name) {
+			shown := accesskey.ShownName(name, false)
+			return refusal.New(refusal.PlaceholderConflict, refusal.Shown(name),
+				"Give the session secret %s another name.\n%s is a placeholder of a credential the gateway holds outside the enclosure", shown, shown)
+		}
+	}
 	return nil
 }
 
@@ -441,7 +512,9 @@ func (r *Run) takeComputed(p *policy.Loaded) string {
 // entry ([checkOpened]). A model key with account_claim whose value has no string at it
 // leaves the key group ([Run.KeysOut]), with a line in the run's record; when no key of
 // the group is left, the run is refused. The keys of [Config.Revoked] and
-// [Config.Pending] are left out of the request and of these checks.
+// [Config.Pending] are left out of the request and of these checks. The same request
+// asks for the values of the session secrets, unless the run is reopened; a session
+// value may hold any character but NUL, and none of these checks applies to it.
 func (r *Run) open(ctx context.Context) error {
 	var names []string
 	var entries []server.RunCredential
@@ -456,14 +529,23 @@ func (r *Run) open(ctx context.Context) error {
 	if d := r.cfg.Fetched.Document; d != nil {
 		digest = d.Computed
 	}
-	// The contract's request names at least one credential: a reopened run whose every
-	// credential is left out sends none, and gets its values from their renewals.
+	var session []string
+	if r.fetchesSession() {
+		session = r.session
+	}
+	// The contract's request names at least one credential or session secret: a
+	// reopened run whose every credential is left out sends none, and gets its values
+	// from their renewals.
 	var values sealed.Values
-	if len(names) > 0 {
-		var err error
-		if values, err = r.cfg.Secrets(ctx, digest, names, nil); err != nil {
-			return err
-		}
+	var err error
+	switch {
+	case len(session) > 0:
+		values, err = r.cfg.SessionSecrets(ctx, digest, names, session)
+	case len(names) > 0:
+		values, err = r.cfg.Secrets(ctx, digest, names, nil)
+	}
+	if err != nil {
+		return err
 	}
 	now := r.clock().Now()
 	for i, name := range names {
@@ -497,7 +579,7 @@ func (r *Run) open(ctx context.Context) error {
 	}
 	r.renew = newRenewer(r, values, r.cfg.Pending, now)
 	r.mu.Lock()
-	r.values, r.unopened = values, len(names) == 0
+	r.values, r.unopened = values, len(names) == 0 && len(session) == 0
 	r.mu.Unlock()
 	return nil
 }
@@ -634,6 +716,25 @@ func (r *Run) RunConfiguration() string {
 // with, nil when it has none. A reload leaves them: they are the run's from its start
 // to its end.
 func (r *Run) Variables() map[string]string { return maps.Clone(r.served) }
+
+// SessionSecrets are the values of the session secrets of the run configuration the
+// run started with, by name, nil when it has none or before [Run.Hold] opened them, and
+// for a reopened run. A reload leaves them: they are the run's from its start to its
+// end. Each call returns new strings, which the caller keeps no longer than it needs.
+func (r *Run) SessionSecrets() map[string]string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	names := r.values.SessionSecrets()
+	if len(names) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(names))
+	for _, name := range names {
+		b, _ := r.values.Session(name)
+		out[name] = string(b)
+	}
+	return out
+}
 
 // NodePaths are the sides of path rules the proxy holds beside the policy's, fixed for
 // the run so a reload that brings a server's policy is narrowed by them as the start
@@ -931,6 +1032,9 @@ func (r *Run) Read(f Fetched) (*policy.Loaded, error) {
 	}
 	if f.Document != nil {
 		if err := server.CheckCredentials(f.Document.Credentials, f.Document.DefaultModelProviderCredentialName); err != nil {
+			return nil, fmt.Errorf("run configuration %s: %w", accesskey.ShownValue(f.URL, false), err)
+		}
+		if err := server.CheckSessionSecrets(f.Document); err != nil {
 			return nil, fmt.Errorf("run configuration %s: %w", accesskey.ShownValue(f.URL, false), err)
 		}
 	}
@@ -1275,7 +1379,8 @@ func (r *Run) decide(ctx context.Context, next *policy.Loaded, named string) (*D
 		}
 		// What a start without a wall refuses, a reload refuses too: the run's authority
 		// does not decide it, since every run with a server has one.
-		if err := needsWall(&in, len(r.beside) > 0); err != nil {
+		// A reload's session secrets change nothing: the start's are the run's.
+		if err := needsWall(&in, len(r.beside) > 0, false); err != nil {
 			return nil, err
 		}
 	} else if named != r.named {

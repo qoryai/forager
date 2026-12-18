@@ -23,12 +23,38 @@ import (
 // anything is sent: anyone can sign under the one and open what is sealed to the other.
 // Each refusal of the open is one code, [sealedCode].
 func (g *Gateway) secrets(runID string) func(context.Context, string, []string, []string) (sealed.Values, error) {
+	fetch := g.secretsRequest(runID)
+	if fetch == nil {
+		return nil
+	}
+	return func(ctx context.Context, digest string, names, unauthorized []string) (sealed.Values, error) {
+		return fetch(ctx, digest, names, nil, unauthorized)
+	}
+}
+
+// sessionSecrets is [Gateway.secrets] for [run.Config.SessionSecrets]: the start's
+// request of the run's credentials and session secrets, opened with
+// [sealed.OpenSession]. Nil when discovery lists no secrets endpoint.
+func (g *Gateway) sessionSecrets(runID string) func(context.Context, string, []string, []string) (sealed.Values, error) {
+	fetch := g.secretsRequest(runID)
+	if fetch == nil {
+		return nil
+	}
+	return func(ctx context.Context, digest string, names, session []string) (sealed.Values, error) {
+		return fetch(ctx, digest, names, session, nil)
+	}
+}
+
+// secretsRequest is the secrets request of the run runID, of credentials names and
+// session secrets session, which [Gateway.secrets] and [Gateway.sessionSecrets] send.
+// Nil when discovery lists no secrets endpoint.
+func (g *Gateway) secretsRequest(runID string) func(ctx context.Context, digest string, names, session, unauthorized []string) (sealed.Values, error) {
 	conf, _ := g.config()
 	if conf == nil || conf.Secrets == nil {
 		return nil
 	}
 	u := conf.Secrets.URL
-	return func(ctx context.Context, digest string, names, unauthorized []string) (sealed.Values, error) {
+	return func(ctx context.Context, digest string, names, session, unauthorized []string) (sealed.Values, error) {
 		s := g.cfg.Server
 		b, err := json.Marshal(s.ApiaryPublicKey)
 		if err != nil {
@@ -46,7 +72,7 @@ func (g *Gateway) secrets(runID string) func(context.Context, string, []string, 
 			return sealed.Values{}, refusal.New(refusal.RunConfigurationInvalid, nil,
 				"secrets %s: enrol another access key: this access key is a published fixture key, and anyone can open what is sealed to it", accesskey.ShownValue(u, false))
 		}
-		body, err := server.SecretsRequest{Version: 1, RunID: runID, RunConfiguration: digest, Credentials: names, Unauthorized: unauthorized, Timestamp: time.Now().Unix()}.Body()
+		body, err := server.SecretsRequest{Version: 1, RunID: runID, RunConfiguration: digest, Credentials: names, SessionSecrets: session, Unauthorized: unauthorized, Timestamp: time.Now().Unix()}.Body()
 		if err != nil {
 			return sealed.Values{}, err
 		}
@@ -55,7 +81,7 @@ func (g *Gateway) secrets(runID string) func(context.Context, string, []string, 
 			return sealed.Values{}, err
 		}
 		// The local clock, never the answer's Date: exp is judged by this machine.
-		values, err := sealed.Open(answer, sealed.AccessKey{ID: s.AccessKeyID, Key: s.AccessKey}, pin, runID, digest, names, time.Now())
+		values, err := sealed.OpenSession(answer, sealed.AccessKey{ID: s.AccessKeyID, Key: s.AccessKey}, pin, runID, digest, names, session, time.Now())
 		if err != nil {
 			fix, cause := sealedFix(err)
 			return sealed.Values{}, &accesskey.Refusal{Code: sealedCode(err), Detail: fmt.Sprintf("secrets %s: %s; %s: %v", accesskey.ShownValue(u, false), fix, cause, err)}

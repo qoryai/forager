@@ -8,7 +8,6 @@ import (
 	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -92,6 +91,7 @@ var (
 	runIDShape   = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 	digestShape  = regexp.MustCompile(`^sha256=[0-9a-f]{64}$`)
 	nameShape    = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]{0,63}$`)
+	sessionShape = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,127}$`)
 	integerShape = regexp.MustCompile(`^(?:0|[1-9][0-9]{0,15})$`)
 )
 
@@ -174,24 +174,16 @@ func readEnvelope(answer []byte) (*Envelope, error) {
 		Exp: exp, Enc: enc, CT: ct, Sig: sig}, nil
 }
 
-// checkRequest refuses a call whose access key, run id, digest or credentials are
-// outside the contract's forms, with [ErrRequest].
-func checkRequest(key AccessKey, runID, digest string, requested []string) error {
+// checkRequest refuses a call whose access key, run id, digest, credentials or session
+// secrets are outside the contract's forms, with [ErrRequest].
+func checkRequest(key AccessKey, runID, digest string, requested, session []string) error {
 	if accesskey.CheckID(key.ID) != nil || key.Key == nil {
 		return refuse(ErrRequest, "it needs an access key id of the form ak_ and 16 characters, and the access key")
 	}
 	if !runIDShape.MatchString(runID) || !digestShape.MatchString(digest) {
 		return refuse(ErrRequest, "the run id or the digest is outside its form")
 	}
-	if len(requested) < 1 || len(requested) > MaxCredentials {
-		return refuse(ErrRequest, "it lists %d credentials, and a request lists 1 to %d", len(requested), MaxCredentials)
-	}
-	for i, name := range requested {
-		if !nameShape.MatchString(name) || slices.Contains(requested[:i], name) {
-			return refuse(ErrRequest, "the credential %s is outside the grammar or listed twice", accesskey.ShownName(name, true))
-		}
-	}
-	return nil
+	return checkNames(requested, session)
 }
 
 // Open checks and opens a secrets answer for the request the caller sent: the run id,
@@ -206,7 +198,18 @@ func checkRequest(key AccessKey, runID, digest string, requested []string) error
 // as [Plaintext] checks it. Open writes the values nowhere; on an error it returns
 // none.
 func Open(answer []byte, key AccessKey, pin accesskey.Pin, runID, digest string, requested []string, now time.Time) (Values, error) {
-	if err := checkRequest(key, runID, digest, requested); err != nil {
+	if len(requested) < 1 {
+		return Values{}, refuse(ErrRequest, "it lists 0 credentials, and a request lists 1 to %d", MaxCredentials)
+	}
+	return OpenSession(answer, key, pin, runID, digest, requested, nil, now)
+}
+
+// OpenSession is [Open] for a request of credentials and session secrets: requested
+// are 0 to [MaxCredentials] credentials and session 0 to [MaxSessionSecrets] session
+// secrets, 1 name at least between the two lists, and the plaintext is checked as
+// [PlaintextSession] checks it.
+func OpenSession(answer []byte, key AccessKey, pin accesskey.Pin, runID, digest string, requested, session []string, now time.Time) (Values, error) {
+	if err := checkRequest(key, runID, digest, requested, session); err != nil {
 		return Values{}, err
 	}
 	e, err := readEnvelope(answer)
@@ -236,7 +239,7 @@ func Open(answer []byte, key AccessKey, pin accesskey.Pin, runID, digest string,
 		return Values{}, ErrOpen
 	}
 	defer clear(pt)
-	return Plaintext(pt, digest, requested)
+	return PlaintextSession(pt, digest, requested, session)
 }
 
 // suite returns the suite's three parts as crypto/hpke defines them.

@@ -51,7 +51,7 @@ type Shape struct {
 	// Min is how many characters of Alphabet the token has at least, 8 or more.
 	Min int `json:"min"`
 	// Max is how many characters of the token a find covers at most, from Min to
-	// MaxSecretSize: a writer keeps back at most the prefix, the blanks and Max-1
+	// MaxShapeSize: a writer keeps back at most the prefix, the blanks and Max-1
 	// characters of a token that a write ends in.
 	Max int `json:"max"`
 }
@@ -62,6 +62,10 @@ const MaxBlank = 16
 // MaxShapes is how many shapes a masker takes: the default ones and the added ones
 // together. Each shape is looked for in every scan, so the count stays small.
 const MaxShapes = 64
+
+// MaxShapeSize is the largest Min and Max of a [Shape], as key-shapes.schema.json
+// states it.
+const MaxShapeSize = 4096
 
 // The bounds of a [Shape]: a name and a prefix of at most 64 characters, which [Merge]
 // checks and the schema does not state, and a min of at least 8, as in the schema.
@@ -156,11 +160,11 @@ func (s Shape) check(n int) error {
 	if _, err := expand(s.Alphabet); err != nil {
 		return fmt.Errorf("Write the alphabet of key shape %d as ranges and characters, such as A-Za-z0-9_-.\n%w The shape is %q.", n, err, s.Name)
 	}
-	if s.Min < minToken || s.Min > MaxSecretSize {
-		return fmt.Errorf("Set the min of key shape %d to a number from %d to %d.\nShape %q has %d.", n, minToken, MaxSecretSize, s.Name, s.Min)
+	if s.Min < minToken || s.Min > MaxShapeSize {
+		return fmt.Errorf("Set the min of key shape %d to a number from %d to %d.\nShape %q has %d.", n, minToken, MaxShapeSize, s.Name, s.Min)
 	}
-	if s.Max < s.Min || s.Max > MaxSecretSize {
-		return fmt.Errorf("Set the max of key shape %d to a number from its min, %d, to %d.\nShape %q has %d.", n, s.Min, MaxSecretSize, s.Name, s.Max)
+	if s.Max < s.Min || s.Max > MaxShapeSize {
+		return fmt.Errorf("Set the max of key shape %d to a number from its min, %d, to %d.\nShape %q has %d.", n, s.Min, MaxShapeSize, s.Name, s.Max)
 	}
 	if s.Max > keyMax && !s.Blank && s.prefixRecurs() {
 		return fmt.Errorf("Set the max of key shape %d to at most %d, set blank, or use a prefix byte outside the alphabet.\n"+

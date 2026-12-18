@@ -65,8 +65,9 @@
 //
 // The receiver computes every run configuration's digest from the bytes it serves:
 // sha256= and the lower-case hex SHA-256. The secrets endpoint, served when
-// [Handler.Secrets] is set, answers a run's secrets request, which only a key allowed
-// stored secrets, [AccessKey.StoredSecrets], finds in its discovery: after the shared
+// [Handler.Secrets] or [Handler.SessionSecrets] is set, answers a run's secrets
+// request, which only a key allowed stored secrets, [AccessKey.StoredSecrets], finds in
+// its discovery: after the shared
 // order, a body the contract refuses, 400 invalid_request, and a timestamp outside the
 // window, the unsigned 401, a key not allowed is a signed 409 secrets_not_allowed; then
 // the request is answered as a reload of the run is; a digest that is not that of the
@@ -331,9 +332,20 @@ type Handler struct {
 	// one when the run starts and those due at a renewal, or a refusal, which is
 	// answered as RunConfiguration's is. Each value's bytes are a copy, which the
 	// receiver overwrites with zeros once it sealed them. A value outside the contract's
-	// form, or a count other than the names', is a signed 500. Nil serves no secrets
-	// endpoint: list secrets in Configuration's document only with the hook set.
+	// form, or a count other than the names', is a signed 500, and so is a request that
+	// lists credentials when the hook is nil. With SessionSecrets nil too, the receiver
+	// serves no secrets endpoint: list secrets in Configuration's document only with a
+	// hook set.
 	Secrets func(run Run, credentials []string) (values []Value, refusal *Refusal)
+	// SessionSecrets returns the values of a run's session secrets, for a secrets
+	// request the receiver accepted that lists them: one value for each name of names,
+	// the session secrets of the run configuration in force the request lists, in its
+	// order, or a refusal, which is answered as RunConfiguration's is. A session value
+	// has no ExpiresAt and no Apply, and may hold line breaks. Each value's bytes are a
+	// copy, which the receiver overwrites with zeros once it sealed them. A value outside
+	// the contract's form, or a count other than the names', is a signed 500, and so is
+	// a request that lists session secrets when the hook is nil.
+	SessionSecrets func(run Run, names []string) (values []Value, refusal *Refusal)
 	// EventsPath, RunPath and SecretsPath are where the events endpoint, the run
 	// endpoint and the secrets endpoint are served; empty means DefaultEventsPath,
 	// DefaultRunPath and DefaultSecretsPath.
@@ -546,7 +558,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		to, method, runID = toOutcome, http.MethodPost, id
 	case r.URL.Path == events:
 		to, method = toEvents, http.MethodPost
-	case r.URL.Path == secrets && h.Secrets != nil:
+	case r.URL.Path == secrets && (h.Secrets != nil || h.SessionSecrets != nil):
 		to, method = toSecrets, http.MethodPost
 	default:
 		http.NotFound(w, r)
@@ -1170,6 +1182,7 @@ type secretsBody struct {
 	RunID            string         `json:"run_id"`
 	RunConfiguration string         `json:"run_configuration"`
 	Credentials      []string       `json:"credentials"`
+	SessionSecrets   []string       `json:"session_secrets"`
 	Timestamp        jsontext.Value `json:"timestamp"`
 }
 
@@ -1197,6 +1210,18 @@ func readSecrets(body []byte) (*secretsBody, int64, error) {
 		return nil, 0, errors.New("the timestamp is not below 2^53")
 	}
 	return &req, ts, nil
+}
+
+// sessionNames are the names of a run configuration's session secrets, in the
+// document's order; none for a document without them, or one that does not decode.
+func sessionNames(doc []byte) []string {
+	var d struct {
+		SessionSecrets []string `json:"session_secrets"`
+	}
+	if json.Unmarshal(doc, &d) != nil {
+		return nil
+	}
+	return d.SessionSecrets
 }
 
 // credentialNames are the names of a run configuration's credentials, in the
@@ -1245,8 +1270,11 @@ func inOrder(names, requested []string) bool {
 // run configuration; then a digest that is not the digest of the run configuration in
 // force, or not one the run was answered with, 410 run_configuration_superseded; a
 // credentials list that is not some of that run configuration's names, in its order,
-// each once, 409 credentials_differ; the Secrets hook's refusal; values outside the contract's form, or
-// a count other than the names', a signed 500. Otherwise each value is sealed to the
+// each once, or a session_secrets list that is not some of its session secrets, in its
+// order, each once, 409 credentials_differ; a request of credentials with no Secrets
+// hook, or of session secrets with no SessionSecrets hook, a signed 500; the Secrets hook's refusal, then the
+// SessionSecrets hook's; values outside the contract's form, or a count other than the
+// names', a signed 500. Otherwise each value is sealed to the
 // access key the request verified under, signed under the receiver's key, with exp its
 // clock plus sealed.Lifetime, and answered 200. The values are cleared once sealed, and
 // none is logged or kept.
@@ -1291,24 +1319,38 @@ func (h *Handler) secrets(w http.ResponseWriter, v verified, body []byte) {
 		h.refuseSigned(w, v, http.StatusGone, "run_configuration_superseded")
 		return
 	}
-	names := req.Credentials
-	if !inOrder(credentialNames(doc), names) {
+	names, session := req.Credentials, req.SessionSecrets
+	if (len(names) > 0 && !inOrder(credentialNames(doc), names)) || (len(session) > 0 && !inOrder(sessionNames(doc), session)) {
 		h.refuseSigned(w, v, http.StatusConflict, "credentials_differ")
+		return
+	}
+	if (len(names) > 0 && h.Secrets == nil) || (len(session) > 0 && h.SessionSecrets == nil) {
+		h.answer(w, v, http.StatusInternalServerError, nil)
 		return
 	}
 	run := reg.run
 	run.Labels = cloneLabels(run.Labels)
-	values, refusal := h.Secrets(run, slices.Clone(names))
+	var values, sessionValues []Value
 	defer func() {
-		for _, b := range values {
+		for _, b := range slices.Concat(values, sessionValues) {
 			clear(b.bytes())
 		}
 	}()
-	if refusal != nil {
-		h.refuseRun(w, v, refusal)
-		return
+	if len(names) > 0 {
+		var refusal *Refusal
+		if values, refusal = h.Secrets(run, slices.Clone(names)); refusal != nil {
+			h.refuseRun(w, v, refusal)
+			return
+		}
 	}
-	if len(values) != len(names) {
+	if len(session) > 0 {
+		var refusal *Refusal
+		if sessionValues, refusal = h.SessionSecrets(run, slices.Clone(session)); refusal != nil {
+			h.refuseRun(w, v, refusal)
+			return
+		}
+	}
+	if len(values) != len(names) || len(sessionValues) != len(session) {
 		h.answer(w, v, http.StatusInternalServerError, nil)
 		return
 	}
@@ -1318,6 +1360,11 @@ func (h *Handler) secrets(w http.ResponseWriter, v verified, body []byte) {
 		sv := sealed.NewValue(name, values[i].bytes())
 		sv.ExpiresAt, sv.Apply = values[i].ExpiresAt, values[i].Apply
 		s.Values = append(s.Values, sv)
+	}
+	for i, name := range session {
+		sv := sealed.NewValue(name, sessionValues[i].bytes())
+		sv.ExpiresAt, sv.Apply = sessionValues[i].ExpiresAt, sessionValues[i].Apply
+		s.SessionValues = append(s.SessionValues, sv)
 	}
 	answer, err := sealed.Seal(s, h.Signer)
 	if err != nil {

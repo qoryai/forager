@@ -127,9 +127,9 @@ func passes(spec runSpec) []string {
 // endpoint variable is one of the run's fixed names: every other value of it is left
 // out, the harness's computed ones included, and the endpoint rule does not apply. A
 // build join's spec (SessionSpec.Build) is resolved as [variables.Build], whatever
-// kind: the build session gets none of the server's variables, Variables.Run,
-// Variables.Machine or LaunchDefaults.
-func resolve(spec runSpec, kind variables.Kind, rt runtimes.Runtime, served map[string]string, credentials []server.LinkCredentialHosts, prepared runtimes.Launch, placeholderNames, reserved []string, docker, authority bool, bundle []string, key keyed) (variables.Resolved, []string, error) {
+// kind: the build session gets none of the server's session secrets, secrets, nor its
+// variables, served, nor Variables.Run, Variables.Machine or LaunchDefaults.
+func resolve(spec runSpec, kind variables.Kind, rt runtimes.Runtime, served, secrets map[string]string, credentials []server.LinkCredentialHosts, prepared runtimes.Launch, placeholderNames, reserved []string, docker, authority bool, bundle []string, key keyed) (variables.Resolved, []string, error) {
 	if spec.Build {
 		kind = variables.Build
 	}
@@ -188,7 +188,7 @@ func resolve(spec runSpec, kind variables.Kind, rt runtimes.Runtime, served map[
 		walls = append(walls, wall.NestSets()...)
 	}
 	vars, err := variables.Resolve(variables.Inputs{
-		Fixed: spec.LaunchFixed, Server: served, Run: spec.Variables.Run, Machine: spec.Variables.Machine,
+		Fixed: spec.LaunchFixed, Secrets: secrets, Server: served, Run: spec.Variables.Run, Machine: spec.Variables.Machine,
 		Defaults: spec.LaunchDefaults, Shell: spec.Env,
 		Walled: spec.Wall != nil, Unwalled: spec.Variables.Unwalled, Kind: kind,
 		Deny: spec.Variables.Deny, RuntimeDenies: decl.Denies, Overrides: overrides, Runtime: runtimeNames,

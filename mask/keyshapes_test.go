@@ -36,7 +36,7 @@ var wantShapes = []mask.Shape{
 	{Name: "github-fine-grained-personal-access-token", Prefix: "github_pat_", Alphabet: keyChars, Min: 16, Max: 256},
 	{Name: "aws-access-key-id", Prefix: "AKIA", Alphabet: upperDigit, Min: 16, Max: 256},
 	{Name: "aws-temporary-access-key-id", Prefix: "ASIA", Alphabet: upperDigit, Min: 16, Max: 256},
-	{Name: "http-bearer-token", Prefix: "Bearer", AnyCase: true, Blank: true, Alphabet: tokenChars, Min: 16, Max: mask.MaxSecretSize},
+	{Name: "http-bearer-token", Prefix: "Bearer", AnyCase: true, Blank: true, Alphabet: tokenChars, Min: 16, Max: mask.MaxShapeSize},
 	{Name: "openai-project-key", Prefix: "sk-proj-", Alphabet: keyChars, Min: 16, Max: 256},
 	{Name: "openai-service-account-key", Prefix: "sk-svcacct-", Alphabet: keyChars, Min: 16, Max: 256},
 	{Name: "openai-admin-key", Prefix: "sk-admin-", Alphabet: keyChars, Min: 16, Max: 256},
@@ -86,7 +86,7 @@ func TestMergeKeepsTheOrder(t *testing.T) {
 	if err != nil || !slices.Equal(got, wantShapes) {
 		t.Fatalf("Merge(nil) = %v, %v", got, err)
 	}
-	second := mask.Shape{Name: "example-header", Prefix: "Session", AnyCase: true, Blank: true, Alphabet: tokenChars, Min: 8, Max: mask.MaxSecretSize}
+	second := mask.Shape{Name: "example-header", Prefix: "Session", AnyCase: true, Blank: true, Alphabet: tokenChars, Min: 8, Max: mask.MaxShapeSize}
 	got, err = mask.Merge([]mask.Shape{added, second})
 	if err != nil {
 		t.Fatal(err)
@@ -217,7 +217,7 @@ func TestMergeRefusesTheFixturesBeyondTheSchema(t *testing.T) {
 // does with the text split into two writes at every byte and in writes of one byte; the
 // default shapes stay; and a masker from New leaves the added shape's key as it is.
 // NewWith panics on a list Merge would not return: a shape with a Max past
-// MaxSecretSize, and 65 shapes.
+// MaxShapeSize, and 65 shapes.
 func TestNewWithMasksAnAddedShape(t *testing.T) {
 	shapes, err := mask.Merge([]mask.Shape{added})
 	if err != nil {
@@ -251,7 +251,7 @@ func TestNewWithMasksAnAddedShape(t *testing.T) {
 		t.Errorf("one character short: Replace = %q", got)
 	}
 	bad := added
-	bad.Max = mask.MaxSecretSize + 1
+	bad.Max = mask.MaxShapeSize + 1
 	many := make([]mask.Shape, mask.MaxShapes+1)
 	for i := range many {
 		many[i] = added
@@ -262,7 +262,7 @@ func TestNewWithMasksAnAddedShape(t *testing.T) {
 		shapes []mask.Shape
 		want   string
 	}{
-		{"a max past MaxSecretSize", []mask.Shape{bad}, "mask.NewWith: Set the max of key shape 1"},
+		{"a max past MaxShapeSize", []mask.Shape{bad}, "mask.NewWith: Set the max of key shape 1"},
 		{"65 shapes", many, "mask.NewWith: Give a masker at most 64 shapes.\nThe list has 65."},
 	} {
 		func() {

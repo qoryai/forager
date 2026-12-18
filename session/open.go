@@ -359,7 +359,7 @@ const minServerMask = 8
 // server's values are not the caller's to change. The names are taken in order, so the
 // values over the count are the same on every run. Each value has at most
 // mask.MaxSecretSize bytes already: the link refuses a run or reload answer with a
-// variable's value of more than server.MaxVariableValue bytes, the same 4096.
+// variable's value of more than server.MaxVariableValue bytes, 4096.
 func (r *Run) addServerValues(values map[string]string) {
 	for _, name := range slices.Sorted(maps.Keys(values)) {
 		v := values[name]
@@ -374,11 +374,32 @@ func (r *Run) addServerValues(values map[string]string) {
 	}
 }
 
+// addSessionSecrets adds to the run's masker each of values, the server's session
+// secrets by name, of minServerMask characters or more, every name included. A value
+// the masker refuses, past its mask.MaxSecrets different values, is not masked, and is
+// a Report line with its name, as in addServerValues. Each value has at most
+// mask.MaxSecretSize bytes already: the link refuses a run answer with a session
+// secret's value of more than sealed.MaxValueBytes bytes, the same 16384.
+func (r *Run) addSessionSecrets(values map[string]string) {
+	for _, name := range slices.Sorted(maps.Keys(values)) {
+		v := values[name]
+		if utf8.RuneCountInString(v) < minServerMask {
+			continue
+		}
+		b := []byte(v)
+		if err := r.masker.AddSecret(b); err != nil {
+			r.open.Report(fmt.Sprintf("the session secret %s is not masked: the run's masker has %d values already", accesskey.ShownName(name, false), mask.MaxSecrets))
+		}
+		clear(b)
+	}
+}
+
 // addPassword adds a forwarder's password to the run's masker, replaced with
 // mask.ProxyPassword, and to r.passwords, the masker of the forwarders' passwords
 // alone, which [Run.Setup] refuses in its variables. The run's masker replaces the
 // run's secrets in what the run writes and reports: the forwarders' passwords, the
-// caller's values and the server's variable values that addServerValues adds.
+// caller's values, the server's variable values that addServerValues adds and the
+// session secrets that addSessionSecrets adds.
 func (r *Run) addPassword(password string) {
 	r.masker.AddProxy(proxyUser, password)
 	r.passwords.AddProxy(proxyUser, password)
@@ -533,6 +554,7 @@ func (r *Run) start(ctx context.Context) (err error) {
 	}
 	r.answer = answer
 	r.addServerValues(answer.Values())
+	r.addSessionSecrets(answer.SessionValues())
 	r.reload = newReloader(r.closing, r.link, disc.Run.URL, r.id, lastAnswered(), lastAnswered, spec.Report)
 	// Behind a separate gateway the run directory keeps what the gateway accepted and
 	// what it did not, delivered.log and undelivered/, so a resend knows what it still
@@ -724,6 +746,16 @@ func (r *Run) System() string { return r.answer.Values()[envRunSystem] }
 // variables, the repositories the run may fetch; empty when the server sets none.
 func (r *Run) Repositories() string { return r.answer.Values()[envRunRepositories] }
 
+// SessionSecrets are the names of the run answer's session secrets, sorted, never their
+// values; nil when the run has none. They stay the same for the run's life: the run
+// keeps the answer it opened with.
+func (r *Run) SessionSecrets() []string {
+	if r.answer == nil || len(r.answer.SessionSecrets) == 0 {
+		return nil
+	}
+	return slices.Sorted(maps.Keys(r.answer.SessionSecrets))
+}
+
 // Image is the image of the run answer, the one the agent's enclosure starts from, and
 // after [Run.SwitchImage] the switched image; the zero Image in a run with no wall or
 // when the run answer has no image.
@@ -873,7 +905,7 @@ func (r *Run) containerEnv(spec SessionSpec, kind variables.Kind, call, what str
 	}
 	prepared := runtimes.Launch{Command: s.Command, Args: s.Args}
 	bundle := names(r.caVars)
-	vars, _, err := resolve(s, kind, rt, r.answer.Values(), credentialHosts, prepared, placeholderNames, r.reserved, s.Docker, r.authority != nil, bundle, key)
+	vars, _, err := resolve(s, kind, rt, r.answer.Values(), r.answer.SessionValues(), credentialHosts, prepared, placeholderNames, r.reserved, s.Docker, r.authority != nil, bundle, key)
 	if err != nil {
 		return nil, err
 	}

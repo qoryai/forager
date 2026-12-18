@@ -58,9 +58,9 @@ func (v Value) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, v.String()
 
 // Sealing is what the server seals for one secrets request: to the access key the
 // request verified under, for the run and the digest of its run configuration, the
-// request's credentials and a value for each, with exp. A Sealing formats as its count
-// of values and its run whatever the verb; printed by reflection, its Values print as
-// each Value does.
+// request's credentials and a value for each, the request's session secrets and a value
+// for each, with exp. A Sealing formats as its count of values and its run whatever the
+// verb; printed by reflection, its Values and SessionValues print as each Value does.
 type Sealing struct {
 	AccessKeyID string
 	// PublicKey is the access key's Ed25519 public key, whose X25519 u-coordinate the
@@ -71,13 +71,17 @@ type Sealing struct {
 	// Credentials is the request's list, in any order.
 	Credentials []string
 	Values      []Value
-	Exp         uint64
+	// SessionValues are a value for each session secret of the request, in any order:
+	// each Value's Credential is the session secret's name, and it has no ExpiresAt and
+	// no Apply. Nil when the request lists none.
+	SessionValues []Value
+	Exp           uint64
 }
 
 // String returns how many values the sealing has and for which run, and nothing of
 // the values.
 func (s Sealing) String() string {
-	return fmt.Sprintf("a sealing of %d values for the run %s", len(s.Values), accesskey.ShownName(s.RunID, true))
+	return fmt.Sprintf("a sealing of %d values for the run %s", len(s.Values)+len(s.SessionValues), accesskey.ShownName(s.RunID, true))
 }
 
 // GoString returns what String returns.
@@ -92,13 +96,16 @@ func Expiry(now time.Time) uint64 { return uint64(now.Unix()) + Lifetime }
 
 // plaintextSize is an upper bound of the plaintext's length: JSON escapes a byte in at
 // most 6 bytes, \u001f say, and every identifier and the digest are ASCII.
-func plaintextSize(digest string, credentials []string, values []Value, metas [][]byte) int {
-	n := len(`{"version":1,"run_configuration":"","credentials":[],"values":[]}`) + len(digest)
+func plaintextSize(digest string, credentials []string, values []Value, metas [][]byte, session []Value) int {
+	n := len(`{"version":1,"run_configuration":"","credentials":[],"values":[],"session_secrets":[],"session_values":[]}`) + len(digest)
 	for _, c := range credentials {
 		n += len(c) + 3
 	}
 	for i, v := range values {
 		n += len(`{"credential":"","value":""},`) + len(v.Credential) + 6*len(v.bytes()) + len(metas[i])
+	}
+	for _, v := range session {
+		n += 2*(len(v.Credential)+3) + len(`{"session_secret":,"value":""},`) + 6*len(v.bytes())
 	}
 	return n
 }
@@ -166,19 +173,24 @@ func metaJSON(v Value) ([]byte, error) {
 }
 
 // Plaintext returns what the envelope seals: compact JSON of version,
-// run_configuration, the credentials sorted, and the values sorted by credential, each
-// written credential and then value. It refuses, with [ErrRequest], a sealing whose
-// identifiers are outside their forms, whose credentials are not 1 to
-// [MaxCredentials] names each once, or whose values are not one for each credential;
-// and, with [ErrValue], a value that is not 1 to [MaxValueBytes] bytes of UTF-8 without
-// a NUL. Its buffer is allocated once at [plaintextSize], so append writes the values
-// into no other buffer. The caller clears what it returns.
+// run_configuration, the credentials sorted, the values sorted by credential, each
+// written credential and then value, the session secrets sorted, and the session
+// values sorted by session secret, each written session_secret and then value; the
+// credentials and values only when the sealing has credentials, and the session pair
+// only when it has session values. It refuses, with [ErrRequest], a sealing whose
+// identifiers are outside their forms, whose credentials are not 0 to [MaxCredentials]
+// names each once, whose values are not one for each credential, whose session values
+// are not 0 to [MaxSessionSecrets] values of variable names each once, with no
+// ExpiresAt or Apply, or that has no value at all; and, with [ErrValue], a value that
+// is not 1 to [MaxValueBytes] bytes of UTF-8 without a NUL. Its buffer is allocated once
+// at [plaintextSize], so append writes the values into no other buffer. The caller
+// clears what it returns.
 func (s Sealing) Plaintext() ([]byte, error) {
 	if accesskey.CheckID(s.AccessKeyID) != nil || !runIDShape.MatchString(s.RunID) || !digestShape.MatchString(s.RunConfiguration) || s.Exp > maxInteger {
 		return nil, refuse(ErrRequest, "the access key id, the run id, the digest or exp is outside its form")
 	}
-	if len(s.Credentials) < 1 || len(s.Credentials) > MaxCredentials || len(s.Values) != len(s.Credentials) {
-		return nil, refuse(ErrRequest, "it lists %d credentials and %d values, and a sealing has 1 to %d credentials and one value for each", len(s.Credentials), len(s.Values), MaxCredentials)
+	if len(s.Credentials) > MaxCredentials || len(s.Values) != len(s.Credentials) || len(s.SessionValues) > MaxSessionSecrets || len(s.Credentials)+len(s.SessionValues) == 0 {
+		return nil, refuse(ErrRequest, "it lists %d credentials, %d values and %d session values, and a sealing has 0 to %d credentials and one value for each, 0 to %d session values, 1 value at least", len(s.Credentials), len(s.Values), len(s.SessionValues), MaxCredentials, MaxSessionSecrets)
 	}
 	credentials := slices.Sorted(slices.Values(s.Credentials))
 	values := slices.Clone(s.Values)
@@ -194,6 +206,16 @@ func (s Sealing) Plaintext() ([]byte, error) {
 			return nil, refuse(ErrValue, "the value of the credential %s", accesskey.ShownName(name, true))
 		}
 	}
+	session := slices.Clone(s.SessionValues)
+	slices.SortFunc(session, func(a, b Value) int { return cmp.Compare(a.Credential, b.Credential) })
+	for i, v := range session {
+		if !sessionShape.MatchString(v.Credential) || (i > 0 && session[i-1].Credential == v.Credential) || !v.ExpiresAt.IsZero() || v.Apply != nil {
+			return nil, refuse(ErrRequest, "the session secret %s is outside the grammar, listed twice, or has an expiry or an apply", accesskey.ShownName(v.Credential, false))
+		}
+		if b := v.bytes(); len(b) == 0 || len(b) > MaxValueBytes || bytes.IndexByte(b, 0) >= 0 {
+			return nil, refuse(ErrValue, "the value of the session secret %s", accesskey.ShownName(v.Credential, false))
+		}
+	}
 	metas := make([][]byte, len(values))
 	for i, v := range values {
 		m, err := metaJSON(v)
@@ -202,33 +224,63 @@ func (s Sealing) Plaintext() ([]byte, error) {
 		}
 		metas[i] = m
 	}
-	size := plaintextSize(s.RunConfiguration, credentials, values, metas)
+	size := plaintextSize(s.RunConfiguration, credentials, values, metas, session)
 	b := make([]byte, 0, size)
 	b = append(b, `{"version":1,"run_configuration":`...)
 	b, _ = jsontext.AppendQuote(b, s.RunConfiguration)
-	b = append(b, `,"credentials":[`...)
-	for i, name := range credentials {
-		if i > 0 {
-			b = append(b, ',')
-		}
-		b, _ = jsontext.AppendQuote(b, name)
+	fail := func(what, name string) ([]byte, error) {
+		clear(b[:cap(b)])
+		return nil, refuse(ErrValue, "the value of the %s %s", what, accesskey.ShownName(name, what == "credential"))
 	}
-	b = append(b, `],"values":[`...)
-	for i, v := range values {
-		if i > 0 {
-			b = append(b, ',')
+	if len(credentials) > 0 {
+		b = append(b, `,"credentials":[`...)
+		for i, name := range credentials {
+			if i > 0 {
+				b = append(b, ',')
+			}
+			b, _ = jsontext.AppendQuote(b, name)
 		}
-		b = append(b, `{"credential":`...)
-		b, _ = jsontext.AppendQuote(b, v.Credential)
-		b = append(b, `,"value":`...)
-		var err error
-		if b, err = jsontext.AppendQuote(b, v.bytes()); err != nil {
-			clear(b[:cap(b)])
-			return nil, refuse(ErrValue, "the value of the credential %s", accesskey.ShownName(v.Credential, true))
+		b = append(b, `],"values":[`...)
+		for i, v := range values {
+			if i > 0 {
+				b = append(b, ',')
+			}
+			b = append(b, `{"credential":`...)
+			b, _ = jsontext.AppendQuote(b, v.Credential)
+			b = append(b, `,"value":`...)
+			var err error
+			if b, err = jsontext.AppendQuote(b, v.bytes()); err != nil {
+				return fail("credential", v.Credential)
+			}
+			b = append(append(b, metas[i]...), '}')
 		}
-		b = append(append(b, metas[i]...), '}')
+		b = append(b, ']')
 	}
-	b = append(b, "]}"...)
+	if len(session) > 0 {
+		b = append(b, `,"session_secrets":[`...)
+		for i, v := range session {
+			if i > 0 {
+				b = append(b, ',')
+			}
+			b, _ = jsontext.AppendQuote(b, v.Credential)
+		}
+		b = append(b, `],"session_values":[`...)
+		for i, v := range session {
+			if i > 0 {
+				b = append(b, ',')
+			}
+			b = append(b, `{"session_secret":`...)
+			b, _ = jsontext.AppendQuote(b, v.Credential)
+			b = append(b, `,"value":`...)
+			var err error
+			if b, err = jsontext.AppendQuote(b, v.bytes()); err != nil {
+				return fail("session secret", v.Credential)
+			}
+			b = append(b, '}')
+		}
+		b = append(b, ']')
+	}
+	b = append(b, '}')
 	if cap(b) != size {
 		// Unreachable while plaintextSize bounds the length: append moved the buffer,
 		// and the old one, which this package cannot reach, has the values.

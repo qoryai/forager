@@ -147,8 +147,18 @@ func TestTheSecretsRequestIsSignedAndItsAnswerVerified(t *testing.T) {
 	}
 }
 
+// sessionNames returns n session secret names, sorted: S000, S001 and on.
+func sessionNames(n int) []string {
+	out := make([]string, n)
+	for i := range out {
+		out[i] = fmt.Sprintf("S%03d", i)
+	}
+	return out
+}
+
 // TestASecretsRequestOutsideItsFormIsNotSent pins Body's checks, and that a request of
-// 16 credentials passes them.
+// 16 credentials passes them, and so do one of 128 session secrets alone and one of
+// session secrets beside a credential, each of which the schema takes.
 func TestASecretsRequestOutsideItsFormIsNotSent(t *testing.T) {
 	ok := server.SecretsRequest{Version: 1, RunID: runID, RunConfiguration: "sha256=" + strings.Repeat("a", 64), Credentials: []string{"model"}}
 	for name, c := range map[string]struct {
@@ -159,10 +169,14 @@ func TestASecretsRequestOutsideItsFormIsNotSent(t *testing.T) {
 			"report this bug in the gateway's secrets request to the Forager maintainers; the run id is not a UUID in the canonical lower-case form"},
 		"another digest": {func(r *server.SecretsRequest) { r.RunConfiguration = "" },
 			"report this bug in the gateway's secrets request to the Forager maintainers; the digest is not sha256= and 64 hex digits"},
-		"no credential": {func(r *server.SecretsRequest) { r.Credentials = nil },
-			"report this bug in the gateway's secrets request to the Forager maintainers; the request lists 0 credentials, and a request lists 1 to 16"},
+		"no name": {func(r *server.SecretsRequest) { r.Credentials = nil },
+			"report this bug in the gateway's secrets request to the Forager maintainers; the request lists 0 credentials and 0 session secrets, and a request lists 0 to 16 credentials and 0 to 128 session secrets, 1 name at least"},
 		"17": {func(r *server.SecretsRequest) { r.Credentials = credentialNames(17) },
-			"report this bug in the gateway's secrets request to the Forager maintainers; the request lists 17 credentials, and a request lists 1 to 16"},
+			"report this bug in the gateway's secrets request to the Forager maintainers; the request lists 17 credentials and 0 session secrets, and a request lists 0 to 16 credentials and 0 to 128 session secrets, 1 name at least"},
+		"129 session secrets": {func(r *server.SecretsRequest) { r.SessionSecrets = sessionNames(129) },
+			"report this bug in the gateway's secrets request to the Forager maintainers; the request lists 1 credentials and 129 session secrets, and a request lists 0 to 16 credentials and 0 to 128 session secrets, 1 name at least"},
+		"a session secret twice": {func(r *server.SecretsRequest) { r.SessionSecrets = []string{"A", "A"} },
+			"report this bug in the gateway's secrets request to the Forager maintainers; the request lists a session secret twice"},
 		"a name twice": {func(r *server.SecretsRequest) { r.Credentials = []string{"a", "a"} },
 			"report this bug in the gateway's secrets request to the Forager maintainers; the request lists a credential twice"},
 		"before 1970": {func(r *server.SecretsRequest) { r.Timestamp = -1 },
@@ -198,12 +212,17 @@ func TestASecretsRequestOutsideItsFormIsNotSent(t *testing.T) {
 	}
 	with := ok
 	with.Credentials, with.Unauthorized = []string{"model", "forge", "model-2"}, []string{"model", "model-2"}
-	for _, r := range []server.SecretsRequest{ok, with} {
+	// A request of session secrets alone, and one beside a credential, at their bound.
+	session, both := ok, ok
+	session.Credentials, session.SessionSecrets = nil, sessionNames(128)
+	both.SessionSecrets = []string{"SIGNING_KEY", "DATABASE_PASSWORD"}
+	for _, r := range []server.SecretsRequest{ok, with, session, both} {
 		b, err := r.Body()
 		if err != nil {
 			t.Fatal(err)
 		}
-		if strings.Contains(string(b), "unauthorized") != (r.Unauthorized != nil) {
+		if strings.Contains(string(b), "unauthorized") != (r.Unauthorized != nil) || strings.Contains(string(b), `"credentials"`) != (r.Credentials != nil) ||
+			strings.Contains(string(b), "session_secrets") != (r.SessionSecrets != nil) {
 			t.Errorf("the body %s", b)
 		}
 		doc, _ := contracts.Decode("r.json", b)

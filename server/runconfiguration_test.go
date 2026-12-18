@@ -711,3 +711,99 @@ func TestApplyMethodsAreRead(t *testing.T) {
 		}
 	}
 }
+
+// TestSessionSecretsAreChecked pins a run configuration's session secrets: the fixture
+// reads with its names in its order, and 64 variables beside 64 session secrets read;
+// each refusal is run_configuration_invalid with its fix first: 129 names across the
+// variables and the session secrets, a name of a variable too, a name of a credential's
+// placeholder, a name of the built-in deny list, a forge token and a model key among
+// them, a name twice and a name outside the grammar, the last two by the schema. A
+// document not read from bytes gets the same checks from CheckSessionSecrets.
+func TestSessionSecretsAreChecked(t *testing.T) {
+	b, err := fs.ReadFile(contracts.FS, "fixtures/run-configuration/session-secrets.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	vars := func(n int) string {
+		items := make([]string, n)
+		for i := range items {
+			items[i] = fmt.Sprintf(`"V%03d":{"value":"x"}`, i)
+		}
+		return strings.Join(items, ",")
+	}
+	secrets := func(n int) string {
+		items := make([]string, n)
+		for i := range items {
+			items[i] = fmt.Sprintf(`"S%03d"`, i)
+		}
+		return strings.Join(items, ",")
+	}
+	for name, c := range map[string]struct {
+		doc  string
+		want []string
+	}{
+		"the fixture":      {string(b), []string{"SIGNING_KEY", "DATABASE_PASSWORD"}},
+		"128 names":        {`{"version":1,"variables":{` + vars(64) + `},"session_secrets":[` + secrets(64) + `]}`, nil},
+		"a lower-case one": {`{"version":1,"session_secrets":["db_password"]}`, []string{"db_password"}},
+	} {
+		v := newVerified(t)
+		v.runDoc = c.doc
+		rc, _, err := v.client().RunConfiguration(context.Background(), v.srv.URL+"/v1/runs", runID)
+		if err != nil || (c.want != nil && !slices.Equal(rc.SessionSecrets, c.want)) {
+			t.Errorf("%s: read %+v, %v; want %q", name, rc, err, c.want)
+		}
+	}
+	forge := `"credentials":[{"name":"forge","apply":[{"hosts":["git.example"],"scheme":"bearer"}],"placeholders":["FORGE_TOKEN"]}]`
+	for name, c := range map[string]struct{ doc, want string }{
+		"129 names": {`{"version":1,"variables":{` + vars(65) + `},"session_secrets":[` + secrets(64) + `]}`,
+			"Remove variables or session secrets until the run has 128 names at most.\nThe document lists 129"},
+		"a variable too": {`{"version":1,"variables":{"SIGNING_KEY":{"value":"` + value + `"}},"session_secrets":["SIGNING_KEY"]}`,
+			"List SIGNING_KEY once, as a variable or as a session secret.\nThe document lists it as both"},
+		"a placeholder": {`{"version":1,` + forge + `,"session_secrets":["FORGE_TOKEN"]}`,
+			"Give the session secret FORGE_TOKEN another name.\nThe credential \"forge\" has a placeholder of that name"},
+		"a name of the deny list": {`{"version":1,"session_secrets":["LD_PRELOAD"]}`,
+			"Give the session secret LD_PRELOAD another name.\nThe built-in deny list, denied-variables.json, covers that variable"},
+		"a pattern of the deny list": {`{"version":1,"session_secrets":["QORY_SIGNING_KEY"]}`,
+			"Give the session secret QORY_SIGNING_KEY another name.\nThe built-in deny list, denied-variables.json, covers that variable"},
+		"a forge token": {`{"version":1,"session_secrets":["gh_token"]}`,
+			"Give the session secret gh_token another name.\nThe built-in deny list, denied-variables.json, covers that variable"},
+		"a model key": {`{"version":1,"session_secrets":["ANTHROPIC_API_KEY"]}`,
+			"Give the session secret ANTHROPIC_API_KEY another name.\nThe built-in deny list, denied-variables.json, covers that variable"},
+		"a name twice":  {`{"version":1,"session_secrets":["A","A"]}`, "/session_secrets (uniqueItems)"},
+		"a name with -": {`{"version":1,"session_secrets":["SIGNING-KEY"]}`, "/session_secrets/0 (pattern)"},
+		"none":          {`{"version":1,"session_secrets":[]}`, "/session_secrets (minItems)"},
+		"the fixture":   {string(mustRead(t, "fixtures/invalid/run-configuration-session-secrets-name.json")), "/session_secrets/0 (pattern)"},
+	} {
+		v := newVerified(t)
+		v.runDoc = c.doc
+		_, _, err := v.client().Register(context.Background(), v.srv.URL+"/v1/runs", registration(t))
+		var r *accesskey.Refusal
+		if !errors.As(err, &r) || r.Code != refusal.RunConfigurationInvalid || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v; want run_configuration_invalid with %q", name, err, c.want)
+		}
+		if err != nil && strings.Contains(err.Error(), value) {
+			t.Errorf("%s: the error quotes a value: %v", name, err)
+		}
+	}
+	for name, c := range map[string]struct {
+		rc   server.RunConfiguration
+		want string
+	}{
+		"a name twice":  {server.RunConfiguration{SessionSecrets: []string{"A", "A"}}, "List the session secret A once.\nThe document lists it twice"},
+		"a name with -": {server.RunConfiguration{SessionSecrets: []string{"A-B"}}, "Give the session secret \"A-B\" a variable's name"},
+	} {
+		if err := server.CheckSessionSecrets(&c.rc); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v; want %q", name, err, c.want)
+		}
+	}
+}
+
+// mustRead is a file of the contract's fixtures.
+func mustRead(t *testing.T, name string) []byte {
+	t.Helper()
+	b, err := fs.ReadFile(contracts.FS, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}

@@ -38,6 +38,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"strconv"
 	"time"
@@ -68,6 +69,10 @@ const (
 	// MaxCredentials is how many credentials a request lists at most, and so how many
 	// values a plaintext has.
 	MaxCredentials = 16
+	// MaxSessionSecrets is how many session secrets a request lists at most, and so how
+	// many session values a plaintext has: a run's 128 names, its variables and its
+	// session secrets together.
+	MaxSessionSecrets = 128
 	// MaxValueBytes is the largest value, in bytes of UTF-8.
 	MaxValueBytes = 16384
 	// Lifetime is how far after its clock the server sets exp, in seconds.
@@ -80,8 +85,9 @@ const (
 
 // The refusals of [Open]. Each error Open returns wraps exactly one of them.
 var (
-	// ErrRequest is a call whose access key, run id, digest or credentials are outside
-	// the contract's forms, or a sealing outside them: no answer is read.
+	// ErrRequest is a call whose access key, run id, digest, credentials or session
+	// secrets are outside the contract's forms, or a sealing outside them: no answer is
+	// read.
 	ErrRequest = errors.New("the secrets request is not one the contract allows")
 	// ErrAnswer is an answer that is not one secrets-answer.schema.json accepts,
 	// decoded strictly: a member twice or unknown, an exp with a sign, fraction or
@@ -108,13 +114,15 @@ var (
 	// ErrPlaintext is a plaintext that is not one sealed-plaintext.schema.json
 	// accepts, or whose credentials or values are out of order.
 	ErrPlaintext = errors.New("the plaintext is not one sealed-plaintext.schema.json accepts")
-	// ErrCredentials is a plaintext whose credentials are not the set requested.
+	// ErrCredentials is a plaintext whose credentials, or session secrets, are not the
+	// set requested.
 	ErrCredentials = errors.New("the plaintext lists other credentials than the request")
-	// ErrNotRequested is a value for a credential the request did not ask for.
+	// ErrNotRequested is a value for a credential, or a session secret, the request did
+	// not ask for.
 	ErrNotRequested = errors.New("the plaintext has a value for a credential the request did not ask for")
-	// ErrMissing is a requested credential without a value.
+	// ErrMissing is a requested credential, or session secret, without a value.
 	ErrMissing = errors.New("the plaintext has no value for a credential the request asked for")
-	// ErrTwice is a credential with two values.
+	// ErrTwice is a credential, or a session secret, with two values.
 	ErrTwice = errors.New("the plaintext has two values for one credential")
 	// ErrValue is a value that is not 1 to [MaxValueBytes] bytes of UTF-8 without a NUL.
 	ErrValue = errors.New("a value is not 1 to 16384 bytes of UTF-8 without a NUL")
@@ -127,7 +135,8 @@ func refuse(err error, format string, a ...any) error {
 }
 
 // Values are the values an envelope opened to, by credential name, stored as bytes,
-// with when each expires and where it is set. A Values formats as its count whatever
+// with when each expires and where it is set, and the values of its session secrets,
+// by name, which never expire. A Values formats as its count whatever
 // the verb, and marshals as text to the same. The store is returned by a func, so fmt
 // printing a Values by reflection, as an unexported field of a struct, prints the
 // func's address alone. The zero Values has none.
@@ -135,10 +144,12 @@ type Values struct {
 	m func() *store
 }
 
-// store is what a Values keeps: each value's bytes and meta, by credential name.
+// store is what a Values keeps: each value's bytes and meta, by credential name, and
+// each session value's bytes, by session secret.
 type store struct {
-	values map[string][]byte
-	metas  map[string]meta
+	values  map[string][]byte
+	metas   map[string]meta
+	session map[string][]byte
 }
 
 // Apply is one item of a value's apply, sealed-plaintext.schema.json: the hosts the
@@ -161,6 +172,25 @@ func (v Values) Value(credential string) ([]byte, bool) {
 	}
 	b, ok := v.m().values[credential]
 	return b, ok
+}
+
+// Session returns the value of a session secret and whether the envelope had one. The
+// bytes are the stored ones, not a copy: the caller keeps no copy past its use, and
+// [Values.Clear] overwrites them.
+func (v Values) Session(name string) ([]byte, bool) {
+	if v.m == nil {
+		return nil, false
+	}
+	b, ok := v.m().session[name]
+	return b, ok
+}
+
+// SessionSecrets returns the names of the session secrets stored, sorted.
+func (v Values) SessionSecrets() []string {
+	if v.m == nil {
+		return nil
+	}
+	return slices.Sorted(maps.Keys(v.m().session))
 }
 
 // ExpiresAt returns when the value of a credential stops working, and whether the
@@ -238,7 +268,8 @@ func (v Values) Credentials() []string {
 	return out
 }
 
-// Len returns how many values are stored.
+// Len returns how many values of credentials are stored; [Values.SessionSecrets] are
+// the session values.
 func (v Values) Len() int {
 	if v.m == nil {
 		return 0
@@ -246,7 +277,8 @@ func (v Values) Len() int {
 	return len(v.m().values)
 }
 
-// Clear overwrites every value's bytes with zeros and drops them.
+// Clear overwrites every value's bytes with zeros and drops them, the session values'
+// among them.
 func (v Values) Clear() {
 	if v.m == nil {
 		return
@@ -257,11 +289,20 @@ func (v Values) Clear() {
 		delete(s.values, name)
 		delete(s.metas, name)
 	}
+	for name, b := range s.session {
+		clear(b)
+		delete(s.session, name)
+	}
 }
 
-// String returns how many values are stored, and nothing of them.
+// String returns how many values are stored, the session values among them, and
+// nothing of them.
 func (v Values) String() string {
-	if n := v.Len(); n != 1 {
+	n := v.Len()
+	if v.m != nil {
+		n += len(v.m().session)
+	}
+	if n != 1 {
 		return strconv.Itoa(n) + " sealed values"
 	}
 	return "1 sealed value"

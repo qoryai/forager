@@ -412,6 +412,33 @@ func TestALongChainKeepsNoReplacedByte(t *testing.T) {
 	}
 }
 
+// TestALargestValueInOneByteWritesIsMasked writes a text with a value of
+// mask.MaxSecretSize bytes, a key or a certificate with line breaks, in writes of one
+// byte: the writer masks it whole, and its time stays within the bound of the other
+// timing tests.
+func TestALargestValueInOneByteWritesIsMasked(t *testing.T) {
+	line := strings.Repeat("k", 63) + "\n"
+	value := []byte(strings.Repeat(line, mask.MaxSecretSize/len(line)))
+	m := &mask.Masker{}
+	if err := m.AddSecret(value); err != nil {
+		t.Fatal(err)
+	}
+	text := "before " + string(value) + " after\n"
+	var out bytes.Buffer
+	w := mask.NewWriter(&out, m)
+	start := time.Now()
+	for i := range len(text) {
+		w.Write([]byte{text[i]})
+	}
+	w.Flush()
+	if took := time.Since(start); took > 2*time.Second {
+		t.Errorf("the writes took %v", took)
+	}
+	if got := out.String(); got != "before *** after\n" {
+		t.Errorf("the writer wrote %q", got[:min(len(got), 60)])
+	}
+}
+
 // TestTheWriterAgreesWithReplace compares the writer with Replace on random texts of a
 // small alphabet, with values of 2 to 6 bytes that overlap, contain each other or start
 // with each other, split into random writes and flushed, many of 1 or 2 bytes: the
@@ -523,8 +550,8 @@ func TestAWriterDropsWhatItKeptBackBeforeClear(t *testing.T) {
 	}
 }
 
-// TestAddSecretRefusesPastTheCaps pins the bounds of AddSecret: a value of 4096 bytes
-// is added and one of 4097 is not; of 1025 different values the last is refused, a
+// TestAddSecretRefusesPastTheCaps pins the bounds of AddSecret: a value of 16384 bytes
+// is added and one of 16385 is not; of 1025 different values the last is refused, a
 // value the masker has already is added again without counting, and Clear starts the
 // count over. Each error starts with the fix and contains no value.
 func TestAddSecretRefusesPastTheCaps(t *testing.T) {
@@ -534,7 +561,7 @@ func TestAddSecretRefusesPastTheCaps(t *testing.T) {
 	}
 	long := "fake-long-" + strings.Repeat("w", mask.MaxSecretSize)
 	err := m.AddSecret([]byte(long))
-	if want := "add a value of at most 4096 bytes to the masker: this value has 4106 bytes, and it is not masked"; err == nil || err.Error() != want {
+	if want := "add a value of at most 16384 bytes to the masker: this value has 16394 bytes, and it is not masked"; err == nil || err.Error() != want {
 		t.Errorf("a value past the size cap: %v, want %q", err, want)
 	}
 	for i := range mask.MaxSecrets - 1 {
@@ -555,5 +582,29 @@ func TestAddSecretRefusesPastTheCaps(t *testing.T) {
 	m.Clear()
 	if err := m.AddSecret([]byte("fake-value-over")); err != nil {
 		t.Errorf("a value after Clear: %v", err)
+	}
+}
+
+// TestAValueWithALineBreakIsMaskedAsATerminalWritesIt pins AddSecret's terminal form:
+// a value with \n is masked as it is and with each \n written \r\n, a \r\n of the value
+// included, in one write and in writes of 1 byte.
+func TestAValueWithALineBreakIsMaskedAsATerminalWritesIt(t *testing.T) {
+	m := mask.New()
+	if err := m.AddSecret([]byte("fake-line-one\nfake-line-two\r\nend")); err != nil {
+		t.Fatal(err)
+	}
+	for _, in := range []string{"a fake-line-one\nfake-line-two\r\nend b", "a fake-line-one\r\nfake-line-two\r\r\nend b"} {
+		if got := m.Replace(in); got != "a *** b" {
+			t.Errorf("Replace(%q) = %q", in, got)
+		}
+		var out bytes.Buffer
+		w := mask.NewWriter(&out, m)
+		for i := range len(in) {
+			w.Write([]byte{in[i]})
+		}
+		w.Flush()
+		if out.String() != "a *** b" {
+			t.Errorf("writes of 1 byte of %q: %q", in, out.String())
+		}
 	}
 }

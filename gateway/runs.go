@@ -27,6 +27,7 @@ import (
 	"github.com/qoryai/forager/gateway/internal/tool"
 	"github.com/qoryai/forager/link"
 	"github.com/qoryai/forager/policy"
+	"github.com/qoryai/forager/refusal"
 	"github.com/qoryai/forager/runkey"
 	"github.com/qoryai/forager/sealed"
 	"github.com/qoryai/forager/server"
@@ -136,9 +137,10 @@ type linkRun struct {
 	// X-Qory-Run-Configuration of every answer for the run.
 	reloadBody   []byte
 	reloadDigest string
-	// answer is the run answer, made once; it contains the proxy secret and the stack
-	// proxy secret, so no print of the run shows it.
-	answer secretValue
+	// answer is the run answer, made once and served once, which clears it; it contains
+	// the proxy secret, the stack proxy secret and the session secrets, so no print of
+	// the run shows it.
+	answer secretBytes
 	// last is when the session last asked anything of the run; timer ends the run when
 	// it asks nothing for the gateway's quiet time.
 	last  time.Time
@@ -622,7 +624,16 @@ func (g *Gateway) open(req *server.LinkRunRequest, how opening) (lr *linkRun, re
 		return fail(fmt.Errorf("run %s: writing its policy members to its record: %w", req.RunID, err))
 	}
 	lr.mu.Lock()
-	lr.answer = newSecretValue(string(lr.runAnswer(authority)))
+	answer := lr.runAnswer(authority)
+	lr.mu.Unlock()
+	if len(answer) > server.MaxDocument {
+		clear(answer)
+		// The session reads a run answer of server.MaxDocument bytes at most.
+		return fail(refusal.New(refusal.RunConfigurationInvalid, nil,
+			"Remove session secrets or variables until the run answer has %d bytes at most.\nIt has %d bytes", server.MaxDocument, len(answer)))
+	}
+	lr.mu.Lock()
+	lr.answer = newSecretBytes(answer)
 	lr.mu.Unlock()
 	return lr, true, nil
 }
@@ -646,6 +657,9 @@ type decision struct {
 	// ([run.Config.BuildOver]): a build-only credential that today's run configuration
 	// lists stays out.
 	buildOver bool
+	// reopened says a gateway that started again reopens the run: its session secrets
+	// are not fetched again ([run.Config.Reopened]).
+	reopened bool
 }
 
 // holdError is a failure of [run.Run.Hold] that may pass: a fetch of the run's values
@@ -671,14 +685,14 @@ func (lr *linkRun) decide(ctx, steps context.Context, d decision, authority func
 		// The gateway's selection is for a run that attached with a run key alone.
 		selects = g.cfg.Selects
 	}
-	var secrets func(context.Context, string, []string, []string) (sealed.Values, error)
+	var secrets, sessionSecrets func(context.Context, string, []string, []string) (sealed.Values, error)
 	if g.client != nil {
-		secrets = g.secrets(lr.id)
+		secrets, sessionSecrets = g.secrets(lr.id), g.sessionSecrets(lr.id)
 	}
 	r, err := run.Decide(run.Config{
 		RunID: lr.id, Node: g.cfg.Policy, Server: g.client != nil, Fetched: d.fetched, Labels: d.labels, Wall: d.wall,
 		Credentials: g.cfg.Credentials, Tools: g.cfg.Tools, Selects: selects, Images: images(d.images), Passes: lr.passing, Report: g.report,
-		Narrowing: narrowingOf(d.narrowing), Secrets: secrets, Log: lr.logLine, Clock: g.cfg.renewClock, StackHosts: g.cfg.StackHosts,
+		Narrowing: narrowingOf(d.narrowing), Secrets: secrets, SessionSecrets: sessionSecrets, Reopened: d.reopened, Log: lr.logLine, Clock: g.cfg.renewClock, StackHosts: g.cfg.StackHosts,
 		Revoked: d.revoked, Pending: d.pending, MaskShapes: g.shapes, Switched: d.switched, BuildOver: d.buildOver,
 	})
 	if err != nil {
@@ -1403,7 +1417,8 @@ func ended(e ending, session int, from time.Time) map[string]any {
 
 // runAnswerDoc is the run answer as the gateway writes it,
 // contracts/forager/v1/link-run-answer.schema.json: on the one address without the
-// labels, the proxy secret, the stack proxy secret and the push proxy secret.
+// labels, the proxy secret, the stack proxy secret and the push proxy secret. It is the
+// one document that carries the values of the run's session secrets.
 type runAnswerDoc struct {
 	Version                            int                          `json:"version"`
 	RunID                              string                       `json:"run_id"`
@@ -1411,6 +1426,7 @@ type runAnswerDoc struct {
 	Policy                             json.RawMessage              `json:"policy,omitempty"`
 	Digest                             string                       `json:"digest,omitempty"`
 	Variables                          map[string]server.Variable   `json:"variables,omitempty"`
+	SessionSecrets                     map[string]server.Variable   `json:"session_secrets,omitempty"`
 	ProxySecret                        string                       `json:"proxy_secret,omitempty"`
 	StackProxySecret                   string                       `json:"stack_proxy_secret,omitempty"`
 	PushProxySecret                    string                       `json:"push_proxy_secret,omitempty"`
@@ -1537,7 +1553,7 @@ func (lr *linkRun) runAnswer(authority []byte) []byte {
 	pol := lr.r.Policy()
 	doc, digest := policyDocument(pol)
 	a := runAnswerDoc{
-		Version: 1, RunID: lr.id, Labels: lr.labels, Policy: doc, Digest: digest, Variables: variables(lr.r.Variables()),
+		Version: 1, RunID: lr.id, Labels: lr.labels, Policy: doc, Digest: digest, Variables: variables(lr.r.Variables()), SessionSecrets: variables(lr.r.SessionSecrets()),
 		ProxySecret: lr.secret.reveal(), StackProxySecret: lr.stackSecret.reveal(), PushProxySecret: lr.pushSecret.reveal(), CertificateAuthority: string(authority), Placeholders: lr.r.Placeholders(), Reserved: lr.r.Reserved(),
 		CredentialHosts: credentialHosts(lr.r.Held()), Image: lr.image(), Applied: lr.given[len(lr.given)-1],
 	}

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
+	"errors"
 	"slices"
 	"strings"
 	"sync"
@@ -18,10 +19,18 @@ import (
 // plainDocument is the plaintext as it is decoded. Each value stays the raw JSON string
 // until it is unquoted into bytes of this package, so no value becomes a Go string.
 type plainDocument struct {
-	Version          jsontext.Value `json:"version"`
-	RunConfiguration *string        `json:"run_configuration"`
-	Credentials      *[]string      `json:"credentials"`
-	Values           *[]plainValue  `json:"values"`
+	Version          jsontext.Value  `json:"version"`
+	RunConfiguration *string         `json:"run_configuration"`
+	Credentials      *[]string       `json:"credentials"`
+	Values           *[]plainValue   `json:"values"`
+	SessionSecrets   *[]string       `json:"session_secrets"`
+	SessionValues    *[]plainSession `json:"session_values"`
+}
+
+// plainSession is one item of session_values: a session secret's name and its value.
+type plainSession struct {
+	SessionSecret *string        `json:"session_secret"`
+	Value         jsontext.Value `json:"value"`
 }
 
 type plainValue struct {
@@ -126,72 +135,150 @@ func parseTime(text string) (time.Time, bool) {
 	return t, err == nil
 }
 
+// plain is a plaintext as [readPlaintext] reads it: the digest, the credentials, each
+// value's credential, bytes and meta, the session secrets, and each session value's
+// name and bytes, in the plaintext's order.
+type plain struct {
+	digest                    string
+	credentials, names        []string
+	values                    [][]byte
+	metas                     []meta
+	sessionSecrets, sessNames []string
+	sessValues                [][]byte
+}
+
+// clear overwrites every value p holds.
+func (p plain) clear() {
+	clearAll(p.values)
+	clearAll(p.sessValues)
+}
+
 // readPlaintext reads a plaintext and checks it against sealed-plaintext.schema.json:
 // one JSON object with each member name once and no member the schema does not define,
-// version 1, the digest, 1 to [MaxCredentials] credentials, each once and in the
-// grammar, and 1 to [MaxCredentials] values, each a credential in the grammar and a
-// string, with an optional expires_at and apply as [readMeta] reads them. Anything else
-// is [ErrPlaintext]. A value that is not 1 to [MaxValueBytes] bytes or contains a NUL is
-// [ErrValue]. The schema's rules for the values are checked here and not by the
-// validator, which would decode every value into a Go string. It returns the digest,
-// the credentials, and each value's credential, bytes and meta in the plaintext's
-// order; on an error it has cleared every value it read.
-func readPlaintext(pt []byte) (digest string, credentials, names []string, values [][]byte, metas []meta, err error) {
+// version 1, the digest, and credentials with values, session_secrets with
+// session_values, or both pairs. credentials lists 1 to [MaxCredentials] names, each
+// once and in the grammar, and values 1 to [MaxCredentials] values, each a credential
+// in the grammar and a string, with an optional expires_at and apply as [readMeta]
+// reads them. session_secrets lists 1 to [MaxSessionSecrets] variable names, each once,
+// and session_values 1 to [MaxSessionSecrets] values, each a variable name and a
+// string. Anything else is [ErrPlaintext]. A value that is not 1 to [MaxValueBytes]
+// bytes or contains a NUL is [ErrValue]; a session value may contain CR and LF. The
+// schema's rules for the values are checked here and not by the validator, which would
+// decode every value into a Go string. On an error it has cleared every value it read.
+func readPlaintext(pt []byte) (plain, error) {
 	var d plainDocument
 	if jsonv2.Unmarshal(pt, &d, jsonv2.RejectUnknownMembers(true)) != nil {
 		clearDocument(&d)
-		return "", nil, nil, nil, nil, ErrPlaintext
+		return plain{}, ErrPlaintext
 	}
 	defer clearDocument(&d)
-	if string(d.Version) != "1" || d.RunConfiguration == nil || d.Credentials == nil || d.Values == nil {
-		return "", nil, nil, nil, nil, ErrPlaintext
+	creds, sess := d.Credentials != nil, d.SessionSecrets != nil
+	if string(d.Version) != "1" || d.RunConfiguration == nil || creds != (d.Values != nil) || sess != (d.SessionValues != nil) || !creds && !sess {
+		return plain{}, ErrPlaintext
 	}
-	credentials, raw := *d.Credentials, *d.Values
-	if !digestShape.MatchString(*d.RunConfiguration) || len(credentials) < 1 || len(credentials) > MaxCredentials ||
-		len(raw) < 1 || len(raw) > MaxCredentials {
-		return "", nil, nil, nil, nil, ErrPlaintext
+	if !digestShape.MatchString(*d.RunConfiguration) {
+		return plain{}, ErrPlaintext
 	}
-	for i, c := range credentials {
-		if !nameShape.MatchString(c) || slices.Contains(credentials[:i], c) {
-			return "", nil, nil, nil, nil, ErrPlaintext
+	var p plain
+	if creds {
+		credentials, raw := *d.Credentials, *d.Values
+		if len(credentials) < 1 || len(credentials) > MaxCredentials || len(raw) < 1 || len(raw) > MaxCredentials {
+			return plain{}, ErrPlaintext
 		}
-	}
-	for _, v := range raw {
-		if v.Credential == nil || !nameShape.MatchString(*v.Credential) || v.Value.Kind() != '"' {
-			return "", nil, nil, nil, nil, ErrPlaintext
-		}
-		m, ok := readMeta(*v.Credential, v.ExpiresAt, v.Apply)
-		if !ok {
-			return "", nil, nil, nil, nil, ErrPlaintext
-		}
-		metas = append(metas, m)
-	}
-	values = make([][]byte, 0, len(raw))
-	for _, v := range raw {
-		// The unquoted value is shorter than its raw JSON, so AppendUnquote writes into
-		// this buffer and allocates no other copy of the value.
-		b, err := jsontext.AppendUnquote(make([]byte, 0, len(v.Value)), v.Value)
-		if err != nil || len(b) == 0 || len(b) > MaxValueBytes || bytes.IndexByte(b, 0) >= 0 {
-			clear(b)
-			clearAll(values)
-			if err != nil {
-				return "", nil, nil, nil, nil, ErrPlaintext
+		for i, c := range credentials {
+			if !nameShape.MatchString(c) || slices.Contains(credentials[:i], c) {
+				return plain{}, ErrPlaintext
 			}
-			return "", nil, nil, nil, nil, refuse(ErrValue, "the value of the credential %s", accesskey.ShownName(*v.Credential, true))
 		}
-		values = append(values, b)
-		names = append(names, *v.Credential)
+		for _, v := range raw {
+			if v.Credential == nil || !nameShape.MatchString(*v.Credential) || v.Value.Kind() != '"' {
+				return plain{}, ErrPlaintext
+			}
+			m, ok := readMeta(*v.Credential, v.ExpiresAt, v.Apply)
+			if !ok {
+				return plain{}, ErrPlaintext
+			}
+			p.metas = append(p.metas, m)
+		}
+		p.credentials = credentials
 	}
-	return *d.RunConfiguration, credentials, names, values, metas, nil
+	if sess {
+		secrets, raw := *d.SessionSecrets, *d.SessionValues
+		if len(secrets) < 1 || len(secrets) > MaxSessionSecrets || len(raw) < 1 || len(raw) > MaxSessionSecrets {
+			return plain{}, ErrPlaintext
+		}
+		for i, n := range secrets {
+			if !sessionShape.MatchString(n) || slices.Contains(secrets[:i], n) {
+				return plain{}, ErrPlaintext
+			}
+		}
+		for _, v := range raw {
+			if v.SessionSecret == nil || !sessionShape.MatchString(*v.SessionSecret) || v.Value.Kind() != '"' {
+				return plain{}, ErrPlaintext
+			}
+		}
+		p.sessionSecrets = secrets
+	}
+	if creds {
+		for _, v := range *d.Values {
+			b, err := unquote(v.Value)
+			if err != nil {
+				p.clear()
+				if errors.Is(err, ErrValue) {
+					return plain{}, refuse(ErrValue, "the value of the credential %s", accesskey.ShownName(*v.Credential, true))
+				}
+				return plain{}, err
+			}
+			p.values = append(p.values, b)
+			p.names = append(p.names, *v.Credential)
+		}
+	}
+	if sess {
+		for _, v := range *d.SessionValues {
+			b, err := unquote(v.Value)
+			if err != nil {
+				p.clear()
+				if errors.Is(err, ErrValue) {
+					return plain{}, refuse(ErrValue, "the value of the session secret %s", accesskey.ShownName(*v.SessionSecret, false))
+				}
+				return plain{}, err
+			}
+			p.sessValues = append(p.sessValues, b)
+			p.sessNames = append(p.sessNames, *v.SessionSecret)
+		}
+	}
+	p.digest = *d.RunConfiguration
+	return p, nil
+}
+
+// unquote is a value's bytes from its raw JSON string: [ErrPlaintext] for a string
+// that does not unquote, [ErrValue] for one that is not 1 to [MaxValueBytes] bytes or
+// contains a NUL. On an error nothing of the value is left.
+func unquote(raw jsontext.Value) ([]byte, error) {
+	// The unquoted value is shorter than its raw JSON, so AppendUnquote writes into
+	// this buffer and allocates no other copy of the value.
+	b, err := jsontext.AppendUnquote(make([]byte, 0, len(raw)), raw)
+	if err != nil || len(b) == 0 || len(b) > MaxValueBytes || bytes.IndexByte(b, 0) >= 0 {
+		clear(b)
+		if err != nil {
+			return nil, ErrPlaintext
+		}
+		return nil, ErrValue
+	}
+	return b, nil
 }
 
 // clearDocument overwrites the raw JSON of every value the decoder read.
 func clearDocument(d *plainDocument) {
-	if d.Values == nil {
-		return
+	if d.Values != nil {
+		for _, v := range *d.Values {
+			clear(v.Value)
+		}
 	}
-	for _, v := range *d.Values {
-		clear(v.Value)
+	if d.SessionValues != nil {
+		for _, v := range *d.SessionValues {
+			clear(v.Value)
+		}
 	}
 }
 
@@ -208,66 +295,125 @@ func clearAll(values [][]byte) {
 // [ErrDigest]; credentials other than the set requested [ErrCredentials]; credentials,
 // or values, not sorted by name [ErrPlaintext]; a value for a credential the request
 // did not ask for [ErrNotRequested]; and a requested credential without a value
-// [ErrMissing]. A digest outside its form or a request outside its forms is
-// [ErrRequest], before pt is read. It does not check the rule for a value set in a
-// header, no control character other than tab and no leading or trailing space or tab:
-// Plaintext is not given which values are set in a header, so that check is the
-// caller's. It returns the values by credential; on an error it has cleared every value
-// it read. The caller clears pt.
+// [ErrMissing]. A plaintext with session values is [ErrNotRequested]: this request asks
+// for none. A digest outside its form or a request outside its forms is [ErrRequest],
+// before pt is read. It does not check the rule for a value set in a header, no control
+// character other than tab and no leading or trailing space or tab: Plaintext is not
+// given which values are set in a header, so that check is the caller's. It returns the
+// values by credential; on an error it has cleared every value it read. The caller
+// clears pt.
 func Plaintext(pt []byte, digest string, requested []string) (Values, error) {
-	if !digestShape.MatchString(digest) || len(requested) < 1 || len(requested) > MaxCredentials {
-		return Values{}, refuse(ErrRequest, "the digest is outside its form, or the request lists %d credentials and not 1 to %d", len(requested), MaxCredentials)
+	if len(requested) < 1 {
+		return Values{}, refuse(ErrRequest, "the request lists 0 credentials and not 1 to %d", MaxCredentials)
 	}
-	for i, name := range requested {
-		if !nameShape.MatchString(name) || slices.Contains(requested[:i], name) {
-			return Values{}, refuse(ErrRequest, "the credential %s is outside the grammar or listed twice", accesskey.ShownName(name, true))
-		}
+	return PlaintextSession(pt, digest, requested, nil)
+}
+
+// PlaintextSession is [Plaintext] for a request of credentials and session secrets:
+// requested are 0 to [MaxCredentials] credentials and session 0 to [MaxSessionSecrets]
+// session secrets, each a variable name, 1 name at least between the two lists. The
+// plaintext's session secrets and session values are checked against session as its
+// credentials and values are against requested, with the same errors. It returns the
+// values by credential and the session values by name ([Values.Session]).
+func PlaintextSession(pt []byte, digest string, requested, session []string) (Values, error) {
+	if err := checkNames(requested, session); err != nil {
+		return Values{}, err
 	}
-	got, credentials, names, values, metas, err := readPlaintext(pt)
+	if !digestShape.MatchString(digest) {
+		return Values{}, refuse(ErrRequest, "the digest is outside its form")
+	}
+	p, err := readPlaintext(pt)
 	if err != nil {
 		return Values{}, err
 	}
 	fail := func(err error) (Values, error) {
-		clearAll(values)
+		p.clear()
 		return Values{}, err
 	}
-	for i, name := range names {
-		if slices.Contains(names[:i], name) {
-			return fail(refuse(ErrTwice, "the credential %s", accesskey.ShownName(name, true)))
-		}
+	if p.digest != digest {
+		return fail(refuse(ErrDigest, "the plaintext is for %s, and the run configuration is %s", p.digest, digest))
 	}
-	if got != digest {
-		return fail(refuse(ErrDigest, "the plaintext is for %s, and the run configuration is %s", got, digest))
+	if err := against(p.credentials, p.names, requested, "credential", true); err != nil {
+		return fail(err)
 	}
-	want := slices.Sorted(slices.Values(requested))
-	if !slices.Equal(slices.Sorted(slices.Values(credentials)), want) {
-		return fail(refuse(ErrCredentials, "the plaintext lists %s, and the request %s", shownNames(credentials), shownNames(want)))
+	if err := against(p.sessionSecrets, p.sessNames, session, "session secret", false); err != nil {
+		return fail(err)
 	}
-	if !slices.IsSorted(credentials) || !slices.IsSorted(names) {
-		return fail(refuse(ErrPlaintext, "the credentials or the values are not sorted by name"))
+	s := &store{values: make(map[string][]byte, len(p.names)), metas: make(map[string]meta, len(p.names)), session: make(map[string][]byte, len(p.sessNames))}
+	for i, name := range p.names {
+		s.values[name], s.metas[name] = p.values[i], p.metas[i]
 	}
-	for _, name := range names {
-		if !slices.Contains(want, name) {
-			return fail(refuse(ErrNotRequested, "the credential %s", accesskey.ShownName(name, true)))
-		}
-	}
-	for _, name := range want {
-		if !slices.Contains(names, name) {
-			return fail(refuse(ErrMissing, "the credential %s", accesskey.ShownName(name, true)))
-		}
-	}
-	s := &store{values: make(map[string][]byte, len(names)), metas: make(map[string]meta, len(names))}
-	for i, name := range names {
-		s.values[name], s.metas[name] = values[i], metas[i]
+	for i, name := range p.sessNames {
+		s.session[name] = p.sessValues[i]
 	}
 	return Values{m: func() *store { return s }}, nil
 }
 
-// shownNames is a list of credential names as an error prints it.
-func shownNames(names []string) string {
+// against checks a plaintext's list of names, listed, and the names of its values,
+// valued, against the names the request asked for, requested, for the kind of name
+// what: a name with two values is [ErrTwice]; any name when the request asks for none
+// [ErrNotRequested]; a list other than the set requested [ErrCredentials]; a list or values not sorted by name [ErrPlaintext]; a value for a
+// name not requested [ErrNotRequested]; and a requested name without a value
+// [ErrMissing]. An error shows each name quoted when quote is true.
+func against(listed, valued, requested []string, what string, quote bool) error {
+	shown := func(name string) string { return accesskey.ShownName(name, quote) }
+	for i, name := range valued {
+		if slices.Contains(valued[:i], name) {
+			return refuse(ErrTwice, "the %s %s", what, shown(name))
+		}
+	}
+	want := slices.Sorted(slices.Values(requested))
+	if len(want) == 0 {
+		// A request of none of this kind: any name of the kind is one not requested.
+		if extra := slices.Concat(valued, listed); len(extra) > 0 {
+			return refuse(ErrNotRequested, "the %s %s", what, shown(extra[0]))
+		}
+		return nil
+	}
+	if !slices.Equal(slices.Sorted(slices.Values(listed)), want) {
+		return refuse(ErrCredentials, "the plaintext lists %s, and the request %s", shownNames(listed, quote), shownNames(want, quote))
+	}
+	if !slices.IsSorted(listed) || !slices.IsSorted(valued) {
+		return refuse(ErrPlaintext, "the %ss or their values are not sorted by name", what)
+	}
+	for _, name := range valued {
+		if !slices.Contains(want, name) {
+			return refuse(ErrNotRequested, "the %s %s", what, shown(name))
+		}
+	}
+	for _, name := range want {
+		if !slices.Contains(valued, name) {
+			return refuse(ErrMissing, "the %s %s", what, shown(name))
+		}
+	}
+	return nil
+}
+
+// checkNames refuses, with [ErrRequest], a request whose credentials are not 0 to
+// [MaxCredentials] names in the grammar, each once, whose session secrets are not 0 to
+// [MaxSessionSecrets] variable names, each once, or that lists no name.
+func checkNames(requested, session []string) error {
+	if len(requested) > MaxCredentials || len(session) > MaxSessionSecrets || len(requested)+len(session) == 0 {
+		return refuse(ErrRequest, "it lists %d credentials and %d session secrets, and a request lists 0 to %d credentials and 0 to %d session secrets, 1 name at least", len(requested), len(session), MaxCredentials, MaxSessionSecrets)
+	}
+	for i, name := range requested {
+		if !nameShape.MatchString(name) || slices.Contains(requested[:i], name) {
+			return refuse(ErrRequest, "the credential %s is outside the grammar or listed twice", accesskey.ShownName(name, true))
+		}
+	}
+	for i, name := range session {
+		if !sessionShape.MatchString(name) || slices.Contains(session[:i], name) {
+			return refuse(ErrRequest, "the session secret %s is outside the grammar or listed twice", accesskey.ShownName(name, false))
+		}
+	}
+	return nil
+}
+
+// shownNames is a list of names as an error prints it, each quoted when quote is true.
+func shownNames(names []string, quote bool) string {
 	out := make([]string, len(names))
 	for i, n := range names {
-		out[i] = accesskey.ShownName(n, true)
+		out[i] = accesskey.ShownName(n, quote)
 	}
 	return strings.Join(out, ", ")
 }
