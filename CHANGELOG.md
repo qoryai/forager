@@ -474,6 +474,11 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Added
 
+- The Docker wall passes a value with a line break, such as a key or a certificate, to
+  the agent's container, After's, the setup container's commands and the app container.
+  Such values go to a second file, mode `0600`, beside the `--env-file`, bound read-only
+  at `/qory/env-lines`, and `wall.Nest` with `--env-lines` sets them before the command
+  starts. Such a value needs `NestArgs`. Before, the wall refused it.
 - `StepSpec.Env`: the values of `Run.SetupEnv` that a step's command gets, `NAME=value`.
   Before the step starts, `RunStep` refuses them as `Setup` refuses `SetupSpec.Env`, and
   also refuses an entry that is not `NAME=value`, a value with a line break, a value that

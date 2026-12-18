@@ -7758,6 +7758,17 @@ nested Docker, `DOCKER_CONFIG` the agent gets when neither sets one; without
 wall it is `session-env.json` in the run directory, the launch's environment, which
 the agent can change; the close removes it.
 
+**A value with a line break.** Behind `docker` a container's environment goes through
+an `--env-file`, one line per variable. A value with a line break goes to a second
+file instead, mode `0600`, in the same private directory, which the close removes. It
+is bound read-only at `/qory/env-lines` in the agent's container, After's, the setup
+container and the app container, and the helper's `nest` mode with `--env-lines`
+sets its values before the command, or each setup command, starts. No value is on a
+command line. The file holds each `NAME=value` with a NUL after it. Of a name set twice,
+the last value wins. Such a value needs the wall's `NestArgs` and a wall user that can
+read the file, Forager's user. The step container refuses such a value, and every
+container refuses a value with a NUL.
+
 **Forager's files.** A walled run, one without a server included, refuses a mount,
 or the workspace, that is, contains or lies inside one of Forager's files: no run,
 `mount_contains_forager_files`, with the mount and Forager's file as its names, in

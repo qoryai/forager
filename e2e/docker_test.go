@@ -52,6 +52,7 @@ func TestDockerConforms(t *testing.T) {
 	t.Run("a read-only file at /etc/codex/hooks.json stays as it is", codexHooksFileStays)
 	t.Run("the agent's user and group have names", agentUserHasNames)
 	t.Run("the session's environment file holds the image's and the launch's values", sessionEnvFile)
+	t.Run("a value with a line break reaches the agent and a setup command exactly", valueWithALineBreak)
 	t.Run("an enclosure closed and prepared again under its run id runs", preparedAgain)
 }
 
@@ -1043,6 +1044,54 @@ echo ---
 	}
 	if env["PATH"] != "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" || env["IMAGE_ONLY"] != "image" || env["BOTH"] != "launch" || parts[2] != "" {
 		t.Errorf("the agent printed %q; want the file with busybox's PATH, IMAGE_ONLY=image and BOTH=launch, and no line \"did write\"", out)
+	}
+}
+
+// valueWithALineBreak gives the agent's container and the setup container a value with
+// LF and CRLF, which no --env-file holds, beside a value of one line, and requires that
+// the agent and a setup command each print both exactly.
+func valueWithALineBreak(t *testing.T) {
+	command, helper := relayEngine(t)
+	w := &wall.Docker{Command: command, Helper: helper, RelayArgs: e2e.RelayArgs, NestArgs: e2e.NestArgs, HoldArgs: e2e.HoldArgs}
+	runID := fmt.Sprintf("walltest-lines-%d-%d", os.Getpid(), time.Now().UnixNano())
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	e, err := w.Prepare(ctx, wall.Request{RunID: runID, Image: busybox})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { e.Close(context.Background()) })
+	proxy, err := net.Listen("tcp", e.ProxyAddr())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { proxy.Close() })
+	const value = "-----BEGIN TEST-----\nnot-a-real-key\r\n-----END TEST-----\n"
+	env := []string{"PEM=" + value, "ONE=1"}
+	script := []string{"-c", `printf '%s\0' "$PEM" "$ONE"`}
+	want := value + "\x00" + "1\x00"
+	dir := t.TempDir()
+	l := wall.Launch{Command: "sh", Args: script, Dir: dir, Mounts: []wall.Mount{{Path: dir}}, Env: env, Proxy: proxy.Addr().String(), ProxyToken: relaySecret}
+	setup, ok := e.(interface {
+		StartSetup(context.Context, wall.Launch) error
+		ExecSetup(context.Context, string, []string, io.Writer, io.Writer) (int, error)
+	})
+	if !ok {
+		t.Fatal("the Docker enclosure has no setup container")
+	}
+	if err := setup.StartSetup(ctx, l); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr strings.Builder
+	if code, err := setup.ExecSetup(ctx, "", append([]string{"sh"}, script...), &stdout, &stderr); err != nil || code != 0 || stdout.String() != want {
+		t.Errorf("the setup command: %d, %v, printed %q, stderr %q; want %q", code, err, stdout.String(), stderr.String(), want)
+	}
+	agent, err := e.Wrap(ctx, l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out := (relayRun{agent: agent}).start(ctx, t)(); out != want {
+		t.Errorf("the agent printed %q; want %q", out, want)
 	}
 }
 
