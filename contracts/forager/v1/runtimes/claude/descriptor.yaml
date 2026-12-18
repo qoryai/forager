@@ -361,7 +361,7 @@ rules:
     data:
       session_id: session_id
       agent_id: agent_id
-      agent_type: agent_type
+      agent_type: subagent_type
       role: message.role
       message_id: message.id
       text: each.text
@@ -373,7 +373,7 @@ rules:
     data:
       session_id: session_id
       agent_id: agent_id
-      agent_type: agent_type
+      agent_type: subagent_type
       role: message.role
       message_id: message.id
       text: each.text
@@ -385,7 +385,7 @@ rules:
     data:
       session_id: session_id
       agent_id: agent_id
-      agent_type: agent_type
+      agent_type: subagent_type
       role: message.role
       message_id: message.id
       text: each.thinking

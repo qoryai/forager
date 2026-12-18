@@ -215,6 +215,16 @@ func fakeRuntime() int {
 			if lines := os.Getenv("FAKE_LINES"); lines != "" {
 				fmt.Println(lines)
 			}
+			// FAKE_LINES_FILE is a file of lines to print after them, for lines too long
+			// for a variable.
+			if path := os.Getenv("FAKE_LINES_FILE"); path != "" {
+				b, err := os.ReadFile(path)
+				if err != nil {
+					fmt.Fprintln(os.Stderr, err)
+					return 96
+				}
+				fmt.Println(string(b))
+			}
 		}
 	}
 	// FAKE_SOCKET is records to send on the socket before the result, one JSON object

@@ -1141,7 +1141,8 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 	// parent_agent_id on a subagent's start, which it may keep back for a while, and
 	// writes every event of the session's runtime in order. Each event is masked first,
 	// then cut and given its summary (shapedRecord), so a cut never splits a secret
-	// before the masker sees it whole.
+	// before the masker sees it whole. An event that fails its schema is not written
+	// (sendable).
 	summaries, _ := rt.(runtimes.Summaries)
 	// tr sends the runtime's transcript, for a runtime with resume; nil otherwise.
 	var tr *transcript
@@ -1176,7 +1177,10 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 			}
 		}
 		masked := maskedRecord(texts{secrets: masker, harness: hidden}, e.Data)
-		r.write(e.Type, withSession(neutralRecord(e.Type, shapedRecord(e.Type, masked, summaries), neutralText), n))
+		data := withSession(neutralRecord(e.Type, shapedRecord(e.Type, masked, summaries), neutralText), n)
+		if sendable(e.Type, data) {
+			r.write(e.Type, data)
+		}
 	}, parents.Real)
 	// A record of the measure source is the enclosure's peak memory and CPU time, which
 	// the helper's exec sends as the runtime exits. Only the launch reaches this socket:

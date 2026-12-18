@@ -159,6 +159,45 @@ func ofTypes(evs []map[string]any, among []string) []string {
 	return out
 }
 
+// TestOneRuntimeEventDoesNotEndARun pins that a real gateway takes every batch of a run
+// whose runtime prints a denial with a message of 3 MiB, over the gateway's 2 MiB
+// batch, and a denial of a tool_use with no name: the first denial's message is cut at
+// 64 KiB, and the second denial, which has no tool, is not sent. The run succeeds.
+func TestOneRuntimeEventDoesNotEndARun(t *testing.T) {
+	denial := func(id, content string) string {
+		return `{"type":"user","session_id":"fake","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"` + id + `","content":"` + content + `","is_error":true}]},"tool_result_meta":[{"id":"` + id + `","permission_decision":{"decision":"reject","source":"config"}}]}`
+	}
+	lines := strings.Join([]string{
+		`{"type":"assistant","session_id":"fake","message":{"id":"msg_1","role":"assistant","content":[{"type":"tool_use","id":"toolu_L","name":"Bash","input":{"command":"ls"}},{"type":"tool_use","id":"toolu_N","input":{"command":"ls"}}]}}`,
+		denial("toolu_L", strings.Repeat("a", 3<<20)),
+		denial("toolu_N", "Denied by a rule"),
+	}, "\n")
+	file := filepath.Join(t.TempDir(), "lines")
+	if err := os.WriteFile(file, []byte(lines), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sp := spec(t, "FAKE_LINES_FILE="+file, "FAKE_EXIT=0")
+	rg := startGateway(t, &sp, gateway.Config{Version: "test", Heartbeat: time.Second})
+	res, closed, err := runWithSettingsEnvClosed(t, sp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := rg.close(t); d != (gateway.Delivery{}) {
+		t.Errorf("delivery %+v", d)
+	}
+	if res.State != "succeeded" || res.RunClosed || closed.Undelivered != 0 {
+		t.Errorf("result %+v, undelivered %d", res, closed.Undelivered)
+	}
+	denied := ofType(record(t, res), "dev.qory.runtime.tool_denied")
+	if len(denied) != 1 {
+		t.Fatalf("the gateway's record has %d tool_denied, want the one with a tool", len(denied))
+	}
+	d := data(denied[0])
+	if msg, _ := d["message"].(string); d["tool"] != "Bash" || d["tool_use_id"] != "toolu_L" || len(msg) != 64<<10 {
+		t.Errorf("tool_denied %v, a message of %d bytes", d["tool_use_id"], len(msg))
+	}
+}
+
 // TestARealGatewayAcceptsLabelsWithAMaskedValue pins run.started's labels in a run
 // whose masker has a value, as qory adds an --env value, inside a label's value, and a
 // label value with a key in the shape of a GitHub token: the labels stay as the gateway

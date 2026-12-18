@@ -2383,15 +2383,19 @@ the record, as every `dev.qory.run.log` and `dev.qory.run.resized` of a session 
 `session` is optional in each of their schemas: a record that Forager wrote before
 `session` was added has none and validates.
 
-Every runtime event may contain `agent_id` when it happened inside a subagent, and
-every one but `dev.qory.runtime.tool_result` `agent_type` too; absent means the main
+Every runtime event may contain `agent_id` when it happened inside a subagent, and every
+one but `dev.qory.runtime.tool_result` `agent_type` too; absent means the main
 conversation. `dev.qory.runtime.result` contains neither. The schema of each type, under
-`events/`, defines which fields are required and what each contains. Values are copied
-from the runtime unchanged: `input`, `response` and `content` have the tool's shape,
-`error` and a denial's `message` are display text, and the enumerations in `source`,
-`reason`, `kind`, `outcome` are the runtime's words. Four members are the session's to
-set, and the descriptor schema refuses a rule that maps one: `session`, `line`,
-`truncated` and `summary` (below).
+`events/`, defines which fields are required and what each contains. The session drops
+an event that its type's schema refuses, such as a `dev.qory.runtime.tool_denied` with
+no `tool`, from a tool call with no name: the gateway would refuse the batch and end the
+run. The event is in neither the run's record nor the gateway's batch. For an event read
+from standard output, `dev.qory.run.log` still has the line. Values are copied from the
+runtime unchanged, but for the cuts below: `input`, `response` and `content` have the
+tool's shape, `error` and a denial's `message` are display text, and the enumerations in
+`source`, `reason`, `kind`, `outcome` are the runtime's words. Four members are the
+session's to set, and the descriptor schema refuses a rule that maps one: `session`,
+`line`, `truncated` and `summary` (below).
 
 **A result's tokens.** `dev.qory.runtime.result` contains `usage`, the tokens of the
 runtime's launch so far, subagents included: `input`, the input tokens neither read
@@ -2560,15 +2564,19 @@ pipes prints JSON objects alone.
 
 **Cut text.** The session cuts `text` of `dev.qory.runtime.text` and a string `content`
 of `dev.qory.runtime.tool_result` to their first 65536 bytes (64 KiB) of UTF-8, at the
-end of the last whole character, and sets `truncated: true`. For an array `content`,
-it keeps the JSON encoding of `content`, as the event contains it, at 65536 bytes or
-less: it keeps the array's elements in order while the encoding fits; it cuts the first
-element that does not fit, a string or the `text` of a block, at a character boundary
-to the longest that fits, and leaves out the elements after it; an element of another
-shape that does not fit is left out with the elements after it. An event the session
-did not cut has no `truncated`. The session masks every string of a runtime event,
-`text`, `content` and `summary` included, before it cuts one. `dev.qory.run.log` keeps
-every byte.
+end of the last whole character, and sets `truncated: true`. For an array `content`, it
+keeps the JSON encoding of `content`, as the event contains it, at 65536 bytes or less:
+it keeps the array's elements in order while the encoding fits; it cuts the first
+element that does not fit, a string or the `text` of a block, at a character boundary to
+the longest that fits, and leaves out the elements after it; an element of another shape
+that does not fit is left out with the elements after it. The session cuts every other
+string of a runtime event's data, at any depth of its objects and arrays, at 65536 bytes
+in the same way: a denial's `message`, a failure's `error` and the strings of `response`
+and `input`, for example. `result` of `dev.qory.runtime.result` stays whole: Qory Apiary
+reads an Explore run's JSON document of up to 128 KiB from it. Only `text` and `content`
+get `truncated`. An event the session did not cut has no `truncated`. The session masks
+every string of a runtime event, `text`, `content` and `summary` included, before it
+cuts one. `dev.qory.run.log` keeps every byte.
 
 **A tool's summary.** `dev.qory.runtime.tool_started`, `dev.qory.runtime.tool_finished`
 and `dev.qory.runtime.tool_failed` contain `summary` when the descriptor's

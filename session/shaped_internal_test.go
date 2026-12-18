@@ -144,3 +144,79 @@ func TestTheCutComesAfterTheMask(t *testing.T) {
 		t.Errorf("text %q…, truncated %v", got["text"].(string)[maxCut-20:], got["truncated"])
 	}
 }
+
+// TestEveryLongStringIsCutAt64KiB pins the cut of the other members: a denial's
+// message, a failure's error and a string at any depth of a tool's response are cut at
+// 65536 bytes with no truncated, which marks a cut text or content only, and the event
+// still passes its schema; a short string stays as it is.
+func TestEveryLongStringIsCutAt64KiB(t *testing.T) {
+	long := strings.Repeat("a", maxCut+1)
+	cases := []struct {
+		typ  string
+		data map[string]any
+		get  func(map[string]any) any
+	}{
+		{"dev.qory.runtime.tool_denied", map[string]any{"session_id": "s", "tool": "Bash", "tool_use_id": "t", "message": long},
+			func(d map[string]any) any { return d["message"] }},
+		{typeToolFailed, map[string]any{"session_id": "s", "tool": "Bash", "tool_use_id": "t", "input": map[string]any{"command": "ls"}, "error": long},
+			func(d map[string]any) any { return d["error"] }},
+		{typeToolFinished, map[string]any{"session_id": "s", "tool": "Bash", "tool_use_id": "t", "input": map[string]any{"command": "ls"}, "response": map[string]any{"stdout": []any{long}, "stderr": "none"}},
+			func(d map[string]any) any { return d["response"].(map[string]any)["stdout"].([]any)[0] }},
+	}
+	for _, c := range cases {
+		got := shapedRecord(c.typ, c.data, nil)
+		if s, _ := c.get(got).(string); len(s) != maxCut || got["truncated"] != nil || !sendable(c.typ, withSession(got, 1)) {
+			t.Errorf("%s: %d bytes, truncated %v, sendable %v", c.typ, len(s), got["truncated"], sendable(c.typ, withSession(got, 1)))
+		}
+		if len(c.get(c.data).(string)) != maxCut+1 {
+			t.Errorf("%s: the runtime's data was changed", c.typ)
+		}
+	}
+	if got := shapedRecord(typeToolFinished, map[string]any{"response": map[string]any{"stderr": "none"}}, nil); got["response"].(map[string]any)["stderr"] != "none" {
+		t.Errorf("a short string: %v", got)
+	}
+	if got := shapedRecord(typeText, map[string]any{"text": "a", "kind": "text", "message_id": long}, nil); got["truncated"] != nil || len(got["message_id"].(string)) != maxCut {
+		t.Errorf("a long member of text other than text: truncated %v", got["truncated"])
+	}
+}
+
+// TestAResultOver64KiBIsSentWhole pins the one string the session does not cut: result
+// of dev.qory.runtime.result, from which Qory Apiary reads an Explore run's JSON
+// document of up to 128 KiB. A result of 80 KiB is sent whole, with no truncated.
+func TestAResultOver64KiBIsSentWhole(t *testing.T) {
+	result := `{"proposal":"` + strings.Repeat("a", 80<<10) + `"}`
+	got := shapedRecord(typeResult, map[string]any{"session_id": "s", "outcome": "success", "is_error": false, "result": result}, nil)
+	if got["result"] != result || got["truncated"] != nil || !sendable(typeResult, withSession(got, 1)) {
+		t.Errorf("a result of %d bytes: %d bytes, truncated %v, sendable %v", len(result), len(got["result"].(string)), got["truncated"], sendable(typeResult, withSession(got, 1)))
+	}
+}
+
+// TestAnEventThatFailsItsSchemaIsNotSendable pins the check before the session sends a
+// runtime event: a denial with a tool is sendable, one with no tool or a tool that is
+// not a string is not, and an event of a type with no schema is.
+func TestAnEventThatFailsItsSchemaIsNotSendable(t *testing.T) {
+	denied := func(tool any) map[string]any {
+		d := map[string]any{"session_id": "s", "session": 1, "tool_use_id": "t", "message": "Denied by a rule", "line": 4}
+		if tool != nil {
+			d["tool"] = tool
+		}
+		return d
+	}
+	cases := []struct {
+		name string
+		typ  string
+		data map[string]any
+		want bool
+	}{
+		{"a tool", "dev.qory.runtime.tool_denied", denied("Bash"), true},
+		{"no tool", "dev.qory.runtime.tool_denied", denied(nil), false},
+		{"a tool that is no string", "dev.qory.runtime.tool_denied", denied(5), false},
+		{"an empty tool", "dev.qory.runtime.tool_denied", denied(""), false},
+		{"a type with no schema", "dev.qory.runtime.example", map[string]any{}, true},
+	}
+	for _, c := range cases {
+		if got := sendable(c.typ, c.data); got != c.want {
+			t.Errorf("%s: sendable %v, want %v", c.name, got, c.want)
+		}
+	}
+}

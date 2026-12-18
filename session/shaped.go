@@ -1,11 +1,18 @@
 package session
 
 import (
+	"bytes"
 	"encoding/json"
 	"maps"
+	"slices"
 	"sort"
+	"strings"
+	"sync"
 	"unicode/utf8"
 
+	"github.com/santhosh-tekuri/jsonschema/v6"
+
+	"github.com/qoryai/forager/contracts"
 	"github.com/qoryai/forager/session/runtimes"
 )
 
@@ -19,6 +26,7 @@ const (
 // The runtime event types and members shapedRecord reads and writes.
 const (
 	typeText         = "dev.qory.runtime.text"
+	typeResult       = "dev.qory.runtime.result"
 	typeToolResult   = "dev.qory.runtime.tool_result"
 	typeToolStarted  = "dev.qory.runtime.tool_started"
 	typeToolFinished = "dev.qory.runtime.tool_finished"
@@ -29,12 +37,15 @@ const (
 
 // shapedRecord is data of an event of type typ, already masked, with the members the
 // session sets: text of dev.qory.runtime.text and content of
-// dev.qory.runtime.tool_result cut at maxCut with truncated: true when they are longer;
-// and summary of dev.qory.runtime.tool_started, tool_finished and tool_failed, the
-// member of input that sum selects for the event's tool, cut at maxSummary. A truncated
-// or a summary that the runtime's Map returned is left out. sum is nil for a runtime
-// with no summaries. The session cuts after masking, so a cut never splits a secret
-// before the masker sees it whole.
+// dev.qory.runtime.tool_result cut at maxCut; summary of dev.qory.runtime.tool_started,
+// tool_finished and tool_failed, the member of input that sum selects for the event's
+// tool, cut at maxSummary; and every other string in data, at any depth, cut at maxCut
+// too, but for result of dev.qory.runtime.result, which stays whole: Qory Apiary reads
+// an Explore run's JSON document of up to 128 KiB from it. The event has truncated:
+// true when text or content was cut. A truncated or a summary that the runtime's Map
+// returned is left out. sum
+// is nil for a runtime with no summaries. The session cuts after masking, so a cut
+// never splits a secret before the masker sees it whole.
 func shapedRecord(typ string, data map[string]any, sum runtimes.Summaries) map[string]any {
 	out := maps.Clone(data)
 	if out == nil {
@@ -64,10 +75,102 @@ func shapedRecord(typ string, data map[string]any, sum runtimes.Summaries) map[s
 			}
 		}
 	}
+	// shortcut: each string is cut, but an event with many long strings can still be
+	// over the gateway's 2 MiB batch; bound the whole event if a real run sends one.
+	for k, v := range out {
+		if typ == typeResult && k == "result" {
+			continue
+		}
+		if c, ok := cutStrings(v); ok {
+			out[k] = c
+		}
+	}
 	if cut {
 		out[fieldTruncated] = true
 	}
 	return out
+}
+
+// cutStrings is v with each string in it, at any depth of its objects and arrays, cut
+// at maxCut as cutString cuts it, and whether one was cut. v is not changed.
+func cutStrings(v any) (any, bool) {
+	switch x := v.(type) {
+	case string:
+		return cutString(x, maxCut)
+	case map[string]any:
+		var out map[string]any
+		for k, e := range x {
+			if c, ok := cutStrings(e); ok {
+				if out == nil {
+					out = maps.Clone(x)
+				}
+				out[k] = c
+			}
+		}
+		if out == nil {
+			return x, false
+		}
+		return out, true
+	case []any:
+		var out []any
+		for i, e := range x {
+			if c, ok := cutStrings(e); ok {
+				if out == nil {
+					out = slices.Clone(x)
+				}
+				out[i] = c
+			}
+		}
+		if out == nil {
+			return x, false
+		}
+		return out, true
+	}
+	return v, false
+}
+
+// sendable reports whether data passes its type's schema under events/. The gateway
+// makes the same check of each event of a batch. If one event fails, it refuses the
+// batch and ends the run, so the session drops that event, as the mapper drops an event
+// that lacks a from_started field. A tool_use with no name, for example, gives a
+// dev.qory.runtime.tool_denied with no tool. For an event read from standard output,
+// dev.qory.run.log still has the line. An event of a type with no schema there is
+// sendable.
+func sendable(typ string, data map[string]any) bool {
+	s := eventSchema(typ)
+	if s == nil {
+		return true
+	}
+	b, err := json.Marshal(data)
+	if err != nil {
+		return false
+	}
+	doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(b))
+	return err == nil && s.Validate(doc) == nil
+}
+
+// eventSchemas is the compiled schema of each event type's data that eventSchema
+// looked up, nil for a type with no schema.
+var eventSchemas = struct {
+	sync.Mutex
+	compiler func() (*jsonschema.Compiler, error)
+	byType   map[string]*jsonschema.Schema
+}{compiler: sync.OnceValues(contracts.Compiler), byType: map[string]*jsonschema.Schema{}}
+
+// eventSchema is the schema of the data of an event of type typ, the contract's
+// events/<typ without dev.qory.>.schema.json, or nil when the contract has none.
+func eventSchema(typ string) *jsonschema.Schema {
+	eventSchemas.Lock()
+	defer eventSchemas.Unlock()
+	if s, ok := eventSchemas.byType[typ]; ok {
+		return s
+	}
+	var s *jsonschema.Schema
+	if c, err := eventSchemas.compiler(); err == nil && strings.HasPrefix(typ, "dev.qory.") {
+		s, _ = c.Compile(contracts.Base + "/events/" + strings.TrimPrefix(typ, "dev.qory.") + ".schema.json")
+	}
+	eventSchemas.byType[typ] = s
+	return s
 }
 
 // cutString is s cut to its first n bytes at the end of the last whole character, and
