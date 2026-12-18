@@ -1852,7 +1852,7 @@ does. The values are fixed when the run starts: a reload whose `session_secrets`
 keeps the start's. The agent's and the setup container get each value under its name,
 with no `AGENT_` rule, and the build session's container gets none (§Variables). The
 run's masker replaces each value of 8 characters or more. Each of these is
-`run_configuration_invalid`, its fix first and the name on a second line: a name that
+`run_configuration_invalid`, its fix first and the reason on a second line: a name that
 is also a variable, `List SIGNING_KEY once, as a variable or as a session secret.`; a
 name that is a placeholder of a credential of the run configuration, or one of the
 built-in deny list, forge tokens and model keys included, `Give the session secret
