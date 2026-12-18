@@ -31,8 +31,9 @@ const Secret = "***"
 const (
 	// MaxSecrets is how many different values AddSecret adds to one masker.
 	MaxSecrets = 1024
-	// MaxSecretSize is how many bytes one value of AddSecret may have.
-	MaxSecretSize = 4096
+	// MaxSecretSize is how many bytes one value of AddSecret may have: the largest
+	// sealed value, sealed.MaxValueBytes.
+	MaxSecretSize = 16384
 )
 
 // Masker replaces each find with its put: a value, in each form the value is looked
@@ -71,7 +72,7 @@ func New() *Masker {
 
 // NewWith is [New] with shapes in place of [Shapes]: pass the list [Merge] returns,
 // the default shapes and a deployment's. NewWith panics on a list that Merge would not
-// return, such as one with a Max above MaxSecretSize, which would make a writer keep
+// return, such as one with a Max above MaxShapeSize, which would make a writer keep
 // back that many bytes; it does not require the default shapes.
 func NewWith(shapes []Shape) *Masker {
 	if err := check(shapes, 0); err != nil {

@@ -94,7 +94,7 @@ type StepSpec struct {
 	// NAME=value. Before the step starts, RunStep refuses it as Setup refuses
 	// SetupSpec.Env, and also refuses an entry that is not NAME=value, a value with a
 	// line break, a value that is not UTF-8 text, and a value it cannot mask: one of more
-	// than 4096 bytes, or one past mask.MaxSecrets values in the run's masker. RunStep
+	// than mask.MaxSecretSize bytes, 16384, or one past mask.MaxSecrets values in the run's masker. RunStep
 	// masks every value that is not empty in the step's lines, Output, failure lines and
 	// error, together with the run's secrets, so a value that contains one is masked
 	// whole, and before a hidden harness's text. It does not mask the files that the step
