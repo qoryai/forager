@@ -320,8 +320,8 @@ func TestPlaintextRefusesMetaOutsideTheSchema(t *testing.T) {
 	}
 	for _, name := range []string{"sealed-plaintext-expires-at-not-a-time.json", "sealed-plaintext-apply-with-token.json", "sealed-plaintext-apply-pattern-host.json"} {
 		pt := read(t, "fixtures/invalid/"+name)
-		if _, _, _, values, _, err := readPlaintext(pt); !only(err, ErrPlaintext) {
-			clearAll(values)
+		if p, err := readPlaintext(pt); !only(err, ErrPlaintext) {
+			p.clear()
 			t.Errorf("%s: %v; want ErrPlaintext", name, err)
 		}
 	}
@@ -642,6 +642,163 @@ func TestSealThenOpen(t *testing.T) {
 	}
 }
 
+// TestSealThenOpenSessionValues pins session values through Seal and OpenSession: a
+// sealing of session values alone, and one beside a credential, each value of 16384
+// bytes with CR and LF or of escaped bytes, open to the same bytes by name, in one
+// buffer; Clear overwrites them; and the sealing's refusals: a session value with an
+// expiry or an apply, a name outside the grammar or twice, an empty value, a NUL and
+// 16385 bytes.
+func TestSealThenOpenSessionValues(t *testing.T) {
+	key, err := accesskey.Generate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer, err := accesskey.Generate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, runID, digest := "ak_0123456789abcdef", "01928f4e-7c3a-7d2e-9b1a-3f5e6d7c8b9a", "sha256="+strings.Repeat("ab", 32)
+	pin := accesskey.Pin{{Alg: "ed25519", PublicKey: signer.PublicKey().String()}}
+	now := time.Unix(1800000000, 0)
+	pem := []byte("-----BEGIN PRIVATE KEY-----\r\n" + strings.Repeat("A", MaxValueBytes-55) + "\n-----END PRIVATE KEY-----")
+	if len(pem) != MaxValueBytes {
+		t.Fatalf("the key has %d bytes", len(pem))
+	}
+	control := bytes.Repeat([]byte{0x01}, MaxValueBytes)
+	for name, c := range map[string]struct {
+		credentials []string
+		values      []Value
+	}{
+		"session values alone": {nil, nil},
+		"beside a credential":  {[]string{"forge"}, []Value{NewValue("forge", []byte("generated-forge-value"))}},
+	} {
+		session := []Value{NewValue("SIGNING_KEY", pem), NewValue("db_password", control)}
+		s := Sealing{AccessKeyID: id, PublicKey: key.PublicKey(), RunID: runID, RunConfiguration: digest,
+			Credentials: c.credentials, Values: c.values, SessionValues: session, Exp: Expiry(now)}
+		pt, err := s.Plaintext()
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		if want := plaintextSize(digest, c.credentials, c.values, make([][]byte, len(c.values)), []Value{session[1], session[0]}); cap(pt) != want {
+			t.Errorf("%s: the plaintext has a buffer of %d; want %d, allocated once", name, cap(pt), want)
+		}
+		if c.credentials == nil && bytes.Contains(pt, []byte(`"credentials"`)) {
+			t.Errorf("%s: the plaintext lists credentials", name)
+		}
+		answer, err := Seal(s, signer)
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		v, err := OpenSession(answer, AccessKey{ID: id, Key: key}, pin, runID, digest, c.credentials, []string{"db_password", "SIGNING_KEY"}, now)
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		for _, want := range session {
+			if b, ok := v.Session(want.Credential); !ok || !bytes.Equal(b, want.bytes()) {
+				t.Errorf("%s: the session value of %s did not round-trip", name, want.Credential)
+			}
+		}
+		if got := v.SessionSecrets(); !slices.Equal(got, []string{"SIGNING_KEY", "db_password"}) {
+			t.Errorf("%s: session secrets %q", name, got)
+		}
+		if _, ok := v.Value("SIGNING_KEY"); ok {
+			t.Errorf("%s: a session value is a credential's", name)
+		}
+		if got, want := v.String(), fmt.Sprintf("%d sealed values", 2+len(c.credentials)); got != want {
+			t.Errorf("%s: String %q, want %q", name, got, want)
+		}
+		held, _ := v.Session("SIGNING_KEY")
+		v.Clear()
+		if _, ok := v.Session("SIGNING_KEY"); ok || !bytes.Equal(held, make([]byte, len(held))) {
+			t.Errorf("%s: after Clear the session value is kept or its bytes are not zero", name)
+		}
+	}
+	s := Sealing{AccessKeyID: id, PublicKey: key.PublicKey(), RunID: runID, RunConfiguration: digest, Exp: Expiry(now),
+		SessionValues: []Value{NewValue("SIGNING_KEY", pem)}}
+	expiring := NewValue("SIGNING_KEY", pem)
+	expiring.ExpiresAt = now
+	applied := NewValue("SIGNING_KEY", pem)
+	applied.Apply = []Apply{{Hosts: []string{"git.example"}, Scheme: "bearer"}}
+	for name, bad := range map[string]struct {
+		session []Value
+		want    error
+	}{
+		"none":          {nil, ErrRequest},
+		"an expiry":     {[]Value{expiring}, ErrRequest},
+		"an apply":      {[]Value{applied}, ErrRequest},
+		"a name 1X":     {[]Value{NewValue("1X", pem)}, ErrRequest},
+		"a name twice":  {[]Value{NewValue("X", pem), NewValue("X", pem)}, ErrRequest},
+		"an empty one":  {[]Value{NewValue("X", nil)}, ErrValue},
+		"a NUL":         {[]Value{NewValue("X", []byte("a\x00b"))}, ErrValue},
+		"16385 bytes":   {[]Value{NewValue("X", append(bytes.Clone(pem), 'x'))}, ErrValue},
+		"invalid UTF-8": {[]Value{NewValue("X", []byte("a\xffb"))}, ErrValue},
+	} {
+		c := s
+		c.SessionValues = bad.session
+		if _, err := Seal(c, signer); !errors.Is(err, bad.want) {
+			t.Errorf("%s: %v; want %v", name, err, bad.want)
+		}
+	}
+}
+
+// TestPlaintextSessionRefusals pins what PlaintextSession refuses of session values,
+// each with its error and with no value in the error: other session secrets, a value
+// twice, not requested, missing, unsorted, a list without its values, a name outside
+// the grammar, a NUL, 16385 bytes, a request of none at all, and of 129; and Plaintext
+// refuses a plaintext with a session value its request did not ask for.
+func TestPlaintextSessionRefusals(t *testing.T) {
+	const marker = "marker-value-no-error-quotes"
+	d := "sha256=" + strings.Repeat("0", 64)
+	doc := func(secrets, values string) []byte {
+		return []byte(`{"version":1,"run_configuration":"` + d + `","session_secrets":` + secrets + `,"session_values":` + values + `}`)
+	}
+	val := func(n string) string { return `{"session_secret":"` + n + `","value":"` + marker + `\r\n"}` }
+	for name, tc := range map[string]struct {
+		pt   []byte
+		want error
+	}{
+		"other session secrets": {doc(`["A","C"]`, `[`+val("A")+`,`+val("C")+`]`), ErrCredentials},
+		"a value twice":         {doc(`["A","b"]`, `[`+val("A")+`,`+val("A")+`,`+val("b")+`]`), ErrTwice},
+		"not requested":         {doc(`["A","b"]`, `[`+val("A")+`,`+val("b")+`,`+val("c")+`]`), ErrNotRequested},
+		"missing":               {doc(`["A","b"]`, `[`+val("A")+`]`), ErrMissing},
+		"unsorted":              {doc(`["b","A"]`, `[`+val("A")+`,`+val("b")+`]`), ErrPlaintext},
+		"no values":             {[]byte(`{"version":1,"run_configuration":"` + d + `","session_secrets":["A","b"]}`), ErrPlaintext},
+		"no list":               {[]byte(`{"version":1,"run_configuration":"` + d + `","session_values":[` + val("A") + `]}`), ErrPlaintext},
+		"neither pair":          {[]byte(`{"version":1,"run_configuration":"` + d + `"}`), ErrPlaintext},
+		"a name with a dash":    {doc(`["A","b-c"]`, `[`+val("A")+`,`+val("b-c")+`]`), ErrPlaintext},
+		"a NUL":                 {doc(`["A","b"]`, `[`+val("A")+`,{"session_secret":"b","value":"`+marker+`\u0000"}]`), ErrValue},
+		"16385 bytes":           {doc(`["A","b"]`, `[`+val("A")+`,{"session_secret":"b","value":"`+marker+strings.Repeat("x", MaxValueBytes)+`"}]`), ErrValue},
+		"an expiry":             {doc(`["A","b"]`, `[`+val("A")+`,{"session_secret":"b","value":"x","expires_at":"2026-10-24T13:00:00Z"}]`), ErrPlaintext},
+	} {
+		v, err := PlaintextSession(tc.pt, d, nil, []string{"b", "A"})
+		if len(v.SessionSecrets()) != 0 || !only(err, tc.want) {
+			t.Errorf("%s: %d values, %v; want %v alone", name, len(v.SessionSecrets()), err, tc.want)
+		}
+		if err != nil && strings.Contains(err.Error(), marker) {
+			t.Errorf("%s: the error contains the value: %v", name, err)
+		}
+	}
+	v, err := PlaintextSession(doc(`["A","b"]`, `[`+val("A")+`,`+val("b")+`]`), d, nil, []string{"b", "A"})
+	if b, ok := v.Session("A"); err != nil || !ok || string(b) != marker+"\r\n" {
+		t.Errorf("a plaintext of session values: %q, %v", b, err)
+	}
+	v.Clear()
+	if _, err := PlaintextSession(doc(`["A"]`, `[`+val("A")+`]`), d, nil, nil); !only(err, ErrRequest) {
+		t.Errorf("a request of no name: %v; want ErrRequest alone", err)
+	}
+	many := make([]string, MaxSessionSecrets+1)
+	for i := range many {
+		many[i] = fmt.Sprintf("S%03d", i)
+	}
+	if _, err := PlaintextSession(doc(`["A"]`, `[`+val("A")+`]`), d, nil, many); !only(err, ErrRequest) {
+		t.Errorf("a request of 129: %v; want ErrRequest alone", err)
+	}
+	both := []byte(`{"version":1,"run_configuration":"` + d + `","credentials":["a"],"values":[{"credential":"a","value":"x"}],"session_secrets":["A"],"session_values":[` + val("A") + `]}`)
+	if _, err := Plaintext(both, d, []string{"a"}); !only(err, ErrNotRequested) {
+		t.Errorf("Plaintext of a session value not requested: %v; want ErrNotRequested alone", err)
+	}
+}
+
 // credentialNames returns n credential names in the grammar, sorted: cred-00, cred-01
 // and on.
 func credentialNames(n int) []string {
@@ -854,7 +1011,7 @@ func TestPlaintextIsBuiltInOneBuffer(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if want := plaintextSize(s.RunConfiguration, slices.Sorted(slices.Values(names)), sorted, metas); cap(pt) != want || len(pt) > want {
+		if want := plaintextSize(s.RunConfiguration, slices.Sorted(slices.Values(names)), sorted, metas, nil); cap(pt) != want || len(pt) > want {
 			t.Errorf("the plaintext of %d bytes has a buffer of %d; want %d, allocated once", len(pt), cap(pt), want)
 		}
 		got, err := Plaintext(pt, s.RunConfiguration, names)
@@ -1019,8 +1176,8 @@ func FuzzPlaintext(f *testing.F) {
 		f.Add(read(f, name))
 	}
 	f.Fuzz(func(t *testing.T, pt []byte) {
-		_, _, _, values, _, err := readPlaintext(pt)
-		clearAll(values)
+		p, err := readPlaintext(pt)
+		p.clear()
 		doc, derr := contracts.Decode("plaintext.json", pt)
 		schemaOK := derr == nil && schema.Validate(doc) == nil
 		if err == nil && !schemaOK {

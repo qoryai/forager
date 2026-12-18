@@ -155,6 +155,7 @@ type sealedRequest struct {
 	RunID            string   `json:"run_id"`
 	RunConfiguration string   `json:"run_configuration"`
 	Credentials      []string `json:"credentials"`
+	SessionSecrets   []string `json:"session_secrets"`
 	Timestamp        uint64   `json:"timestamp"`
 }
 
@@ -165,6 +166,11 @@ type sealedPlaintext struct {
 		Credential string `json:"credential"`
 		Value      string `json:"value"`
 	} `json:"values"`
+	SessionSecrets []string `json:"session_secrets"`
+	SessionValues  []struct {
+		SessionSecret string `json:"session_secret"`
+		Value         string `json:"value"`
+	} `json:"session_values"`
 }
 
 type sealedCase struct {
@@ -203,12 +209,13 @@ func TestSealedFixturesValidate(t *testing.T) {
 	s := compile(t, "run-configuration.schema.json", "secrets-request.schema.json", "secrets-answer.schema.json",
 		"sealed-plaintext.schema.json")
 	want := map[string]string{
-		"fixtures/sealed/run-configuration.json":       "run-configuration.schema.json",
-		"fixtures/sealed/secrets-request.json":         "secrets-request.schema.json",
-		"fixtures/sealed/secrets-answer.json":          "secrets-answer.schema.json",
-		"fixtures/sealed/sealed-plaintext.json":        "sealed-plaintext.schema.json",
-		"fixtures/sealed/plaintext-other-digest.json":  "sealed-plaintext.schema.json",
-		"fixtures/sealed/plaintext-not-requested.json": "sealed-plaintext.schema.json",
+		"fixtures/sealed/run-configuration.json":               "run-configuration.schema.json",
+		"fixtures/sealed/secrets-request.json":                 "secrets-request.schema.json",
+		"fixtures/sealed/secrets-answer.json":                  "secrets-answer.schema.json",
+		"fixtures/sealed/sealed-plaintext.json":                "sealed-plaintext.schema.json",
+		"fixtures/sealed/plaintext-other-digest.json":          "sealed-plaintext.schema.json",
+		"fixtures/sealed/plaintext-not-requested.json":         "sealed-plaintext.schema.json",
+		"fixtures/sealed/plaintext-session-not-requested.json": "sealed-plaintext.schema.json",
 	}
 	for _, f := range files(t, "fixtures/sealed") {
 		if _, ok := want[f]; !ok && f != "fixtures/sealed/vectors.json" {
@@ -374,8 +381,8 @@ func TestSealedFixture(t *testing.T) {
 // returns the name of the first one that refuses it, or "" when none does: suite,
 // signature, run_id, run_configuration, expired (exp more than 300 seconds past),
 // ahead (exp more than 900 seconds ahead), open (with info and aad built from the
-// caller's values), values (the plaintext's credentials and values against the
-// request).
+// caller's values), values (the plaintext's credentials and values, and its session
+// secrets and session values, against the request).
 func refusedAt(t *testing.T, f sealedFixture, e sealedEnvelope, now uint64) string {
 	t.Helper()
 	enc, ct := b64(t, e.Enc), b64(t, e.CT)
@@ -411,6 +418,14 @@ func refusedAt(t *testing.T, f sealedFixture, e sealedEnvelope, now uint64) stri
 		valued = append(valued, v.Credential)
 	}
 	if p.RunConfiguration != f.digest || !slices.Equal(p.Credentials, sorted) || !slices.Equal(valued, sorted) {
+		return "values"
+	}
+	sortedSession := slices.Sorted(slices.Values(f.request.SessionSecrets))
+	var sessionValued []string
+	for _, v := range p.SessionValues {
+		sessionValued = append(sessionValued, v.SessionSecret)
+	}
+	if !slices.Equal(p.SessionSecrets, sortedSession) || !slices.Equal(sessionValued, sortedSession) {
 		return "values"
 	}
 	return ""
