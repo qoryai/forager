@@ -174,20 +174,24 @@ func ByGateway(code string, names []string, format string, a ...any) *accesskey.
 
 // WallRequired is the gateway's link's code, and the link's alone, of a run without a
 // wall whose policy in force selects what needs one: a 403 from the gateway whose names
-// are tools and paths, each one the policy selects, or image=<name>. A credential needs
-// no wall. It is not one of [Decides] and never appears in an event: the session turns
+// are tools and paths, each one the policy selects, image=<name>, or session_secrets,
+// for a run configuration with session secrets. A credential needs no wall. It is not one of [Decides] and never appears in an event: the session turns
 // it back into the error it gives today, [NeedsWall].
 const WallRequired = "wall_required"
 
 // NeedsWall is a run without a wall whose policy selects what needs one, with the names
-// of [WallRequired]: tools and paths, each one the policy selects, and image=<name> for
-// an image it selects. Its Error starts with the fix for tools and paths, and is the
-// image's text, word for word as it has always been, for an image alone.
+// of [WallRequired]: tools and paths, each one the policy selects, image=<name> for an
+// image it selects, and session_secrets for a run configuration with session secrets.
+// Its Error starts with the fix for tools and paths, and for session secrets alone, and
+// is the image's text, word for word as it has always been, for an image alone.
 type NeedsWall struct {
 	Names []string
 }
 
 func (e *NeedsWall) Error() string {
+	if len(e.Names) == 1 && e.Names[0] == "session_secrets" {
+		return "run it with a wall: the run configuration has session secrets, which reach only the containers of a walled run"
+	}
 	for _, n := range e.Names {
 		if image, ok := strings.CutPrefix(n, "image="); ok && len(e.Names) == 1 {
 			return fmt.Sprintf("the policy selects the image %s, which needs a wall: without one the runtime is this machine's process", accesskey.ShownName(image, !accesskey.IsNamePhrase(image)))
