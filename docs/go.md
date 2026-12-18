@@ -1897,7 +1897,8 @@ password, replaced with `qory-proxy-password`, before the forwarder starts, so y
 writers mask them too. The run leaves out the values of `QORY_RUN_SYSTEM` and
 `QORY_RUN_REPOSITORIES` by name: they are not secrets, and a step's name contains them,
 such as `fetch github.com/example-org/app`. Another variable with the same value still
-adds it. `AddSecret` adds at most `mask.MaxSecrets` (1024) different values to one
+adds it. `AddSecret` also looks for a value with a line break as a terminal writes it,
+each `\n` as `\r\n`. `AddSecret` adds at most `mask.MaxSecrets` (1024) different values to one
 masker, each of at most `mask.MaxSecretSize` (16384) bytes, and returns an
 error that starts with the fix and contains no value past either bound: `add at most
 1024 values to the masker: it has 1024 already, and this value is not masked`. A

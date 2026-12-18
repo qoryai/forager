@@ -495,7 +495,9 @@ release may change what an existing document does, and says so under Upgrading.
   the agent's container, After's, the setup container's commands and the app container.
   Such values go to a second file, mode `0600`, beside the `--env-file`, bound read-only
   at `/qory/env-lines`, and `wall.Nest` with `--env-lines` sets them before the command
-  starts. Such a value needs `NestArgs`. Before, the wall refused it.
+  starts. Such a value needs `NestArgs` and the wall's user as Forager's uid; with
+  another uid the wall refuses it before the container starts. Before, the wall refused
+  it.
 - `StepSpec.Env`: the values of `Run.SetupEnv` that a step's command gets, `NAME=value`.
   Before the step starts, `RunStep` refuses them as `Setup` refuses `SetupSpec.Env`, and
   also refuses an entry that is not `NAME=value`, a value with a line break, a value that
@@ -1616,6 +1618,9 @@ release may change what an existing document does, and says so under Upgrading.
 
 - `mask.MaxSecretSize` is 16384, the largest sealed value, so a session secret can be
   masked; key shapes keep 4096 under `mask.MaxShapeSize`.
+- `mask.Masker.AddSecret` also looks for a value with a line break as a terminal writes
+  it, each `\n` as `\r\n`. A setup command's output is masked as one text before it
+  is cut into lines, so a value with a line break, or over 4096 bytes, is masked too.
 - A secrets request's `credentials` is optional: a request has `credentials`,
   `session_secrets` or both. The sealed plaintext's `credentials` and `values` are
   optional the same way, present together.
