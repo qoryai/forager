@@ -206,6 +206,17 @@ wall:
   machine's variables. A server's value of the same name wins over one, and `--env`
   does too. See [variables](server.md#variables) and [credentials](credentials.md).
 
+With `mode: observe`, and with no `gateway.egress`, [the guard](#the-guard) still
+applies. The proxy denies a connection to the node itself, such as `localhost`, or to a
+private network address, such as `10.0.0.5`, unless `gateway.egress.allow` lists the
+host by name, not by a `*.` entry. When the server sends a policy, its `allow` must
+match the host as well. No entry opens a link-local or cloud metadata address. The
+runtime gets `403` with the line `qory: egress to <host>:<port> denied by the gateway:
+…`, and the run's record has a `dev.qory.run.egress` with `decision: denied` and the
+rule `wall:own-address`. For example, to reach a model endpoint at `models.corp.example`
+on `10.0.0.5`, add `models.corp.example` to `allow`. Under `observe`, that entry changes
+nothing for other hosts.
+
 Two flags change one run:
 
 | Flag                        | What it does                                     |

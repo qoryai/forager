@@ -8,7 +8,7 @@ Forager observes and enforces egress through a proxy it owns.
 | Mode      | What it does                                                   |
 | --------- | -------------------------------------------------------------- |
 | `enforce` | Records every connection; denies every host outside `allow` and `allow_first` |
-| `observe` | Records every connection; denies only the hosts `deny` covers  |
+| `observe` | Records every connection; denies only the hosts `deny` covers; behind a wall or a separate gateway, [the guard](wall.md#the-guard) still applies |
 
 `deny` applies in either mode, whatever `allow` lists. `allow_first` is checked before
 `deny` and `allow`: a host it lists is allowed in either mode, though `deny` covers it.
@@ -90,7 +90,7 @@ server, so what the node contributes can only narrow the run:
   `node_policy`: its digest and its paths.
 
 With no policy at all, the gateway observes everything: every connection is allowed and
-recorded.
+recorded. Behind a wall or a separate gateway, [the guard](wall.md#the-guard) still applies.
 
 ## In forager.yaml
 
