@@ -1765,6 +1765,9 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Fixed
 
+- A subagent's `dev.qory.runtime.text` from Claude Code has `agent_type`: the descriptor's
+  text rules read `subagent_type`, the member Claude Code writes on a subagent's output
+  line. Before, they read `agent_type`, which that line does not have.
 - A step container in a run with `HarnessHidden` masks the harness's text when the new
   `StepSpec.HarnessHome` is set: in its lines, `StepResult.Output` and the error of
   `RunStep`, as a session does. Before, a step that read the harness home, such as an
