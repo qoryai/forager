@@ -361,8 +361,8 @@ func (a LinkRunAnswer) shown() shownRunAnswer {
 	if s.PushProxySecret != "" {
 		s.PushProxySecret = redactedSecret
 	}
-	// A name or a value that contains qak_, qrk_, qecr_, qecn_, qecp_, qecg_, qeci_ or
-	// qecd_ in any case prints its phrase.
+	// A name or a value that contains qak_, qrk_, qecr_, qecn_, qecp_, qecg_, qeci_, qecd_
+	// or qecm_ in any case prints its phrase.
 	s.Labels = ShownLabels(a.Labels)
 	if a.Variables != nil {
 		s.Variables = make(map[string]Variable, len(a.Variables))
@@ -405,7 +405,7 @@ func (a LinkRunAnswer) shown() shownRunAnswer {
 
 // shownDocument is a document as it prints: the value's phrase, as a JSON string, in place
 // of all of it when a string or member name in it, as it decodes, contains qak_, qrk_,
-// qecr_, qecn_, qecp_, qecg_, qeci_ or qecd_ in any case.
+// qecr_, qecn_, qecp_, qecg_, qeci_, qecd_ or qecm_ in any case.
 func shownDocument(d json.RawMessage) json.RawMessage {
 	secrets := jsonSecrets(d)
 	if secrets == "" {

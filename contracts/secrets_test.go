@@ -157,6 +157,7 @@ func TestSecretsFixturesValidate(t *testing.T) {
 		"fixtures/enrolment/answer-gateway.json":                  {"enrolment.schema.json", "enrolment.schema.json#/$defs/answer"},
 		"fixtures/enrolment/answer-adapter.json":                  {"enrolment.schema.json", "enrolment.schema.json#/$defs/answer"},
 		"fixtures/enrolment/answer-diagnostics.json":              {"enrolment.schema.json", "enrolment.schema.json#/$defs/answer"},
+		"fixtures/enrolment/answer-member.json":                   {"enrolment.schema.json", "enrolment.schema.json#/$defs/answer"},
 		"fixtures/enrolment/refusal-key-limit.json":               {"enrolment.schema.json", "enrolment.schema.json#/$defs/refusal"},
 		"fixtures/enrolment/refusal-key-invalid.json":             {"enrolment.schema.json", "enrolment.schema.json#/$defs/refusal"},
 		"fixtures/enrolment/refusal-key-limit-rotation.json":      {"enrolment.schema.json", "enrolment.schema.json#/$defs/refusal"},
@@ -204,11 +205,11 @@ func TestSecretsFixturesValidate(t *testing.T) {
 }
 
 // TestEnrolmentAnswerNodeKinds pins node_kind against node_id in the enrolment answer:
-// node with nd_, pool with np_, gateway with ng_, adapter with na_ and diagnostics with
-// dg_ pass, and every other pair is refused.
+// node with nd_, pool with np_, gateway with ng_, adapter with na_, diagnostics with
+// dg_ and member with mb_ pass, and every other pair is refused.
 func TestEnrolmentAnswerNodeKinds(t *testing.T) {
 	s := compile(t, "enrolment.schema.json")["enrolment.schema.json"]
-	kinds := map[string]string{"node": "nd_", "pool": "np_", "gateway": "ng_", "adapter": "na_", "diagnostics": "dg_"}
+	kinds := map[string]string{"node": "nd_", "pool": "np_", "gateway": "ng_", "adapter": "na_", "diagnostics": "dg_", "member": "mb_"}
 	for kind := range kinds {
 		for _, prefix := range kinds {
 			var doc map[string]any
@@ -296,8 +297,8 @@ func failures(ve *jsonschema.ValidationError) []string {
 }
 
 // TestEnrolmentCodePrefixes pins the prefixes of the enrolment request's code: qecn_,
-// qecp_, qecg_, qeci_, qecd_ and qecr_ in lower case pass, and qec_ alone, an unknown
-// letter, qecx_, and a prefix in upper case are refused, as a server refuses a
+// qecp_, qecg_, qeci_, qecd_, qecm_ and qecr_ in lower case pass, and qec_ alone, an
+// unknown letter, qecx_, and a prefix in upper case are refused, as a server refuses a
 // malformed code, an invalid request, 400. The refused codes are tested inline, as documents here.
 func TestEnrolmentCodePrefixes(t *testing.T) {
 	c, err := contracts.Compiler()
@@ -316,8 +317,8 @@ func TestEnrolmentCodePrefixes(t *testing.T) {
 		return doc
 	}
 	for prefix, want := range map[string]bool{
-		"qecn_": true, "qecp_": true, "qecg_": true, "qeci_": true, "qecd_": true, "qecr_": true,
-		"qec_": false, "qecx_": false, "QECN_": false, "QECR_": false, "QECD_": false,
+		"qecn_": true, "qecp_": true, "qecg_": true, "qeci_": true, "qecd_": true, "qecm_": true, "qecr_": true,
+		"qec_": false, "qecx_": false, "QECN_": false, "QECR_": false, "QECD_": false, "QECM_": false,
 	} {
 		err := s.Validate(request(prefix + "F1XT0RE0000000000000000000.uoES-kuj1vk0sq0qoGlmAg"))
 		if (err == nil) != want {

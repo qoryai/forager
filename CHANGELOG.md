@@ -474,6 +474,10 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Added
 
+- Enrolment: an access key can be a member key, `node_kind` `member` with an `mb_` id,
+  enrolled with a `qecm_` code, `accesskey.CodePrefixMember`. Forager catches and
+  phrases `qecm_` as it does the other enrolment codes, and the error of a malformed
+  code or of a built image with a secret's prefix lists `qec[npgidmr]_`.
 - `StepSpec.Env`: the values of `Run.SetupEnv` that a step's command gets, `NAME=value`.
   Before the step starts, `RunStep` refuses them as `Setup` refuses `SetupSpec.Env`, and
   also refuses an entry that is not `NAME=value`, a value with a line break, a value that

@@ -548,8 +548,8 @@ type SessionSpec struct {
 	Written []string
 	// Declared is the egress the harness declared, nil when nothing was. It is reported in the
 	// session's dev.qory.run.policy_applied as harness_hosts, a host that contains qak_, qrk_,
-	// qecr_, qecn_, qecp_, qecg_, qeci_ or qecd_ in any case as accesskey.ShownValue's
-	// phrase, and decides nothing: the policy alone decides.
+	// qecr_, qecn_, qecp_, qecg_, qeci_, qecd_ or qecm_ in any case as
+	// accesskey.ShownValue's phrase, and decides nothing: the policy alone decides.
 	Declared []string
 	// Forwarder is the command the Runtime installs as the program's hook: it reads the
 	// hook's input and forwards it to the socket. Empty means no hooks are installed.

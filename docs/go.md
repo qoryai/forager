@@ -502,9 +502,9 @@ steps of that join start and end inside the `copy` step:
   checks that commit). The run's masker replaces each forwarder's password, each value
   of `OpenSpec.Masker` and each server's variable value of 8 characters or more, apart
   from `QORY_RUN_SYSTEM`'s and `QORY_RUN_REPOSITORIES`', in `name`, and a `name` that
-  contains `qak_`, `qrk_`, `qecr_`, `qecn_`, `qecp_`, `qecg_`, `qeci_` or `qecd_` is a
-  phrase in its place. Pass a `name` with no URL userinfo, token or other credential:
-  `StartStep` writes any other secret in `name` as given.
+  contains `qak_`, `qrk_`, `qecr_`, `qecn_`, `qecp_`, `qecg_`, `qeci_`, `qecd_` or
+  `qecm_` is a phrase in its place. Pass a `name` with no URL userinfo, token or other
+  credential: `StartStep` writes any other secret in `name` as given.
 - `(*session.Run).StartStepAt(kind, name, at)` is `StartStep` for a step that started
   at `at`, before the call, such as the start of the machine. Its
   `dev.qory.run.step_started` has `at` as `started_at`, in RFC 3339 and UTC with
@@ -836,7 +836,7 @@ with the members of `session.Built`:
 
 - `Image` as `image`: the image by its digest, `NAME@sha256:` and 64 lower-case
   hexadecimal digits, with no tag and with no `qak_`, `qrk_`, `qecr_`, `qecn_`, `qecp_`,
-  `qecg_`, `qeci_` or `qecd_` in any case.
+  `qecg_`, `qeci_`, `qecd_` or `qecm_` in any case.
 - `Size` as `size`: the image's size in bytes, 1 or more.
 - `Commit` as `commit`: the full commit id the image was built from, 40 or 64
   hexadecimal characters in lower case.
@@ -844,9 +844,9 @@ with the members of `session.Built`:
   for, not empty. The run's masker replaces each forwarder's password, each value of
   `OpenSpec.Masker` and each server's variable value of 8 characters or more, apart from
   `QORY_RUN_SYSTEM`'s and `QORY_RUN_REPOSITORIES`', in it, and a reference that contains
-  `qak_`, `qrk_`, `qecr_`, `qecn_`, `qecp_`, `qecg_`, `qeci_` or `qecd_` is a phrase in
-  its place, as in a step's `name`. Pass no other credential in it: `Built` writes any
-  other secret as you pass it.
+  `qak_`, `qrk_`, `qecr_`, `qecn_`, `qecp_`, `qecg_`, `qeci_`, `qecd_` or `qecm_` is a
+  phrase in its place, as in a step's `name`. Pass no other credential in it: `Built`
+  writes any other secret as you pass it.
 - `EnvironmentImage` as `environment_image`: the environment image the build pushed,
   or the one it started from, of the form of `Image`. Leave it empty if you do not
   report it: `Built` then writes no `environment_image`.
@@ -858,11 +858,11 @@ Call `Built` once per run, with no host step open, before the first `Join` or af
 
 | When | Error |
 |---|---|
-| an image that contains `qak_`, `qrk_`, `qecr_`, `qecn_`, `qecp_`, `qecg_`, `qeci_` or `qecd_` | `set the built image to a reference without qak_, qrk_ or qec[npgidr]_: each starts a secret` |
+| an image that contains `qak_`, `qrk_`, `qecr_`, `qecn_`, `qecp_`, `qecg_`, `qeci_`, `qecd_` or `qecm_` | `set the built image to a reference without qak_, qrk_ or qec[npgidmr]_: each starts a secret` |
 | an image with a tag, in upper case or without a digest | `set the built image to NAME@sha256: and 64 hexadecimal digits, all in lower case, with no tag` |
-| an `EnvironmentImage` that contains `qak_`, `qrk_`, `qecr_`, `qecn_`, `qecp_`, `qecg_`, `qeci_` or `qecd_` | `set the environment image to a reference without qak_, qrk_ or qec[npgidr]_: each starts a secret` |
+| an `EnvironmentImage` that contains `qak_`, `qrk_`, `qecr_`, `qecn_`, `qecp_`, `qecg_`, `qeci_`, `qecd_` or `qecm_` | `set the environment image to a reference without qak_, qrk_ or qec[npgidmr]_: each starts a secret` |
 | an `EnvironmentImage` with a tag, in upper case or without a digest | `set the environment image to NAME@sha256: and 64 hexadecimal digits, all in lower case, with no tag` |
-| a `Base` that contains `qak_`, `qrk_`, `qecr_`, `qecn_`, `qecp_`, `qecg_`, `qeci_` or `qecd_` | `set the base image to a reference without qak_, qrk_ or qec[npgidr]_: each starts a secret` |
+| a `Base` that contains `qak_`, `qrk_`, `qecr_`, `qecn_`, `qecp_`, `qecg_`, `qeci_`, `qecd_` or `qecm_` | `set the base image to a reference without qak_, qrk_ or qec[npgidmr]_: each starts a secret` |
 | a `Base` with a tag, in upper case or without a digest | `set the base image to NAME@sha256: and 64 hexadecimal digits, all in lower case, with no tag` |
 | a size of 0 | `set the built image's size to its size in bytes, 1 or more, not 0` |
 | a commit that is not a full commit id | `set the commit of the build to a full commit id, 40 or 64 hexadecimal characters in lower case` |
@@ -2058,9 +2058,9 @@ matching.
 `session.SessionSpec` has each session's: the runtime and its command, the variables,
 the mounts, the setup commands and the rest below. `Harness` lists the harness's
 sources, each a `source` and a full `commit`; `dev.qory.session.started` records them, a
-source that contains `qak_`, `qrk_`, `qecr_`, `qecn_`, `qecp_`, `qecg_`, `qeci_` or
-`qecd_` as the value's phrase in its place. `ModelProviderCredentialName` is the
-credential the join request asks the gateway for, for this session.
+source that contains `qak_`, `qrk_`, `qecr_`, `qecn_`, `qecp_`, `qecg_`, `qeci_`,
+`qecd_` or `qecm_` as the value's phrase in its place. `ModelProviderCredentialName` is
+the credential the join request asks the gateway for, for this session.
 
 - `RuntimeInstall` is where you installed the runtime's program on this machine: `Dir`,
   the folder, an absolute path such as `/opt/runtimes/claude/2.1.320`, and `Version`,
@@ -2128,8 +2128,8 @@ credential the join request asks the gateway for, for this session.
   [the contract](../contracts/forager/v1/README.md#the-runtime).
 - `Declared` is the egress the harness declared. The record reports it as
   `harness_hosts`, a host that contains `qak_`, `qrk_`, `qecr_`, `qecn_`, `qecp_`,
-  `qecg_`, `qeci_` or `qecd_` as the value's phrase in its place, and it decides
-  nothing. `nil` means no declaration.
+  `qecg_`, `qeci_`, `qecd_` or `qecm_` as the value's phrase in its place, and it
+  decides nothing. `nil` means no declaration.
 - `Interactive` runs the session on a pseudo-terminal.
   - The exception: an argument the runtime's descriptor lists as headless is among
     `Args`, such as `-p` for Claude Code. Then the session runs on pipes.
