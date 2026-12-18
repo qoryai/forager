@@ -5,7 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -44,8 +46,8 @@ func withSessionSecrets(ref *reference, value string) *[][]string {
 // TestASessionSecretReachesTheRunAnswerAlone pins a walled run whose run configuration
 // has a session secret, end to end against the reference receiver, without Docker: the
 // gateway asks for its value once, with no credential, and the run answer carries it,
-// line breaks kept; the reload answer has none; and no record of the gateway, report,
-// stored event or log line of the receiver contains the value.
+// line breaks kept; the reload answer has none; and no file under the gateway's
+// directory, report, stored event or log line of the receiver contains the value.
 func TestASessionSecretReachesTheRunAnswerAlone(t *testing.T) {
 	ref := newReference(t, "localhost")
 	asked := withSessionSecrets(ref, sessionKey)
@@ -75,10 +77,16 @@ func TestASessionSecretReachesTheRunAnswerAlone(t *testing.T) {
 		b, _ := os.ReadFile(ref.stored)
 		return bytes.Contains(b, []byte(event.RunExited))
 	})
-	for _, rec := range h.record(a.RunID) {
-		if b, _ := json.Marshal(rec); bytes.Contains(b, []byte("sealed-session-key")) {
-			t.Errorf("the record holds the value: %s", b)
+	filepath.WalkDir(h.dir, func(p string, e fs.DirEntry, err error) error {
+		if err == nil && e.Type().IsRegular() {
+			if b, err := os.ReadFile(p); err == nil && bytes.Contains(b, []byte("sealed-session-key")) {
+				t.Errorf("%s holds the value", p)
+			}
 		}
+		return nil
+	})
+	if b, err := os.ReadFile(ref.stored); err != nil || bytes.Contains(b, []byte("sealed-session-key")) {
+		t.Errorf("the receiver's store holds the value: %v", err)
 	}
 	ref.mu.Lock()
 	defer ref.mu.Unlock()

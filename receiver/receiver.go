@@ -65,8 +65,9 @@
 //
 // The receiver computes every run configuration's digest from the bytes it serves:
 // sha256= and the lower-case hex SHA-256. The secrets endpoint, served when
-// [Handler.Secrets] is set, answers a run's secrets request, which only a key allowed
-// stored secrets, [AccessKey.StoredSecrets], finds in its discovery: after the shared
+// [Handler.Secrets] or [Handler.SessionSecrets] is set, answers a run's secrets
+// request, which only a key allowed stored secrets, [AccessKey.StoredSecrets], finds in
+// its discovery: after the shared
 // order, a body the contract refuses, 400 invalid_request, and a timestamp outside the
 // window, the unsigned 401, a key not allowed is a signed 409 secrets_not_allowed; then
 // the request is answered as a reload of the run is; a digest that is not that of the
@@ -331,8 +332,10 @@ type Handler struct {
 	// one when the run starts and those due at a renewal, or a refusal, which is
 	// answered as RunConfiguration's is. Each value's bytes are a copy, which the
 	// receiver overwrites with zeros once it sealed them. A value outside the contract's
-	// form, or a count other than the names', is a signed 500. Nil serves no secrets
-	// endpoint: list secrets in Configuration's document only with the hook set.
+	// form, or a count other than the names', is a signed 500, and so is a request that
+	// lists credentials when the hook is nil. With SessionSecrets nil too, the receiver
+	// serves no secrets endpoint: list secrets in Configuration's document only with a
+	// hook set.
 	Secrets func(run Run, credentials []string) (values []Value, refusal *Refusal)
 	// SessionSecrets returns the values of a run's session secrets, for a secrets
 	// request the receiver accepted that lists them: one value for each name of names,
@@ -555,7 +558,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		to, method, runID = toOutcome, http.MethodPost, id
 	case r.URL.Path == events:
 		to, method = toEvents, http.MethodPost
-	case r.URL.Path == secrets && h.Secrets != nil:
+	case r.URL.Path == secrets && (h.Secrets != nil || h.SessionSecrets != nil):
 		to, method = toSecrets, http.MethodPost
 	default:
 		http.NotFound(w, r)
@@ -1268,8 +1271,8 @@ func inOrder(names, requested []string) bool {
 // force, or not one the run was answered with, 410 run_configuration_superseded; a
 // credentials list that is not some of that run configuration's names, in its order,
 // each once, or a session_secrets list that is not some of its session secrets, in its
-// order, each once, 409 credentials_differ; a request of session secrets with no
-// SessionSecrets hook, a signed 500; the Secrets hook's refusal, then the
+// order, each once, 409 credentials_differ; a request of credentials with no Secrets
+// hook, or of session secrets with no SessionSecrets hook, a signed 500; the Secrets hook's refusal, then the
 // SessionSecrets hook's; values outside the contract's form, or a count other than the
 // names', a signed 500. Otherwise each value is sealed to the
 // access key the request verified under, signed under the receiver's key, with exp its
@@ -1321,7 +1324,7 @@ func (h *Handler) secrets(w http.ResponseWriter, v verified, body []byte) {
 		h.refuseSigned(w, v, http.StatusConflict, "credentials_differ")
 		return
 	}
-	if len(session) > 0 && h.SessionSecrets == nil {
+	if (len(names) > 0 && h.Secrets == nil) || (len(session) > 0 && h.SessionSecrets == nil) {
 		h.answer(w, v, http.StatusInternalServerError, nil)
 		return
 	}

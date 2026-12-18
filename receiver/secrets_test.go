@@ -474,8 +474,9 @@ func TestAValuePrintsNoneOfItsBytes(t *testing.T) {
 // secrets: alone and beside credentials, the answer opens with sealed.OpenSession to the
 // SessionSecrets hook's values, line breaks kept, and the hook is handed the names in
 // the request's order; a name the run configuration does not list, or out of its order,
-// is 409 credentials_differ; and a request of session secrets with no SessionSecrets
-// hook is a signed 500. No value is left in the hook's slices.
+// is 409 credentials_differ; a request of session secrets with no SessionSecrets hook,
+// or of credentials with no Secrets hook, is a signed 500; and with neither hook the
+// receiver serves no secrets endpoint. No value is left in the hook's slices.
 func TestTheSecretsEndpointSealsTheRunsSessionSecrets(t *testing.T) {
 	const pem = "-----BEGIN FIXTURE KEY-----\r\nnot-a-real-key\n-----END FIXTURE KEY-----"
 	ss := newSecretsStand(t)
@@ -528,8 +529,15 @@ func TestTheSecretsEndpointSealsTheRunsSessionSecrets(t *testing.T) {
 			t.Errorf("%s: %d %s", name, rec.Code, rec.Body.String())
 		}
 	}
+	ss.h.Secrets = nil
+	if _, rec := ss.secrets(directKey, inst, body(runID, nil, []string{"SIGNING_KEY"})); rec.Code != http.StatusOK {
+		t.Errorf("session secrets with no Secrets hook: %d %s", rec.Code, rec.Body.String())
+	}
+	if _, rec := ss.secrets(directKey, inst, body(runID, []string{"model"}, nil)); rec.Code != http.StatusInternalServerError {
+		t.Errorf("credentials with no Secrets hook: %d %s", rec.Code, rec.Body.String())
+	}
 	ss.h.SessionSecrets = nil
-	if _, rec := ss.secrets(directKey, inst, body(runID, nil, []string{"SIGNING_KEY"})); rec.Code != http.StatusInternalServerError {
+	if _, rec := ss.secrets(directKey, inst, body(runID, nil, []string{"SIGNING_KEY"})); rec.Code != http.StatusNotFound {
 		t.Errorf("no hook: %d %s", rec.Code, rec.Body.String())
 	}
 	ss.noValueKept()
