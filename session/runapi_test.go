@@ -604,11 +604,11 @@ func TestAFilesEndReachesTheCallerOnEveryPath(t *testing.T) {
 
 // runningAgent opens sp's run behind a launchWall, runs before on it when set, then
 // starts a join of sp's session, which sleeps, and returns the run, the wall and the
-// session's proxy password once the wall wrapped its launch. The join ends, and the
-// run closes, at the test's end.
+// session's proxy password once the session's launch runs ([runs]). The join ends, and
+// the run closes, at the test's end.
 func runningAgent(t *testing.T, sp runSpec, before func(*session.Run, *launchWall)) (*session.Run, *launchWall, string) {
 	t.Helper()
-	sleeps(&sp, 30*time.Second)
+	running := runs(&sp, 30*time.Second)
 	sp.Timeout = 20 * time.Second
 	w := &launchWall{launched: make(chan wall.Launch, 1)}
 	sp.Wall, sp.Image = w, "example.com/agent:1"
@@ -623,18 +623,13 @@ func runningAgent(t *testing.T, sp runSpec, before func(*session.Run, *launchWal
 		before(r, w)
 	}
 	done := make(chan struct{})
+	var joinErr error
 	go func() {
 		defer close(done)
-		r.Join(ctx, sp.SessionSpec)
+		_, joinErr = r.Join(ctx, sp.SessionSpec)
 	}()
 	t.Cleanup(func() { cancel(); <-done })
-	select {
-	case l := <-w.launched:
-		return r, w, l.ProxyPassword
-	case <-time.After(10 * time.Second):
-		t.Fatal("the session's launch was not wrapped")
-		return nil, nil, ""
-	}
+	return r, w, launchRuns(t, w, running, done, &joinErr).ProxyPassword
 }
 
 // TestAnAgentsPostToTheRunAPIIsChecked pins Run.SetRunAPICheck, called after Open: a

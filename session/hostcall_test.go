@@ -300,6 +300,66 @@ func (w *launchWall) Wrap(ctx context.Context, l wall.Launch) (wall.Launch, erro
 	return w.setupWall.Wrap(ctx, l)
 }
 
+// runningLine is what the session of [runs] writes to its standard error first.
+const runningLine = "the session runs"
+
+// runs makes sp's session write runningLine to its standard error and then sleep for d,
+// and returns a channel that closes once the line reaches sp's Stderr. The session's
+// launch runs by then, so the run's forwarder takes the session's requests. Between the
+// wall's Wrap and the launch's start, the forwarder answers them 403 run_api_no_session.
+func runs(sp *runSpec, d time.Duration) <-chan struct{} {
+	sleeps(sp, d)
+	sp.Args = []string{"-c", fmt.Sprintf("echo %s >&2; exec sleep %.3f", runningLine, d.Seconds())}
+	w := &lineWatch{line: []byte(runningLine), seen: make(chan struct{})}
+	if sp.Stderr == nil {
+		sp.Stderr = w
+	} else {
+		sp.Stderr = io.MultiWriter(sp.Stderr, w)
+	}
+	return w.seen
+}
+
+// lineWatch is a writer that closes seen once what it got contains line.
+type lineWatch struct {
+	line []byte
+	seen chan struct{}
+	mu   sync.Mutex
+	got  []byte
+	once sync.Once
+}
+
+func (w *lineWatch) Write(b []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.got = append(w.got, b...)
+	if bytes.Contains(w.got, w.line) {
+		w.once.Do(func() { close(w.seen) })
+	}
+	return len(b), nil
+}
+
+// launchRuns returns the launch that w wrapped, once running, from [runs], closes. done
+// closes when the join ends, with *joinErr then the join's error.
+func launchRuns(t *testing.T, w *launchWall, running, done <-chan struct{}, joinErr *error) wall.Launch {
+	t.Helper()
+	timeout := time.After(10 * time.Second)
+	var l wall.Launch
+	select {
+	case l = <-w.launched:
+	case <-timeout:
+		t.Fatal("the session's launch was not wrapped")
+	}
+	select {
+	case <-running:
+		return l
+	case <-done:
+		t.Fatalf("the join ended before the session ran: %v", *joinErr)
+	case <-timeout:
+		t.Fatal("the session's launch did not run")
+	}
+	return wall.Launch{}
+}
+
 // fromAgent writes what to addr as the wall's relay does for a connection from the
 // agent's container, agentAddr, with the session's proxy password in a
 // Proxy-Authorization line after the request line, and returns the reply.
@@ -326,7 +386,7 @@ func TestFindingsCallsInARunAPICheck(t *testing.T) {
 	for _, separate := range []bool{false, true} {
 		t.Run(fmt.Sprintf("separate %v", separate), func(t *testing.T) {
 			sp := spec(t)
-			sleeps(&sp, 30*time.Second)
+			running := runs(&sp, 30*time.Second)
 			sp.Timeout = 20 * time.Second
 			var l *hostCallLog
 			if separate {
@@ -358,16 +418,12 @@ func TestFindingsCallsInARunAPICheck(t *testing.T) {
 				t.Fatal(err)
 			}
 			done := make(chan struct{})
+			var joinErr error
 			go func() {
 				defer close(done)
-				r.Join(ctx, sp.SessionSpec)
+				_, joinErr = r.Join(ctx, sp.SessionSpec)
 			}()
-			var launch wall.Launch
-			select {
-			case launch = <-w.launched:
-			case <-time.After(10 * time.Second):
-				t.Fatal("the session's launch was not wrapped")
-			}
+			launch := launchRuns(t, w, running, done, &joinErr)
 			addr, token := r.WallProxy()
 			out := fromAgent(t, addr, token, launch.ProxyPassword, fmt.Sprintf("POST %s/artifacts HTTP/1.1\r\nHost: %s\r\nContent-Length: 2\r\n\r\n{}", link.RunAPIURL(r.ID()), link.RunAPIHost))
 			cancel()
