@@ -26,6 +26,7 @@ const (
 // The runtime event types and members shapedRecord reads and writes.
 const (
 	typeText         = "dev.qory.runtime.text"
+	typeResult       = "dev.qory.runtime.result"
 	typeToolResult   = "dev.qory.runtime.tool_result"
 	typeToolStarted  = "dev.qory.runtime.tool_started"
 	typeToolFinished = "dev.qory.runtime.tool_finished"
@@ -39,8 +40,10 @@ const (
 // dev.qory.runtime.tool_result cut at maxCut; summary of dev.qory.runtime.tool_started,
 // tool_finished and tool_failed, the member of input that sum selects for the event's
 // tool, cut at maxSummary; and every other string in data, at any depth, cut at maxCut
-// too. When it cut one, the event has truncated: true if its type's schema lists
-// truncated. A truncated or a summary that the runtime's Map returned is left out. sum
+// too, but for result of dev.qory.runtime.result, which stays whole: Qory Apiary reads
+// an Explore run's JSON document of up to 128 KiB from it. The event has truncated:
+// true when text or content was cut. A truncated or a summary that the runtime's Map
+// returned is left out. sum
 // is nil for a runtime with no summaries. The session cuts after masking, so a cut
 // never splits a secret before the masker sees it whole.
 func shapedRecord(typ string, data map[string]any, sum runtimes.Summaries) map[string]any {
@@ -75,12 +78,14 @@ func shapedRecord(typ string, data map[string]any, sum runtimes.Summaries) map[s
 	// shortcut: each string is cut, but an event with many long strings can still be
 	// over the gateway's 2 MiB batch; bound the whole event if a real run sends one.
 	for k, v := range out {
+		if typ == typeResult && k == "result" {
+			continue
+		}
 		if c, ok := cutStrings(v); ok {
 			out[k] = c
-			cut = true
 		}
 	}
-	if s := eventSchema(typ); cut && s != nil && s.Properties[fieldTruncated] != nil {
+	if cut {
 		out[fieldTruncated] = true
 	}
 	return out
@@ -124,13 +129,13 @@ func cutStrings(v any) (any, bool) {
 	return v, false
 }
 
-// sendable reports whether data, the data of a runtime event of type typ as the
-// session sends it, passes the schema of its type under events/, the check the gateway
-// makes of each event of a batch. The gateway refuses a batch with an event that
-// fails, and ends the run, so the session does not send such an event, as the mapper
-// writes no event that lacks a field its rule gives it: a tool_use with no name gives a
-// dev.qory.runtime.tool_denied with no tool. dev.qory.run.log still has the line. An
-// event of a type with no schema there is sendable.
+// sendable reports whether data passes its type's schema under events/. The gateway
+// makes the same check of each event of a batch. If one event fails, it refuses the
+// batch and ends the run, so the session drops that event, as the mapper drops an event
+// that lacks a from_started field. A tool_use with no name, for example, gives a
+// dev.qory.runtime.tool_denied with no tool. For an event read from standard output,
+// dev.qory.run.log still has the line. An event of a type with no schema there is
+// sendable.
 func sendable(typ string, data map[string]any) bool {
 	s := eventSchema(typ)
 	if s == nil {

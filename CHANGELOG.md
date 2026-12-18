@@ -3720,11 +3720,14 @@ release may change what an existing document does, and says so under Upgrading.
 #### Fixed
 
 - One runtime event no longer ends the run `batch_refused`. The session cuts every
-  string of a runtime event's data at 64 KiB, as it cuts `text` and `content`, such as a
-  denial's `message` or a string in a tool's `response`, and does not send an event that
-  fails its type's schema, such as a `dev.qory.runtime.tool_denied` with no `tool`.
-  Before, a string over the gateway's 2 MiB batch, or a tool call with no name, ended
-  the run.
+  string of a runtime event's data at 64 KiB, as it already cut `text` and `content`: a
+  denial's `message` or a string in a tool's `response`, for example. `result` of
+  `dev.qory.runtime.result` stays whole, since Qory Apiary reads an Explore run's JSON
+  document of up to 128 KiB from it. The session drops an event that fails its type's
+  schema, such as a `dev.qory.runtime.tool_denied` with no `tool`: the event is in
+  neither the run's record nor the gateway's batch. For an event read from standard
+  output, `dev.qory.run.log` still has the line. Before, a string over the gateway's
+  2 MiB batch limit, or a tool call with no name, ended the run.
 - A run with no wall reads its transcript when `HOME`, or the directory of
   `resume.prefix`, such as `~/.claude/projects` or `~/.codex/sessions`, is a symbolic
   link. Before, it sent no transcript and the continuation had no resume. A symbolic

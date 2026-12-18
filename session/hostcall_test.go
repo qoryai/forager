@@ -338,8 +338,9 @@ func (w *lineWatch) Write(b []byte) (int, error) {
 	return len(b), nil
 }
 
-// launchRuns returns the launch that w wrapped, once running, from [runs], closes. done
-// closes when the join ends, with *joinErr then the join's error.
+// launchRuns waits until w wrapped the session's launch and running, from [runs],
+// closed, and returns the launch. It fails the test if done, which closes when the join
+// ends, closes first; *joinErr is then the join's error.
 func launchRuns(t *testing.T, w *launchWall, running, done <-chan struct{}, joinErr *error) wall.Launch {
 	t.Helper()
 	timeout := time.After(10 * time.Second)

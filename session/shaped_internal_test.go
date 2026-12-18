@@ -147,8 +147,8 @@ func TestTheCutComesAfterTheMask(t *testing.T) {
 
 // TestEveryLongStringIsCutAt64KiB pins the cut of the other members: a denial's
 // message, a failure's error and a string at any depth of a tool's response are cut at
-// 65536 bytes, and the event still passes its schema, so with no truncated where the
-// schema does not list it; a short string stays as it is.
+// 65536 bytes with no truncated, which marks a cut text or content only, and the event
+// still passes its schema; a short string stays as it is.
 func TestEveryLongStringIsCutAt64KiB(t *testing.T) {
 	long := strings.Repeat("a", maxCut+1)
 	cases := []struct {
@@ -175,8 +175,19 @@ func TestEveryLongStringIsCutAt64KiB(t *testing.T) {
 	if got := shapedRecord(typeToolFinished, map[string]any{"response": map[string]any{"stderr": "none"}}, nil); got["response"].(map[string]any)["stderr"] != "none" {
 		t.Errorf("a short string: %v", got)
 	}
-	if got := shapedRecord(typeText, map[string]any{"text": "a", "kind": "text", "message_id": long}, nil); got["truncated"] != true || len(got["message_id"].(string)) != maxCut {
-		t.Errorf("a long member of text: truncated %v", got["truncated"])
+	if got := shapedRecord(typeText, map[string]any{"text": "a", "kind": "text", "message_id": long}, nil); got["truncated"] != nil || len(got["message_id"].(string)) != maxCut {
+		t.Errorf("a long member of text other than text: truncated %v", got["truncated"])
+	}
+}
+
+// TestAResultOver64KiBIsSentWhole pins the one string the session does not cut: result
+// of dev.qory.runtime.result, from which Qory Apiary reads an Explore run's JSON
+// document of up to 128 KiB. A result of 80 KiB is sent whole, with no truncated.
+func TestAResultOver64KiBIsSentWhole(t *testing.T) {
+	result := `{"proposal":"` + strings.Repeat("a", 80<<10) + `"}`
+	got := shapedRecord(typeResult, map[string]any{"session_id": "s", "outcome": "success", "is_error": false, "result": result}, nil)
+	if got["result"] != result || got["truncated"] != nil || !sendable(typeResult, withSession(got, 1)) {
+		t.Errorf("a result of %d bytes: %d bytes, truncated %v, sendable %v", len(result), len(got["result"].(string)), got["truncated"], sendable(typeResult, withSession(got, 1)))
 	}
 }
 
