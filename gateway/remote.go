@@ -111,7 +111,7 @@ func (g *Gateway) admitRunKey(value string, ok bool) (runkey.Key, *accesskey.Ref
 		return runkey.Key{}, runKeyInvalid()
 	}
 	// The instance id goes into run.registered as it is, so one that contains qak_, qrk_,
-	// qecr_, qecn_, qecp_, qecg_, qeci_ or qecd_ in any case is refused, as a
+	// qecr_, qecn_, qecp_, qecg_, qeci_, qecd_ or qecm_ in any case is refused, as a
 	// registration's is ([accesskey.CheckInstanceID]).
 	if accesskey.CheckInstanceID(k.InstanceID) != nil {
 		return runkey.Key{}, runKeyInvalid()

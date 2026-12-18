@@ -1636,14 +1636,14 @@ func measured(rec map[string]any) map[string]any {
 }
 
 // sessionStarted is the data of the session's dev.qory.session.started. A value of the
-// session's that contains qak_, qrk_, qecr_, qecn_, qecp_, qecg_, qeci_ or qecd_ in any
-// case is sent as a phrase in its place: accesskey.ShownName's for the runtime, the
-// image, its name and its container runtime; accesskey.ShownValue's for the directory,
-// the command, each argument, the runtime's version, the name of each setup command and
-// each harness source. In a run with a run key, dir is /workspace, the command and the
-// arguments have <run>, <home> and <inputs> in place of the run directory, the harness
-// home and the inputs directory (neutralPaths), and harness is left out: launchLine
-// reports the values of this machine.
+// session's that contains qak_, qrk_, qecr_, qecn_, qecp_, qecg_, qeci_, qecd_ or qecm_
+// in any case is sent as a phrase in its place: accesskey.ShownName's for the runtime,
+// the image, its name and its container runtime; accesskey.ShownValue's for the
+// directory, the command, each argument, the runtime's version, the name of each setup
+// command and each harness source. In a run with a run key, dir is /workspace, the
+// command and the arguments have <run>, <home> and <inputs> in place of the run
+// directory, the harness home and the inputs directory (neutralPaths), and harness is
+// left out: launchLine reports the values of this machine.
 func (r *Run) sessionStarted(spec runSpec, rt runtimes.Runtime, n int, prepared runtimes.Launch, shown mountPlan, neutral func(string) string, interactive bool, cols, rows int) map[string]any {
 	command, args, dir := prepared.Command, prepared.Args, spec.Dir
 	if r.byReference {
@@ -1770,9 +1770,9 @@ func neutralRoot(placeholder string) string {
 // directory, the harness home and the inputs directory on this machine; the command and
 // the arguments as the session starts them, which in a run whose policy has its image by
 // reference are the paths inside, under /workspace; and each harness source with its
-// commit. A value that contains qak_, qrk_, qecr_, qecn_, qecp_, qecg_, qeci_ or qecd_
-// is the phrase in its place. The run's masker replaces the run's secrets in the line
-// once, as OpenSpec.Report passes it on.
+// commit. A value that contains qak_, qrk_, qecr_, qecn_, qecp_, qecg_, qeci_, qecd_ or
+// qecm_ is the phrase in its place. The run's masker replaces the run's secrets in the
+// line once, as OpenSpec.Report passes it on.
 func (r *Run) launchLine(spec runSpec, n int, prepared runtimes.Launch) string {
 	var b strings.Builder
 	if spec.Build {

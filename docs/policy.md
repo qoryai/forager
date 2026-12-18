@@ -183,7 +183,7 @@ list decides.
 
 The spec's `Declared` is the egress the harness declared. The record reports it as
 `harness_hosts`, a host that contains `qak_`, `qrk_`, `qecr_`, `qecn_`, `qecp_`,
-`qecg_`, `qeci_` or `qecd_` as the value's phrase in its place. `nil` means no
+`qecg_`, `qeci_`, `qecd_` or `qecm_` as the value's phrase in its place. `nil` means no
 declaration.
 
 ## Behind a wall
