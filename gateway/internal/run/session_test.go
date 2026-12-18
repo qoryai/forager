@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/qoryai/forager/gateway/internal/credential"
 	"github.com/qoryai/forager/gateway/internal/run"
 	"github.com/qoryai/forager/refusal"
 	"github.com/qoryai/forager/sealed"
@@ -125,19 +126,22 @@ func TestAReopenedRunFetchesNoSessionSecret(t *testing.T) {
 
 // TestASessionSecretClashesWithTheGatewaysNames pins Hold's refusals of a session
 // secret's name: a placeholder of a credential the gateway holds outside the enclosure
-// is placeholder_conflict, and a name the machine's credentials are read from is
-// variable_reserved, each with its fix first; the values opened are cleared.
+// is placeholder_conflict, after the secrets request, and a name the machine's
+// credentials are read from is variable_reserved, before it, each with its fix first.
 func TestASessionSecretClashesWithTheGatewaysNames(t *testing.T) {
 	t.Setenv("EXAMPLE_SOURCE_TOKEN", "the-token-held-outside")
 	local := []run.Credential{{Name: "model", Env: "EXAMPLE_SOURCE_TOKEN", Hosts: []string{"api.model.example"}, Scheme: "bearer", Placeholders: []string{"MODEL_TOKEN"}}}
 	doc := func(name string) string {
 		return `{"version":1,"security_policy":{"version":1,"egress":{"mode":"enforce","allow":["api.model.example"]},"credentials":[{"name":"model"}]},"session_secrets":["` + name + `"]}`
 	}
-	for name, c := range map[string]struct{ secret, code, want string }{
+	for name, c := range map[string]struct {
+		secret, code, want string
+		calls              int
+	}{
 		"a placeholder": {"MODEL_TOKEN", refusal.PlaceholderConflict,
-			"Give the session secret MODEL_TOKEN another name.\nMODEL_TOKEN is a placeholder of a credential the gateway holds outside the enclosure"},
+			"Give the session secret MODEL_TOKEN another name.\nMODEL_TOKEN is a placeholder of a credential the gateway holds outside the enclosure", 1},
 		"a reserved name": {"EXAMPLE_SOURCE_TOKEN", refusal.VariableReserved,
-			"Give the session secret EXAMPLE_SOURCE_TOKEN another name.\nThe machine's credentials are read from EXAMPLE_SOURCE_TOKEN"},
+			"Give the session secret EXAMPLE_SOURCE_TOKEN another name.\nThe machine's credentials are read from EXAMPLE_SOURCE_TOKEN", 0},
 	} {
 		s := &sessionSecrets{value: "opened-value"}
 		_, err := run.Open(context.Background(), run.Config{RunID: runID, Wall: true, Server: true, Fetched: computed(t, doc(c.secret), digest('1')),
@@ -145,5 +149,53 @@ func TestASessionSecretClashesWithTheGatewaysNames(t *testing.T) {
 		if code, _ := refusalOf(err); code != c.code || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: %v; want %s with %q", name, err, c.code, c.want)
 		}
+		if len(s.calls) != c.calls {
+			t.Errorf("%s: %d secrets requests, want %d", name, len(s.calls), c.calls)
+		}
+	}
+}
+
+// TestARenewalAsksForNoSessionSecret pins a renewal of a run with session secrets: the
+// start asks for the credentials and the session secrets together, and the renewal of
+// the due credential goes through Config.Secrets, which takes no session secret, so
+// SessionSecrets is not called again and the start's values stay.
+func TestARenewalAsksForNoSessionSecret(t *testing.T) {
+	c := &fakeClock{now: start}
+	renewals := &controlPlane{answer: renewing}
+	var starts [][]string
+	startFetch := func(_ context.Context, digest string, names, session []string) (sealed.Values, error) {
+		starts = append(starts, slices.Concat([]string{digest}, names, []string{"|"}, session))
+		sl := sealed.Sealing{AccessKeyID: "ak_0123456789abcdef", RunID: runID, RunConfiguration: digest, Credentials: names, Exp: 1}
+		for _, n := range names {
+			a, _ := renewing(n, 0)
+			v := sealed.NewValue(n, []byte(a.value))
+			v.ExpiresAt = a.expires
+			sl.Values = append(sl.Values, v)
+		}
+		for _, n := range session {
+			sl.SessionValues = append(sl.SessionValues, sealed.NewValue(n, []byte(signingKey)))
+		}
+		pt, err := sl.Plaintext()
+		if err != nil {
+			return sealed.Values{}, err
+		}
+		return sealed.PlaintextSession(pt, digest, names, session)
+	}
+	doc := strings.Replace(renewDoc, `"credentials":`, `"session_secrets":["SIGNING_KEY"],"credentials":`, 1)
+	f := document(t, doc, digest('1'))
+	f.Document.Computed = digest('c')
+	n := c.count()
+	r := open(t, run.Config{RunID: runID, Wall: true, Server: true, Fetched: f, Secrets: renewals.fetch, SessionSecrets: startFetch, Clock: c, Report: (&reports{}).report})
+	c.idle(t, n)
+	if len(starts) != 1 || !slices.Equal(starts[0], []string{digest('c'), "model", "forge", "|", "SIGNING_KEY"}) {
+		t.Fatalf("the start's request %q", starts)
+	}
+	c.advance(time.Hour - credential.RenewBefore - time.Second)
+	c.step(t, time.Second)
+	if got := renewals.called(); len(got) != 1 || !slices.Equal(got[0], []string{digest('c'), "forge"}) {
+		t.Errorf("the renewal's requests %q", got)
+	}
+	if len(starts) != 1 || value(r, "forge") != "forge-0" || r.SessionSecrets()["SIGNING_KEY"] != signingKey {
+		t.Errorf("after the renewal: %d session requests, forge %s, session secrets %q", len(starts), value(r, "forge"), r.SessionSecrets())
 	}
 }

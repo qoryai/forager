@@ -390,10 +390,14 @@ func needsWall(pol *policy.Loaded, beside, session bool) error {
 // passes a value for, are no run. When the run configuration the run starts with has
 // credentials or session secrets, it first fetches and opens their values with
 // [Config.Secrets], or [Config.SessionSecrets], and refuses a credential's value that a
-// header cannot hold. A session secret's name that is a placeholder of a credential or
-// a tool the gateway holds is placeholder_conflict, and one the machine's credentials
-// are read from is variable_reserved. It is called once, after [Decide].
+// header cannot hold. A session secret's name the machine's credentials are read from
+// is variable_reserved, before any fetch, and one that is a placeholder of a credential
+// or a tool the gateway holds is placeholder_conflict. It is called once, after
+// [Decide].
 func (r *Run) Hold(ctx context.Context) error {
+	if err := r.checkReserved(); err != nil {
+		return err
+	}
 	if len(r.stored) > 0 || r.fetchesSession() {
 		if err := r.open(ctx); err != nil {
 			return err
@@ -410,7 +414,7 @@ func (r *Run) Hold(ctx context.Context) error {
 		r.clearValues()
 		return err
 	}
-	if err := r.checkSessionNames(slices.Concat(held.Placeholders, tool.Placeholders(chosen))); err != nil {
+	if err := r.checkPlaceholders(slices.Concat(held.Placeholders, tool.Placeholders(chosen))); err != nil {
 		held.Close()
 		r.clearValues()
 		return err
@@ -429,20 +433,28 @@ func (r *Run) Hold(ctx context.Context) error {
 // it has some, and it is not a reopened run.
 func (r *Run) fetchesSession() bool { return len(r.session) > 0 && !r.cfg.Reopened }
 
-// checkSessionNames refuses a session secret's name that is one of placeholders, the
-// placeholders of the credentials and the tools the gateway holds, placeholder_conflict,
-// or a name the machine's credentials are read from, variable_reserved.
-func (r *Run) checkSessionNames(placeholders []string) error {
+// checkReserved refuses a session secret's name the machine's credentials are read
+// from, variable_reserved.
+func (r *Run) checkReserved() error {
 	reserved := r.Reserved()
 	for _, name := range r.session {
-		shown := accesskey.ShownName(name, false)
-		if slices.Contains(placeholders, name) {
-			return refusal.New(refusal.PlaceholderConflict, refusal.Shown(name),
-				"Give the session secret %s another name.\n%s is a placeholder of a credential the gateway holds outside the enclosure", shown, shown)
-		}
 		if slices.Contains(reserved, name) {
+			shown := accesskey.ShownName(name, false)
 			return refusal.New(refusal.VariableReserved, refusal.Shown(name),
 				"Give the session secret %s another name.\nThe machine's credentials are read from %s", shown, shown)
+		}
+	}
+	return nil
+}
+
+// checkPlaceholders refuses a session secret's name that is one of placeholders, the
+// placeholders of the credentials and the tools the gateway holds, placeholder_conflict.
+func (r *Run) checkPlaceholders(placeholders []string) error {
+	for _, name := range r.session {
+		if slices.Contains(placeholders, name) {
+			shown := accesskey.ShownName(name, false)
+			return refusal.New(refusal.PlaceholderConflict, refusal.Shown(name),
+				"Give the session secret %s another name.\n%s is a placeholder of a credential the gateway holds outside the enclosure", shown, shown)
 		}
 	}
 	return nil
