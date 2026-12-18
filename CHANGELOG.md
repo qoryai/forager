@@ -474,7 +474,7 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Added
 
-- Enrolment: an access key can be a member's key, `node_kind` `member` with an `mb_` id,
+- Enrolment: an access key can be a member key, `node_kind` `member` with an `mb_` id,
   enrolled with a `qecm_` code, `accesskey.CodePrefixMember`. Forager catches and
   phrases `qecm_` as it does the other enrolment codes, and the error of a malformed
   code or of a built image with a secret's prefix lists `qec[npgidmr]_`.

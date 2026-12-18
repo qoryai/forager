@@ -36,8 +36,7 @@ const (
 	CodePrefixAdapter = "qeci_"
 	// CodePrefixDiagnostics starts the enrolment code of a diagnostics access key.
 	CodePrefixDiagnostics = "qecd_"
-	// CodePrefixMember starts the enrolment code of a member's access key: a person's
-	// key.
+	// CodePrefixMember starts the enrolment code of a member key: a person's access key.
 	CodePrefixMember = "qecm_"
 	// CodePrefixRun starts a run code: the code a provisioner puts in a machine's start
 	// data in place of the run key. It enrols no access key: its 201 contains the

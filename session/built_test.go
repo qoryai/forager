@@ -228,6 +228,7 @@ func TestBuiltKeepsAKeyOutOfItsEvent(t *testing.T) {
 		{"env-qecg_FAKE0123456789", "(a value that contains an enrolment code)"},
 		{"env-qECI_FAKE0123456789", "(a value that contains an enrolment code)"},
 		{"env-QeCd_FAKE0123456789", "(a value that contains an enrolment code)"},
+		{"env-qEcM_FAKE0123456789", "(a value that contains an enrolment code)"},
 		{"env-<password>-01", "env-qory-proxy-password-01"},
 	} {
 		sp, g := specGateway(t)
@@ -253,6 +254,7 @@ func TestBuiltKeepsAKeyOutOfItsEvent(t *testing.T) {
 			"registry.example/example-org/qecg_fake0123456789@sha256:" + strings.Repeat("3f", 32),
 			"registry.example/qECI_FAKE/env@sha256:" + strings.Repeat("3f", 32),
 			"registry.example/qecd_fake0123456789/env@sha256:" + strings.Repeat("3f", 32),
+			"registry.example/QeCm_FAKE/env@sha256:" + strings.Repeat("3f", 32),
 		} {
 			b := aBuild()
 			b.Image = image

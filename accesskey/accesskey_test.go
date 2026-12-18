@@ -1514,7 +1514,7 @@ func TestContainsSecretCatchesEachKind(t *testing.T) {
 // code; a name's and a value's phrase is the enrolment code's, and IsNamePhrase reports
 // it. The code still makes an enrolment request, whose body contains it as it is.
 func TestAnEnrolmentCodeIsRefusedAndPhrased(t *testing.T) {
-	for _, prefix := range []string{"qecn_", "QECP_", "qEcG_", "qeci_", "QeCd_"} {
+	for _, prefix := range []string{"qecn_", "QECP_", "qEcG_", "qeci_", "QeCd_", "qEcM_"} {
 		code := prefix + "F1XT0RE0000000000000000000." + keys(t).SigningKey.Fingerprint
 		if _, err := accesskey.ParsePin([]byte(`[{"alg":"` + code + `","public_key":"` + keys(t).SigningKey.PublicKey + `"}]`)); err != accesskey.ErrEnrolmentCodeInDocument {
 			t.Errorf("a pin with %s: %v; want ErrEnrolmentCodeInDocument", prefix, err)

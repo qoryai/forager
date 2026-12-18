@@ -62,7 +62,7 @@ server decides which labels identify what the run works on.
 
 `qak_` starts every access key secret, `qrk_` every run key and `qecr_` every run code.
 `qecn_`, `qecp_`, `qecg_`, `qeci_`, `qecd_` and `qecm_` start the enrolment code of a
-node's, a node pool's, a gateway's, an adapter's, a diagnostics and a member's access
+node's, a node pool's, a gateway's, an adapter's, a diagnostics and a member access
 key. Forager sends and prints a phrase in place of a name or a value that contains any
 of them, in any case:
 
