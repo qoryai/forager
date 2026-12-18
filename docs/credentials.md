@@ -761,6 +761,40 @@ gateway:
 - `dev.qory.run.policy_applied` lists each use of the credential with `steps: "read"`.
   A step's download is a `dev.qory.run.egress` with the credential's name.
 
+### Session secrets
+
+A session secret is a value the agent's process reads from its environment, such as a
+signing key or a database password that a test needs. The proxy cannot set it on a
+request, so the container gets the value itself. List the names in `session_secrets`;
+the control plane stores the values:
+
+```json
+{"version": 1,
+ "security_policy": {"version": 1, "egress": {"mode": "enforce", "allow": ["api.model.example"]}},
+ "session_secrets": ["SIGNING_KEY", "DATABASE_PASSWORD"]}
+```
+
+- Only a walled run takes session secrets. A run without a wall stops with
+  `wall_required`: "run it with a wall: the run configuration has session secrets,
+  which reach only the containers of a walled run".
+- The gateway asks for the values once, when the run starts, in the same sealed
+  request as the credentials. A reload or a reopen asks for none: the values are fixed
+  when the run starts.
+- The agent's container and the setup container get each value under its name, with
+  no `AGENT_` rule. The build session gets none. A session secret wins over a variable
+  of the same name from `--env` or `wall.env`; only the fixed names win over it.
+  `dev.qory.run.policy_applied` records it with `from: "secret"`, and no value.
+- A value has 1 to 16384 bytes, may have line breaks, and has no NUL.
+- The run's masker replaces each value of 8 characters or more with `***` in what the
+  run writes and reports. A value is never written to the gateway's records.
+- A run has 128 names at most, variables and session secrets together.
+- Each of these stops the run with `run_configuration_invalid`, its fix first: a name
+  that is not a variable's name, a name listed twice, a name that is also a variable, a
+  name that is a credential's placeholder, a name of the built-in deny list, and a run
+  answer of more than 1 MiB. The gateway stops a name that is a placeholder of a
+  machine's credential with `placeholder_conflict`, and a name a machine's credential
+  is read from with `variable_reserved`.
+
 ## Tools
 
 A **tool** is a program of the machine's that serves hosts. It is for what a run reaches
