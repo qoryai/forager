@@ -137,9 +137,10 @@ type linkRun struct {
 	// X-Qory-Run-Configuration of every answer for the run.
 	reloadBody   []byte
 	reloadDigest string
-	// answer is the run answer, made once; it contains the proxy secret and the stack
-	// proxy secret, so no print of the run shows it.
-	answer secretValue
+	// answer is the run answer, made once and served once, which clears it; it contains
+	// the proxy secret, the stack proxy secret and the session secrets, so no print of
+	// the run shows it.
+	answer secretBytes
 	// last is when the session last asked anything of the run; timer ends the run when
 	// it asks nothing for the gateway's quiet time.
 	last  time.Time
@@ -629,12 +630,11 @@ func (g *Gateway) open(req *server.LinkRunRequest, how opening) (lr *linkRun, re
 		clear(answer)
 		// The session reads a run answer of server.MaxDocument bytes at most.
 		return fail(refusal.New(refusal.RunConfigurationInvalid, nil,
-			"Remove session secrets or variables until the run answer has %d bytes at most.\nIt has %d", server.MaxDocument, len(answer)))
+			"Remove session secrets or variables until the run answer has %d bytes at most.\nIt has %d bytes", server.MaxDocument, len(answer)))
 	}
 	lr.mu.Lock()
-	lr.answer = newSecretValue(string(answer))
+	lr.answer = newSecretBytes(answer)
 	lr.mu.Unlock()
-	clear(answer)
 	return lr, true, nil
 }
 

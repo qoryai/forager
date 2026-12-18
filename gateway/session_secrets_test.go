@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -131,7 +132,7 @@ func TestARunAnswerOverTheLinksBoundIsRefused(t *testing.T) {
 	h := start(t, gateway.Config{Server: ref.server(testKey)})
 	_, err := h.tryOpen(server.LinkRunRequest{Wall: true})
 	var r *accesskey.Refusal
-	if !errors.As(err, &r) || r.Code != refusal.RunConfigurationInvalid || !strings.Contains(err.Error(), "Remove session secrets or variables until the run answer has 1048576 bytes at most.") {
+	if !errors.As(err, &r) || r.Code != refusal.RunConfigurationInvalid || !regexp.MustCompile(`Remove session secrets or variables until the run answer has 1048576 bytes at most\.\nIt has \d+ bytes`).MatchString(err.Error()) {
 		t.Errorf("a run answer over the bound: %v", err)
 	}
 }
