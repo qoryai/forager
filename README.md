@@ -151,9 +151,9 @@ Every event goes to files. With a server, the events it selects go there too:
 - The server can return the run's policy and variables, chosen by the run's labels. It
   can change the policy while the run goes.
 - A name or a value that contains `qak_`, `qrk_`, `qecr_`, `qecn_`, `qecp_`, `qecg_`,
-  `qeci_` or `qecd_`, the start of an access key secret, a run key, a run code or an
-  enrolment code, is sent and printed as a phrase in its place, such as `(a name that
-  contains a run key)`. [docs/server.md](docs/server.md) lists where.
+  `qeci_`, `qecd_` or `qecm_`, the start of an access key secret, a run key, a run code
+  or an enrolment code, is sent and printed as a phrase in its place, such as `(a name
+  that contains a run key)`. [docs/server.md](docs/server.md) lists where.
 
 A server is your control plane, or your receiver. The package `receiver` is a worked
 example.

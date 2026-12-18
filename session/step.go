@@ -37,9 +37,9 @@ type Step struct {
 // same counter. The run's masker replaces each forwarder's password, each value of
 // OpenSpec.Masker and each server's variable value of 8 characters or more, apart from
 // QORY_RUN_SYSTEM's and QORY_RUN_REPOSITORIES', in name, and a name that contains qak_,
-// qrk_, qecr_, qecn_, qecp_, qecg_, qeci_ or qecd_ in any case is a phrase in its
-// place, as accesskey.ShownValue gives it. Write the step's lines with [Step.Log], and
-// end it with [Step.Exit] or [Step.ExitAt].
+// qrk_, qecr_, qecn_, qecp_, qecg_, qeci_, qecd_ or qecm_ in any case is a phrase in
+// its place, as accesskey.ShownValue gives it. Write the step's lines with [Step.Log],
+// and end it with [Step.Exit] or [Step.ExitAt].
 //
 // An error means nothing is written: the kind is not fetch, compose, build, push,
 // machine, copy, merge or commit, the name is empty, a session of the run is running,
@@ -56,9 +56,9 @@ type Step struct {
 // values of 8 characters or more, apart from QORY_RUN_SYSTEM's and
 // QORY_RUN_REPOSITORIES', and text in the shape of a known key (mask.Shapes), and
 // accesskey.ShownValue replaces only a name that contains qak_, qrk_, qecr_, qecn_,
-// qecp_, qecg_, qeci_ or qecd_; any other secret in name is written as given. The run's
-// masker replaces the run's secrets in the errors of StartStep, [Step.Log] and
-// [Step.Exit], as in Open's.
+// qecp_, qecg_, qeci_, qecd_ or qecm_; any other secret in name is written as given.
+// The run's masker replaces the run's secrets in the errors of StartStep, [Step.Log]
+// and [Step.Exit], as in Open's.
 func (r *Run) StartStep(kind, name string) (*Step, error) {
 	return r.startHostStep(kind, name, time.Time{}, false)
 }
@@ -256,8 +256,8 @@ func shownTime(t time.Time) string { return t.UTC().Format(event.TimeLayout) }
 
 // stepName is name as a step's dev.qory.run.step_started has it: the run's masker replaces
 // the run's secrets in it, then a name that contains qak_, qrk_, qecr_, qecn_,
-// qecp_, qecg_, qeci_ or qecd_ in any case is accesskey.ShownValue's phrase in its
-// place.
+// qecp_, qecg_, qeci_, qecd_ or qecm_ in any case is accesskey.ShownValue's phrase in
+// its place.
 func (r *Run) stepName(name string) string {
 	return accesskey.ShownValue(r.masker.Replace(name), false)
 }
