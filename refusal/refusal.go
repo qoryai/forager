@@ -182,14 +182,15 @@ const WallRequired = "wall_required"
 // NeedsWall is a run without a wall whose policy selects what needs one, with the names
 // of [WallRequired]: tools and paths, each one the policy selects, image=<name> for an
 // image it selects, and session_secrets for a run configuration with session secrets.
-// Its Error starts with the fix for tools and paths, and for session secrets alone, and
-// is the image's text, word for word as it has always been, for an image alone.
+// Its Error starts with the fix for tools and paths, and for session secrets without
+// tools or paths, and is the image's text, word for word as it has always been, for an
+// image alone.
 type NeedsWall struct {
 	Names []string
 }
 
 func (e *NeedsWall) Error() string {
-	if len(e.Names) == 1 && e.Names[0] == "session_secrets" {
+	if slices.Contains(e.Names, "session_secrets") && !slices.Contains(e.Names, "tools") && !slices.Contains(e.Names, "paths") {
 		return "run it with a wall: the run configuration has session secrets, which reach only the containers of a walled run"
 	}
 	for _, n := range e.Names {
