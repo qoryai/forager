@@ -39,8 +39,9 @@ func (e *dockerEnclosure) app() string { return e.base + "-app" }
 // of the run's, on the inside network alone with the alias [AppAlias], with the helper,
 // with l.CA the bundle, and the copies of /etc/passwd and /etc/group; no other place of
 // this machine. Its environment, through a file, is l.Env, then the relay's proxy
-// variables with no password and, with l.CA, the variables that point at the bundle. Its
-// entrypoint is the helper with NestArgs: nest starts the daemon, pulls each of pull
+// variables with no password and, with l.CA, the variables that point at the bundle; a
+// value with a line break goes through a second file, which the helper sets before
+// l.Command, [dockerEnclosure.envFiles]. Its entrypoint is the helper with NestArgs: nest starts the daemon, pulls each of pull
 // and, when there were any, starts the daemon again, and waits for the start file that
 // [dockerEnclosure.CopyApp] copies in after the files; it then gives [appWorkspace] to
 // the wall's user and runs l.Command and l.Args as that user there. Only l.Command,
@@ -67,7 +68,11 @@ func (e *dockerEnclosure) CreateApp(ctx context.Context, l Launch, pull []string
 			env = append(env, n+"="+BundlePath)
 		}
 	}
-	envFile, err := e.envFile("app-env", env)
+	envFile, lines, err := e.envFiles("app-env", env)
+	if err != nil {
+		return Launch{}, err
+	}
+	linesBind, err := linesMount(lines)
 	if err != nil {
 		return Launch{}, err
 	}
@@ -97,6 +102,7 @@ func (e *dockerEnclosure) CreateApp(ctx context.Context, l Launch, pull []string
 	for _, m := range users {
 		create = append(create, "--mount", m)
 	}
+	create = append(create, linesBind...)
 	create = append(create, e.neverPull()...)
 	create = append(create, "--entrypoint", HelperPath, e.req.Image)
 	create = append(create, e.d.NestArgs...)
@@ -104,7 +110,8 @@ func (e *dockerEnclosure) CreateApp(ctx context.Context, l Launch, pull []string
 	for _, p := range pull {
 		create = append(create, "--pull", p)
 	}
-	create = append(create, "--", l.Command)
+	create = append(create, "--")
+	create = append(create, e.withLines(lines, l.Command)...)
 	create = append(create, l.Args...)
 	if rm := []string{"rm", "--force", "--volumes", e.app()}; !slices.ContainsFunc(e.made, func(c []string) bool { return slices.Equal(c, rm) }) {
 		e.made = append(e.made, rm)

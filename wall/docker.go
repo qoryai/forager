@@ -47,6 +47,9 @@ const (
 	// SessionEnvPath is the session's environment file inside, read-only: the agent's
 	// environment as the runtime starts with it, [SessionEnv].
 	SessionEnvPath = "/qory/session-env.json"
+	// linesPath is where a container's values with a line break are bound, read-only,
+	// when it has any: [Nest] with [linesFlag] sets them.
+	linesPath = "/qory/env-lines"
 	// RuntimeDir holds the installed runtimes' folders, read-only:
 	// /qory/runtime/<runtime>, [Launch.Runtime].
 	RuntimeDir = "/qory/runtime"
@@ -97,7 +100,9 @@ type Docker struct {
 	// NestArgs are the arguments that make Helper run [Nest], for an image with a Docker
 	// of the agent's own and for every run under sysbox-runc; --dir and the working
 	// folder, or --no-daemon, then the user and the launch follow them. Without them such
-	// a run is refused. Experimental: see contracts/forager/v1/README.md §The wall.
+	// a run is refused. A container whose environment has a value with a line break
+	// starts its command through them too, with --env-lines, and without them that
+	// value is refused. Experimental: see contracts/forager/v1/README.md §The wall.
 	NestArgs []string
 	// HoldArgs are the arguments that make Helper run [Hold], the entrypoint of a run's
 	// setup container, which keeps the container running until it is removed. Without
@@ -521,9 +526,10 @@ type dockerEnclosure struct {
 	appUp bool
 }
 
-// setupPlace is where a setup container's commands run: its working directory and the
-// path of its environment file.
-type setupPlace struct{ dir, env string }
+// setupPlace is where a setup container's commands run: its working directory, the
+// path of its environment file and of its file of values with a line break, "" when it
+// has none.
+type setupPlace struct{ dir, env, lines string }
 
 // insideOf is the network of the setup named name and of a container that joins it: the
 // inside network for "", the first setup, and qory-<RunID>-in-<name> for a further one.
@@ -630,15 +636,15 @@ func helperHardening() []string {
 // throughNest is the end of the docker run of a container that starts through [Nest]:
 // the helper as its entry point, the run's image, [Docker.NestArgs], --dir and the
 // working folder dir when daemon, which starts the daemon, or else --no-daemon, the
-// wall's user, and the launch's command.
-func (e *dockerEnclosure) throughNest(daemon bool, dir, command string) []string {
+// wall's user, and the launch's command, its words.
+func (e *dockerEnclosure) throughNest(daemon bool, dir string, command ...string) []string {
 	out := append([]string{"--entrypoint", HelperPath, e.req.Image}, e.d.NestArgs...)
 	if daemon {
 		out = append(out, "--dir", dir)
 	} else {
 		out = append(out, noDaemon)
 	}
-	return append(out, "--user", e.user, "--", command)
+	return append(append(out, "--user", e.user, "--"), command...)
 }
 
 // helperHome is the --env flag that sets HOME in a container that starts as the
@@ -1402,8 +1408,9 @@ func (e *dockerEnclosure) firstUse(ctx context.Context, ca []byte) (string, erro
 // at their Targets, the workspace as the working directory inside one of them, the
 // helper read-only, the installed runtime's folder read-only at
 // /qory/runtime/<runtime> when the launch has one, the socket's directory, and the
-// launch's environment through a file, so no value is on a command line. The proxy
-// variables name the relay, with l.ProxyPassword in the URL when it is set. It starts
+// launch's environment through a file, so no value is on a command line; a value with
+// a line break goes through a second file, which the helper sets before the launch,
+// [dockerEnclosure.envFiles]. The proxy variables name the relay, with l.ProxyPassword in the URL when it is set. It starts
 // the relay first when it has not started, [dockerEnclosure.StartRelay], and runs the
 // run's first use of the enclosure when no container of the run's image ran it. With a
 // transcript directory it creates the agent's container, makes the bind's parents in
@@ -1450,7 +1457,11 @@ func (e *dockerEnclosure) Wrap(ctx context.Context, l Launch) (Launch, error) {
 			env = append(env, n+"="+BundlePath)
 		}
 	}
-	envFile, err := e.envFile("env", env)
+	envFile, lines, err := e.envFiles("env", env)
+	if err != nil {
+		return Launch{}, err
+	}
+	linesBind, err := linesMount(lines)
 	if err != nil {
 		return Launch{}, err
 	}
@@ -1525,6 +1536,7 @@ func (e *dockerEnclosure) Wrap(ctx context.Context, l Launch) (Launch, error) {
 		run = append(run, "--mount", bundle)
 	}
 	run = append(run, "--mount", sessionEnv)
+	run = append(run, linesBind...)
 	if runtimeMount != "" {
 		run = append(run, "--mount", runtimeMount)
 	}
@@ -1535,10 +1547,12 @@ func (e *dockerEnclosure) Wrap(ctx context.Context, l Launch) (Launch, error) {
 		run = append(run, "--mount", m)
 	}
 	run = append(run, e.neverPull()...)
+	command := e.withLines(lines, l.Command)
 	if l.Nest || helped {
-		run = append(run, e.throughNest(l.Nest, l.Dir, l.Command)...)
+		run = append(run, e.throughNest(l.Nest, l.Dir, command...)...)
 	} else {
-		run = append(run, "--entrypoint", l.Command, e.req.Image)
+		run = append(run, "--entrypoint", command[0], e.req.Image)
+		run = append(run, command[1:]...)
 	}
 	run = append(run, l.Args...)
 	if rm := []string{"rm", "--force", "--volumes", e.agent()}; !slices.ContainsFunc(e.made, func(c []string) bool { return slices.Equal(c, rm) }) {
@@ -1579,7 +1593,8 @@ func (e *dockerEnclosure) Wrap(ctx context.Context, l Launch) (Launch, error) {
 // password, so a request to the route to the caller gets 403 from the gateway's proxy,
 // and one with the agent's password 503, since that session ended: the route serves a
 // password and the agent's address only. The environment, through a file, is l.Env, the
-// proxy variables, the socket's and, with l.CA, the variables that point at the bundle.
+// proxy variables, the socket's and, with l.CA, the variables that point at the bundle;
+// a value with a line break goes as Wrap's does.
 // Under [sysboxRuntime] it starts as the agent's container without [Launch.Nest] does:
 // through [Nest] with --no-daemon, which drops every capability and becomes the wall's
 // user; otherwise the entrypoint is l.Command. With nested Docker it has no daemon, no
@@ -1616,7 +1631,11 @@ func (e *dockerEnclosure) WrapAfter(ctx context.Context, l Launch) (Launch, erro
 			env = append(env, n+"="+BundlePath)
 		}
 	}
-	envFile, err := e.envFile("after-env", env)
+	envFile, lines, err := e.envFiles("after-env", env)
+	if err != nil {
+		return Launch{}, err
+	}
+	linesBind, err := linesMount(lines)
 	if err != nil {
 		return Launch{}, err
 	}
@@ -1662,11 +1681,14 @@ func (e *dockerEnclosure) WrapAfter(ctx context.Context, l Launch) (Launch, erro
 	for _, m := range users {
 		run = append(run, "--mount", m)
 	}
+	run = append(run, linesBind...)
 	run = append(run, e.neverPull()...)
+	command := e.withLines(lines, l.Command)
 	if e.capsIgnored() {
-		run = append(run, e.throughNest(false, "", l.Command)...)
+		run = append(run, e.throughNest(false, "", command...)...)
 	} else {
-		run = append(run, "--entrypoint", l.Command, e.req.Image)
+		run = append(run, "--entrypoint", command[0], e.req.Image)
+		run = append(run, command[1:]...)
 	}
 	run = append(run, l.Args...)
 	if rm := []string{"rm", "--force", "--volumes", e.after()}; !slices.ContainsFunc(e.made, func(c []string) bool { return slices.Equal(c, rm) }) {
@@ -1771,8 +1793,9 @@ func (e *dockerEnclosure) removeContainer(ctx context.Context, name string, gone
 // with the agent's flags and the launch's limits, the launch's mounts at their paths or
 // their Targets, the workspace as its working directory, the helper and, with l.CA, the
 // bundle read-only. Its environment, through a file, is the relay's proxy variables,
-// with l.CA the variables that point a program at the bundle, and then l.Env. Its
-// entrypoint is the helper with HoldArgs, [Hold], so it runs until
+// with l.CA the variables that point a program at the bundle, and then l.Env; a value
+// with a line break goes through a second file, which the helper sets before each
+// command of [dockerEnclosure.ExecSetup]. Its entrypoint is the helper with HoldArgs, [Hold], so it runs until
 // [dockerEnclosure.RemoveSetup] or Close removes it. It starts the relay first when it
 // has not started, [dockerEnclosure.StartRelay], and runs the run's first use of the
 // enclosure when no container of the run's image ran it, as Wrap does. It refuses a
@@ -1824,7 +1847,11 @@ func (e *dockerEnclosure) StartSetup(ctx context.Context, l Launch) error {
 	if name != "" {
 		who = "setup-" + name
 	}
-	envFile, err := e.envFile(who+"-env", append(env, l.Env...))
+	envFile, lines, err := e.envFiles(who+"-env", append(env, l.Env...))
+	if err != nil {
+		return err
+	}
+	linesBind, err := linesMount(lines)
 	if err != nil {
 		return err
 	}
@@ -1887,6 +1914,9 @@ func (e *dockerEnclosure) StartSetup(ctx context.Context, l Launch) error {
 	for _, m := range users {
 		run = append(run, "--mount", m)
 	}
+	// Hold reads no variable: the values with a line break are set for each command,
+	// in ExecSetup.
+	run = append(run, linesBind...)
 	run = append(run, e.neverPull()...)
 	if e.capsIgnored() {
 		run = append(run, e.throughNest(false, "", HelperPath)...)
@@ -1906,7 +1936,7 @@ func (e *dockerEnclosure) StartSetup(ctx context.Context, l Launch) error {
 	if e.setups == nil {
 		e.setups = map[string]setupPlace{}
 	}
-	e.setups[name] = setupPlace{dir: l.Dir, env: envFile}
+	e.setups[name] = setupPlace{dir: l.Dir, env: envFile, lines: lines}
 	return nil
 }
 
@@ -1928,6 +1958,12 @@ func (e *dockerEnclosure) ExecSetup(ctx context.Context, name string, args []str
 	if e.capsIgnored() {
 		argv[3] = "0:0"
 		argv = append(append(append(argv, HelperPath), e.d.NestArgs...), noDaemon, "--user", e.user, "--")
+	}
+	if len(args) > 0 {
+		// docker exec gives the command the container's environment, not Hold's: the
+		// helper sets the values with a line break for each command.
+		argv = append(argv, e.withLines(place.lines, args[0])...)
+		args = args[1:]
 	}
 	argv = append(argv, args...)
 	code, err := e.sys.stream(ctx, argv, e.env, stdout, stderr)
@@ -2928,29 +2964,90 @@ func mount(src, dst string, readonly bool) (string, error) {
 	return m, nil
 }
 
-// envFile writes the enclosure's environment where only this user reads it. The file's
-// format is a line per variable with no quoting, so a value holding a newline cannot be
-// passed.
+// envFile is [dockerEnclosure.envFiles] for a container that starts no helper before its
+// command, the relay's and the step's: it refuses a value with a line break.
 func (e *dockerEnclosure) envFile(name string, env []string) (string, error) {
-	var b strings.Builder
 	for _, kv := range env {
-		// A bare name in the file means the value of the docker command's own variable,
-		// which is this machine's.
-		if !envShape.MatchString(kv) {
-			name, _, _ := strings.Cut(kv, "=")
-			return "", fmt.Errorf("wall docker: the environment entry %s is not NAME=value", accesskey.ShownName(name, true))
-		}
 		if strings.ContainsAny(kv, "\n\r") {
 			name, _, _ := strings.Cut(kv, "=")
 			return "", fmt.Errorf("wall docker: the value of %s holds a line break and cannot be passed", accesskey.ShownName(name, false))
 		}
-		b.WriteString(kv + "\n")
+	}
+	file, _, err := e.envFiles(name, env)
+	return file, err
+}
+
+// envFiles writes the enclosure's environment where only this user reads it, mode 0600
+// in the private directory. The file for --env-file, name, has a line per variable with
+// no quoting, so it cannot hold a value with a line break: such values go to a second
+// file, name-lines, in [encodeLines]'s format, and lines is its path, "" when there is
+// none. The container binds it at [linesPath] and starts its command through
+// [dockerEnclosure.withLines]. Of a name env sets more than once, only the last value
+// is written, so it wins in either file.
+func (e *dockerEnclosure) envFiles(name string, env []string) (file, lines string, err error) {
+	last := map[string]int{}
+	for i, kv := range env {
+		// A bare name in the file means the value of the docker command's own variable,
+		// which is this machine's.
+		n, _, _ := strings.Cut(kv, "=")
+		if !envShape.MatchString(kv) {
+			return "", "", fmt.Errorf("wall docker: the environment entry %s is not NAME=value", accesskey.ShownName(n, true))
+		}
+		if strings.ContainsRune(kv, 0) {
+			return "", "", fmt.Errorf("wall docker: the value of %s holds a NUL and cannot be passed", accesskey.ShownName(n, false))
+		}
+		last[n] = i
+	}
+	var b strings.Builder
+	var broken []string
+	for i, kv := range env {
+		n, _, _ := strings.Cut(kv, "=")
+		switch {
+		case !strings.ContainsAny(kv, "\n\r"):
+			b.WriteString(kv + "\n")
+		case last[n] == i:
+			broken = append(broken, kv)
+		}
+	}
+	if len(broken) > 0 && len(e.d.NestArgs) == 0 {
+		n, _, _ := strings.Cut(broken[0], "=")
+		return "", "", fmt.Errorf("wall docker: set the helper's NestArgs to pass the value of %s: it holds a line break, which the helper sets", accesskey.ShownName(n, false))
 	}
 	if err := e.makeTemp(); err != nil {
-		return "", err
+		return "", "", err
 	}
-	file := filepath.Join(e.temp, name)
-	return file, accesskey.ShownError(os.WriteFile(file, []byte(b.String()), 0o600))
+	file = filepath.Join(e.temp, name)
+	if err := os.WriteFile(file, []byte(b.String()), 0o600); err != nil {
+		return "", "", accesskey.ShownError(err)
+	}
+	if len(broken) == 0 {
+		return file, "", nil
+	}
+	lines = file + "-lines"
+	return file, lines, accesskey.ShownError(os.WriteFile(lines, encodeLines(broken), 0o600))
+}
+
+// withLines is command as a container starts it: with lines, the path of its file of
+// values with a line break, the helper with NestArgs and [linesFlag] first, which sets
+// them as the container's user and then executes command in its place.
+func (e *dockerEnclosure) withLines(lines string, command string) []string {
+	if lines == "" {
+		return []string{command}
+	}
+	out := append([]string{HelperPath}, e.d.NestArgs...)
+	return append(out, linesFlag, linesPath, "--", command)
+}
+
+// linesMount is the read-only mount of lines at [linesPath], or nil when lines is "".
+func linesMount(lines string) ([]string, error) {
+	if lines == "" {
+		return nil, nil
+	}
+	m, err := mount(lines, linesPath, true)
+	if err != nil {
+		return nil, err
+	}
+	return []string{"--mount", m}, nil
 }
 
 // relayListens polls the relay's output for [RelayReady]. A relay that exited instead
