@@ -21,10 +21,10 @@ import (
 )
 
 // TestASessionSecretReachesTheAgentAndTheSetupMasked pins the run answer's session
-// secrets in a walled run: AgentEnv, SetupEnv and the agent's launch get each value
-// under its name, line breaks kept, with no AGENT_ rule; policy_applied records it from
-// secret; and a host step's line has *** in its place, in output.log and in what the
-// gateway received.
+// secrets in a walled run: SessionSecrets lists their names, sorted, before and after a
+// join; AgentEnv, SetupEnv and the agent's launch get each value under its name, line
+// breaks kept, with no AGENT_ rule; policy_applied records it from secret; and a host
+// step's line has *** in its place, in output.log and in what the gateway received.
 func TestASessionSecretReachesTheAgentAndTheSetupMasked(t *testing.T) {
 	const key, password = "fake-signing\r\nkey-line-two\n", "fake-db-password"
 	ctx := context.Background()
@@ -39,6 +39,9 @@ func TestASessionSecretReachesTheAgentAndTheSetupMasked(t *testing.T) {
 	r, err := session.Open(ctx, opened(sp))
 	if err != nil {
 		t.Fatal(err)
+	}
+	if got := r.SessionSecrets(); !slices.Equal(got, []string{"DB_PASSWORD", "SIGNING_KEY"}) {
+		t.Errorf("SessionSecrets %q, want the names sorted", got)
 	}
 	for what, env := range map[string]func(session.SessionSpec) ([]string, error){"AgentEnv": r.AgentEnv, "SetupEnv": r.SetupEnv} {
 		got, err := env(sp.SessionSpec)
@@ -56,6 +59,9 @@ func TestASessionSecretReachesTheAgentAndTheSetupMasked(t *testing.T) {
 	}
 	if err != nil {
 		t.Fatal(err)
+	}
+	if got := r.SessionSecrets(); !slices.Equal(got, []string{"DB_PASSWORD", "SIGNING_KEY"}) {
+		t.Errorf("SessionSecrets after a join and the close %q", got)
 	}
 	if b, err := os.ReadFile(out); err != nil || !strings.Contains(string(b), "SIGNING_KEY="+key) || !strings.Contains(string(b), "DB_PASSWORD="+password+"\n") {
 		t.Errorf("the agent's environment has no session secret: %v", err)
@@ -167,4 +173,19 @@ func TestASetupContainerPrintsSessionSecretsMasked(t *testing.T) {
 		t.Errorf("the run.log chunks %q, want out print *** ***", sent)
 	}
 	noneIn(t, "the record's run.log chunks", runLogText(t, events(t, &session.Result{Dir: r.Dir()})), finds...)
+}
+
+// TestARunWithNoSessionSecretListsNone pins SessionSecrets of a run whose answer has
+// none: nil.
+func TestARunWithNoSessionSecretListsNone(t *testing.T) {
+	sp, _ := specGateway(t)
+	ctx := context.Background()
+	r, err := session.Open(ctx, opened(sp))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close(ctx, session.Outcome{State: event.StateSucceeded})
+	if got := r.SessionSecrets(); got != nil {
+		t.Errorf("SessionSecrets %q, want nil", got)
+	}
 }

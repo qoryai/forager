@@ -746,6 +746,16 @@ func (r *Run) System() string { return r.answer.Values()[envRunSystem] }
 // variables, the repositories the run may fetch; empty when the server sets none.
 func (r *Run) Repositories() string { return r.answer.Values()[envRunRepositories] }
 
+// SessionSecrets are the names of the run answer's session secrets, sorted, never their
+// values; nil when the run has none. They stay the same for the run's life: the run
+// keeps the answer it opened with.
+func (r *Run) SessionSecrets() []string {
+	if r.answer == nil || len(r.answer.SessionSecrets) == 0 {
+		return nil
+	}
+	return slices.Sorted(maps.Keys(r.answer.SessionSecrets))
+}
+
 // Image is the image of the run answer, the one the agent's enclosure starts from, and
 // after [Run.SwitchImage] the switched image; the zero Image in a run with no wall or
 // when the run answer has no image.

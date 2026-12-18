@@ -488,7 +488,8 @@ release may change what an existing document does, and says so under Upgrading.
   `server.MaxRunNames`, `server.SecretsRequest.SessionSecrets`,
   `server.LinkRunAnswer.SessionSecrets` and `SessionValues`, `sealed.OpenSession`,
   `sealed.PlaintextSession`, `sealed.MaxSessionSecrets`, `sealed.Sealing.SessionValues`,
-  `sealed.Values.Session` and `SessionSecrets`, and `receiver.Handler.SessionSecrets`.
+  `sealed.Values.Session` and `SessionSecrets`, `receiver.Handler.SessionSecrets`, and
+  `session.Run.SessionSecrets`, the names alone, sorted.
 - `mask.MaxShapeSize`, 4096: the most `Min` and `Max` of a key shape, which
   `mask.MaxSecretSize` was.
 - The Docker wall passes a value with a line break, such as a key or a certificate, to
