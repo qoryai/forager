@@ -20,7 +20,7 @@ import (
 	"github.com/qoryai/forager/sink"
 )
 
-// fakeSink is a control-plane sink that keeps what it is given.
+// fakeSink is a Qory Apiary sink that keeps what it is given.
 type fakeSink struct {
 	mu          sync.Mutex
 	events      []*event.Event

@@ -61,7 +61,7 @@ func TestTheLinkSendsTheHostCalls(t *testing.T) {
 		}
 		for status, body := range map[int]string{
 			409: `{"error":"run_ended","from":"apiary","message":"Start a new run."}`,
-			502: `{"error":"control_plane_unavailable","from":"gateway","message":"Send it again."}`,
+			502: `{"error":"apiary_unavailable","from":"gateway","message":"Send it again."}`,
 		} {
 			reply = func(w http.ResponseWriter, _ *http.Request) { answer(w, status, body) }
 			_, err := call(ctx, runURL, runID, []byte(`{}`))
@@ -98,7 +98,7 @@ func TestTheLinkSendsTheHostCalls(t *testing.T) {
 		for _, over := range []int{0, 1} {
 			reply = func(w http.ResponseWriter, _ *http.Request) { answer(w, 200, strings.Repeat(" ", most+over)) }
 			b, err := calls[path](ctx, runURL, runID, []byte(`{}`))
-			if over == 0 && (err != nil || len(b) != most) || over == 1 && (err == nil || !strings.HasPrefix(err.Error(), "Check the gateway and the control plane: ")) {
+			if over == 0 && (err != nil || len(b) != most) || over == 1 && (err == nil || !strings.HasPrefix(err.Error(), "Check the gateway and Qory Apiary: ")) {
 				t.Errorf("%s: an answer of %d bytes: %d bytes, %v", path, most+over, len(b), err)
 			}
 		}

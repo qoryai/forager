@@ -28,7 +28,7 @@ import (
 	"github.com/qoryai/forager/session"
 )
 
-// What the fake control plane of the case of the run API serves.
+// What the fake Qory Apiary of the case of the run API serves.
 const (
 	runAPIKeyID    = "ak_f1xt0re00000000e"
 	runAPIWorkItem = `{"work_item":{"title":"Fix the failing build"}}`
@@ -38,7 +38,7 @@ const (
 	runAPIBad  = "bad"
 )
 
-// runAPIFile is the file of the fake control plane.
+// runAPIFile is the file of the fake Qory Apiary.
 var runAPIFile = bytes.Repeat([]byte("artifact "), 1<<14)
 
 // runAPIReport is what the probe found of the run API, when PROBE_RUN_API is 1. Each
@@ -127,17 +127,17 @@ func runAPIPush() int {
 	return 0
 }
 
-// runAPIPushed is the body of the fake control plane's 201 to a POST of artifacts.
+// runAPIPushed is the body of the fake Qory Apiary's 201 to a POST of artifacts.
 const runAPIPushed = `{"artifact":{"version_id":"v1"}}`
 
 // runAPIPushes are the values of session in the query of each POST of artifacts the fake
-// control plane got, by run id, in the order they came.
+// Qory Apiary got, by run id, in the order they came.
 var runAPIPushes = struct {
 	sync.Mutex
 	of map[string][]string
 }{of: map[string][]string{}}
 
-// startRunAPIControl starts a fake control plane in front of the reference receiver: a
+// startRunAPIControl starts a fake Qory Apiary in front of the reference receiver: a
 // run's registration and its events, and the paths the probe reads under the run, with
 // the session of each POST of artifacts kept in runAPIPushes. Its server document is
 // what a gateway takes.
@@ -210,12 +210,12 @@ func startRunAPIControl(t *testing.T) *gateway.Server {
 
 // runAPIThroughTheWall checks the run API from inside the enclosure, with no key in it,
 // in a run whose check, set with Run.SetRunAPICheck after the open, returns a refusal
-// for a POST of artifacts: a walled run reaches a fake control plane at QORY_RUN_API
+// for a POST of artifacts: a walled run reaches a fake Qory Apiary at QORY_RUN_API
 // through the proxy; a request outside the five shapes and another run's get 404; a
 // file ends cleanly when its bytes match its digest and in a read error when they do
 // not; the POST gets the check's 422 and never reaches the gateway; no tunnel opens to
 // the host; and the record has the requests. In a second run, whose check lets each POST
-// pass, the push of the first session and of a second one reach the fake control plane
+// pass, the push of the first session and of a second one reach the fake Qory Apiary
 // with ?session=1 and ?session=2.
 func runAPIThroughTheWall(t *testing.T, o Options, h hosts, outside string) {
 	t.Run("the run API is reached from inside the wall", func(t *testing.T) {

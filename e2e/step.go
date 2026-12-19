@@ -110,7 +110,7 @@ func stepBindsProbe() int {
 	return 0
 }
 
-// stepContainer checks a step container of a run with a control plane, before the join:
+// stepContainer checks a step container of a run with Qory Apiary, before the join:
 // it runs in the run's image; its request inside the suite's credential's paths is
 // recorded with no credential; its POST of artifacts to the run API gets 403 with the
 // code unprivileged; and the join after it runs. The wall mounts no helper in a step

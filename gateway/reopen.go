@@ -267,7 +267,7 @@ func (g *Gateway) reopenSteps(runID string, p presented) (lr *linkRun, final boo
 	// is renewed alone once the key group has it pending.
 	keys, err := readUnauthorized(dir)
 	if err != nil {
-		g.report(fmt.Sprintf("run %s: if this reopen fails, start another run: reading the run's model keys out of use after a 401 (unauthorized) failed, so the reopen requests every key's value in one secrets request, and the control plane returns 409 (conflict) to that request when it cannot seal one of the values: %v", runID, err))
+		g.report(fmt.Sprintf("run %s: if this reopen fails, start another run: reading the run's model keys out of use after a 401 (unauthorized) failed, so the reopen requests every key's value in one secrets request, and Qory Apiary returns 409 (conflict) to that request when it cannot seal one of the values: %v", runID, err))
 	}
 	var revoked, pending []string
 	for _, k := range keys {

@@ -61,8 +61,8 @@ type linkRun struct {
 	// each with the stop's reason, empty until an answer had it; nil when no record
 	// keeps them. Under marking.
 	marked map[string]string
-	// reporter sends the key groups' reports, nil when the run has no key group or no
-	// control plane. Set under mu.
+	// reporter sends the key groups' reports, nil when the run has no key group or is
+	// without Qory Apiary. Set under mu.
 	reporter *keyReporter
 	// writes numbers the git pushes the run's proxy reads, nil until the proxy is made.
 	writes *writeLog
@@ -803,7 +803,7 @@ func (lr *linkRun) decide(ctx, steps context.Context, d decision, authority func
 // setKeyGroups makes the run's key groups of groups: each group's proxy sets its active
 // key, sends a refused request again with its next key, for a format other than
 // openai-responses, whose active key changes only at a join, and the reporter shares
-// each key's state with the control plane. The default model provider credential's
+// each key's state with Qory Apiary. The default model provider credential's
 // group starts on the default model provider credential, every other group on its first
 // key. The reporter runs under ctx, the run's.
 func (lr *linkRun) setKeyGroups(ctx context.Context, groups []run.KeyGroup) {
@@ -1872,7 +1872,7 @@ func (lr *linkRun) putInForce(d *run.Decision) {
 	if push := lr.pushProxy(); push != nil && push.Guarded() {
 		push.Guard(d.Guard)
 	}
-	// A run with no control plane has no posts to the server.
+	// A run without Qory Apiary has no posts to the server.
 	if lr.posts != nil {
 		lr.posts.SetRunDigest(d.Policy.RunConfiguration)
 	}

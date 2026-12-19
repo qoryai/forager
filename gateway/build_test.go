@@ -515,11 +515,11 @@ func TestABuildJoinWithNoBuildOnlyCredential(t *testing.T) {
 	}
 }
 
-// TestASwitchWithNoControlPlane pins the switch of a run on the local link with no
-// control plane, which posts nothing to a server: after its build join's step exited,
+// TestASwitchWithoutApiary pins the switch of a run on the local link without
+// Qory Apiary, which posts nothing to a server: after its build join's step exited,
 // the switch is 200 with the decided image, the built reference under the default's
 // runtime, and the agent's join is session 1.
-func TestASwitchWithNoControlPlane(t *testing.T) {
+func TestASwitchWithoutApiary(t *testing.T) {
 	h := start(t, gateway.Config{})
 	a := h.open(server.LinkRunRequest{Wall: true, Images: buildImages})
 	runURL := server.LocalOrigin + "/v1/run-configuration"
@@ -699,8 +699,8 @@ func TestAReopenWithANumberedJoinLeavesTheBuildOnlyCredentialOut(t *testing.T) {
 	}
 }
 
-// TestRenewalsAndReloadsAfterTheSwitchLeaveTheBuildOnlyCredentialOut pins a control
-// plane that seals every value with an expires_at an hour on, and seals a fresh value of
+// TestRenewalsAndReloadsAfterTheSwitchLeaveTheBuildOnlyCredentialOut pins Qory
+// Apiary that seals every value with an expires_at an hour on, and seals a fresh value of
 // registry_build whenever it is asked for one. After the switch, the renewal asks for
 // registry alone; after it, and again after a live reload of another run
 // configuration, the proxy sets registry alone and a token request gets registry's

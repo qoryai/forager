@@ -113,9 +113,9 @@ type Use struct {
 	// proxy sets only until the run switches its image: it may claim a host and paths
 	// together with one other credential ([Held.check]).
 	BuildOnly bool
-	// Format, Endpoint and OAuth are a model key's, whether stored in the control plane or
+	// Format, Endpoint and OAuth are a model key's, whether stored in Qory Apiary or
 	// a local model provider credential; empty for every other credential. AccountHeader
-	// and AccountClaim, of a model key stored in the control plane alone, are the header
+	// and AccountClaim, of a model key stored in Qory Apiary alone, are the header
 	// the proxy sets beside the value and the JSON pointer of its value in the value's JWT
 	// payload ([AccountClaim]); empty for none.
 	Format, Endpoint            string
@@ -237,8 +237,8 @@ func (h *Held) reportPanic(line string) {
 // Credential is one credential a run holds: its name, the hosts of its uses in their
 // order, as the proxy matches them, and the variables the enclosure gets a placeholder
 // in for it, each once. Of a credential from the server, Stored is true. Of a model
-// key, whether stored in the control plane or a local model provider credential,
-// Format, Endpoint and OAuth are set; of a model key stored in the control plane,
+// key, whether stored in Qory Apiary or a local model provider credential,
+// Format, Endpoint and OAuth are set; of a model key stored in Qory Apiary,
 // Group, its key group. Of both, Scheme, Username and Header are how its value is set
 // on its first use's hosts. Items, of a credential from the server, are its uses in
 // order: each one's hosts with how the value is set there.
@@ -503,7 +503,7 @@ func keyGroups(stored []Stored) []KeyGroup {
 // check refuses two uses that claim a host together, unless both are model keys, which
 // the proxy tells apart by their placeholders, or both have paths and no path of one
 // overlaps a path of the other, so the proxy sets the use whose paths match a request:
-// a model key stored in the control plane with paths, such as /backend-api/codex/*,
+// a model key stored in Qory Apiary with paths, such as /backend-api/codex/*,
 // beside a host credential with other paths of its host. Two uses of one credential
 // with the same scheme, username, header and push refs ([SameRefs]) that differ only
 // in methods ([policy.SameMethods]) are not checked against each other: the proxy sets
@@ -669,7 +669,7 @@ const MaxClaimPayload = 8 << 10
 // AccountClaim is the string at pointer, a JSON pointer (RFC 6901), in the JWT payload
 // of value: the value of a model key's account header. The payload is the second of
 // the value's three parts separated by dots, base64url with or without padding.
-// AccountClaim checks no signature: the value comes from the control plane, and the
+// AccountClaim checks no signature: the value comes from Qory Apiary, and the
 // model provider checks the token. It reads the syntax of the whole payload, and
 // decodes the member names of each object and the elements of each list on the
 // pointer's way alone, each object with each member name once: a number out of range,

@@ -60,7 +60,7 @@ func keysOf(r *run.Run, name string) []string {
 func TestTheKeyGroupSharesItsFirstKeysPlaceholder(t *testing.T) {
 	doc := fixture(t, "fixtures/run-configuration/model-keys.json")
 	r, err := run.Open(context.Background(), run.Config{RunID: runID, Wall: true, Server: true, Fetched: computed(t, doc, digest('1')),
-		Secrets: (&controlPlane{answer: harnessValue}).fetch})
+		Secrets: (&fakeApiary{answer: harnessValue}).fetch})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +104,7 @@ func TestEachGroupHasThePlaceholderOfItsFirstKey(t *testing.T) {
 		`{"name":"other","group":"other","format":"openai-responses","endpoint":"https://api.other.example/v1","auth":{"scheme":"bearer"}},` +
 		`{"name":"other-2","group":"other","format":"openai-responses","endpoint":"https://api.other.example/v1","auth":{"scheme":"bearer"}}]}`
 	r, err := run.Open(context.Background(), run.Config{RunID: runID, Wall: true, Server: true, Fetched: computed(t, doc, digest('1')),
-		Secrets: (&controlPlane{answer: harnessValue}).fetch})
+		Secrets: (&fakeApiary{answer: harnessValue}).fetch})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,14 +150,14 @@ func cooldown(t *testing.T, keys []modelkey.Key, name string, at time.Time) (tim
 // TestAKeyWithoutPauseForHasTheDefaultCooldown pins the cooldown of a key with no
 // pause_for_s after a limit refusal with no reset: 1 hour for a subscription, auth with
 // oauth, and 1 minute for an API key; a key with pause_for_s keeps it. A run
-// configuration of one API key with no pause_for_s, as a control plane before
+// configuration of one API key with no pause_for_s, as Qory Apiary before
 // pause_for_s sends it, opens.
 func TestAKeyWithoutPauseForHasTheDefaultCooldown(t *testing.T) {
 	at := time.Date(2026, 11, 10, 12, 0, 0, 0, time.UTC)
 	keys := func(doc string) []modelkey.Key {
 		t.Helper()
 		r, err := run.Open(context.Background(), run.Config{RunID: runID, Wall: true, Server: true, Fetched: computed(t, doc, digest('1')),
-			Secrets: (&controlPlane{answer: harnessValue}).fetch})
+			Secrets: (&fakeApiary{answer: harnessValue}).fetch})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -192,7 +192,7 @@ func TestAKeyWithoutPauseForHasTheDefaultCooldown(t *testing.T) {
 // name, before any secrets request.
 func TestAPauseForBelowOneIsRefused(t *testing.T) {
 	doc := fixture(t, "fixtures/invalid/run-configuration-credentials-api-pause-for-zero.json")
-	s := &controlPlane{answer: harnessValue}
+	s := &fakeApiary{answer: harnessValue}
 	_, err := run.Open(context.Background(), run.Config{RunID: runID, Wall: true, Server: true, Fetched: computed(t, doc, digest('1')), Secrets: s.fetch})
 	code, names := refusalOf(err)
 	if code != refusal.RunConfigurationInvalid || !slices.Equal(names, []string{"model"}) ||
@@ -212,7 +212,7 @@ func TestAPauseForBelowOneIsRefused(t *testing.T) {
 func TestAKeyGroupInCooldownAtTheClaim(t *testing.T) {
 	doc := fixture(t, "fixtures/run-configuration/model-keys-cooling.json")
 	r, err := run.Open(context.Background(), run.Config{RunID: runID, Wall: true, Server: true, Fetched: computed(t, doc, digest('1')),
-		Secrets: (&controlPlane{answer: harnessValue}).fetch})
+		Secrets: (&fakeApiary{answer: harnessValue}).fetch})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -226,7 +226,7 @@ func TestAKeyGroupInCooldownAtTheClaim(t *testing.T) {
 		{"run-configuration-beyond-schema-model-keys-default-cooling.json", "model", "Set default_model_provider_credential_name to a model key out of cooldown.\nThe default model provider credential \"model\" is in cooldown until 2099-01-01T00:00:00Z"},
 		{"run-configuration-beyond-schema-model-keys-group-mixed.json", "model-2", "run configuration https://apiary.example/v1/run-configuration: Give all keys of a key group the same format, endpoint and auth.\nThe credentials \"model\" and \"model-2\" of group \"anthropic\" differ in endpoint"},
 	} {
-		s := &controlPlane{answer: harnessValue}
+		s := &fakeApiary{answer: harnessValue}
 		_, err := run.Open(context.Background(), run.Config{RunID: runID, Wall: true, Server: true, Fetched: computed(t, fixture(t, "fixtures/invalid/"+c.fixture), digest('1')), Secrets: s.fetch})
 		code, names := refusalOf(err)
 		if code != refusal.RunConfigurationInvalid || !slices.Equal(names, []string{c.name}) || err == nil || !strings.HasPrefix(err.Error(), c.line) {
@@ -247,7 +247,7 @@ func TestAKeyGroupInCooldownAtTheClaim(t *testing.T) {
 func TestAKeyGroupWithUseUpTo(t *testing.T) {
 	doc := fixture(t, "fixtures/run-configuration/model-keys-use-up-to.json")
 	r, err := run.Open(context.Background(), run.Config{RunID: runID, Wall: true, Server: true, Fetched: computed(t, doc, digest('1')),
-		Secrets: (&controlPlane{answer: harnessValue}).fetch})
+		Secrets: (&fakeApiary{answer: harnessValue}).fetch})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -267,7 +267,7 @@ func TestAKeyGroupWithUseUpTo(t *testing.T) {
 		{"window-twice", `list each window once in use_up_to_windows of the model key "model": "five_hour" is there twice`},
 		{"window-upper-case", `set each window in use_up_to_windows of the model key "model" to 1 to 64 of a-z, 0-9 and underscore, starting with a letter, such as five_hour: window 1 is "Five_Hour"`},
 	} {
-		s := &controlPlane{answer: harnessValue}
+		s := &fakeApiary{answer: harnessValue}
 		path := "fixtures/invalid/run-configuration-credentials-api-use-up-to-" + c.fixture + ".json"
 		_, err := run.Open(context.Background(), run.Config{RunID: runID, Wall: true, Server: true, Fetched: computed(t, fixture(t, path), digest('1')), Secrets: s.fetch})
 		code, names := refusalOf(err)
@@ -289,7 +289,7 @@ func TestTheCheckAndTheProxyShareTheGroup(t *testing.T) {
 		return `{"name":"` + name + `","group":"anthropic","format":"anthropic-messages","endpoint":"https://api.model.example/anthropic","auth":{"scheme":"header","header":"` + header + `"}` + pause + `}`
 	}
 	doc := `{"version":1,"default_model_provider_credential_name":"model","credentials":[` + entry("model", "x-api-key", `,"pause_for_s":60`) + `,` + entry("model-2", "X-Api-Key", `,"pause_for_s":0`) + `]}`
-	_, err := run.Open(context.Background(), run.Config{RunID: runID, Wall: true, Server: true, Fetched: computed(t, doc, digest('1')), Secrets: (&controlPlane{answer: harnessValue}).fetch})
+	_, err := run.Open(context.Background(), run.Config{RunID: runID, Wall: true, Server: true, Fetched: computed(t, doc, digest('1')), Secrets: (&fakeApiary{answer: harnessValue}).fetch})
 	if code, names := refusalOf(err); code != refusal.RunConfigurationInvalid || !slices.Equal(names, []string{"model-2"}) {
 		t.Errorf("Open with model-2's pause_for_s 0: %v; want model-2 refused", err)
 	}
@@ -306,7 +306,7 @@ func TestTheCheckAndTheProxyShareTheGroup(t *testing.T) {
 		}
 		return a, err
 	}
-	r, err := run.Open(context.Background(), run.Config{RunID: runID, Wall: true, Server: true, Fetched: computed(t, doc, digest('1')), Secrets: (&controlPlane{answer: two}).fetch})
+	r, err := run.Open(context.Background(), run.Config{RunID: runID, Wall: true, Server: true, Fetched: computed(t, doc, digest('1')), Secrets: (&fakeApiary{answer: two}).fetch})
 	if err != nil {
 		t.Fatal(err)
 	}

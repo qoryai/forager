@@ -66,7 +66,7 @@ func (g *Gateway) secretsRequest(runID string) func(ctx context.Context, digest 
 		}
 		if pin.Fixture() {
 			return sealed.Values{}, refusal.New(refusal.RunConfigurationInvalid, nil,
-				"secrets %s: pin the control plane's signing key: the server document's apiary_public_key lists a published fixture key, under which anyone can sign", accesskey.ShownValue(u, false))
+				"secrets %s: pin Qory Apiary's signing key: the server document's apiary_public_key lists a published fixture key, under which anyone can sign", accesskey.ShownValue(u, false))
 		}
 		if s.AccessKey.PublicKey().Fixture() {
 			return sealed.Values{}, refusal.New(refusal.RunConfigurationInvalid, nil,
@@ -107,7 +107,7 @@ func sealedCode(err error) string {
 // same inputs first, and the gateway does not open the answer; an answer refused while
 // secrets-answer.schema.json does not compile is a bug in that schema. Otherwise the answer
 // does not open: for a signature, the step is the pin; for an exp outside the window,
-// this machine's clock; for every other refusal, the control plane, which sealed an
+// this machine's clock; for every other refusal, Qory Apiary, which sealed an
 // answer that is not the request's.
 func sealedFix(err error) (fix, cause string) {
 	const opens = "the answer does not open"
@@ -117,11 +117,11 @@ func sealedFix(err error) (fix, cause string) {
 	case errors.Is(err, sealed.ErrAnswer) && !answerSchemaCompiles():
 		return "report this bug in secrets-answer.schema.json to the Forager maintainers", opens
 	case errors.Is(err, sealed.ErrSignature):
-		return "pin the control plane's current signing key in apiary_public_key", opens
+		return "pin Qory Apiary's current signing key in apiary_public_key", opens
 	case errors.Is(err, sealed.ErrExpired), errors.Is(err, sealed.ErrAhead):
 		return "set this machine's clock to the right time", opens
 	}
-	return "report this answer to whoever runs the control plane", opens
+	return "report this answer to whoever runs Qory Apiary", opens
 }
 
 // answerSchemaCompiles reports whether secrets-answer.schema.json, which [sealed.Open]

@@ -1096,8 +1096,8 @@ func TestTheEndMember(t *testing.T) {
 // outcome failed with the code is kept as it came, and the end member of the next 2xx
 // to a batch is failed with the code, which ReadEnd reads unchanged. So is push_refused
 // with the state succeeded, since the rule that an end code goes only with failed is
-// the control plane's, not the receiver's. It pins each code unchanged at the control
-// plane, and does not reach the gateway's closeRule.
+// Qory Apiary's, not the receiver's. It pins each code unchanged at Qory
+// Apiary, and does not reach the gateway's closeRule.
 func TestQorysEndCodesPassTheReceiver(t *testing.T) {
 	s := newStand(t)
 	s.now = time.Now().UTC().Truncate(time.Second)

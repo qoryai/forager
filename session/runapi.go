@@ -16,8 +16,8 @@ import (
 // is closed.
 var errRunAPIClosed = errors.New("Open another run to reach the run API: this run is closed.")
 
-// errNoRunAPI is the error of [Run.RunAPI] for a run with no control plane.
-var errNoRunAPI = errors.New("Open the run through a gateway with a control plane to reach the run API: this run has none, so it has no QORY_RUN_API.")
+// errNoRunAPI is the error of [Run.RunAPI] for a run without Qory Apiary.
+var errNoRunAPI = errors.New("Open the run through a gateway with Qory Apiary to reach the run API: this run was opened without it, so it has no QORY_RUN_API.")
 
 // RunAPI returns a client for the run's host work and the base URL of the run API,
 // http://run-api.qory.invalid/v1/runs/<run id>, the value of QORY_RUN_API. Send requests
@@ -32,7 +32,7 @@ var errNoRunAPI = errors.New("Open the run through a gateway with a control plan
 // separate gateway with the run key, and follows no redirect. Call it at any time from
 // [Open] to [Run.Close], from any goroutine, while a [Run.Join] runs too.
 //
-// An error means the run is closed or has no control plane. A request of the client
+// An error means the run is closed or is without Qory Apiary. A request of the client
 // fails once the run is closed.
 func (r *Run) RunAPI() (*http.Client, string, error) {
 	if r.runAPIClosed() {

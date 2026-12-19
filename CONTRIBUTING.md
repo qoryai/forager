@@ -104,8 +104,8 @@ with an id; **session** is the runtime at work inside a run; **runtime** is the 
 that runs the session, such as Claude Code; **policy** is the document that narrows what a
 run may do; **egress** is a connection the session opens to the outside through the
 proxy; **event** is one CloudEvent Forager emits; **sink** is where events go, the file
-or the server; **server** is what Forager is a client of, a control plane or a
-receiver; **receiver** is a server that is not a control plane; **descriptor** is the document that
+or the server; **server** is what Forager is a client of, Qory Apiary or a
+receiver; **receiver** is a server that is not Qory Apiary; **descriptor** is the document that
 maps a runtime's output to runtime events; **record** is one unit of runtime output a
 descriptor reads; **harness** is what the session runs on, composed elsewhere. A runtime is
 never a provider, a tool, an agent or a vendor; Forager's code and docs use no other hive

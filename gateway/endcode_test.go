@@ -16,8 +16,8 @@ import (
 // TestAPushRefusedOutcomeReachesTheReceiver runs the end code push_refused, one of the
 // codes of $defs/end_codes of integrations' contracts/run/v1/outcome.schema.json, from
 // the run's starter to the receiver's record of the run, behind a separate gateway and
-// against the reference receiver, without Docker. It pins the code unchanged at the
-// control plane, and does not reach closeRule: the starter's outcome ends the run, and
+// against the reference receiver, without Docker. It pins the code unchanged at
+// Qory Apiary, and does not reach closeRule: the starter's outcome ends the run, and
 // the gateway writes the run's dev.qory.run.exited. A node pool registers the run and
 // the gateway attaches it; a session joins and exits, and the run's push step exits
 // failed with exit code 1, the order of qory's run; the pool posts the outcome failed

@@ -42,7 +42,7 @@ func pushValueOf(r *run.Run, name string) string {
 // is for the same paths, and the run's placeholders are work-1's; the push proxy sets
 // push-1 alone, on its item, with the branch guard's refs; the run needs its authority.
 func TestAPushCredentialIsThePushProxysAlone(t *testing.T) {
-	s := &controlPlane{answer: harnessValue}
+	s := &fakeApiary{answer: harnessValue}
 	r := open(t, run.Config{RunID: runID, Wall: true, Server: true, Fetched: computed(t, pushDoc, digest('1')), Secrets: s.fetch})
 	if got := s.called(); len(got) != 1 || !slices.Equal(got[0], []string{digest('c'), "work-1", "push-1"}) {
 		t.Fatalf("the secrets requests %v, want one for work-1 and push-1", got)
@@ -75,7 +75,7 @@ func TestThePushProxysCredentialsKeepTheirMethods(t *testing.T) {
 		doc  string
 		want []string
 	}{{doc, []string{"GET", "POST"}}, {pushDoc, nil}} {
-		r := open(t, run.Config{RunID: runID, Wall: true, Server: true, Fetched: computed(t, c.doc, digest('1')), Secrets: (&controlPlane{answer: harnessValue}).fetch})
+		r := open(t, run.Config{RunID: runID, Wall: true, Server: true, Fetched: computed(t, c.doc, digest('1')), Secrets: (&fakeApiary{answer: harnessValue}).fetch})
 		if uses := r.PushUses(); len(uses) != 1 || !slices.Equal(uses[0].Methods, c.want) || (uses[0].Methods == nil) != (c.want == nil) {
 			t.Errorf("the push proxy's credentials %+v; want push-1 with the methods %q", uses, c.want)
 		}
@@ -87,7 +87,7 @@ func TestThePushProxysCredentialsKeepTheirMethods(t *testing.T) {
 func TestARunWithoutAPushCredentialHasNoPush(t *testing.T) {
 	doc := `{"version":1,"security_policy":{"version":1,"egress":{"mode":"enforce","allow":["git.example"]}},"credentials":[` +
 		`{"name":"work-1","apply":[{"hosts":["git.example"],"scheme":"basic","username":"x-access-token"}]}]}`
-	s := &controlPlane{answer: harnessValue}
+	s := &fakeApiary{answer: harnessValue}
 	r := open(t, run.Config{RunID: runID, Wall: true, Server: true, Fetched: computed(t, doc, digest('1')), Secrets: s.fetch})
 	if r.HasPush() || r.PushUses() != nil {
 		t.Errorf("HasPush %v, the push proxy's credentials %+v; want none", r.HasPush(), r.PushUses())
@@ -172,7 +172,7 @@ func TestAPushCredentialThePushProxyCannotSetIsRefused(t *testing.T) {
 		{"a host outside the allow list under observe", doc("observe", entry("push-1", "api.git.example", "", "")), "", nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			s := &controlPlane{answer: harnessValue}
+			s := &fakeApiary{answer: harnessValue}
 			r, err := run.Open(context.Background(), run.Config{RunID: runID, Wall: true, Server: true, Node: nodes[c.name], Fetched: computed(t, c.doc, digest('1')), Secrets: s.fetch})
 			if c.want == "" {
 				if err != nil {
@@ -200,7 +200,7 @@ func TestAPushCredentialThePushProxyCannotSetIsRefused(t *testing.T) {
 // enforce allow list no longer covers a host of push-1 is refused, and the policy in
 // force stays.
 func TestAReloadMustAllowThePushHosts(t *testing.T) {
-	r := open(t, run.Config{RunID: runID, Wall: true, Server: true, Fetched: computed(t, pushDoc, digest('1')), Secrets: (&controlPlane{answer: harnessValue}).fetch})
+	r := open(t, run.Config{RunID: runID, Wall: true, Server: true, Fetched: computed(t, pushDoc, digest('1')), Secrets: (&fakeApiary{answer: harnessValue}).fetch})
 	narrowed := strings.Replace(pushDoc, `"allow":["git.example"]`, `"allow":["other.example"]`, 1)
 	d, err := reload(t, r, computed(t, narrowed, digest('2')))
 	if err == nil {
@@ -223,7 +223,7 @@ func TestAPushValueIsRenewed(t *testing.T) {
 		return answer{value: name + "-" + string(rune('0'+call)), expires: start.Add(time.Hour + time.Duration(call)*time.Hour)}, nil
 	}
 	c := &fakeClock{now: start}
-	s := &controlPlane{answer: expiring}
+	s := &fakeApiary{answer: expiring}
 	r := renewRun(t, pushDoc, s, c, &reports{}, nil)
 	if uses := r.PushUses(); len(uses) != 1 || uses[0].Rejected == nil {
 		t.Fatalf("the push proxy's credentials %+v; want push-1 with a renewal on a 401", uses)
@@ -249,7 +249,7 @@ func TestThePushPlaceholdersFixtureIsRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = run.Open(context.Background(), run.Config{RunID: runID, Wall: true, Server: true, Fetched: computed(t, string(b), digest('1')),
-		Secrets: (&controlPlane{answer: harnessValue}).fetch})
+		Secrets: (&fakeApiary{answer: harnessValue}).fetch})
 	if code, names := refusalOf(err); code != refusal.RunConfigurationInvalid || !slices.Equal(names, []string{"push-1"}) ||
 		!strings.HasPrefix(err.Error(), "Remove placeholders from push credentials") {
 		t.Errorf("Open: %v; want the placeholders refused", err)
@@ -260,7 +260,7 @@ func TestThePushPlaceholdersFixtureIsRefused(t *testing.T) {
 // reload: a policy whose deny list covers a host of push-1 fails the reload, and the
 // policy in force stays.
 func TestAReloadMustNotDenyThePushHosts(t *testing.T) {
-	r := open(t, run.Config{RunID: runID, Wall: true, Server: true, Fetched: computed(t, pushDoc, digest('1')), Secrets: (&controlPlane{answer: harnessValue}).fetch})
+	r := open(t, run.Config{RunID: runID, Wall: true, Server: true, Fetched: computed(t, pushDoc, digest('1')), Secrets: (&fakeApiary{answer: harnessValue}).fetch})
 	denying := strings.Replace(pushDoc, `"allow":["git.example"]`, `"allow":["git.example"],"deny":["git.example"]`, 1)
 	d, err := reload(t, r, computed(t, denying, digest('2')))
 	if err == nil {

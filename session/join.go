@@ -848,7 +848,7 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 	// model provider credential's endpoint.
 	spec.Env = withoutNames(spec.Env, key.Others)
 	// A session without a wall may inherit QORY_RUN_API from another run: this run's value
-	// replaces it, and a run with no control plane has none. Behind a wall the value is
+	// replaces it, and a run without Qory Apiary has none. Behind a wall the value is
 	// variable_reserved, when the variables are resolved.
 	if spec.Wall == nil {
 		spec.Env = withoutNames(spec.Env, []string{EnvRunAPI, EnvQoryHost})

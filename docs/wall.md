@@ -54,7 +54,7 @@ names is denied: see the contract's
 │ qory run, outside the wall                          │
 │   the gateway: policy ─▶ proxy ─▶ decides, dials ───┼──▶ the hosts the policy allows
 │   events ─▶ <runs directory>/<id>/events.jsonl      │
-│          └▶ events, signed ─────────────────────────┼──▶ the server: your control plane
+│          └▶ events, signed ─────────────────────────┼──▶ the server: Qory Apiary
 │   the session ─▶ the gateway's link: run, events    │
 │      ▲ proxy      ▲ hooks       ▲ terminal          │
 │══════╪════════════╪═════════════╪════ the wall ═════│
@@ -186,7 +186,7 @@ gateway:
     mode: enforce               # or observe: record everything, deny only what deny names
     allow: [api.anthropic.com, github.com, "*.githubusercontent.com"]
   server:                       # how the node reports; without it, files only
-    url: https://control-plane.example.com
+    url: https://apiary.example.com
     access_key_id: ak_f1xt0re000000000  # or QORY_ACCESS_KEY_ID in the environment
     apiary_public_key:                  # the pin; or QORY_APIARY_PUBLIC_KEY, as JSON
       - {alg: ed25519, public_key: <the server's public key>}   # enrolment writes it

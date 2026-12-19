@@ -25,13 +25,13 @@ var ErrRunClosed = errors.New("this run is closed")
 // [Run.Join] runs too. It is sent once, and waits at most 6 minutes.
 //
 // It returns an error that wraps [ErrRunClosed], with nothing sent, once [Run.Close]
-// began or the gateway closed the run, and an error with nothing sent for a run with no
-// control plane. In an open run with no control plane, the error does not wrap
+// began or the gateway closed the run, and an error with nothing sent for a run without
+// Qory Apiary. In an open run without Qory Apiary, the error does not wrap
 // [ErrRunClosed]. It returns an [*accesskey.Refusal] for a refusal: From is apiary for
 // Qory Apiary's code, passed on with its status, such as 409 run_ended, with
 // RetryAfter set from Qory Apiary's Retry-After of whole seconds, and gateway for
 // the gateway's, such as 413 payload_too_large for a body over the limit or 502
-// control_plane_unavailable when no valid answer came; a 410 is the end of the run at
+// apiary_unavailable when no valid answer came; a 410 is the end of the run at
 // the gateway, which [server.Ended] reports. A 503 with no code, while the gateway
 // closes or reopens the run, is a [*server.StatusError]: send the request again. A
 // transport failure and no answer in time are errors too.
@@ -89,7 +89,7 @@ func (r *Run) Findings(ctx context.Context) ([]byte, error) {
 //
 // Qory Apiary has no key for a repeated request: a second request with the same raises
 // makes new findings. Nothing was sent for an error that wraps [ErrRunClosed], for a run
-// with no control plane, for a body over 8 MiB, and for a refusal From the gateway with
+// without Qory Apiary, for a body over 8 MiB, and for a refusal From the gateway with
 // Status 400, 404, 413 or 429. Qory Apiary may have stored the findings of every other
 // call that returned an error, a 503 with no code among them: read them with
 // [Run.Findings] before you send the request again.
@@ -100,8 +100,8 @@ func (r *Run) PostFindings(ctx context.Context, body []byte) ([]byte, error) {
 	return r.link.PostFindings(ctx, r.disc.Run.URL, r.id, body)
 }
 
-// hostCallAllowed is the error of the host call name in a run that is closed or has no
-// control plane, nil otherwise.
+// hostCallAllowed is the error of the host call name in a run that is closed or is
+// without Qory Apiary, nil otherwise.
 func (r *Run) hostCallAllowed(name string) error {
 	// The *Run that Open returns with an error, when start failed, is closed too, and so
 	// gets ErrRunClosed.
@@ -109,7 +109,7 @@ func (r *Run) hostCallAllowed(name string) error {
 	case r.runAPIClosed():
 		return fmt.Errorf("Open another run to send the %s request: %w.", name, ErrRunClosed)
 	case r.answer.RunAPI == "":
-		return fmt.Errorf("Open the run with a control plane to send the %s request: this run has none.", name)
+		return fmt.Errorf("Open the run with Qory Apiary to send the %s request: this run was opened without it.", name)
 	}
 	return nil
 }

@@ -44,7 +44,7 @@ import (
 )
 
 // The tests of several model keys per run run Claude Code 2.1.316 itself against a stub
-// of the Messages API: a key group of fake subscription keys from a fake control plane,
+// of the Messages API: a key group of fake subscription keys from a fake Qory Apiary,
 // set by the gateway's proxy. The stub matches each key by the marks -AAAA-, -BBBB-
 // and -CCCC- in their values, and serves each request by its scenario: a subscription's
 // cap (a 429 with the anthropic-ratelimit-unified-* headers and a five_hour claim), a
@@ -230,7 +230,7 @@ func (s *keysStub) respond(w http.ResponseWriter, req *request, key string, n, r
 		}
 		if results == 0 && req.offers("Bash") {
 			if key == "B" {
-				// The gateway's report of A's refusal, and the control plane's answer,
+				// The gateway's report of A's refusal, and Qory Apiary's answer,
 				// come before Claude Code gets the call and sends its next request.
 				time.Sleep(3 * time.Second)
 			}
@@ -725,7 +725,7 @@ func refusedLines(stdout string) []string {
 	return out
 }
 
-// keysControl is a fake control plane in front of the reference receiver: it registers
+// keysControl is a fake Qory Apiary in front of the reference receiver: it registers
 // runs, stores their events, serves each run's run configuration and seals its
 // credentials' values, takes the model keys reports, each checked against
 // model-keys-report.schema.json, returns the answer to each, and serves the transcript of a paused
@@ -752,10 +752,10 @@ type keysControl struct {
 	asked       []string
 }
 
-// The access key of the fake control plane's node.
+// The access key of the fake Qory Apiary's node.
 const keysNodeKey = "ak_f1xt0re00000000k"
 
-// startKeysControl starts the fake control plane, closed at the test's end.
+// startKeysControl starts the fake Qory Apiary, closed at the test's end.
 func startKeysControl(t *testing.T) *keysControl {
 	t.Helper()
 	key, signer := mustGenerate(t), mustGenerate(t)
@@ -802,7 +802,7 @@ func startKeysControl(t *testing.T) *keysControl {
 			}
 			return values, nil
 		},
-		Log: func(l string) { t.Log("control plane:", l) },
+		Log: func(l string) { t.Log("Qory Apiary:", l) },
 	}
 	c.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		rest, _ := strings.CutPrefix(r.URL.Path, receiver.DefaultRunPath+"/")
@@ -890,14 +890,14 @@ func (c *keysControl) configure(t *testing.T, runID, host string, creds []map[st
 	}
 }
 
-// received are the reports the control plane received, and the schema's refusals.
+// received are the reports Qory Apiary received, and the schema's refusals.
 func (c *keysControl) received() ([][]byte, []string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return slices.Clone(c.reports), slices.Clone(c.invalid)
 }
 
-// groupRun returns a walled run of Claude Code and its fake control plane. The run's key
+// groupRun returns a walled run of Claude Code and its fake Qory Apiary. The run's key
 // group is the first keys of model, model-b and model-c, with the values of A, B and C,
 // on the stub at host; args come after the prompt.
 func (k keysWall) groupRun(t *testing.T, host string, keys int, args ...string) (keysSession, *keysControl) {
@@ -1001,7 +1001,7 @@ func TestDockerClaudeCodeHooksReachTheSessionBehindTheWall(t *testing.T) {
 }
 
 // TestDockerModelKeySwitchesOnACapAndSendsTheRequestAgain runs Claude Code behind the
-// wall with a key group of two subscription keys from a fake control plane, model with
+// wall with a key group of two subscription keys from a fake Qory Apiary, model with
 // key A and model-b with key B. The stub returns a subscription's cap for A and serves
 // B. The proxy passes nothing of the refusal on: it puts model in cooldown and sends the
 // same body again with B. The session ends succeeded; the stub got the request with A,
@@ -1144,17 +1144,17 @@ func TestDockerModelKeysAtTheirUseUpToPercentPauseTheRun(t *testing.T) {
 	noKeyValue(t, o, s.dir)
 }
 
-// TestDockerModelKeysReportAndTakeTheControlPlanesCooldown runs Claude Code behind the
+// TestDockerModelKeysReportAndTakeTheCooldownOfApiary runs Claude Code behind the
 // wall with a key group of three keys, model, model-b and model-c, with A, B and C. The
 // stub caps A, and serves B's first request with a Bash call after 3 seconds. The
 // gateway reports A's refusal with POST <run.url>/<run_id>/model-keys, and the fake
-// control plane returns that model-b is rejected in its five_hour window until an hour
+// Qory Apiary returns that model-b is rejected in its five_hour window until an hour
 // from now; to the session's start report, made at the join before A's refusal, it
 // returns no key. Every report is valid against model-keys-report.schema.json, and one
 // has model's five_hour window rejected, from the provider, with cooldown_until. After
 // the Bash call Claude Code's next request goes with C: the answer's cooldown keeps the
 // proxy from setting B.
-func TestDockerModelKeysReportAndTakeTheControlPlanesCooldown(t *testing.T) {
+func TestDockerModelKeysReportAndTakeTheCooldownOfApiary(t *testing.T) {
 	k := newKeysWall(t)
 	name, host := k.stub(t, keysReport)
 	s, ctl := k.groupRun(t, host, 3, "--allowedTools", "Bash")
@@ -1181,7 +1181,7 @@ func TestDockerModelKeysReportAndTakeTheControlPlanesCooldown(t *testing.T) {
 	}
 	reports, invalid := ctl.received()
 	if len(reports) == 0 || len(invalid) > 0 {
-		t.Errorf("the control plane got %d reports, %d invalid: %q", len(reports), len(invalid), invalid)
+		t.Errorf("Qory Apiary got %d reports, %d invalid: %q", len(reports), len(invalid), invalid)
 	}
 	found := false
 	for _, b := range reports {

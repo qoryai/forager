@@ -333,7 +333,7 @@ func Decide(cfg Config) (*Run, error) {
 	}
 	if len(r.stored) > 0 && cfg.Secrets == nil {
 		return nil, refusal.New(refusal.RunConfigurationInvalid, nil,
-			"run configuration %s: enrol an access key allowed stored secrets: the document has credentials, and the control plane's configuration document lists no secrets endpoint for this access key", accesskey.ShownValue(cfg.Fetched.URL, false))
+			"run configuration %s: enrol an access key allowed stored secrets: the document has credentials, and Qory Apiary's configuration document lists no secrets endpoint for this access key", accesskey.ShownValue(cfg.Fetched.URL, false))
 	}
 	if r.fetchesSession() && cfg.SessionSecrets == nil {
 		return nil, refusal.New(refusal.RunConfigurationInvalid, nil,
@@ -553,7 +553,7 @@ func (r *Run) open(ctx context.Context) error {
 		if !HeaderValue(v) {
 			values.Clear()
 			return refusal.New(refusal.RunConfigurationInvalid, refusal.Shown(name),
-				"run configuration %s: store another value of the credential %s in the control plane: its value has a control character, or a space or tab at its start or end, which a header value cannot have", accesskey.ShownValue(r.cfg.Fetched.URL, false), accesskey.ShownName(name, true))
+				"run configuration %s: store another value of the credential %s in Qory Apiary: its value has a control character, or a space or tab at its start or end, which a header value cannot have", accesskey.ShownValue(r.cfg.Fetched.URL, false), accesskey.ShownName(name, true))
 		}
 		if prefixes := entries[i].KeyPrefixes; !credential.KeyMatches(prefixes, v) {
 			values.Clear()
@@ -562,7 +562,7 @@ func (r *Run) open(ctx context.Context) error {
 				shown[j] = accesskey.ShownValue(p, true)
 			}
 			return refusal.New(refusal.RunConfigurationInvalid, refusal.Shown(name),
-				"run configuration %s: store in the control plane a value of the credential %s that starts with %s: the stored value starts with none of its key_prefixes", accesskey.ShownValue(r.cfg.Fetched.URL, false), accesskey.ShownName(name, true), strings.Join(shown, " or "))
+				"run configuration %s: store in Qory Apiary a value of the credential %s that starts with %s: the stored value starts with none of its key_prefixes", accesskey.ShownValue(r.cfg.Fetched.URL, false), accesskey.ShownName(name, true), strings.Join(shown, " or "))
 		}
 		if err := checkOpened(entries[i], values, now); err != nil {
 			values.Clear()
@@ -606,7 +606,7 @@ func (r *Run) checkClaims(values sealed.Values) error {
 		}
 		out = append(out, c.Name)
 		if r.cfg.Log != nil {
-			r.cfg.Log(fmt.Sprintf("Store in the control plane a value of the model key %s with a string at its account_claim; the run does not set the key: %v",
+			r.cfg.Log(fmt.Sprintf("Store in Qory Apiary a value of the model key %s with a string at its account_claim; the run does not set the key: %v",
 				accesskey.ShownName(c.Name, true), err))
 		}
 	}
@@ -619,7 +619,7 @@ func (r *Run) checkClaims(values sealed.Values) error {
 			return nil
 		}
 		return refusal.New(refusal.RunConfigurationInvalid, refusal.Shown(name),
-			"Store in the control plane a value of a key of group %s with a string at its account_claim.\nNo key of the group has one in the run configuration %s", accesskey.ShownName(group[0].Group, true), accesskey.ShownValue(r.cfg.Fetched.URL, false))
+			"Store in Qory Apiary a value of a key of group %s with a string at its account_claim.\nNo key of the group has one in the run configuration %s", accesskey.ShownName(group[0].Group, true), accesskey.ShownValue(r.cfg.Fetched.URL, false))
 	}
 	// The default model provider credential's group first, by its default model
 	// provider credential, so its refusal is the one a run gets when another group has
@@ -1340,7 +1340,7 @@ func (r *Run) Reload(ctx context.Context, next *policy.Loaded) (*Decision, error
 	if !sameCredentials(creds.creds, r.stored) {
 		return nil, &FixFirstError{
 			Fix:   "Start a new run to use other credentials.",
-			Cause: fmt.Sprintf("run configuration %s: a run's credentials from the control plane are fixed when it starts, and this run configuration has other credentials than the run started with; the policy in force stays", accesskey.ShownValue(next.URL, false)),
+			Cause: fmt.Sprintf("run configuration %s: a run's credentials from Qory Apiary are fixed when it starts, and this run configuration has other credentials than the run started with; the policy in force stays", accesskey.ShownValue(next.URL, false)),
 		}
 	}
 	if creds.defaultName != r.storedDefault {

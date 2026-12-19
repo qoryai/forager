@@ -27,8 +27,8 @@ type Outcome struct {
 	// is refused before anything is sent. qory sets one of its end codes, listed in
 	// $defs/end_codes of integrations' contracts/run/v1/outcome.schema.json, for a failed
 	// run. None is a reserved code, and Forager passes each unchanged. The rule that
-	// those codes go only with the state failed belongs to that contract and to the
-	// control plane, not to Forager.
+	// those codes go only with the state failed belongs to that contract and to
+	// Qory Apiary, not to Forager.
 	Reason string `json:"reason,omitempty"`
 	// Outputs are the names of the outputs that failed qory's check, only with the
 	// Reason outputs_invalid; nil for none.

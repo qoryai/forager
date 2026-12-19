@@ -14,7 +14,7 @@
 // tunnels the reload closed first, then the connections decided after it, as today's
 // session records them after the policy's event ([Run.Hold], [Run.Await]). Every numbered event goes, in sequence order, to the run's
 // record, events.jsonl in the run's record directory as the session's file sink writes
-// it today, to the control-plane sink when the run has one, and to [Config.Events].
+// it today, to the Qory Apiary sink when the run has one, and to [Config.Events].
 //
 // A run holds a lock in its record directory for as long as it is open, as the session
 // holds its own; [Resend] completes and delivers the record of one run whose gateway is
@@ -64,7 +64,7 @@ var (
 	ErrNotAnswered = errors.New("the run's first run request was never answered")
 )
 
-// Sink is the control-plane sink of one run. [*sink.Server] is one.
+// Sink is the Qory Apiary sink of one run. [*sink.Server] is one.
 type Sink interface {
 	// Write queues an event; it never blocks on the server.
 	Write(*event.Event) error
@@ -249,7 +249,7 @@ func (r *Run) Registered(data any) (*event.Event, error) {
 	return ev, nil
 }
 
-// Deliver hands the run its control-plane sink, once the server accepted the run's
+// Deliver hands the run its Qory Apiary sink, once the server accepted the run's
 // registration, and the run closes the sink. The sink marks the registration with the
 // sequence of the run's dev.qory.run.registered, when there is one. Events numbered
 // before it reach the record alone. A run reopened from a delivered.log that marks the

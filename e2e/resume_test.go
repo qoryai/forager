@@ -24,12 +24,12 @@ import (
 )
 
 // TestUnwalledClaudeCodeResumesAPausedRunUnderAnotherKey runs Claude Code 2.1.316 twice
-// without a wall, each run with a fake control plane's run configuration and a stub of
+// without a wall, each run with a fake Qory Apiary's run configuration and a stub of
 // the Messages API on an address of this machine that is not loopback, since NO_PROXY
 // exempts loopback. Run 1, with key A, makes two Bash calls that print turn-0 and
 // turn-1, and its session sends the runtime's transcript as dev.qory.session.transcript
-// chunks, which the control plane stores. Run 2's run configuration has resume, with
-// run 1's id, session id and transcript path, and key B; the control plane serves run
+// chunks, which Qory Apiary stores. Run 2's run configuration has resume, with
+// run 1's id, session id and transcript path, and key B; Qory Apiary serves run
 // 1's chunks, joined in offset order, at <run.url>/<run_id>/resume/transcript. Run 2
 // starts in a new home and another working directory, and its first model request
 // contains run 1's turns, goes with key B, both runs end succeeded, and run 2 sends the
@@ -95,7 +95,7 @@ func TestUnwalledClaudeCodeResumesAPausedRunUnderAnotherKey(t *testing.T) {
 	asked := slices.Clone(ctl.asked)
 	ctl.mu.Unlock()
 	if !slices.Equal(asked, []string{run2}) {
-		t.Errorf("the control plane was asked for the transcript of %q; want run 2's once", asked)
+		t.Errorf("Qory Apiary was asked for the transcript of %q; want run 2's once", asked)
 	}
 	if len(log2) == 0 || log2[0].Key != "B" || !slices.Contains(log2[0].Turns, "turn-0") || !slices.Contains(log2[0].Turns, "turn-1") || log2[0].Results < 2 {
 		t.Errorf("run 2's requests:%s\nwant the first with key B, run 1's two tool results and the marks turn-0 and turn-1", keysEntries(log2))
@@ -123,13 +123,13 @@ func continued(t *testing.T, ctl *keysControl, runID string, restored []byte, se
 }
 
 // TestDockerClaudeCodeResumesAPausedRunUnderAnotherKey runs Claude Code 2.1.316 twice
-// behind the Docker wall, each run with the fake control plane's run configuration and
+// behind the Docker wall, each run with the fake Qory Apiary's run configuration and
 // the stub of the Messages API in a container. Run 1, with key A, makes two Bash calls
 // that print turn-0 and turn-1. Claude Code writes its transcript in the session's
 // transcript directory, which the wall binds at ~/.claude/projects inside, and the
-// session sends the transcript as dev.qory.session.transcript chunks, which the control
-// plane stores. Run 2's run configuration has resume, with run 1's id, session id and
-// transcript path, and key B; the control plane serves run 1's chunks, joined in offset
+// session sends the transcript as dev.qory.session.transcript chunks, which Qory
+// Apiary stores. Run 2's run configuration has resume, with run 1's id, session id and
+// transcript path, and key B; Qory Apiary serves run 1's chunks, joined in offset
 // order, at <run.url>/<run_id>/resume/transcript. The session of run 2 writes them in
 // its transcript directory before the agent's container starts. Run 2 starts in
 // another working directory, or in the same one; its first model request contains run
@@ -188,7 +188,7 @@ func walledResume(t *testing.T, same bool) {
 	asked := slices.Clone(ctl.asked)
 	ctl.mu.Unlock()
 	if !slices.Equal(asked, []string{run2}) {
-		t.Errorf("the control plane was asked for the transcript of %q; want run 2's once", asked)
+		t.Errorf("Qory Apiary was asked for the transcript of %q; want run 2's once", asked)
 	}
 	if len(log2) == 0 || log2[0].Key != "B" || !slices.Contains(log2[0].Turns, "turn-0") || !slices.Contains(log2[0].Turns, "turn-1") || log2[0].Results < 2 {
 		t.Errorf("run 2's requests:%s\nwant the first with key B, run 1's two tool results and the marks turn-0 and turn-1", keysEntries(log2))
@@ -212,12 +212,12 @@ type transcriptChunk struct {
 	Bytes     string `json:"bytes"`
 }
 
-// storedChunks waits up to 30 seconds until the control plane stored the
+// storedChunks waits up to 30 seconds until Qory Apiary stored the
 // dev.qory.run.exited of run runID. It returns the run's dev.qory.session.transcript
 // chunks in the order stored, and whether the dev.qory.run.exited was stored.
 func storedChunks(t *testing.T, ctl *keysControl, runID string) ([]transcriptChunk, bool) {
 	t.Helper()
-	// The gateway delivers the run's events to the control plane after the run ends:
+	// The gateway delivers the run's events to Qory Apiary after the run ends:
 	// the chunks are complete once its dev.qory.run.exited is stored.
 	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(200 * time.Millisecond) {
 		b, err := os.ReadFile(ctl.stored)
@@ -250,15 +250,15 @@ func storedChunks(t *testing.T, ctl *keysControl, runID string) ([]transcriptChu
 	}
 }
 
-// storedTranscript joins the dev.qory.session.transcript chunks of run runID that the
-// control plane stored, in offset order, and returns the bytes, the runtime's session id
+// storedTranscript joins the dev.qory.session.transcript chunks of run runID that
+// Qory Apiary stored, in offset order, and returns the bytes, the runtime's session id
 // and the transcript's path. It fails the test when there is none, when the chunks have
 // a gap, or when they name two paths.
 func storedTranscript(t *testing.T, ctl *keysControl, runID string) ([]byte, string, string) {
 	t.Helper()
 	chunks, _ := storedChunks(t, ctl, runID)
 	if len(chunks) == 0 {
-		t.Fatalf("the control plane stored no %s of run %s", event.SessionTranscript, runID)
+		t.Fatalf("Qory Apiary stored no %s of run %s", event.SessionTranscript, runID)
 	}
 	sort.SliceStable(chunks, func(i, j int) bool { return chunks[i].Offset < chunks[j].Offset })
 	var b []byte

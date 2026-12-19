@@ -170,7 +170,7 @@ var errOutput = errors.New("refused a record of the output source: output record
 
 // MaxBadLines is how many lines of one connection that are not records, are records of
 // the output source, or are records that handle returns an error for, [Listener.Serve]
-// passes to bad. Each one becomes a report to the control plane, and any process in the
+// passes to bad. Each one becomes a report to Qory Apiary, and any process in the
 // agent's container can write millions of them within [Patience]. 10 shows a client's
 // first mistakes, which say what is wrong, and the lines after them are only counted.
 const MaxBadLines = 10

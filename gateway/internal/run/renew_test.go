@@ -111,11 +111,11 @@ type answer struct {
 	yearOne bool
 }
 
-// controlPlane is a Config.Secrets that answers each name with answer, and records each
+// fakeApiary is a Config.Secrets that answers each name with answer, and records each
 // call's digest and names, and its unauthorized names. answer gets the call's number,
 // from 0, the start's. fail, when set, is the error of each call after the start's that
 // it returns one for, before any name is answered.
-type controlPlane struct {
+type fakeApiary struct {
 	mu     sync.Mutex
 	calls  [][]string
 	unauth [][]string
@@ -127,7 +127,7 @@ type controlPlane struct {
 	block bool
 }
 
-func (s *controlPlane) fetch(ctx context.Context, digest string, names, unauthorized []string) (sealed.Values, error) {
+func (s *fakeApiary) fetch(ctx context.Context, digest string, names, unauthorized []string) (sealed.Values, error) {
 	s.mu.Lock()
 	call := len(s.calls)
 	s.calls = append(s.calls, append([]string{digest}, names...))
@@ -174,7 +174,7 @@ func (s *controlPlane) fetch(ctx context.Context, digest string, names, unauthor
 	return v, err
 }
 
-func (s *controlPlane) called() [][]string {
+func (s *fakeApiary) called() [][]string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return slices.Clone(s.calls)
@@ -191,7 +191,7 @@ func renewing(name string, call int) (answer, error) {
 
 // renewRun opens a run of doc with the server s, the clock c and the reports rep, and
 // waits until its renewer waits.
-func renewRun(t *testing.T, doc string, s *controlPlane, c *fakeClock, rep *reports, log *reports) *run.Run {
+func renewRun(t *testing.T, doc string, s *fakeApiary, c *fakeClock, rep *reports, log *reports) *run.Run {
 	t.Helper()
 	f := document(t, doc, digest('1'))
 	f.Document.Computed = digest('c')
@@ -225,7 +225,7 @@ func value(r *run.Run, name string) string {
 // model key without expires_at is never asked for again.
 func TestAValueIsRenewedBeforeItExpires(t *testing.T) {
 	c := &fakeClock{now: start}
-	s := &controlPlane{answer: renewing}
+	s := &fakeApiary{answer: renewing}
 	r := renewRun(t, renewDoc, s, c, &reports{}, nil)
 	if got := s.called(); len(got) != 1 || !slices.Equal(got[0], []string{digest('c'), "model", "forge"}) {
 		t.Fatalf("calls at the start %v", got)
@@ -266,7 +266,7 @@ func TestCredentialsDueTogetherGoInOneRequest(t *testing.T) {
 		`{"name":"c","apply":[{"hosts":["c.example"],"scheme":"bearer"}]}]}`
 	expires := map[string]time.Duration{"a": time.Hour + 20*time.Second, "b": time.Hour, "c": time.Hour + time.Minute}
 	c := &fakeClock{now: start}
-	s := &controlPlane{answer: func(name string, call int) (answer, error) {
+	s := &fakeApiary{answer: func(name string, call int) (answer, error) {
 		return answer{value: fmt.Sprintf("%s-%d", name, call), expires: start.Add(expires[name] + time.Duration(call)*time.Hour)}, nil
 	}}
 	renewRun(t, doc, s, c, &reports{}, nil)
@@ -286,7 +286,7 @@ func TestCredentialsDueTogetherGoInOneRequest(t *testing.T) {
 // since its use has no Rejected.
 func TestA401AsksAgainAtMostEveryRetryWait(t *testing.T) {
 	c := &fakeClock{now: start}
-	s := &controlPlane{answer: renewing}
+	s := &fakeApiary{answer: renewing}
 	r := renewRun(t, renewDoc, s, c, &reports{}, nil)
 	rejected := func(name string) func() {
 		for _, u := range r.Uses() {
@@ -335,26 +335,26 @@ func TestAFailedRenewalKeepsTheValue(t *testing.T) {
 		"the request fails": {func(int) (answer, error) {
 			return answer{}, errors.New("secrets https://apiary.example/v1/secrets: 503")
 		},
-			`If this repeats, check the control plane: credential "forge" was not renewed: secrets https://apiary.example/v1/secrets: 503`},
+			`If this repeats, check Qory Apiary: credential "forge" was not renewed: secrets https://apiary.example/v1/secrets: 503`},
 		"another apply": {func(call int) (answer, error) {
 			return answer{value: "forge-moved", expires: start.Add(2 * time.Hour), apply: []sealed.Apply{{Hosts: []string{"git.example"}, Scheme: "basic", Username: "x-access-token"}}}, nil
-		}, `If this repeats, check the control plane: credential "forge" was not renewed: its apply differs from the start`},
+		}, `If this repeats, check Qory Apiary: credential "forge" was not renewed: its apply differs from the start`},
 		"no expires_at": {func(int) (answer, error) { return answer{value: "forge-forever"}, nil },
-			`If this repeats, check the control plane: credential "forge" was not renewed: the answer has no expires_at`},
+			`If this repeats, check Qory Apiary: credential "forge" was not renewed: the answer has no expires_at`},
 		// The renewal comes at 12:55, 5 minutes before the value expires at 13:00.
 		"an expires_at before the renewal": {func(int) (answer, error) {
 			return answer{value: "forge-past", expires: start.Add(50 * time.Minute)}, nil
 		},
-			`If this repeats, check the control plane: credential "forge" was not renewed: its expires_at has passed`},
+			`If this repeats, check Qory Apiary: credential "forge" was not renewed: its expires_at has passed`},
 		"an expires_at at the renewal": {func(int) (answer, error) {
 			return answer{value: "forge-past", expires: start.Add(55 * time.Minute)}, nil
 		},
-			`If this repeats, check the control plane: credential "forge" was not renewed: its expires_at has passed`},
+			`If this repeats, check Qory Apiary: credential "forge" was not renewed: its expires_at has passed`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			clock := &fakeClock{now: start}
 			fails := true
-			s := &controlPlane{answer: func(n string, call int) (answer, error) {
+			s := &fakeApiary{answer: func(n string, call int) (answer, error) {
 				if n == "forge" && call > 0 && fails {
 					return c.fail(call)
 				}
@@ -384,7 +384,7 @@ func TestAFailedRenewalKeepsTheValue(t *testing.T) {
 // run's record, the value set no more, and no request after.
 func TestAValueThatExpiresIsSetNoMore(t *testing.T) {
 	clock := &fakeClock{now: start}
-	s := &controlPlane{answer: func(n string, call int) (answer, error) {
+	s := &fakeApiary{answer: func(n string, call int) (answer, error) {
 		if n == "forge" && call > 0 {
 			return answer{}, errors.New("secrets https://apiary.example/v1/secrets: 503")
 		}
@@ -405,7 +405,7 @@ func TestAValueThatExpiresIsSetNoMore(t *testing.T) {
 	for len(log.lines()) == 0 && time.Now().Before(deadline) {
 		time.Sleep(time.Millisecond)
 	}
-	want := []string{`Start another run once the control plane answers: credential "forge" expired at 2026-10-24T13:00:00Z`}
+	want := []string{`Start another run once Qory Apiary answers: credential "forge" expired at 2026-10-24T13:00:00Z`}
 	if !slices.Equal(log.lines(), want) || value(r, "forge") != "(none)" || value(r, "model") != "sk-model-fake" {
 		t.Errorf("at expires_at: record %q, forge %s, model %s", log.lines(), value(r, "forge"), value(r, "model"))
 	}
@@ -424,7 +424,7 @@ func TestAValueThatExpiresIsSetNoMore(t *testing.T) {
 // reload resolves the credentials again and starts no second renewer: one request.
 func TestARenewalAfterAReloadUsesItsDigest(t *testing.T) {
 	clock := &fakeClock{now: start}
-	s := &controlPlane{answer: renewing}
+	s := &fakeApiary{answer: renewing}
 	r := renewRun(t, renewDoc, s, clock, &reports{}, nil)
 	next := document(t, strings.Replace(renewDoc, `"api.git.example"]}}`, `"api.git.example","b.example"]}}`, 1), digest('2'))
 	next.Document.Computed = digest('d')
@@ -443,7 +443,7 @@ func TestARenewalAfterAReloadUsesItsDigest(t *testing.T) {
 // it, and the values are cleared.
 func TestCloseStopsTheRenewer(t *testing.T) {
 	clock := &fakeClock{now: start}
-	s := &controlPlane{answer: renewing, block: true}
+	s := &fakeApiary{answer: renewing, block: true}
 	rep := &reports{}
 	f := document(t, renewDoc, digest('1'))
 	f.Document.Computed = digest('c')
@@ -513,40 +513,40 @@ func TestTheStartsAnswerIsCheckedAgainstItsEntry(t *testing.T) {
 		forge answer
 		want  string
 	}{
-		"expired": {renewDoc, answer{value: "forge-0", expires: start}, `Tell whoever runs the control plane: credential "forge" expired before the run started`},
+		"expired": {renewDoc, answer{value: "forge-0", expires: start}, `Tell whoever runs Qory Apiary: credential "forge" expired before the run started`},
 		"the year 1": {renewDoc, answer{value: "forge-0", yearOne: true},
-			`Tell whoever runs the control plane: credential "forge" expired before the run started`},
+			`Tell whoever runs Qory Apiary: credential "forge" expired before the run started`},
 		"another host": {renewDoc, item([]string{"git2.example"}, "basic", "x-access-token", ""),
-			`Tell whoever runs the control plane: credential "forge" applies to git2.example, outside its entry`},
+			`Tell whoever runs Qory Apiary: credential "forge" applies to git2.example, outside its entry`},
 		"another scheme": {renewDoc, item(git, "bearer", "", ""),
-			`Tell whoever runs the control plane: credential "forge" sets git.example with another scheme`},
+			`Tell whoever runs Qory Apiary: credential "forge" sets git.example with another scheme`},
 		"another username": {renewDoc, item(git, "basic", "x-other", ""),
-			`Tell whoever runs the control plane: credential "forge" sets git.example with another username`},
+			`Tell whoever runs Qory Apiary: credential "forge" sets git.example with another username`},
 		"other paths": {pathsDoc, item(git, "basic", "x-access-token", "", "/other-org/*"),
-			`Tell whoever runs the control plane: credential "forge" sets git.example on other paths`},
+			`Tell whoever runs Qory Apiary: credential "forge" sets git.example on other paths`},
 		"every path": {pathsDoc, item(git, "basic", "x-access-token", ""),
-			`Tell whoever runs the control plane: credential "forge" sets git.example on other paths`},
+			`Tell whoever runs Qory Apiary: credential "forge" sets git.example on other paths`},
 		"push_refs the entry has not": {renewDoc, refs("refs/heads/qory/wi_01"),
-			`Tell whoever runs the control plane: credential "forge" sets git.example with other push_refs`},
+			`Tell whoever runs Qory Apiary: credential "forge" sets git.example with other push_refs`},
 		"no push_refs beside the entry's": {pushDoc, item(git, "basic", "x-access-token", ""),
-			`Tell whoever runs the control plane: credential "forge" sets git.example with other push_refs`},
+			`Tell whoever runs Qory Apiary: credential "forge" sets git.example with other push_refs`},
 		"other push_refs": {pushDoc, refs("refs/heads/main"),
-			`Tell whoever runs the control plane: credential "forge" sets git.example with other push_refs`},
+			`Tell whoever runs Qory Apiary: credential "forge" sets git.example with other push_refs`},
 		"one of the entry's push_refs": {pushDoc, refs("refs/heads/qory/wi_01"),
-			`Tell whoever runs the control plane: credential "forge" sets git.example with other push_refs`},
+			`Tell whoever runs Qory Apiary: credential "forge" sets git.example with other push_refs`},
 		"the entry's push_refs and another": {pushDoc, refs("refs/heads/qory/wi_01", "refs/heads/feature/login", "refs/heads/main"),
-			`Tell whoever runs the control plane: credential "forge" sets git.example with other push_refs`},
+			`Tell whoever runs Qory Apiary: credential "forge" sets git.example with other push_refs`},
 		"two items in one": {twoDoc, item([]string{"git.example", "api.git.example"}, "basic", "x-access-token", ""),
-			`Tell whoever runs the control plane: credential "forge" merges two apply items of its entry`},
+			`Tell whoever runs Qory Apiary: credential "forge" merges two apply items of its entry`},
 		"a method the entry has not": {methodsDoc, methods("GET", "POST"),
-			`Tell whoever runs the control plane: credential "forge" sets git.example on other methods`},
+			`Tell whoever runs Qory Apiary: credential "forge" sets git.example on other methods`},
 		"every method beside the entry's": {methodsDoc, methods(),
-			`Tell whoever runs the control plane: credential "forge" sets git.example on other methods`},
+			`Tell whoever runs Qory Apiary: credential "forge" sets git.example on other methods`},
 		"the methods of two items in one": {twoMethodsDoc, methods("GET", "POST"),
-			`Tell whoever runs the control plane: credential "forge" sets git.example on other methods`},
+			`Tell whoever runs Qory Apiary: credential "forge" sets git.example on other methods`},
 	} {
 		t.Run(name, func(t *testing.T) {
-			s := &controlPlane{answer: func(n string, call int) (answer, error) {
+			s := &fakeApiary{answer: func(n string, call int) (answer, error) {
 				if n == "forge" {
 					return c.forge, nil
 				}
@@ -563,7 +563,7 @@ func TestTheStartsAnswerIsCheckedAgainstItsEntry(t *testing.T) {
 			}
 		})
 	}
-	s := &controlPlane{answer: func(n string, call int) (answer, error) {
+	s := &fakeApiary{answer: func(n string, call int) (answer, error) {
 		if n == "forge" {
 			apply := narrow
 			if call >= 2 {
@@ -602,7 +602,7 @@ func TestTheStartsAnswerIsCheckedAgainstItsEntry(t *testing.T) {
 		{func(call int) (answer, error) { return renewing("forge", call) }, [][]string{{"GET"}, {"POST"}}},
 		{func(int) (answer, error) { return methods("GET"), nil }, [][]string{{"GET"}}},
 	} {
-		s := &controlPlane{answer: func(n string, call int) (answer, error) {
+		s := &fakeApiary{answer: func(n string, call int) (answer, error) {
 			if n == "forge" {
 				return c.forge(call)
 			}
@@ -621,7 +621,7 @@ func TestTheStartsAnswerIsCheckedAgainstItsEntry(t *testing.T) {
 	}
 	// An answer with the entry's push_refs in another order opens.
 	reordered := []string{"refs/heads/feature/login", "refs/heads/qory/wi_01"}
-	s = &controlPlane{answer: func(n string, call int) (answer, error) {
+	s = &fakeApiary{answer: func(n string, call int) (answer, error) {
 		if n == "forge" {
 			return refs(reordered...), nil
 		}
@@ -649,7 +649,7 @@ func TestTheStartsAnswerIsCheckedAgainstItsEntry(t *testing.T) {
 func TestARenewalTakesTheStartsPushRefsInAnyOrder(t *testing.T) {
 	doc := strings.Replace(renewDoc, `"username":"x-access-token"}]}`, `"username":"x-access-token","push_refs":["refs/heads/qory/wi_01","refs/heads/feature/login"]}]}`, 1)
 	hosts := []string{"git.example", "api.git.example"}
-	s := &controlPlane{answer: func(n string, call int) (answer, error) {
+	s := &fakeApiary{answer: func(n string, call int) (answer, error) {
 		a, err := renewing(n, call)
 		switch {
 		case n != "forge" || call == 0:
@@ -668,7 +668,7 @@ func TestARenewalTakesTheStartsPushRefsInAnyOrder(t *testing.T) {
 		t.Errorf("forge %s after a renewal with the start's push_refs in another order", value(r, "forge"))
 	}
 	clock.step(t, time.Hour)
-	want := "run " + runID + `: If this repeats, check the control plane: credential "forge" was not renewed: its apply differs from the start`
+	want := "run " + runID + `: If this repeats, check Qory Apiary: credential "forge" was not renewed: its apply differs from the start`
 	if value(r, "forge") != "forge-1" || !rep.reported(want) {
 		t.Errorf("after a renewal with other push_refs: forge %s, reports %q", value(r, "forge"), rep.lines())
 	}

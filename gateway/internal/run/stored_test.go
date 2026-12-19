@@ -100,7 +100,7 @@ func opensOnce(t *testing.T, wall bool) {
 	}
 	other := strings.Replace(same, `"scheme":"bearer"`, `"scheme":"basic","username":"x"`, 1)
 	_, err = reload(t, r, computed(t, other, digest('3')))
-	if err == nil || err.Error() != "Start a new run to use other credentials.\nrun configuration "+runURL+": a run's credentials from the control plane are fixed when it starts, and this run configuration has other credentials than the run started with; the policy in force stays" {
+	if err == nil || err.Error() != "Start a new run to use other credentials.\nrun configuration "+runURL+": a run's credentials from Qory Apiary are fixed when it starts, and this run configuration has other credentials than the run started with; the policy in force stays" {
 		t.Errorf("a reload with other credentials: %v", err)
 	}
 	none := `{"version":1,"security_policy":{"version":1,"egress":{"mode":"enforce","allow":["api.model.example"]}}}`
@@ -141,13 +141,13 @@ func TestCredentialsFromTheServerAreRefusedBeforeTheyOpen(t *testing.T) {
 		"a name twice":      {twice, true, &secrets{value: "v"}, "run_configuration_invalid", "List the credential \"model\" once.\nThe document lists it twice", false},
 		"a reserved header": {reserved, true, &secrets{value: "v"}, "run_configuration_invalid", "Set the credential \"model\" in a header other than \"Proxy-Authorization\".\nThat header frames the request", false},
 		"Secrets fails":     {storedDoc, true, &secrets{err: errors.New("secrets https://apiary.example/v1/secrets: the envelope is for another run configuration")}, "", "for another run configuration", true},
-		"a carriage return": {storedDoc, true, &secrets{value: "opened\rvalue"}, "run_configuration_invalid", `store another value of the credential "model" in the control plane`, true},
+		"a carriage return": {storedDoc, true, &secrets{value: "opened\rvalue"}, "run_configuration_invalid", `store another value of the credential "model" in Qory Apiary`, true},
 		"a trailing tab":    {storedDoc, true, &secrets{value: "opened-value\t"}, "run_configuration_invalid", "which a header value cannot have", true},
 		"a C1 control":      {storedDoc, true, &secrets{value: "opened\u0085value"}, "run_configuration_invalid", "which a header value cannot have", true},
 		"not UTF-8":         {storedDoc, true, &secrets{value: "opened\xffvalue"}, "", "UTF-8", true},
 		"an empty value":    {storedDoc, true, &secrets{value: ""}, "", "", true},
 		"a value without a key prefix": {prefixed, true, &secrets{value: "opened-value"}, "run_configuration_invalid",
-			`run configuration ` + runURL + `: store in the control plane a value of the credential "model" that starts with "sk-ant-api" or "sk-ant-oat": the stored value starts with none of its key_prefixes: run_configuration_invalid: model`, true},
+			`run configuration ` + runURL + `: store in Qory Apiary a value of the credential "model" that starts with "sk-ant-api" or "sk-ant-oat": the stored value starts with none of its key_prefixes: run_configuration_invalid: model`, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			cfg := run.Config{RunID: runID, Wall: c.wall, Server: true, Fetched: computed(t, c.doc, digest('1'))}
@@ -275,7 +275,7 @@ func TestARunConfigurationURLWithASecretIsAPhrase(t *testing.T) {
 	other := strings.Replace(storedDoc, `"scheme":"bearer"`, `"scheme":"basic","username":"x"`, 1)
 	// The fix is the first line, and the phrase starts the second.
 	_, err = reload(t, r, at(computed(t, other, digest('2'))))
-	if want := "Start a new run to use other credentials.\n" + phrase + "a run's credentials from the control plane are fixed when it starts, and this run configuration has other credentials than the run started with; the policy in force stays"; err == nil || err.Error() != want {
+	if want := "Start a new run to use other credentials.\n" + phrase + "a run's credentials from Qory Apiary are fixed when it starts, and this run configuration has other credentials than the run started with; the policy in force stays"; err == nil || err.Error() != want {
 		t.Errorf("a reload with other credentials:\n got %v\nwant %s", err, want)
 	}
 }

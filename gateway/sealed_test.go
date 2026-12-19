@@ -180,7 +180,7 @@ func walledBody() string {
 func TestCredentialsNeedTheSecretsEndpoint(t *testing.T) {
 	c, h := sealedGateway(t, sealedDoc, nil)
 	status, got := h.refusalOf("/v1/run-configuration", walledBody())
-	want := "run configuration " + c.srv.URL + runsPath + ": enrol an access key allowed stored secrets: the document has credentials, and the control plane's configuration document lists no secrets endpoint for this access key: run_configuration_invalid"
+	want := "run configuration " + c.srv.URL + runsPath + ": enrol an access key allowed stored secrets: the document has credentials, and Qory Apiary's configuration document lists no secrets endpoint for this access key: run_configuration_invalid"
 	if status != http.StatusForbidden || got["error"] != "run_configuration_invalid" || got["message"] != want {
 		t.Errorf("%d %v", status, got)
 	}
@@ -235,7 +235,7 @@ func TestASealedAnswerThatDoesNotOpenIsNoRun(t *testing.T) {
 		"another digest": {answer: func(c *control, req server.SecretsRequest) (int, []byte) {
 			req.RunConfiguration = "sha256=" + strings.Repeat("b", 64)
 			return http.StatusOK, c.seal(req, map[string]string{"model": sealedValue}, sealed.Expiry(time.Now()))
-		}, status: http.StatusForbidden, code: "run_configuration_invalid", message: "report this answer to whoever runs the control plane; the answer does not open: the envelope is for another run configuration"},
+		}, status: http.StatusForbidden, code: "run_configuration_invalid", message: "report this answer to whoever runs Qory Apiary; the answer does not open: the envelope is for another run configuration"},
 		"other credentials": {answer: func(c *control, req server.SecretsRequest) (int, []byte) {
 			req.Credentials = []string{"other"}
 			return http.StatusOK, c.seal(req, map[string]string{"other": sealedValue}, sealed.Expiry(time.Now()))
@@ -247,12 +247,12 @@ func TestASealedAnswerThatDoesNotOpenIsNoRun(t *testing.T) {
 				panic(err)
 			}
 			return http.StatusOK, b
-		}, status: http.StatusBadGateway, code: "answer_unsigned", message: "pin the control plane's current signing key in apiary_public_key; the answer does not open: the envelope's sig does not verify under the pinned apiary_public_key"},
+		}, status: http.StatusBadGateway, code: "answer_unsigned", message: "pin Qory Apiary's current signing key in apiary_public_key; the answer does not open: the envelope's sig does not verify under the pinned apiary_public_key"},
 		"secrets_not_allowed": {answer: func(*control, server.SecretsRequest) (int, []byte) {
 			return http.StatusConflict, []byte(`{"error":"secrets_not_allowed"}`)
 		}, status: http.StatusConflict, code: "secrets_not_allowed", message: "secrets "},
 		"a line feed": {values: map[string]string{"model": "a\nvalue"}, status: http.StatusForbidden, code: "run_configuration_invalid",
-			message: `store another value of the credential "model" in the control plane: its value has a control character, or a space or tab at its start or end, which a header value cannot have`},
+			message: `store another value of the credential "model" in Qory Apiary: its value has a control character, or a space or tab at its start or end, which a header value cannot have`},
 		"a leading space": {values: map[string]string{"model": " " + sealedValue}, status: http.StatusForbidden, code: "run_configuration_invalid",
 			message: "which a header value cannot have"},
 	} {
@@ -313,7 +313,7 @@ func TestASealedModelKeyWithoutItsPrefixIsNoRun(t *testing.T) {
 	h.secrets = append(h.secrets, other)
 	status, got := h.refusalOf("/v1/run-configuration", walledBody())
 	msg, _ := got["message"].(string)
-	want := "run configuration " + ctl.srv.URL + runsPath + `: store in the control plane a value of the credential "model" that starts with "sk-ant-": the stored value starts with none of its key_prefixes: run_configuration_invalid: model`
+	want := "run configuration " + ctl.srv.URL + runsPath + `: store in Qory Apiary a value of the credential "model" that starts with "sk-ant-": the stored value starts with none of its key_prefixes: run_configuration_invalid: model`
 	if status != http.StatusForbidden || got["error"] != "run_configuration_invalid" || !slices.Equal(anyStrings(got["names"]), []string{"model"}) || msg != want {
 		t.Errorf("%d %v\nwant the message %s", status, got, want)
 	}
@@ -343,7 +343,7 @@ func TestAFixtureKeyGetsNoValue(t *testing.T) {
 		accessKey, signer *accesskey.Key
 		message           string
 	}{
-		"the pin":        {testAccessKey, keys.signer, "pin the control plane's signing key: the server document's apiary_public_key lists a published fixture key, under which anyone can sign"},
+		"the pin":        {testAccessKey, keys.signer, "pin Qory Apiary's signing key: the server document's apiary_public_key lists a published fixture key, under which anyone can sign"},
 		"the access key": {keys.accessKey, testSigner, "enrol another access key: this access key is a published fixture key, and anyone can open what is sealed to it"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -435,7 +435,7 @@ func TestAReloadKeepsTheCredentialsFixed(t *testing.T) {
 	// Other credentials: the hosts differ.
 	c.serveDocument(`{"version":1,"security_policy":{"version":1,"egress":{"mode":"enforce","allow":["api.model.example","c.example"]}},"credentials":[{"name":"model","apply":[{"hosts":["c.example"],"scheme":"bearer"}]}]}`, 'c')
 	h.post(logged(runID))
-	line := reloadRefused(t, c, "Start a new run to use other credentials.", "a run's credentials from the control plane are fixed when it starts, and this run configuration has other credentials than the run started with; the policy in force stays")
+	line := reloadRefused(t, c, "Start a new run to use other credentials.", "a run's credentials from Qory Apiary are fixed when it starts, and this run configuration has other credentials than the run started with; the policy in force stays")
 	eventually(t, "the failed reload's report", func() bool {
 		h.post(heartbeat(runID))
 		return h.reportedWhole(line)
@@ -702,7 +702,7 @@ func TestASecretsURLWithASecretIsAPhrase(t *testing.T) {
 		answer            func(*control) func(server.SecretsRequest, string) (int, []byte)
 		want              string
 	}{
-		"a fixture pin":                {testAccessKey, keys.signer, nil, "pin the control plane's signing key"},
+		"a fixture pin":                {testAccessKey, keys.signer, nil, "pin Qory Apiary's signing key"},
 		"a fixture access key":         {keys.accessKey, testSigner, nil, "enrol another access key"},
 		"an answer that does not open": {testAccessKey, testSigner, expired, "set this machine's clock to the right time"},
 		"the server's refusal":         {testAccessKey, testSigner, refused, "secrets_not_allowed"},

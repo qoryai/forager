@@ -179,7 +179,7 @@ func (r *reportLines) String() string {
 }
 
 // TestAHarnessCredentialReachesItsOriginThroughTheStackProxy opens a real run without
-// a wall against a real gateway on its local link, without Docker, whose control plane,
+// a wall against a real gateway on its local link, without Docker, whose stand-in Qory Apiary,
 // the reference receiver, sends a run configuration with the harness credential
 // harness-1 for an HTTPS origin on 127.0.0.1, listed in its stack_hosts. Before any
 // session joins, a fetch through the run's stack proxy, trusting StackProxy's CABundle,
@@ -244,7 +244,7 @@ func TestAHarnessCredentialReachesItsOriginThroughTheStackProxy(t *testing.T) {
 }
 
 // TestDockerHarnessCredentialThroughTheStackProxy opens a walled run behind the Docker
-// adapter whose control plane, the reference receiver, sends a run configuration with
+// adapter whose stand-in Qory Apiary, the reference receiver, sends a run configuration with
 // the harness credential harness-1 for a recorder, a container whose address the node's
 // policy and gateway.stack_hosts both list by name. Before any session joins, a fetch
 // on this machine through the run's stack proxy, trusting StackProxy's CABundle, gets

@@ -16,7 +16,7 @@ object does, because the file is read by itself and its format evolves with the 
 A document addressed by a schema URL, read or written by a program, contains an integer
 that guards its reader, because the URL already contains the group and the generation.
 The policy, the server document, the documents a server returns and the descriptor are
-on this side: the objects the command passes to Forager and the ones a control plane
+on this side: the objects the command passes to Forager and the ones Qory Apiary
 sends over the wire, and the compose report `qory` writes is versioned the same way.
 CloudEvents adds its `specversion: 1.0`, which is not ours to change.
 
@@ -270,7 +270,7 @@ One run, on a developer machine, with a server configured:
    password may reach: its proxy URL is `http://qory-proxy:3128`. It opens the
    local socket and sets `QORY_RUN_SOCKET` to its path, `QORY_RUN_ID` to the run id,
    `QORY_SESSION` to the join answer's `session`, `QORY_RUN_API` to the run API's base
-   URL for a run with a control plane (§The run API), `QORY_HOST_URL` to
+   URL for a run with Qory Apiary (§The run API), `QORY_HOST_URL` to
    `http://host.qory.invalid` for a run with a route to its caller (§The route to the
    caller), and `QORY_HARNESS_HOME` to the harness's home when the launch spec has one.
    The build join's session gets neither `QORY_SESSION`, `QORY_RUN_API` nor
@@ -827,7 +827,7 @@ for api.model.example, which no allow entry covers`. Two credentials that claim 
 host where one has no `paths` or their paths overlap are `credential_conflict`, a `403`
 from `gateway` whose names are the two credentials' names, or the one credential's
 name for two of its apply items, and never a value. The host of a model key, whether
-stored in the control plane or a local model provider credential, is its endpoint's
+stored in Qory Apiary or a local model provider credential, is its endpoint's
 host. The gateway runs an adapter again five minutes before `expires_at`, and when a
 host returns 401 to a request it set the secret on, at most once every thirty seconds.
 The new answer changes the secret and nothing else: one that lists other hosts, schemes,
@@ -1093,21 +1093,21 @@ below). A pin or an access key that is a published fixture key is
 secrets request is not. A value with a control character other
 than tab, or a space or tab at its start or end, is `run_configuration_invalid`, and so
 is a model key's value that starts with none of its `key_prefixes`, `run configuration
-https://apiary.example/v1/run-configuration: store in the control plane a value of the
+https://apiary.example/v1/run-configuration: store in Qory Apiary a value of the
 credential "model" that starts with "sk-ant-": the stored value starts with none of its
 key_prefixes`, and an answer `sealed.Open` refuses, but one whose envelope signature
 does not verify, `answer_unsigned`. Each is `run_configuration_invalid` too: a value
-whose `expires_at` is not after the machine's clock, `Tell whoever runs the control
-plane: credential "forge" expired before the run started`, and an `apply` item that is
+whose `expires_at` is not after the machine's clock, `Tell whoever runs Qory
+Apiary: credential "forge" expired before the run started`, and an `apply` item that is
 not within one of its entry's items. The refusal shows what differs: a host
-of no entry item, `Tell whoever runs the control plane: credential "forge" applies to
+of no entry item, `Tell whoever runs Qory Apiary: credential "forge" applies to
 git2.example, outside its entry`; else, on the item's first host that no entry item
 takes, the first of the scheme, the username, the header, the `push_refs` as a set,
 the methods and the paths that no entry item with the host has, such as `Tell whoever
-runs the control plane: credential "forge" sets git.example with another scheme`, `…
+runs Qory Apiary: credential "forge" sets git.example with another scheme`, `…
 sets git.example with other push_refs`, `… sets git.example on other methods` or `…
 sets git.example on other paths`;
-else, for hosts of two entry items in one item, `Tell whoever runs the control plane:
+else, for hosts of two entry items in one item, `Tell whoever runs Qory Apiary:
 credential "forge" merges two apply items of its entry`. No message contains a value. A credential from the
 server replaces each credential of the machine's whose hosts claim one of its hosts, or
 a host above or below one; the host of a model key, from the server or a local model
@@ -1146,11 +1146,11 @@ The answer's value takes the old value's place, whose bytes the gateway overwrit
 zeros, if it passes the checks of the start, has an `expires_at` after the machine's
 clock, and its `apply`, or the entry's when it has none, is the start's. Otherwise, and
 when the request fails, the gateway keeps the old value, reports `run <run id>: If this
-repeats, check the control plane: credential "forge" was not renewed: ` and the cause,
+repeats, check Qory Apiary: credential "forge" was not renewed: ` and the cause,
 such as `its apply differs from the start`, `the answer has no expires_at` or `its
 expires_at has passed`, and asks again 30 seconds later. At
 `expires_at` with no renewal, the gateway writes one `dev.qory.run.log` line to the
-run's record, `Start another run once the control plane answers: credential "forge"
+run's record, `Start another run once Qory Apiary answers: credential "forge"
 expired at 2026-10-24T13:00:00Z`, and sets the value no more: the host's `401` reaches
 the client as the host sent it. The gateway judges `expires_at` by the machine's clock.
 A reload resolves the credentials again and keeps the run's renewals, and the run's
@@ -1244,9 +1244,9 @@ of a-z, 0-9 and underscore, starting with a letter, such as five_hour: window 1 
 
 The server sends each group's keys in the order that breaks ties: the keys out of
 cooldown at the claim, then the keys in cooldown, each with `cooldown_until`; in each
-part the provider's default key in the control plane first, then the others by when they
+part the provider's default key in Qory Apiary first, then the others by when they
 were added. The run starts on the key in `default_model_provider_credential_name`, which
-can be another key than the provider's default key in the control plane. When the active
+can be another key than the provider's default key in Qory Apiary. When the active
 key goes into cooldown, the gateway makes active a key out of cooldown: a key with no
 known reset first, ties broken by the order the server sent; then the key with the
 closest reset; among equals, the first by that order (step 2 below). When the run's API
@@ -1423,7 +1423,7 @@ one line that starts with the fix and contains why, never the value or the claim
 as:
 
 ```text
-Store in the control plane a value of the model key "subscription" with a string at its account_claim; the run does not set the key: the value's JWT payload has no string at account_claim "/https:~1~1api.openai.com~1auth/chatgpt_account_id"
+Store in Qory Apiary a value of the model key "subscription" with a string at its account_claim; the run does not set the key: the value's JWT payload has no string at account_claim "/https:~1~1api.openai.com~1auth/chatgpt_account_id"
 ```
 
 When no key is left in a key group of the run, the default model provider credential's
@@ -1477,7 +1477,7 @@ After a `401` on the model API's path:
    renewal is pending and gets the gateway's `429` for its first request; otherwise
    `model_key_limit`. A session whose `429` was the gateway's for a pending renewal,
    with no key in cooldown, has `model_key_switch` also when the renewal returns a value
-   before the answer. A control plane continues a run that ended with `model_key_switch` on a
+   before the answer. Qory Apiary continues a run that ended with `model_key_switch` on a
    usable key, or once the renewal returns a value; `stop` has no member for a key. The
    session writes `dev.qory.session.exited` `paused` with `model_key_switch`, or
    `failed` with `model_key_unauthorized`, and the close and the gateway accept each
@@ -1578,8 +1578,8 @@ The credentials and `default_model_provider_credential_name` are fixed when the 
 starts. Each of these three reloads fails with its fix on the first line, and the policy
 in force stays; the gateway reports it with `the reload failed: ` at the start of the
 second line. A reload whose `credentials` differ fails with `Start a new run to use
-other credentials.`, and `run configuration <url>: a run's credentials from the control
-plane are fixed when it starts, and this run configuration has other credentials than
+other credentials.`, and `run configuration <url>: a run's credentials from Qory
+Apiary are fixed when it starts, and this run configuration has other credentials than
 the run started with; the policy in force stays` on a second line. A reload that sets,
 changes or removes `default_model_provider_credential_name` fails too, even when the
 value is the key the run uses: `Start a new run to change
@@ -1712,7 +1712,7 @@ run.
   `dev.qory.run.policy_applied` after the switch leaves it out, and so does a reopened
   run after the switch, or one whose record has a numbered join.
 - A push token the registry issued before the switch stays valid for the push token
-  lifetime the control plane sets for the registry. Only the build container could
+  lifetime Qory Apiary sets for the registry. Only the build container could
   have kept one.
 
 **Push credentials.** A host credential with `purpose: push` is for qory's push of the
@@ -2048,7 +2048,7 @@ machine or the harness for it, and Forager's value wins over the one the run inh
 the record lists that one as `shell`, lost as `fixed`, when another source set the name
 too. `QORY_RUN_API` is one of Forager's names in every run (§The run API). Behind a
 wall, a value any node source passes for it is `variable_reserved`. Without a wall, the
-value the run inherits is left out, and a run with no control plane has no such
+value the run inherits is left out, and a run without Qory Apiary has no such
 variable. `QORY_SESSION` is one of Forager's names in every run (§Sequence step 5).
 Behind a wall, a value any node source passes for it is `variable_reserved`. Without a
 wall, the deny list leaves out a value of the server, the run, the machine or the
@@ -2184,8 +2184,8 @@ a model key's variable among its `placeholders`. After the variables are resolve
 session refuses the run, `model_key_missing` with the model keys' variables, unless one
 of these holds:
 
-- `credential_hosts` has a model key, an entry with `format`: a credential stored in the
-  control plane, or a local model provider credential.
+- `credential_hosts` has a model key, an entry with `format`: a credential stored in
+  Qory Apiary, or a local model provider credential.
 - A value of a model key's variable reaches the runtime: the run's, the machine's, the
   harness's, the runtime's preparation's or one the run inherits, unless it is a
   placeholder.
@@ -2640,7 +2640,7 @@ on pipes. `truncated` comes with the first text or result the session cuts.
 
 **Steps.** A step is one named unit of the run's host work, such as a fetch of a
 repository or a compose of the harness, as a step of a CI job is: it has a start, an
-end, an outcome and its log lines. A reader such as a control plane's run page can then
+end, an outcome and its log lines. A reader such as Qory Apiary's run page can then
 show each step, the step that failed, and the log lines of each step. A step is a
 `dev.qory.run.step_started`, with `step`, its number in the run from 1, `name`, a
 readable name such as `fetch github.com/example-org/app`, and `kind`, then a
@@ -2819,7 +2819,7 @@ its sessions). What each session starts, `runtime`, `command`, `args`, `dir`,
 `dev.qory.session.started`.
 
 **A run with a run key.** A run with a run key, one behind a separate gateway, sends
-its events to a control plane, which shows them to every reader of the run. Its events
+its events to Qory Apiary, which shows them to every reader of the run. Its events
 leave out or replace these values of the machine:
 
 - `dev.qory.run.started` has no `host`.
@@ -3246,11 +3246,11 @@ The end member). The close writes `timeout`, `interrupted`, `no_session`,
 gateway writes the others, on a session's run on its link. The close writes
 `model_key_limit` when its caller passes it: qory closes a run whose last session ended
 with `model_key_limit` after the run's host work, such as its `push` step, `paused` with
-the last session's `exit_code`. A control plane reads `paused` as a pause of the run,
+the last session's `exit_code`. Qory Apiary reads `paused` as a pause of the run,
 never as a person's cancel: the run's work is kept, and a continuation of the run can
 resume its runtime session (§The run API, The transcript of a paused run). qory closes a
-run whose last session ended with `model_key_switch` the same way, `paused`, and a
-control plane continues the run on a usable key, or once the renewal of a key returns a
+run whose last session ended with `model_key_switch` the same way, `paused`, and
+Qory Apiary continues the run on a usable key, or once the renewal of a key returns a
 value; it closes a run whose last session ended with `model_key_unauthorized` `failed`,
 and the run has no continuation (§Credentials, Keys out after a 401).
 `(*session.Run).Close` returns an error for `model_key_limit` or `model_key_switch` with
@@ -3261,7 +3261,7 @@ with no join, or when the last session's `dev.qory.session.exited` has another r
 `image_missing`, `image_user_root`, `image_access_denied`, `image_rate_limited` or
 `image_registry_unreachable`, refusal codes of `refusal.Decides`, when its caller gives
 one: after `(*session.Run).FetchImage` returned that refusal, `failed` with `exit_code`
-`-1`, in a run with no join, so a control plane can tell a missing image, an image whose
+`-1`, in a run with no join, so Qory Apiary can tell a missing image, an image whose
 user is root, an image the run's credentials may not pull, a rate limit and an
 unreachable registry from another failure. qory closes a run with no join whose workflow
 is not in the harness with `workflow_not_in_harness`, `failed` with `exit_code` `-1`. A
@@ -3552,7 +3552,7 @@ client of its gateway's link (§The gateway's link), and of nothing else: it fet
 server's configuration, registers each run at the run endpoint it defines and takes
 from the answer the run's run configuration, the server's policy for the run, which the
 node's narrows, and the run's variables, and posts its events to the URL it defines. A
-server is a control plane, or a plain receiver that implements this section: discovery,
+server is Qory Apiary, or a plain receiver that implements this section: discovery,
 the run endpoint and the events endpoint. The run endpoint is one small endpoint even
 for a server with no policy, which answers every registration `{"version": 1}`.
 Configuring one makes the run fail closed on the discovery fetch and on the
@@ -4402,7 +4402,7 @@ document:
   such as `push_refused`, listed in `$defs/end_codes` of integrations'
   `contracts/run/v1/outcome.schema.json`. None of qory's end codes is a reserved code,
   and Forager passes each unchanged, as it passes any other code. The rule that those
-  codes go only with `state` `failed` belongs to that contract and to the control plane,
+  codes go only with `state` `failed` belongs to that contract and to Qory Apiary,
   not to Forager.
 - `outputs`, optional, only with the reason `outputs_invalid`: the names of the outputs
   that failed qory's check, as `dev.qory.run.exited` has them (§The events, How a run
@@ -4584,7 +4584,7 @@ and window, and ignores an entry older than the one it keeps. For a report with 
 | a signed `400` `invalid_request`, a `401` or a signed `413` | drops the report and writes one line to its log; the gateway sends the next report at the next change |
 | a signed `410` | the run has ended at the server: sends no more reports for the run |
 | a `429`, an unsigned `413`, a `5xx` or none | sends the newest state again after 1, 2, 4 … 60 seconds, until the run ends |
-| a `404`, signed or not | the control plane has no such route, or no such run: sends no more reports for the run, keeps each cooldown within the run, and writes one `dev.qory.run.log` line, `Upgrade the control plane to share model key cooldowns between runs: <run.url> returned 404 for model-keys` |
+| a `404`, signed or not | Qory Apiary has no such route, or no such run: sends no more reports for the run, keeps each cooldown within the run, and writes one `dev.qory.run.log` line, `Upgrade Qory Apiary to share model key cooldowns between runs: <run.url> returned 404 for model-keys` |
 
 **Known answers of a run through a gateway.** `fixtures/known-answers/through-gateway.json`
 holds, under the fixture keys of `keys.json`: the run key of
@@ -4631,7 +4631,7 @@ means fetch the run's configuration again by its id (The reload, above) and appl
 different configuration digest means fetch the configuration document again and use
 its sections for the batches that follow: the events URL and the filter. A
 header absent means nothing, and so does a digest of an answer that does not verify.
-This is how a control plane changes a run's policy while it runs, and the whole of it:
+This is how Qory Apiary changes a run's policy while it runs, and the whole of it:
 Forager reads a body's code only from a signed answer.
 
 **The end member.** A signed `2xx` to a batch may carry a body, `application/json`,
@@ -5491,7 +5491,7 @@ document:
   its key, which stays with the gateway.
 - `run_api`: the base URL of the run API for the run, the value of `QORY_RUN_API`,
   `http://run-api.qory.invalid/v1/runs/<run_id>` (§The run API). Present for a run with
-  a control plane, on the local link and behind a separate gateway, and absent otherwise.
+  Qory Apiary, on the local link and behind a separate gateway, and absent otherwise.
   Qory Apiary serves only a run of a work item through a gateway's access key. Any other run gets a `404`, and a POST body over 64 KiB on a node's key gets `502` `answer_unverified`.
 - `resume`: the run configuration's `resume`, the paused run whose runtime session
   this run continues (§The run API, The transcript of a paused run). Present when the
@@ -5511,7 +5511,7 @@ comes and the connection closes. The other answers:
 
 | Status | `error` | `from` | When |
 |---|---|---|---|
-| `404` | `not_found` | `gateway` | the run configuration has no `resume`, or the run has no control plane; nothing is sent |
+| `404` | `not_found` | `gateway` | the run configuration has no `resume`, or the run is without Qory Apiary; nothing is sent |
 | `404` | `not_found` | `apiary` | Qory Apiary answered a signed `404` |
 | `502` | `transcript_unavailable` | `gateway` | any other answer of Qory Apiary, one that fails verification, or none; the gateway writes one line to its log |
 | `410` | the end's code | `gateway` | the run ended at the gateway |
@@ -5555,8 +5555,8 @@ Apiary closes a connection that the gateway kept open before any answer. A `2xx`
 Qory Apiary's that verifies under the pin passes with its status and its body, with
 `Content-Type: application/json` when it has one: a next-session answer's `200`, a
 pushed-commits answer's `204` with no body, a findings answer's `200`. The session
-waits 6 minutes at most, and sends nothing once the run's close began or for a run with
-no control plane. Behind a separate gateway, the 6 minutes have these parts. The request's
+waits 6 minutes at most, and sends nothing once the run's close began or for a run without
+Qory Apiary. Behind a separate gateway, the 6 minutes have these parts. The request's
 head has 10 seconds to arrive. A reopen of the run takes up to 120 seconds. The body has
 60 seconds to arrive after the reopen. Qory Apiary has 60 seconds to answer. The answer
 has 60 seconds to be written. 50 seconds are left for the connection. If the wait ends,
@@ -5568,11 +5568,11 @@ other answers:
 | Qory Apiary's | Qory Apiary's | `apiary` | a signed answer of Qory Apiary's with a code and a status from `400` to `599` but `401` and `410`, such as `409` `run_ended` or `503` `unavailable`, with its `names` and its `message`; a name that contains a secret is a phrase in its place. With a `Retry-After` of whole seconds, such as on a `429` `rate_limited`, it has `retry_after`, those seconds (Waiting before a request again, below) |
 | `400` | `invalid_request` | `gateway` | a GET findings with a body; a `POST` with a `Content-Type` other than `application/json`, or whose body the gateway did not read whole, on the local link a POST findings body that did not arrive within 60 seconds among them; on the local link, a run id of no run there; nothing is sent |
 | `400` | `run_key_invalid` | `gateway` | behind a separate gateway, a run id that is not the run key's; nothing is sent |
-| `404` | `not_found` | `gateway` | the run has no control plane; nothing is sent |
+| `404` | `not_found` | `gateway` | the run is without Qory Apiary; nothing is sent |
 | `413` | `payload_too_large` | `gateway` | the body is over its limit; nothing is sent. A POST findings whose `Content-Length` is over 8 MiB gets it with none of the body counted. On the local link the gateway reads none of it; behind a separate gateway it reads up to 8 MiB and one byte, only to sign the `413`. For a POST findings body over 8 MiB, the session's link returns an error with nothing sent, so only another client gets this `413` |
 | `429` | `rate_limited` | `gateway` | a GET findings or a POST findings of a run that has one of the same method in flight, nothing of which is sent; a POST findings body over 1 MiB, nothing of which is sent, or a GET findings answer over 1 MiB, which the gateway drops, while the gateway's 512 MiB are full (below); no `retry_after` |
 | `410` | the end's code | `gateway` | the run ended at the gateway: nothing is sent, or the gateway cancels the request it sent |
-| `502` | `control_plane_unavailable` | `gateway` | no answer of Qory Apiary's, one that fails verification, an unsigned `401` among them, a signed `410`, an answer with no code that is no `2xx`, a `2xx` over its limit, or a `2xx` body without `Content-Type: application/json`; the gateway writes one line to its log |
+| `502` | `apiary_unavailable` | `gateway` | no answer of Qory Apiary's, one that fails verification, an unsigned `401` among them, a signed `410`, an answer with no code that is no `2xx`, a `2xx` over its limit, or a `2xx` body without `Content-Type: application/json`; the gateway writes one line to its log |
 | `503` | none | | no body: the gateway closes and suspends the run, before the send or while Qory Apiary has the request, or behind a separate gateway the run's reopen goes on; send the request again, but a POST findings as below |
 
 **What a findings call takes.** The gateway keeps at most 512 MiB of bodies and answers
@@ -5607,7 +5607,7 @@ it, and the gateway waits for none of the body.
 **A POST findings again.** Qory Apiary has no key for a repeated POST findings: a second
 request with the same raises makes new findings. Nothing was sent for a session's error
 before the send: in a closed run, which wraps `session.ErrRunClosed` in Go, in a run
-with no control plane, and for a body over 8 MiB; and for the gateway's `400`, `404`,
+without Qory Apiary, and for a body over 8 MiB; and for the gateway's `400`, `404`,
 `413` and `429`. After any other error, Qory Apiary may have stored the findings: read
 them with GET findings before you send the POST findings again.
 
@@ -5665,8 +5665,8 @@ document:
   `dev.qory.session.exited`, and then sets the active key again; the answer has no
   `model_provider_credential_name`.
 - `model_provider_credential_name`: the name of the model key the session starts with,
-  one of the model keys the gateway holds for the run: a credential stored in the
-  control plane, or a local model provider credential. Absent, it means the default
+  one of the model keys the gateway holds for the run: a credential stored in
+  Qory Apiary, or a local model provider credential. Absent, it means the default
   model provider credential, or, when the default model provider credential is in a key
   group, that group's active key. The name of a key of a key group means that group's
   active key: the key the proxy switched to after a limit refusal. The name of a key of
@@ -6398,7 +6398,7 @@ each request as a plain `http://` request, with no credential:
   and the base URL. The client needs no port and no password. It works from the run's
   open to its close, while a join runs too, on one machine and behind a separate gateway.
 
-A run with no control plane has no `run_api`, no `QORY_RUN_API` and no route, and
+A run without Qory Apiary has no `run_api`, no `QORY_RUN_API` and no route, and
 `Run.RunAPI` returns an error.
 
 **The five requests.** The proxy serves these five requests, the path after the base
@@ -6603,7 +6603,7 @@ start. `state` is one of three:
   `resume` tries.
 - `not_asked`: the run configuration has no `resume`. Every session of such a run
   writes it. A continuing run whose configuration had no `resume` gets `not_asked` too:
-  the control plane knows why.
+  Qory Apiary knows why.
 
 In a run with `resume`, a session after the one that tried writes no
 `dev.qory.session.resume`. For example, `{"session": 1, "state": "not_restored", "fix":
@@ -6715,8 +6715,8 @@ seconds or the run's close gets the `503`.
 **No tunnel.** A `CONNECT` to `run-api.qory.invalid` is denied with a `403` and, where the
 policy would allow it, the rule `wall:run-api`, in either mode. On a proxy with the
 route, the `403`'s body contains the fix: send plain `http://` requests to
-`QORY_RUN_API`. A proxy with no route, a run's stack proxy or the proxy of a run with no
-control plane, denies a `CONNECT` or a plain request to the host the same way, and the
+`QORY_RUN_API`. A proxy with no route, a run's stack proxy or the proxy of a run without
+Qory Apiary, denies a `CONNECT` or a plain request to the host the same way, and the
 `403`'s body contains `this proxy has no route to the run API`. Where the policy would
 not allow the host, the denial is the proxy's ordinary one.
 
@@ -8631,7 +8631,7 @@ the option experimental.
 | `fixtures/signed/` | signed requests, one per file, under the fixture access key secret, with the status a receiver returns and the code of a coded refusal: discovery, batches, registrations and a reload | the receiver, replaying each in the order of their names with its clock at `1700000000` and checking each answer's signature |
 | `fixtures/run/<id>/` | recorded runs, `events.jsonl` and `output.log` each, each run opened and joined by one session, or by two where this row states it: four closed, one on a developer machine, with a line of host work, which has no `session`, `session` `1` on each `dev.qory.run.log`, `dev.qory.run.resized` and runtime event of its session, and a `harness` of a 40-character commit, one behind a wall that reaches a tool started with an argument, with a credential an adapter mints, and one behind a wall in an image its policy names by reference, with its workspace at `/workspace`, its `join`, `image` and `wall` steps, a `harness` of a 64-character commit and a `dev.qory.session.exited` with `peak_memory_bytes` and `cpu_time_ms`, and one with two steps of host work, a `fetch` and a `compose`, each with its `dev.qory.run.log` lines with `step`, then the `join` step of its session; and one whose starter ended it with no outcome while its session ran, with the gateway's `dev.qory.session.exited` and `dev.qory.run.exited`, each `cancelled` with `stopped` and `exit_code` `-1`; and one joined by two sessions behind a wall, the second with no runtime and `bare: true`, whose `join` and `wall` steps lie inside a `copy` step | `event.schema.json` per line, plus the sequence, source and concatenation rules, that every `dev.qory.run.exited` contains `state` and `exit_code`, and that the sessions are numbered from 1, each `dev.qory.session.started` followed by its `dev.qory.session.exited` before the next one and before `dev.qory.run.exited`, and that a `dev.qory.run.log`, `dev.qory.run.resized` or runtime event with `session` lies inside that session, and that the steps are numbered from 1 after `dev.qory.run.started`, each `dev.qory.run.step_exited` once after its `dev.qory.run.step_started`, a `dev.qory.run.log` with `step` between the two, every step ended before a `dev.qory.run.exited` the close wrote, a `join` step outside every session with no session starting during it, an `image` or `wall` step inside a session, a session's `dev.qory.run.log` with `step` in an `image` or `wall` step only, and one step open at a time, apart from a `join`, `image`, `wall` or `setup` step that starts and ends inside an open `copy` step, a session inside a `copy` step with `bare: true`, and no session running when a `copy` step exits |
 | `fixtures/run/about-*.json` | the `about` of `dev.qory.run.started` (§What a run is about): accepted ones, with a title alone, with every member and `details` 4 levels deep, with a `type` of two words and one of a dotted name; and refused ones, `about-refused-<reason>.json`, one per bound. A refused one named `about-refused-beyond-schema-<reason>.json` breaks a rule only Forager checks, and passes the schema: a `kind` of 64 characters and 128 bytes, two subjects with the same `type` and `ref`, a `url` with no host, a `url` with a user name and password, `details` over 8192 bytes as the event contains it, and `details` with a member name twice | the `about` of `events/run.started.schema.json`, expecting a failure for each refused one the name does not mark beyond the schema; the session's check, `session.CheckAbout`, expecting a failure for every refused one |
-| `fixtures/link/` | documents of the gateway's link, each named after its schema: the discovery of the local link and of a separate gateway, each with its `proxy`, a run request without a wall, one with a wall and its `images`, one with `images.start` as well, and one with a narrowing as well, one with `images.allow` and a policy that sets its image by reference, one with `images.prefixes` as well, `link-run-request-image-prefixes.json`, a run answer with a wall, its labels, `placeholders`, `reserved`, `credential_hosts`, `image`, `applied` and `certificate_authority`, one with a wall and an `image` whose default is a reference but no `certificate_authority`, one with an image by reference, its `reference` and `relay_image`, one whose `credential_hosts` has an API credential from the server with its `auth`, `format` and `endpoint`, with `default_model_provider_credential_name`, one without a wall, with its `stack_proxy_secret`, and one without a policy, each with its `applied`, one of a run with a push credential, with its `push_proxy_secret` and the push credential's item in `applied` with `purpose: push`, one without a wall whose gateway holds a credential, with its `placeholders`, `credential_hosts` and `certificate_authority` and no `image`, one of a run with a control plane, with its `run_api`, one that continues a paused run, with its `resume`, one with `session_secrets`, `link-run-answer-session-secrets.json`, one behind a separate gateway, without labels, `proxy_secret` and `stack_proxy_secret`, a reload answer with and without a policy, each with its `applied`, and one whose `applied` has `ceiling_paths`, a batch of a session's events without `sequence`, its `dev.qory.run.started` and `dev.qory.session.started` first, a batch of the `dev.qory.run.refused` of a session's code, a batch of a `dev.qory.session.exited` and a `dev.qory.run.exited` with `timeout`, `cancelled`, the run's with exit code `124`, two with `interrupted`, `cancelled`, one with the runtime's exit status and one with its signal, one of a refused join, `mount_mode_conflict`, one of a failure at the join after `dev.qory.session.started`, `failed` with `exit_code` `-1` and no reason, one of the wall's refusal at the join after `dev.qory.session.started`, `failed` with `exit_code` `-1` and `image_user_root`, one with `image_missing`, one each with `image_access_denied`, `image_rate_limited` and `image_registry_unreachable`, and one of a run closed with `no_session` after a line of host work, one of a run closed with `no_session` after a `fetch` step that failed with exit status `128`, `link-batch-step-failed.json`, one of a run closed with `no_session` after a `build` step and its `dev.qory.run.built` with `environment_image` and `base`, `link-batch-built.json`, one of a `push` step after a `dev.qory.session.exited`, before the `dev.qory.run.exited`, `link-batch-push-step.json`, one of a `machine` step, `start machine`, with the machine's start lines, right after `dev.qory.run.started`, `link-batch-machine-step.json`, and one whose `started_at` is before the time of `dev.qory.run.started`, `link-batch-machine-step-started-at.json`, one of an `app` step, `app start/first`, that ended `succeeded` with `-1`, `link-batch-app-step.json`, one of a `copy` step after a `dev.qory.session.exited`, before the `dev.qory.run.exited`, `link-batch-copy-step.json`, one of a `merge` step, `merge main into feature/example`, right after `dev.qory.run.started`, `link-batch-merge-step.json`, one of a `commit` step, `commit the work of session 1`, then a `merge` step and a `push` step, after a `dev.qory.session.exited`, before the `dev.qory.run.exited`, `link-batch-commit-step.json`, one with a session's two decisions of the route to `host.qory.invalid`, a request the handler answered with `202` and one with no session running, `503`, `link-batch-qory-host.json`, one of a session with no runtime, with `bare`, `link-batch-session-bare.json`, a join request with `passes` and `model_key`, with `model_provider_credential_name` too, and with `model_key` false, a join answer with `model_provider_credential_name` and one of a run with no model key, a batch answer with `stop` and one with no member, a batch of a `dev.qory.session.exited` with `model_key_limit`, a `push` step and the run's `dev.qory.run.exited`, each `paused` with `model_key_limit`, `link-batch-exited-model-key-limit.json`, one of a `dev.qory.session.exited` `paused` with `model_key_limit` and the runtime's exit status, and one of two `dev.qory.session.transcript` chunks, `link-batch-session-transcript.json`, one of a `dev.qory.session.resume` of each state, `link-batch-session-resume-restored.json`, `link-batch-session-resume-not-restored.json` with its `fix` and `cause`, and `link-batch-session-resume-not-asked.json`, and refusals: `run_closed`, `session_lost` with its `state` and `reason`, `stopped` with `cancelled` and `stopped` and with the starter's `failed` and `checks_failed`, `batch_refused` with its `state` and `reason`, `placeholder_conflict`, `image_unknown`, `image_not_allowed`, `tool_unknown`, `credential_conflict`, `wall_required` and `internal`, once with a `message` of one line and once with one that spans lines, `run_key_invalid` and `run_attached`, from `gateway`, each with today's text as its `message` but `run_closed`, which shows it optional, and the signed `409` `instance_limit` to the registration and `run_key_expired` to the attach from `apiary` with Qory Apiary's `run.url` in its `message`, each the body alone; a batch answer with `stop` `model_key_switch` and one with `model_key_unauthorized`; a batch of a `dev.qory.session.exited`, a `push` step and the run's `dev.qory.run.exited`, each `paused` with `model_key_switch`, and the same `failed` with `model_key_unauthorized`, and one of a `dev.qory.session.exited` alone with each; a batch of a `dev.qory.run.exited` with a member that its schema does not define; a batch of a `dev.qory.run.exited` with `outputs_invalid` and its `outputs`; and a `410` `stopped` with `outputs_invalid` and its `outputs` | the `link-*.schema.json` its name starts with |
+| `fixtures/link/` | documents of the gateway's link, each named after its schema: the discovery of the local link and of a separate gateway, each with its `proxy`, a run request without a wall, one with a wall and its `images`, one with `images.start` as well, and one with a narrowing as well, one with `images.allow` and a policy that sets its image by reference, one with `images.prefixes` as well, `link-run-request-image-prefixes.json`, a run answer with a wall, its labels, `placeholders`, `reserved`, `credential_hosts`, `image`, `applied` and `certificate_authority`, one with a wall and an `image` whose default is a reference but no `certificate_authority`, one with an image by reference, its `reference` and `relay_image`, one whose `credential_hosts` has an API credential from the server with its `auth`, `format` and `endpoint`, with `default_model_provider_credential_name`, one without a wall, with its `stack_proxy_secret`, and one without a policy, each with its `applied`, one of a run with a push credential, with its `push_proxy_secret` and the push credential's item in `applied` with `purpose: push`, one without a wall whose gateway holds a credential, with its `placeholders`, `credential_hosts` and `certificate_authority` and no `image`, one of a run with Qory Apiary, with its `run_api`, one that continues a paused run, with its `resume`, one with `session_secrets`, `link-run-answer-session-secrets.json`, one behind a separate gateway, without labels, `proxy_secret` and `stack_proxy_secret`, a reload answer with and without a policy, each with its `applied`, and one whose `applied` has `ceiling_paths`, a batch of a session's events without `sequence`, its `dev.qory.run.started` and `dev.qory.session.started` first, a batch of the `dev.qory.run.refused` of a session's code, a batch of a `dev.qory.session.exited` and a `dev.qory.run.exited` with `timeout`, `cancelled`, the run's with exit code `124`, two with `interrupted`, `cancelled`, one with the runtime's exit status and one with its signal, one of a refused join, `mount_mode_conflict`, one of a failure at the join after `dev.qory.session.started`, `failed` with `exit_code` `-1` and no reason, one of the wall's refusal at the join after `dev.qory.session.started`, `failed` with `exit_code` `-1` and `image_user_root`, one with `image_missing`, one each with `image_access_denied`, `image_rate_limited` and `image_registry_unreachable`, and one of a run closed with `no_session` after a line of host work, one of a run closed with `no_session` after a `fetch` step that failed with exit status `128`, `link-batch-step-failed.json`, one of a run closed with `no_session` after a `build` step and its `dev.qory.run.built` with `environment_image` and `base`, `link-batch-built.json`, one of a `push` step after a `dev.qory.session.exited`, before the `dev.qory.run.exited`, `link-batch-push-step.json`, one of a `machine` step, `start machine`, with the machine's start lines, right after `dev.qory.run.started`, `link-batch-machine-step.json`, and one whose `started_at` is before the time of `dev.qory.run.started`, `link-batch-machine-step-started-at.json`, one of an `app` step, `app start/first`, that ended `succeeded` with `-1`, `link-batch-app-step.json`, one of a `copy` step after a `dev.qory.session.exited`, before the `dev.qory.run.exited`, `link-batch-copy-step.json`, one of a `merge` step, `merge main into feature/example`, right after `dev.qory.run.started`, `link-batch-merge-step.json`, one of a `commit` step, `commit the work of session 1`, then a `merge` step and a `push` step, after a `dev.qory.session.exited`, before the `dev.qory.run.exited`, `link-batch-commit-step.json`, one with a session's two decisions of the route to `host.qory.invalid`, a request the handler answered with `202` and one with no session running, `503`, `link-batch-qory-host.json`, one of a session with no runtime, with `bare`, `link-batch-session-bare.json`, a join request with `passes` and `model_key`, with `model_provider_credential_name` too, and with `model_key` false, a join answer with `model_provider_credential_name` and one of a run with no model key, a batch answer with `stop` and one with no member, a batch of a `dev.qory.session.exited` with `model_key_limit`, a `push` step and the run's `dev.qory.run.exited`, each `paused` with `model_key_limit`, `link-batch-exited-model-key-limit.json`, one of a `dev.qory.session.exited` `paused` with `model_key_limit` and the runtime's exit status, and one of two `dev.qory.session.transcript` chunks, `link-batch-session-transcript.json`, one of a `dev.qory.session.resume` of each state, `link-batch-session-resume-restored.json`, `link-batch-session-resume-not-restored.json` with its `fix` and `cause`, and `link-batch-session-resume-not-asked.json`, and refusals: `run_closed`, `session_lost` with its `state` and `reason`, `stopped` with `cancelled` and `stopped` and with the starter's `failed` and `checks_failed`, `batch_refused` with its `state` and `reason`, `placeholder_conflict`, `image_unknown`, `image_not_allowed`, `tool_unknown`, `credential_conflict`, `wall_required` and `internal`, once with a `message` of one line and once with one that spans lines, `run_key_invalid` and `run_attached`, from `gateway`, each with today's text as its `message` but `run_closed`, which shows it optional, and the signed `409` `instance_limit` to the registration and `run_key_expired` to the attach from `apiary` with Qory Apiary's `run.url` in its `message`, each the body alone; a batch answer with `stop` `model_key_switch` and one with `model_key_unauthorized`; a batch of a `dev.qory.session.exited`, a `push` step and the run's `dev.qory.run.exited`, each `paused` with `model_key_switch`, and the same `failed` with `model_key_unauthorized`, and one of a `dev.qory.session.exited` alone with each; a batch of a `dev.qory.run.exited` with a member that its schema does not define; a batch of a `dev.qory.run.exited` with `outputs_invalid` and its `outputs`; and a `410` `stopped` with `outputs_invalid` and its `outputs` | the `link-*.schema.json` its name starts with |
 | `fixtures/invalid/` | documents that fail their schema, whose name is `<schema>-<reason>`, a session's `dev.qory.run.exited` with `timeout` and `succeeded`, one with `timeout` and an exit code other than `124`, and one with `interrupted` and `failed`, a `dev.qory.run.started` opened by a session or with a runtime member, a `dev.qory.run.log` whose `session` is `0` or whose `step` is `0` and a `dev.qory.runtime.started` whose `session` is text, a `dev.qory.run.step_started` with a `kind` outside the list, with no `name` or numbered `0`, a `dev.qory.run.step_exited` with no `state`, with a `state` outside the three, `paused` among them, with an `exit_code` of `-2` or with no `duration_ms`, a `dev.qory.session.started` whose `bare` is `false`, one whose `harness` is empty, has a member it does not define or a commit of 39 characters, a `dev.qory.session.exited` `cancelled` with no reason, `succeeded` with exit status 1, of a refused join with exit status 1, with `stopped` and an exit status, `cancelled` with `gateway_lost`, with `peak_memory_bytes` on a refused join, with a `cpu_time_ms` of `-1`, with a `peak_memory_bytes` of `1.5` and with one of 2^53, and, in a session's batch, with `stopped`, `succeeded` with no exit status and `cancelled` with a refusal's code, a run configuration whose `image` has a tag, one whose `image` is the machine's name for one, and one whose `stack_hosts` entry is a URL, a run configuration whose session secret's name is not a variable's name, a reload answer with `session_secrets`, a run configuration with an API credential that has `purpose`, with a `purpose` outside the three, and with a `harness_hidden` of text, a run configuration whose host credential has `steps` of `write`, one whose credential with `steps` has an item without `paths`, and one whose API credential has `steps`, a run configuration whose host credential's `apply` item has `methods` that are empty, list a method twice, list `get` or `FETCH`, or are a string, and an adapter's answer whose `apply` item has such `methods`, a run configuration whose host credential's `apply` item has `push_refs` that are empty, 65, list a ref twice, list a tag or a branch's short name, or has the old `push_ref`, and an adapter's answer whose `apply` item has such `push_refs` or has `push_ref`, a `dev.qory.run.egress` with a `channel` other than `stack`, `push`, `run_api` and `qory_host`, a run answer whose `push_proxy_secret` is too short, a run answer whose `credential_hosts` entry has `group` and no `format`, a reload answer with a `push_proxy_secret`, and a `dev.qory.run.policy_applied` whose credential has `hosts` and no `scheme`, or `name` alone, a descriptor rule whose `data` maps `session`, `line`, `truncated` or `summary`, or a member of `session`, a descriptor rule whose `set` sets `session` or a field to an object, whose `from_started` lists `agent_id`, is on a rule of the hooks source or on one of `dev.qory.runtime.started`, and a rule with none of `data`, `set` and `from_started`, a descriptor rule whose `from_call` lists `tool_use_id`, an entry of `calls` with a dotted field in `data` or without `tool_use_id`, a descriptor rule whose `sum` sets `summary`, has no `over`, an `over` that is no dotted path or no `fields`, a descriptor with the type `dev.qory.runtime.message`, a descriptor whose `tools` has no `summary` or a member it does not define, whose `tools.summary` is a list, is empty, has an empty tool name, or has a path that is a number or not a dotted path, a `dev.qory.runtime.text` with no `kind`, a `kind` outside the list, `truncated: false` or a `text` over 64 KiB, a `dev.qory.runtime.tool_result` with no `content`, a `content` that is an object or text over 64 KiB, `truncated: false` or an `agent_type`, a `dev.qory.runtime.tool_denied` with no `tool_use_id` or with a `summary`, a `dev.qory.runtime.tool_started` whose `summary` is a list or over 1 KiB, a runtime event whose `line` is `0` or text, and a `dev.qory.runtime.message`, a run configuration whose API credential has a `pause_for_s` of `0` or of `604801`, a `resets_at` or a `cooldown_until` that is no time, a `use_up_to_percent` of `0` or of `100`, `use_up_to_percent` without `use_up_to_windows`, `use_up_to_windows` without `use_up_to_percent`, an empty `use_up_to_windows`, or one with 12 windows, a window twice or a window in upper case, with seven API credentials, an API credential with no `group`, a host credential with `group`, with a host credential that has `pause_for_s` or `use_up_to_percent` with `use_up_to_windows`, and whose `resume` has no `session_id`, a `run_id` in upper case, or `runs` that are empty, list a run twice, list 257 runs or list a run in upper case, a model keys report whose entry has a `utilization` of `101`, a `status` or a `source` outside the list, a `window` in upper case, `rejected` with no `cooldown_until`, `cooldown_until` with another status, or no `observed_at`, or whose `time` has a fraction or whose `session` is `0`, a model keys answer with no `version`, a link batch answer whose `stop` has no reason or `timeout`, a `dev.qory.session.exited` `failed` or `cancelled` with `model_key_limit`, in an event and in a session's batch, a `dev.qory.session.exited` `paused` with no reason or with `stopped` and exit code `-1`, a session's `dev.qory.run.exited` `failed` or `cancelled` with `model_key_limit` or `paused` with no reason, a run outcome and a batch answer's `end` `paused`, a link refusal whose `state` is `paused`, a `dev.qory.session.transcript` numbered `0`, with an `offset` of `-1`, with no `session_id` or with `bytes` over 32 KiB, a `dev.qory.session.resume` `not_restored` with no `fix`, `restored` with a `cause`, with a `state` outside the three or with a `cause` over 2048 characters, a descriptor whose `resume` has no `args`, a relative `prefix` or a `path` without `{session_id}`, a descriptor whose agent place of an agent's effort has both `frontmatter` and `toml` or neither, one whose `model.agent` has `values` or both keys, a `dev.qory.run.target_write` with a `state` outside the four, with no `path`, with an empty `system`, with a `ref` or with a `request_id` in upper case, and a link batch with a `dev.qory.run.target_write`, a `dev.qory.run.egress_ended` with a `state` outside the two, with no `request_id`, with no `sent_bytes` or with a `received_bytes` of `-1`, and a link batch with a `dev.qory.run.egress_ended`, among them; and, named `<schema>-beyond-schema-<reason>`, documents that break a rule only the gateway checks, or for a descriptor the session, or for key shapes `mask.Merge`, and pass the schema: a session's `dev.qory.run.exited` `succeeded` with a reason of the starter's, a link batch with a `dev.qory.run.egress` of the gateway's, a CONNECT with no channel, and one each of the route to `host.qory.invalid` with another channel, rule, host or port, a link run request whose `images.start` names none of its `definitions`, one whose `images.prefixes` entry has `docker` and no `runtime`, and one whose prefix is in both `images.allow` and `images.prefixes`, a run configuration whose harness credential has `placeholders`, a run configuration whose push credential has `placeholders`, a run configuration whose harness credential, and one whose push credential, has `steps`, a run configuration whose default model provider credential has a `cooldown_until` in 2099, one whose two keys of one group have two endpoints, one whose `resume.runs` ends in another run than `resume.run_id`, and a descriptor rule that sets a field in both `data` and `sum`, or a field and a member of it, or a field in both `set` and `sum`, or that has `from_call` and no `tool_use_id` in `data`, or a `from_call` field that no entry of `calls` sets; for model keys of another format, an API credential whose `account_header` or `account_claim` comes alone, without `oauth`, with `oauth` false or beside a header scheme, or is out of its grammar, an `account_header` that is a reserved header or `Authorization`, an `account_claim` of `/` alone or with a control character, and whose `paths` are empty, 33, twice, with an inner `*`, with a `{` or `}` outside a `{}` segment or relative; a secrets request and a model keys report whose `unauthorized` is empty, of 7 or out of its grammar; a `dev.qory.session.exited` and a `dev.qory.run.exited`, in an event and in a link batch, with `model_key_switch` and another state than `paused`, or with `model_key_unauthorized` and another state than `failed`; and a descriptor whose endpoint is a flag or two places, whose `config` breaks its grammar or its limits, whose model key or declared secret has an `account_header`, or whose `resume` has a `prefix` with `*` or an empty `after`; and a run configuration whose API credential's `auth` has a `must_understand` that lists a member the schema does not define, and a `dev.qory.run.exited` and an adapter's answer with such a list; and key shapes: a list that is empty or missing, with a member it does not define, or whose shape has a `name` in upper case, with two hyphens in a row or a hyphen at the end, an empty `prefix` or one with a space, an empty `alphabet` or one with a space or a letter outside ASCII, a `min` of 7 or a fraction, a `max` of 4097, `any_case` or `word_start` as text, a `pattern` member, or no `blank` or no `word_start`, and, beyond the schema, which `mask.Merge` checks, a `name` twice or of 65 characters, a `prefix` of 65, a `max` below the `min`, a `max` of 257 for a `prefix` whose bytes are all in the `alphabet`, 65 shapes, and an `alphabet` with a `-` inside that joins no range, a `-` first, a range down or a range to `-`; a `dev.qory.run.exited` with `outputs` and another reason, with `outputs` empty, with a name twice, with a name that is no artifact type's name or with 33 names, a run outcome with `outputs` and no reason, a batch answer's `end` and a link refusal with `outputs` and another reason | the schema the name starts with, expecting a failure, and a pass for each one the name marks beyond the schema |
 | `fixtures/enrolment/` | enrolment requests with a node's code, `qecn_`, one carrying one fingerprint and one carrying two, and a gateway's request with a gateway's code, `qecg_`, under the fixture gateway key, the answer, the answer to the gateway's request, the answer for an adapter's key, `answer-adapter.json`, for a diagnostics key, `answer-diagnostics.json`, and for a member key, `answer-member.json`, all three unsigned, the signed refusals `key_limit` and `key_invalid`, each with one key and during a rotation with two, and the signed `429` `rate_limited` with one key | `enrolment.schema.json`; each proof under the fixture access key, the gateway's under the fixture gateway key, each answer's and refusal's signature under the fixture signing key, `answer-adapter.json`, `answer-diagnostics.json` and `answer-member.json` being checked against the schema alone |
 | `fixtures/known-answers/` | `keys.json`, the fixture access key with its secret, instance id and X25519 keys, and the fixture signing keys, current and next; `signatures.json`, the request, enrolment and answer strings line by line with their signatures, a registration and a run API POST with `?session=3` among the requests, and its answer and the signed enrolment refusals among the answers; `discovery.json`, the body an answer signature covers; `registration.json` and `registration-answer.json`, the registration's body and its answer's; `small-order.json`, the public keys enrolment refuses; `keys.json`'s fixture gateway key, the seed being bytes 97 to 128, with its id `ak_f1xt0re00000000g`; `through-gateway.json`, the run key of `run-key-payload.json` and the requests and answers of a run through a gateway, line by line with their signatures, over `registration-gateway.json`, `registration-gateway-answer.json`, `attach.json`, `attach-answer.json`, `attach-run-configuration.json`, `discovery-gateway.json`, `outcome.json` and `outcome-answer.json`, and, for a fixed exporter value, a binding and an answer of the gateway on its link, signed under the fixture gateway key (Known answers of a run through a gateway, §The server) | `configuration.schema.json` for `discovery.json`, `run-registration.schema.json` for `registration.json` and `run-configuration.schema.json` for `registration-answer.json`, and each file of a run through a gateway against its schema, `run-key.schema.json` for the payload; each key recomputed from its seed, the files of a run through a gateway written again by `go generate ./runkey` and compared, each signature verified and signed again, each point checked with integer arithmetic |

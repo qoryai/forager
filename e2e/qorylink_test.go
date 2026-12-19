@@ -263,14 +263,14 @@ func toolLines(out string, prefixes ...string) []string {
 	return lines
 }
 
-// sentTranscript reports whether the control plane stored a dev.qory.session.transcript
+// sentTranscript reports whether Qory Apiary stored a dev.qory.session.transcript
 // of run runID. It fails the test when the run's dev.qory.run.exited is not stored
 // within 30 seconds, since the chunks are complete only after it.
 func sentTranscript(t *testing.T, ctl *keysControl, runID string) bool {
 	t.Helper()
 	chunks, exited := storedChunks(t, ctl, runID)
 	if !exited {
-		t.Fatalf("the control plane stored no %s of run %s within 30 seconds", event.RunExited, runID)
+		t.Fatalf("Qory Apiary stored no %s of run %s within 30 seconds", event.RunExited, runID)
 	}
 	return len(chunks) > 0
 }
@@ -382,7 +382,7 @@ func TestDockerQoryLinkPausesAndResumesUnderAnotherKey(t *testing.T) {
 	asked := slices.Clone(ctl.asked)
 	ctl.mu.Unlock()
 	if !slices.Equal(asked, []string{run2}) {
-		t.Errorf("the control plane was asked for the transcript of %q; want run 2's once", asked)
+		t.Errorf("Qory Apiary was asked for the transcript of %q; want run 2's once", asked)
 	}
 	continued(t, ctl, run2, transcript, sessionID, tpath)
 	noKeyValue(t, o1, s1.dir, qory.folder)

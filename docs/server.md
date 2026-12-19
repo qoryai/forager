@@ -3,7 +3,7 @@
 Every event goes to files. With a server configured, every event its configuration
 selects goes there too, signed. The server can also set the run's policy.
 
-A server is a control plane, or your receiver.
+A server is Qory Apiary, or your receiver.
 
 ## In forager.yaml
 
@@ -252,7 +252,7 @@ node, they are `QORY_` names like any other.
 
 Before it resolves the variables, the session refuses a placeholder that goes into a
 variable for no credential, `run_configuration_invalid`: one of the run's placeholders,
-from this machine's credentials and tools in forager.yaml or from the control plane's,
+from this machine's credentials and tools in forager.yaml or from Qory Apiary's,
 that the runtime's descriptor lists in `denies` or in its model `overrides`, or that is
 its model endpoint's variable; a variable the runtime declares or reserves that no
 credential has among its placeholders; and a placeholder of a host credential in a
@@ -269,8 +269,8 @@ command.
 After it resolves the variables, the session refuses a run whose gateway holds
 credentials for it and that has no model key for its runtime, `model_key_missing`:
 behind a wall, or without one when a credential has a placeholder of a model key's
-variable. The run has one when the gateway holds a model key for it, from the control
-plane or forager.yaml, or when a value of a model key's variable reaches the runtime
+variable. The run has one when the gateway holds a model key for it, from Qory
+Apiary or forager.yaml, or when a value of a model key's variable reaches the runtime
 from `Env`, `LaunchFixed`, `LaunchDefaults`, `Variables.Run`, `Variables.Machine` or
 the runtime's preparation.
 
@@ -289,9 +289,9 @@ A fixed name, and a name the run inherits, is listed only beside a value of the 
 the run, the machine or the harness's defaults. `SessionSpec.OnVariables` receives the
 same list, as `session.Applied`, with each name as it is.
 
-## A control plane
+## Qory Apiary
 
-A control plane is the same server every run has:
+Qory Apiary is the same server every run has:
 
 - it opens the run at its registration;
 - it supplies the run's policy, as the server's run configuration, the registration's
@@ -302,7 +302,7 @@ A control plane is the same server every run has:
 - **The rules**: the contract's
   [server section](../contracts/forager/v1/README.md#the-server).
 - **A worked example**: the public package [`receiver`](../receiver/receiver.go). It is a
-  server of the contract that is not a control plane. Forager's tests run against
+  server of the contract that is not Qory Apiary. Forager's tests run against
   it, and it is tested against the signed fixtures.
 - **The test data**: `contracts/forager/v1/fixtures/signed/`. Any receiver is tested
   against it.

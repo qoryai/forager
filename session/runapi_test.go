@@ -133,8 +133,8 @@ func getOutside(t *testing.T, c *http.Client, base string) {
 	}
 }
 
-// reachesTheRunAPI pins Run.RunAPI through a run's life, with sp set up for a run with a
-// control plane: from the open, during a join, up to the close, and not after it. Each
+// reachesTheRunAPI pins Run.RunAPI through a run's life, with sp set up for a run with
+// Qory Apiary: from the open, during a join, up to the close, and not after it. Each
 // request reaches Qory Apiary with the run's last session the gateway accepted: 0
 // before the join, 1 during it.
 func reachesTheRunAPI(t *testing.T, sp runSpec) {
@@ -238,10 +238,10 @@ func TestRunAPIBehindASeparateGateway(t *testing.T) {
 	reachesTheRunAPI(t, sp)
 }
 
-// TestRunAPIWithNoControlPlane pins a run with no control plane at a real gateway:
+// TestRunAPIWithoutApiary pins a run without Qory Apiary at a real gateway:
 // Run.RunAPI returns an error that starts with the fix, and the agent's environment has
 // no QORY_RUN_API.
-func TestRunAPIWithNoControlPlane(t *testing.T) {
+func TestRunAPIWithoutApiary(t *testing.T) {
 	sp := spec(t)
 	startGateway(t, &sp, gateway.Config{})
 	ctx := context.Background()
@@ -251,7 +251,7 @@ func TestRunAPIWithNoControlPlane(t *testing.T) {
 	}
 	defer r.Close(ctx, session.Outcome{State: event.StateCancelled})
 	client, base, err := r.RunAPI()
-	if err == nil || client != nil || base != "" || !strings.HasPrefix(err.Error(), "Open the run through a gateway with a control plane") {
+	if err == nil || client != nil || base != "" || !strings.HasPrefix(err.Error(), "Open the run through a gateway with Qory Apiary") {
 		t.Errorf("%v %q %v", client, base, err)
 	}
 	env, err := r.AgentEnv(sp.SessionSpec)
@@ -263,8 +263,8 @@ func TestRunAPIWithNoControlPlane(t *testing.T) {
 	}
 }
 
-// hasRunAPI is a fake gateway's run answer with run_api, as a gateway with a control
-// plane gives it.
+// hasRunAPI is a fake gateway's run answer with run_api, as a gateway with Qory
+// Apiary gives it.
 func hasRunAPI(g *linktest.Fake) {
 	g.OnRun(func(req server.LinkRunRequest) linktest.Reply {
 		a := linktest.RunAnswer(req)
@@ -274,7 +274,7 @@ func hasRunAPI(g *linktest.Fake) {
 }
 
 // TestQoryRunAPIReachesTheAgent pins QORY_RUN_API in a session, with a wall and without,
-// and that the value a run without a wall inherits is left out, with a control plane and
+// and that the value a run without a wall inherits is left out, with Qory Apiary and
 // with none.
 func TestQoryRunAPIReachesTheAgent(t *testing.T) {
 	const forged = session.EnvRunAPI + "=http://forged.example"
@@ -289,7 +289,7 @@ func TestQoryRunAPIReachesTheAgent(t *testing.T) {
 			t.Errorf("%v %+v", err, res)
 		}
 	})
-	t.Run("without a wall or a control plane", func(t *testing.T) {
+	t.Run("without a wall or Qory Apiary", func(t *testing.T) {
 		sp, _ := specGateway(t)
 		sp.Env = append(sp.Env, forged)
 		sp.Command, sp.Args = installedShell, []string{"-c", `test -z "${` + session.EnvRunAPI + `+set}"`}
@@ -297,7 +297,7 @@ func TestQoryRunAPIReachesTheAgent(t *testing.T) {
 			t.Errorf("%v %+v", err, res)
 		}
 	})
-	t.Run("without a wall or a control plane, from the run's variables", func(t *testing.T) {
+	t.Run("without a wall or Qory Apiary, from the run's variables", func(t *testing.T) {
 		sp, _ := specGateway(t)
 		sp.Variables.Run = []string{forged}
 		sp.Command, sp.Args = installedShell, []string{"-c", `test -z "${` + session.EnvRunAPI + `+set}"`}
@@ -318,7 +318,7 @@ func TestQoryRunAPIReachesTheAgent(t *testing.T) {
 			t.Errorf("the enclosure's environment has %v, want %v", got, want)
 		}
 	})
-	t.Run("behind a wall with no control plane", func(t *testing.T) {
+	t.Run("behind a wall without Qory Apiary", func(t *testing.T) {
 		sp, _ := specGateway(t, "FAKE_EXIT=0")
 		w := &openWall{}
 		sp.Wall, sp.Image = w, "example.com/agent:1"
@@ -331,8 +331,8 @@ func TestQoryRunAPIReachesTheAgent(t *testing.T) {
 	})
 }
 
-// TestQoryRunAPIReachesTheSetup pins QORY_RUN_API in the setup container of a run with a
-// control plane. AgentEnv, whose result a caller passes as the setup's variables, has
+// TestQoryRunAPIReachesTheSetup pins QORY_RUN_API in the setup container of a run with
+// Qory Apiary. AgentEnv, whose result a caller passes as the setup's variables, has
 // none of Forager's names: Setup sets it.
 func TestQoryRunAPIReachesTheSetup(t *testing.T) {
 	sp, g := specGateway(t, "FAKE_EXIT=0")
@@ -364,7 +364,7 @@ func TestQoryRunAPIReachesTheSetup(t *testing.T) {
 
 // TestACallersQoryRunAPIIsReserved pins that a value of QORY_RUN_API a caller passes
 // into a wall is variable_reserved: at a join, from --env, wall.env and what the run
-// inherits, with a control plane and with none, and from AgentEnv and Setup.
+// inherits, with Qory Apiary and with none, and from AgentEnv and Setup.
 func TestACallersQoryRunAPIIsReserved(t *testing.T) {
 	const forged = session.EnvRunAPI + "=http://forged.example"
 	ctx := context.Background()
@@ -380,10 +380,10 @@ func TestACallersQoryRunAPIIsReserved(t *testing.T) {
 		"wall.env":              func(sp *runSpec) { sp.Variables.Machine = []string{forged} },
 		"what the run inherits": func(sp *runSpec) { sp.Env = append(sp.Env, forged) },
 	} {
-		for _, controlPlane := range []bool{true, false} {
-			t.Run(fmt.Sprint(what, " ", controlPlane), func(t *testing.T) {
+		for _, fakeApiary := range []bool{true, false} {
+			t.Run(fmt.Sprint(what, " ", fakeApiary), func(t *testing.T) {
 				sp, g := specGateway(t, "FAKE_EXIT=0")
-				if controlPlane {
+				if fakeApiary {
 					hasRunAPI(g)
 				}
 				sp.Wall, sp.Image = &openWall{}, "example.com/agent:1"
@@ -694,7 +694,7 @@ func TestAnAgentsPostToTheRunAPIIsChecked(t *testing.T) {
 // TestACheckedPostThatExpectsAContinueReachesTheRoute pins Expect: 100-continue through
 // the forwarder with a check and a real gateway's run API route: the running session's
 // agent reads the forwarder's 100 Continue, sends the body, then reads the route's 100
-// Continue and the route's reply, the control plane's 201.
+// Continue and the route's reply, Qory Apiary's 201.
 func TestACheckedPostThatExpectsAContinueReachesTheRoute(t *testing.T) {
 	c := newControl(t)
 	c.runAPI.Store(true)
@@ -769,8 +769,8 @@ func relayed(t *testing.T, addr, token string, peer bool, what string) string {
 	return string(b)
 }
 
-// TestAWalledRunWithoutTheCheckPassesPostsUnchecked pins a walled run with a control
-// plane whose caller never calls Run.SetRunAPICheck: the running session's POST to the
+// TestAWalledRunWithoutTheCheckPassesPostsUnchecked pins a walled run with Qory
+// Apiary whose caller never calls Run.SetRunAPICheck: the running session's POST to the
 // run API reaches the gateway's proxy unchecked and gets its reply. The forwarder reads
 // one request per connection all the same, to set the session on it: a GET kept alive
 // after the POST gets nothing, and a GET whose head is over the forwarder's limits gets
@@ -801,12 +801,12 @@ func TestAWalledRunWithoutTheCheckPassesPostsUnchecked(t *testing.T) {
 
 // TestSetRunAPICheckIsRefusedWhenItCannotCheckEveryRequest pins the errors of
 // Run.SetRunAPICheck, each of which leaves the run as it was: a nil check, a run with no
-// wall or no control plane, a second call, a call after a connection reached the run's
+// wall or without Qory Apiary, a second call, a call after a connection reached the run's
 // forwarder, after Setup, after a join, and after the close.
 func TestSetRunAPICheckIsRefusedWhenItCannotCheckEveryRequest(t *testing.T) {
 	ctx := context.Background()
 	pass := func(context.Context, session.RunAPIRequest) (*session.RunAPIRefusal, error) { return nil, nil }
-	// open opens a run with a control plane, unless plain, behind w unless it is nil.
+	// open opens a run with Qory Apiary, unless plain, behind w unless it is nil.
 	open := func(t *testing.T, w *setupWall, plain bool) (*session.Run, runSpec, *linktest.Fake) {
 		t.Helper()
 		sp, g := specGateway(t, "FAKE_EXIT=0")
@@ -840,9 +840,9 @@ func TestSetRunAPICheckIsRefusedWhenItCannotCheckEveryRequest(t *testing.T) {
 		r, _, _ := open(t, nil, false)
 		refused(t, r.SetRunAPICheck(pass), "Open the run with a wall to check its run API")
 	})
-	t.Run("a run with no control plane", func(t *testing.T) {
+	t.Run("a run without Qory Apiary", func(t *testing.T) {
 		r, _, _ := open(t, &setupWall{}, true)
-		refused(t, r.SetRunAPICheck(pass), "Open the run at a gateway with a control plane")
+		refused(t, r.SetRunAPICheck(pass), "Open the run at a gateway with Qory Apiary")
 	})
 	t.Run("a second call", func(t *testing.T) {
 		r, _, _ := open(t, &setupWall{}, false)
@@ -938,7 +938,7 @@ func TestSetRunAPICheckBesideSetupJoinAndClose(t *testing.T) {
 	refuse := func(context.Context, session.RunAPIRequest) (*session.RunAPIRefusal, error) {
 		return &session.RunAPIRefusal{Status: http.StatusUnprocessableEntity, Code: "push_checks_failed", Message: "Fix the checks."}, nil
 	}
-	// beside opens a walled run with a control plane, runs the call and other at once,
+	// beside opens a walled run with Qory Apiary, runs the call and other at once,
 	// and returns the run, its gateway, the call's error and other's.
 	beside := func(t *testing.T, other func(*session.Run, runSpec) error) (*session.Run, *linktest.Fake, error, error) {
 		t.Helper()
@@ -1021,8 +1021,8 @@ func TestSetRunAPICheckBesideSetupJoinAndClose(t *testing.T) {
 	})
 }
 
-// TestAWalledRunWithARunAPIStampsTheSession pins the wiring of a walled run with a
-// control plane and no route: the relay writes the peer line, the session's launch has a
+// TestAWalledRunWithARunAPIStampsTheSession pins the wiring of a walled run with
+// Qory Apiary and no route: the relay writes the peer line, the session's launch has a
 // proxy password, and a request to the run API with that password reaches the proxy with
 // Qory-Session: 1 from the agent's address; from the setup container's it gets the 403
 // run_api_no_session, reaches no proxy, and the run's record has its refusal.

@@ -266,7 +266,7 @@ func (w *renewer) expire(e *renewal) {
 		g.Revoked(e.name)
 	}
 	if r.cfg.Log != nil {
-		r.cfg.Log(fmt.Sprintf("Start another run once the control plane answers: credential %s expired at %s",
+		r.cfg.Log(fmt.Sprintf("Start another run once Qory Apiary answers: credential %s expired at %s",
 			accesskey.ShownName(e.name, true), e.expires.UTC().Format(time.RFC3339)))
 	}
 }
@@ -404,7 +404,7 @@ func (w *renewer) revoke(name string, err error) {
 		return
 	default:
 	}
-	w.takeOut(name, fmt.Sprintf("Store in the control plane a value of the model key %s that its provider accepts; the run stops setting the key: the provider returned 401 (unauthorized) for the key, and the renewal returned no value the run can set: %v",
+	w.takeOut(name, fmt.Sprintf("Store in Qory Apiary a value of the model key %s that its provider accepts; the run stops setting the key: the provider returned 401 (unauthorized) for the key, and the renewal returned no value the run can set: %v",
 		accesskey.ShownName(name, true), accesskey.ShownError(err)))
 }
 
@@ -493,7 +493,7 @@ func (w *renewer) notRenewed(name string, err error) {
 		return
 	default:
 	}
-	w.report(fmt.Sprintf("If this repeats, check the control plane: credential %s was not renewed: %v", accesskey.ShownName(name, true), accesskey.ShownError(err)))
+	w.report(fmt.Sprintf("If this repeats, check Qory Apiary: credential %s was not renewed: %v", accesskey.ShownName(name, true), accesskey.ShownError(err)))
 }
 
 // errNoExpiry, errExpiresPassed and errApplyMoved are the causes of a renewal refused
@@ -686,11 +686,11 @@ func methodsWithin(a, e []string) bool {
 func checkOpened(c server.RunCredential, values sealed.Values, now time.Time) error {
 	if at, ok := values.ExpiresAt(c.Name); ok && !at.After(now) {
 		return refusal.New(refusal.RunConfigurationInvalid, refusal.Shown(c.Name),
-			"Tell whoever runs the control plane: credential %s expired before the run started", accesskey.ShownName(c.Name, true))
+			"Tell whoever runs Qory Apiary: credential %s expired before the run started", accesskey.ShownName(c.Name, true))
 	}
 	if why, ok := outside(c, values); ok {
 		return refusal.New(refusal.RunConfigurationInvalid, refusal.Shown(c.Name),
-			"Tell whoever runs the control plane: credential %s %s", accesskey.ShownName(c.Name, true), why)
+			"Tell whoever runs Qory Apiary: credential %s %s", accesskey.ShownName(c.Name, true), why)
 	}
 	return nil
 }

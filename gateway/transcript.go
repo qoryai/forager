@@ -42,7 +42,7 @@ func isTranscript(path, runs string) bool {
 // Content-Type: application/x-ndjson, at most 64 MiB. The bytes are verified at the
 // end: a transcript whose bytes do not match the signed digest, or that is longer, ends
 // with the connection closed and no clean end of body. A run whose run configuration
-// has no resume, or a run with no control plane, is 404 not_found, the gateway's; a
+// has no resume, or a run without Qory Apiary, is 404 not_found, the gateway's; a
 // signed 404 of the server is 404 not_found, the server's; any other failure is 502
 // transcript_unavailable. A run that ended at the gateway is 410. On the local link a
 // run id of no run here is 400 invalid_request; on the one address the run id is the
@@ -66,12 +66,12 @@ func (g *Gateway) transcript(s *side, w http.ResponseWriter, r *http.Request, ru
 	switch {
 	case errors.Is(err, server.ErrTranscriptNotFound):
 		refuse(w, http.StatusNotFound, codeNotFound, nil, accesskey.FromApiary,
-			"start the runtime without a resume: the control plane has no transcript of the paused run")
+			"start the runtime without a resume: Qory Apiary has no transcript of the paused run")
 		return
 	case err != nil:
-		g.report(fmt.Sprintf("run %s: If this repeats, check the control plane: the transcript of the paused run was not read: %v", runID, accesskey.ShownError(err)))
+		g.report(fmt.Sprintf("run %s: If this repeats, check Qory Apiary: the transcript of the paused run was not read: %v", runID, accesskey.ShownError(err)))
 		refuse(w, http.StatusBadGateway, codeTranscriptUnavailable, nil, accesskey.FromGateway,
-			"start the runtime without a resume: the gateway did not read the transcript of the paused run from the control plane")
+			"start the runtime without a resume: the gateway did not read the transcript of the paused run from Qory Apiary")
 		return
 	}
 	defer f.Close()
@@ -80,7 +80,7 @@ func (g *Gateway) transcript(s *side, w http.ResponseWriter, r *http.Request, ru
 	if _, err := io.Copy(w, f); err != nil {
 		// The bytes read are unverified, or the read failed: the session gets no clean
 		// end of body.
-		g.report(fmt.Sprintf("run %s: If this repeats, check the control plane: the transcript of the paused run was cut: %v", runID, accesskey.ShownError(err)))
+		g.report(fmt.Sprintf("run %s: If this repeats, check Qory Apiary: the transcript of the paused run was cut: %v", runID, accesskey.ShownError(err)))
 		panic(http.ErrAbortHandler)
 	}
 }

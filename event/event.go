@@ -216,7 +216,7 @@ const (
 	StateCancelled = "cancelled"
 	// StatePaused is a session the session stopped after the gateway's answer to a batch
 	// had stop with model_key_limit or model_key_switch, and the close of a run whose
-	// last session ended that way. It goes with those two reasons alone. A control plane
+	// last session ended that way. It goes with those two reasons alone. Qory Apiary
 	// can continue the run.
 	StatePaused = "paused"
 )

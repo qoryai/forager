@@ -198,8 +198,8 @@ const (
 // environment, with keyMark, a local model provider credential whose endpoint is Claude
 // Code's model host, sent as a bearer, so the session sets its placeholder in
 // ANTHROPIC_AUTH_TOKEN. A walled run whose gateway holds credentials needs a model key.
-// With the recorders, the API key is the run's one model key, since a run with no
-// control plane has no default_model_provider_credential_name to choose between two.
+// With the recorders, the API key is the run's one model key, since a run without
+// Qory Apiary has no default_model_provider_credential_name to choose between two.
 // The allow list has the host, as it must for a model key's endpoint host; the probe
 // sends nothing to it.
 const (
@@ -1752,7 +1752,7 @@ const (
 	variablesWorkspace = "ws_f1xt0re00000000v"
 )
 
-// variablesServer is a stand-in control plane, the reference receiver, whose run
+// variablesServer is a stand-in Qory Apiary, the reference receiver, whose run
 // configuration of every run has vars as the run's variables: the run answer passes
 // them to the session as the server's variables. The gateway reaches it as the
 // gateway.Server it returns.
@@ -1949,7 +1949,7 @@ type variant struct {
 	// readOnly binds the workspace read-only for the join, SessionSpec.WorkspaceReadOnly,
 	// with no setup commands inside.
 	readOnly bool
-	// server, when set, is the gateway's control plane.
+	// server, when set, is the gateway's stand-in Qory Apiary.
 	server *gateway.Server
 	// runAPICheck, when set, is the check that the run sets with
 	// (*session.Run).SetRunAPICheck after the open.

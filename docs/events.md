@@ -138,8 +138,8 @@ stops the runtime as at the run's time limit, and the exit code is the runtime's
 Before it writes the `dev.qory.session.exited` of a runtime that exited by itself, the
 session posts its last batch and reads the answer, so a stop that comes as the runtime
 exits still counts. The run stays open for its host work, such as a push, and its
-caller closes it `paused` with `model_key_limit`: a pause of the run, which a control
-plane can continue.
+caller closes it `paused` with `model_key_limit`: a pause of the run, which Qory
+Apiary can continue.
 
 A model provider's `401` to a request with a model key on the model API's path takes
 the key out of use; a key with `expires_at` is renewed first. For `anthropic-messages`
@@ -149,7 +149,7 @@ stops the runtime:
 
 - `model_key_switch`, `paused`, when a key of the session's key group is usable or
   has its renewal pending, for every format. The caller closes the run `paused` with
-  `model_key_switch`, and a control plane continues it on a usable key, or once the
+  `model_key_switch`, and Qory Apiary continues it on a usable key, or once the
   renewal returns a value.
 - `model_key_limit`, `paused`, when no key of the group is usable and one is in
   cooldown.
@@ -267,7 +267,7 @@ the member was added, stays valid.
 The record has the run's host work as a list of steps, as a CI job has. A step is one
 named unit of host work, such as a fetch of a repository or a compose of the harness: a
 `dev.qory.run.step_started`, the step's lines, and a `dev.qory.run.step_exited`. A
-reader such as a control plane's run page can show each step, the step that failed,
+reader such as Qory Apiary's run page can show each step, the step that failed,
 and the log lines of each step.
 
 - `dev.qory.run.step_started` has `step`, the step's number in the run from 1, `name`,
@@ -377,7 +377,7 @@ it. The close writes each of these reasons with its state, and posts them:
 - `no_session`, `failed`, a run closed with no session and no reason after its host work
   failed, such as a fetch;
 - `model_key_limit`, `paused`, a run whose last session ended `paused` with
-  `model_key_limit`, which a control plane reads as a pause of the run;
+  `model_key_limit`, which Qory Apiary reads as a pause of the run;
 - `model_key_switch`, `paused`, a run whose last session ended `paused` with
   `model_key_switch`;
 - `model_key_unauthorized`, `failed`, a run whose last session ended `failed` with
