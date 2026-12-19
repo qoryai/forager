@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -63,7 +64,7 @@ func TestTwoCredentialsOnOneHostAreACredentialConflict(t *testing.T) {
 	var r *accesskey.Refusal
 	want := "claim api.example in only one of the credentials product and harness; both claim it, and a credential without paths is alone on its hosts"
 	if !errors.As(err, &r) || r.Code != refusal.CredentialConflict || r.Status != http.StatusForbidden || r.From != "gateway" ||
-		!slices.Equal(r.Names, []string{"harness", "product"}) || !strings.Contains(err.Error(), want) {
+		!slices.Equal(r.Names, []string{"harness", "product"}) || err.Error() != want {
 		t.Errorf("the run request: %#v", err)
 	}
 	h.close()
@@ -97,6 +98,35 @@ func TestAFailureWithoutACodeAfterTheRegistrationReachesTheServer(t *testing.T) 
 	}
 	if got := types(h.record(runID)); !slices.Equal(got, []string{event.RunRegistered, event.RunRefused}) {
 		t.Errorf("the record %v", got)
+	}
+}
+
+// TestAServersEndToTheRunRefusedEndsNothingMore pins a server whose answer to the
+// delivery of a refused run's run.refused has an end: the run's record holds
+// run.registered then run.refused and nothing after, and the gateway reports nothing.
+func TestAServersEndToTheRunRefusedEndsNothingMore(t *testing.T) {
+	ctl, h := sealedGateway(t, sealedDoc, map[string]string{"model": sealedValue})
+	ctl.mu.Lock()
+	ctl.secretsAnswer = func(server.SecretsRequest, string) (int, []byte) {
+		return http.StatusConflict, []byte(`{"error":"secrets_not_allowed"}`)
+	}
+	ctl.mu.Unlock()
+	ctl.end.Store(&server.ServerEnd{State: "cancelled"})
+	runID := event.NewRunID()
+	if _, err := h.tryOpen(server.LinkRunRequest{RunID: runID, Wall: true}); err == nil {
+		t.Fatal("the run opened")
+	}
+	h.close()
+	if got := types(h.record(runID)); !slices.Equal(got, []string{event.RunRegistered, event.RunRefused}) {
+		t.Errorf("the record %v", got)
+	}
+	if got := refusedAt(t, ctl.received); len(got) != 1 {
+		t.Errorf("the server got %q", got)
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if len(h.reports) != 0 {
+		t.Errorf("reported %q", h.reports)
 	}
 }
 
@@ -167,6 +197,9 @@ func TestTheSessionGetsItsRefusalBeforeTheFlush(t *testing.T) {
 	}
 	ctl.mu.Unlock()
 	arrived, release := make(chan struct{}, 16), make(chan struct{})
+	// A failure before the release still lets the held deliveries go.
+	let := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(let)
 	hold := func(w http.ResponseWriter, r *http.Request) bool {
 		if r.URL.Path == "/v1/events" {
 			arrived <- struct{}{}
@@ -194,7 +227,7 @@ func TestTheSessionGetsItsRefusalBeforeTheFlush(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("no delivery of the run.refused")
 	}
-	close(release)
+	let()
 	h.close()
 	if got := refusedAt(t, ctl.received); !slices.Equal(got, []string{`{"code":"secrets_not_allowed","status":409}`}) {
 		t.Errorf("the server got %q", got)

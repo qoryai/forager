@@ -126,7 +126,7 @@ func TestAnUnwalledRunWithSessionSecretsIsRefused(t *testing.T) {
 
 // TestARunAnswerOverTheLinksBoundIsRefused pins that a run whose run answer would be
 // over server.MaxDocument bytes, from its session secrets' values, is refused with
-// run_configuration_invalid and the fix first.
+// run_configuration_invalid and the fix first, and the server gets its run.refused.
 func TestARunAnswerOverTheLinksBoundIsRefused(t *testing.T) {
 	ref := newReference(t, "localhost")
 	withSessionSecrets(ref, strings.Repeat("k", 16384))
@@ -140,5 +140,10 @@ func TestARunAnswerOverTheLinksBoundIsRefused(t *testing.T) {
 	var r *accesskey.Refusal
 	if !errors.As(err, &r) || r.Code != refusal.RunConfigurationInvalid || !regexp.MustCompile(`Remove session secrets or variables until the run answer has 1048576 bytes at most\.\nIt has \d+ bytes`).MatchString(err.Error()) {
 		t.Errorf("a run answer over the bound: %v", err)
+	}
+	// The run was refused after it opened at the gateway: the server gets its run.refused.
+	h.close()
+	if got := refusedAt(t, ref.stored); !slices.Equal(got, []string{`{"code":"run_configuration_invalid"}`}) {
+		t.Errorf("the server got %q", got)
 	}
 }

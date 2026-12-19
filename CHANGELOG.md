@@ -1625,7 +1625,8 @@ release may change what an existing document does, and says so under Upgrading.
   `credential_conflict`: the gateway writes the first two in its own
   `dev.qory.run.refused`, and a session still cannot post them on the link.
   `link-batch.schema.json` adds only `credential_conflict`, a code of
-  `refusal.Decides`.
+  `refusal.Decides`, to the codes of a run.refused and the reasons of a
+  session.exited.
 - Two credentials, or two apply items of one credential, that claim one host where one
   has no paths or their paths overlap are `credential_conflict`, a `403` from `gateway`
   whose names are the credentials' names, one name for two items of one credential. The

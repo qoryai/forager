@@ -1406,6 +1406,9 @@ func TestAnAttachedRunWhoseConfigurationIsRefusedKeepsItsRecord(t *testing.T) {
 	key := runKeyFor(t, runID, nil)
 	// The deliveries wait until the session has its answer, which closes its connection.
 	release := make(chan struct{})
+	// A failure before the release still lets the held deliveries go.
+	let := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(let)
 	hold := func(w http.ResponseWriter, req *http.Request) bool {
 		if req.URL.Path == receiver.DefaultEventsPath {
 			select {
@@ -1424,7 +1427,7 @@ func TestAnAttachedRunWhoseConfigurationIsRefusedKeepsItsRecord(t *testing.T) {
 	if took := time.Since(start); took > 5*time.Second {
 		t.Errorf("the refusal took %v; want it before the flush", took)
 	}
-	close(release)
+	let()
 	eventually(t, "the run's record", func() bool {
 		return slices.Equal(types(r.record(runID)), []string{event.RunRegistered, event.RunRefused})
 	})

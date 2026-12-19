@@ -428,6 +428,11 @@ func (g *Gateway) open(req *server.LinkRunRequest, how opening) (lr *linkRun, re
 	// delivered says the server accepted the run and its record posts to the server.
 	delivered := false
 	fail := func(err error) (*linkRun, bool, func(), error) {
+		lr.mu.Lock()
+		// The run ends here: a server's end in an answer to its run.refused ends nothing
+		// more ([linkRun.serverEnd]).
+		lr.ended = true
+		lr.mu.Unlock()
 		lr.release()
 		if delivered && !serverGone(err) && !errors.Is(err, errClosing) && !st.Started() {
 			// The server registered the run: its run.refused, with the code and names of
