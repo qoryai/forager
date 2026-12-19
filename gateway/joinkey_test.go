@@ -374,7 +374,7 @@ func TestAReopenRenewsAKeyWaitingForItsRenewal(t *testing.T) {
 }
 
 // TestAReopenSurvivesA409ToAPendingKey pins a record whose key waits for its renewal
-// after a 401, and a control plane that cannot seal the key: the reopen's secrets
+// after a 401, while Qory Apiary cannot seal the key: the reopen's secrets
 // request leaves model out and the run reopens; model's renewal alone gets a signed
 // 409, so model ends out, and the next join gets model-2.
 func TestAReopenSurvivesA409ToAPendingKey(t *testing.T) {

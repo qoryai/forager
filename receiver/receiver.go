@@ -1,4 +1,4 @@
-// Package receiver is a server of the contract that is not the control plane: the
+// Package receiver is a server of the contract that is not Qory Apiary: the
 // receiving side this module's tests run Forager against, and a worked example of
 // the contract's receiving rules, which any receiver may read and is tested against
 // the same signed fixtures.

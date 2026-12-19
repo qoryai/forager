@@ -148,7 +148,7 @@ const (
 )
 
 // sendsHostCalls pins the host calls through a run's life, with sp set up for a run
-// with a control plane whose host calls l records: from the open, during a join, a
+// with Qory Apiary whose host calls l records: from the open, during a join, a
 // refusal of Qory Apiary's from apiary, which is not [session.ErrRunClosed], and not
 // after the close, when nothing is sent and the error wraps [session.ErrRunClosed]. No
 // error contains secret.
@@ -165,21 +165,21 @@ func sendsHostCalls(t *testing.T, sp runSpec, l *hostCallLog, secret string) {
 		t.Helper()
 		got, err := r.NextSession(ctx, []byte(nextBody))
 		if err != nil || string(got) != nextAnswer || string(l.last("next-session")) != nextBody {
-			t.Errorf("%s: next-session %q, %v; the control plane got %q", what, got, err, l.last("next-session"))
+			t.Errorf("%s: next-session %q, %v; Qory Apiary got %q", what, got, err, l.last("next-session"))
 		}
 		got, err = r.PushedCommits(ctx, []byte(pushedBody))
 		if err != nil || len(got) != 0 || string(l.last("pushed-commits")) != pushedBody {
-			t.Errorf("%s: pushed-commits %q, %v; the control plane got %q", what, got, err, l.last("pushed-commits"))
+			t.Errorf("%s: pushed-commits %q, %v; Qory Apiary got %q", what, got, err, l.last("pushed-commits"))
 		}
 		got, err = r.Findings(ctx)
 		if err != nil || string(got) != findingsAnswer || len(l.last("GET findings")) != 0 {
-			t.Errorf("%s: GET findings %d bytes, %v; the control plane got %q", what, len(got), err, l.last("GET findings"))
+			t.Errorf("%s: GET findings %d bytes, %v; Qory Apiary got %q", what, len(got), err, l.last("GET findings"))
 		}
 		// The largest body, which the answer's signature behind a separate gateway covers.
 		posted := bytes.Repeat([]byte("p"), server.MaxPostFindingsRequest)
 		got, err = r.PostFindings(ctx, posted)
 		if err != nil || string(got) != postedAnswer || !bytes.Equal(l.last("POST findings"), posted) {
-			t.Errorf("%s: POST findings %q, %v; the control plane got %d bytes", what, got, err, len(l.last("POST findings")))
+			t.Errorf("%s: POST findings %q, %v; Qory Apiary got %d bytes", what, got, err, len(l.last("POST findings")))
 		}
 	}
 	check("after the open")
@@ -211,7 +211,7 @@ func sendsHostCalls(t *testing.T, sp runSpec, l *hostCallLog, secret string) {
 		errs = append(errs, err)
 	}
 	if l.count() != sent {
-		t.Errorf("the control plane got %d POST findings over the limit", l.count()-sent)
+		t.Errorf("Qory Apiary got %d POST findings over the limit", l.count()-sent)
 	}
 	_, err = r.NextSession(ctx, bytes.Repeat([]byte(" "), server.MaxNextSessionRequest+1))
 	if !errors.As(err, &ref) || ref.Status != http.StatusRequestEntityTooLarge || ref.From != accesskey.FromGateway || errors.Is(err, session.ErrRunClosed) {
@@ -242,7 +242,7 @@ func sendsHostCalls(t *testing.T, sp runSpec, l *hostCallLog, secret string) {
 		errs = append(errs, err)
 	}
 	if l.count() != sent {
-		t.Errorf("the control plane got %d host calls after the close", l.count()-sent)
+		t.Errorf("Qory Apiary got %d host calls after the close", l.count()-sent)
 	}
 	for _, err := range errs {
 		if err != nil && secret != "" && strings.Contains(err.Error(), secret) {
@@ -442,10 +442,10 @@ func TestFindingsCallsInARunAPICheck(t *testing.T) {
 	}
 }
 
-// TestHostCallsWithNoControlPlane pins a run with no control plane: every host call
+// TestHostCallsWithoutApiary pins a run without Qory Apiary: every host call
 // returns an error that starts with the fix and is not [session.ErrRunClosed], with
 // nothing sent to the gateway.
-func TestHostCallsWithNoControlPlane(t *testing.T) {
+func TestHostCallsWithoutApiary(t *testing.T) {
 	sp := spec(t)
 	startGateway(t, &sp, gateway.Config{})
 	ctx := context.Background()
@@ -456,10 +456,10 @@ func TestHostCallsWithNoControlPlane(t *testing.T) {
 	defer r.Close(ctx, session.Outcome{State: event.StateCancelled})
 	for _, call := range hostCallsOf(r) {
 		got, err := call(ctx, []byte(`{}`))
-		if got != nil || err == nil || !strings.HasPrefix(err.Error(), "Open the run with a control plane to send the ") || errors.Is(err, session.ErrRunClosed) {
+		if got != nil || err == nil || !strings.HasPrefix(err.Error(), "Open the run with Qory Apiary to send the ") || errors.Is(err, session.ErrRunClosed) {
 			t.Errorf("%q %v", got, err)
 		}
-		// The gateway's 404 for a run with no control plane is a refusal: the session's
+		// The gateway's 404 for a run without Qory Apiary is a refusal: the session's
 		// error, with nothing sent, is none.
 		if ref := (*accesskey.Refusal)(nil); errors.As(err, &ref) {
 			t.Errorf("the error is the gateway's refusal %+v, not the session's", ref)
@@ -481,7 +481,7 @@ func closedHostCalls(t *testing.T, what string, r *session.Run) {
 	}
 }
 
-// TestHostCallsInAClosedRun pins the host calls in a run with a control plane, at a
+// TestHostCallsInAClosedRun pins the host calls in a run with Qory Apiary, at a
 // fake gateway, once the run is closed but before Close returns: while Close sends the
 // run's last batch, which has dev.qory.run.exited, and once the gateway closed the run
 // with a 410 to a batch. Each returns an error that wraps [session.ErrRunClosed], with
@@ -590,7 +590,7 @@ func reachesNoHostCall(t *testing.T, what string, c *http.Client, runID, oneAddr
 // through the wall's relay, and a program on the host through the host proxy, reach
 // neither host call: on one machine under an enforce policy that allows no host, and
 // behind a separate gateway with no policy, where the guard of the machine's addresses
-// refuses localhost and the one address. The control plane gets no host call.
+// refuses localhost and the one address. Qory Apiary gets no host call.
 func TestNoContainerReachesAHostCallThroughTheSession(t *testing.T) {
 	for _, separate := range []bool{false, true} {
 		name := "one machine"
@@ -628,7 +628,7 @@ func TestNoContainerReachesAHostCallThroughTheSession(t *testing.T) {
 			}
 			reachesNoHostCall(t, "the host proxy", throughProxy(u), sp.RunID, oneAddress)
 			if n := l.count(); n != 0 {
-				t.Errorf("the control plane got %d host calls", n)
+				t.Errorf("Qory Apiary got %d host calls", n)
 			}
 		})
 	}
@@ -636,8 +636,8 @@ func TestNoContainerReachesAHostCallThroughTheSession(t *testing.T) {
 
 // TestNoEngineProxyReachesAHostCall pins the engine proxy's forwarder at a real gateway
 // on one machine, under an enforce policy that allows no host: a request through it,
-// as a container the engine starts sends it, reaches neither host call, and the control
-// plane gets no host call.
+// as a container the engine starts sends it, reaches neither host call, and Qory
+// Apiary gets no host call.
 func TestNoEngineProxyReachesAHostCall(t *testing.T) {
 	t.Cleanup(session.SetEngineCertsDir(t.TempDir()))
 	roots := filepath.Join(t.TempDir(), "cert.pem")
@@ -674,6 +674,6 @@ func TestNoEngineProxyReachesAHostCall(t *testing.T) {
 	}
 	step.Exit(event.StateSucceeded, 0)
 	if n := c.hostCalls.count(); n != 0 {
-		t.Errorf("the control plane got %d host calls", n)
+		t.Errorf("Qory Apiary got %d host calls", n)
 	}
 }

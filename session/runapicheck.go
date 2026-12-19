@@ -104,7 +104,7 @@ var ErrRunAPIHold = errors.New("hold the run API POST")
 // Close too: each of Setup, Join and Close that begins first makes the call fail, a
 // call beside SwitchImage sets the check for the switched wall, and a Close waits for
 // a call that runs. It returns an error, and changes nothing, when check is nil; the run has no wall
-// or no control plane; the run is closed or closing; the check is set already;
+// or runs without Qory Apiary; the run is closed or closing; the check is set already;
 // [Run.Setup] passed its checks; a [Run.RunStep] passed its checks; a [Run.Join]
 // other than the build join passed its checks; or a connection reached the run's
 // forwarder with the relay's preamble, and so passed on unchecked. Between the build
@@ -123,7 +123,7 @@ func (r *Run) SetRunAPICheck(check func(ctx context.Context, req RunAPIRequest) 
 		return errors.New("Open the run with a wall to check its run API: the check runs in the run's forwarder behind the wall.")
 	}
 	if r.answer.RunAPI == "" {
-		return errors.New("Open the run at a gateway with a control plane to check its run API: the run has no run API.")
+		return errors.New("Open the run at a gateway linked to Qory Apiary to check its run API: the run has no run API.")
 	}
 	r.checkMu.Lock()
 	defer r.checkMu.Unlock()

@@ -281,7 +281,7 @@ func eachNoContainerKept(err error) bool {
 // SessionSpec.Limits. It gets Dir, writable, and the helper and, for a run
 // with an authority, the bundle, read-only: no harness home, run directory, hook socket
 // or engine socket. Its environment is the relay's proxy variables, the bundle's
-// variables, QORY_RUN_API for a run with a control plane and a setup without
+// variables, QORY_RUN_API for a run with Qory Apiary and a setup without
 // Unprivileged, though its requests to the run API get the forwarder's 403
 // link.RunAPINoSession since no session sends them, the run's placeholders, and then Env, which a caller fills from
 // [Run.SetupEnv]. Env is refused before any step when it has a value for one of the
@@ -720,8 +720,8 @@ func (r *Run) removeSetupContainer(ctx context.Context, name string) error {
 }
 
 // setupEnv is the part of the setup container's environment that comes after the
-// wall's variables, and of the app container's, who: QORY_RUN_API for a run with a
-// control plane, unless unprivileged is true, the run's placeholders, then env as
+// wall's variables, and of the app container's, who: QORY_RUN_API for a run with
+// Qory Apiary, unless unprivileged is true, the run's placeholders, then env as
 // [Run.checkedEnv] keeps it.
 func (r *Run) setupEnv(env []string, unprivileged bool, who string) ([]string, error) {
 	kept, err := r.checkedEnv(env, who)

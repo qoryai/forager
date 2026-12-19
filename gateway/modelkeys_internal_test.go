@@ -405,7 +405,7 @@ func TestNoReportAfterA404OrA410(t *testing.T) {
 }
 
 // TestTheRunsEndLogsTheReportsThatDidNotGo pins the line of the reports after the run's
-// end that the control plane did not accept: the start and end reports that wait go
+// end that Qory Apiary did not accept: the start and end reports that wait go
 // once each, and the gateway's log has one line with their count.
 func TestTheRunsEndLogsTheReportsThatDidNotGo(t *testing.T) {
 	r := &recorder{fail: func(int, server.ModelKeysReport) bool { return true }}
@@ -427,7 +427,7 @@ func TestTheRunsEndLogsTheReportsThatDidNotGo(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if want := "run run: If this repeats, check the control plane: 2 model keys reports after the run's end were not sent or not accepted within 10s"; len(lines) != 1 || lines[0] != want {
+	if want := "run run: If this repeats, check Qory Apiary: 2 model keys reports after the run's end were not sent or not accepted within 10s"; len(lines) != 1 || lines[0] != want {
 		t.Errorf("log %q; want %q", lines, want)
 	}
 }

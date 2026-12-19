@@ -155,7 +155,7 @@ Every event goes to files. With a server, the events it selects go there too:
   or an enrolment code, is sent and printed as a phrase in its place, such as `(a name
   that contains a run key)`. [docs/server.md](docs/server.md) lists where.
 
-A server is your control plane, or your receiver. The package `receiver` is a worked
+A server is Qory Apiary, or your receiver. The package `receiver` is a worked
 example.
 
 More: [docs/server.md](docs/server.md).

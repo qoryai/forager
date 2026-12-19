@@ -266,7 +266,7 @@ func (b *chargedBody) release() {
 
 // RunAPI is the route of one run's proxy to Qory Apiary's run API: the run's id, how a
 // request is sent, signed, and the gateway's limits. The gateway makes one for a run
-// with a control plane ([Proxy.SetRunAPI]); a stack proxy has none.
+// with Qory Apiary ([Proxy.SetRunAPI]); a stack proxy has none.
 type RunAPI struct {
 	RunID string
 	// Send signs one request and sends it, as [server.Client.RunAPI] does. path is
@@ -594,7 +594,7 @@ const (
 // on a proxy with none.
 const (
 	runAPIDenied  = "qory: send run API requests as plain http:// requests to QORY_RUN_API through the run's proxy: a CONNECT to this host opens no tunnel.\n"
-	runAPINoRoute = "qory: use QORY_RUN_API in a run with a control plane: this proxy has no route to the run API.\n"
+	runAPINoRoute = "qory: use QORY_RUN_API in a run with Qory Apiary: this proxy has no route to the run API.\n"
 )
 
 // tooLarge is the text of a body over limit.

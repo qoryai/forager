@@ -446,7 +446,7 @@ qory sets `gateway.Config.StackHosts` from `gateway.stack_hosts` in `forager.yam
 refuses any other entry, such as "Set StackHosts[0] to a lower-case host name, an IPv4
 address or a *. suffix, such as git.example.com. It is "https://git.example.com"."
 
-The run configuration's `stack_hosts` come from the control plane: 1 to 32 entries in
+The run configuration's `stack_hosts` come from Qory Apiary: 1 to 32 entries in
 the grammar of the policy's `egress.allow`, such as `["git.example",
 "api.git.example"]`. They are fixed when the run starts: a reload whose run configuration
 lists other `stack_hosts` fails, the policy in force stays, and `gateway.Config.Report`
@@ -1068,13 +1068,13 @@ No container reaches any of the calls. On one machine, only a gateway started wi
 with a link socket, any process of the session's user that reaches the socket can send
 them for a run whose id it knows.
 
-Each returns an error that starts with the fix in a closed run and in a run with no
-control plane, with nothing sent. Once `Close` began or the gateway closed the run, the
+Each returns an error that starts with the fix in a closed run and in a run without
+Qory Apiary, with nothing sent. Once `Close` began or the gateway closed the run, the
 error wraps `session.ErrRunClosed`: test the error with
-`errors.Is(err, session.ErrRunClosed)`. In an open run with no control plane, the error
+`errors.Is(err, session.ErrRunClosed)`. In an open run without Qory Apiary, the error
 does not wrap it. A refusal is an `*accesskey.Refusal`: `From` is `apiary` for Qory
 Apiary's code with its status, such as `409` `run_ended`, and `gateway` for the
-gateway's, such as `413` `payload_too_large` or `502` `control_plane_unavailable`. A
+gateway's, such as `413` `payload_too_large` or `502` `apiary_unavailable`. A
 `410` is the end of the run at the gateway, which `server.Ended` reports. A `503` with
 no code, while the gateway closes or reopens the run, is a `*server.StatusError`.
 Forager sends no `POST` again. Send a next-session or a pushed-commits request again
@@ -1088,7 +1088,7 @@ link, The host calls, lists every answer.
 
 Read the findings before you send a POST findings again. Qory Apiary has no key for a
 repeated one: a second request with the same raises makes new findings. Nothing was sent
-for an error that wraps `session.ErrRunClosed`, for a run with no control plane, for a body
+for an error that wraps `session.ErrRunClosed`, for a run without Qory Apiary, for a body
 over 8 MiB, and for a refusal from the gateway with status `400`, `404`, `413` or `429`.
 After any other error
 Qory Apiary may have stored the findings:
@@ -1127,8 +1127,8 @@ too. The client works in this process alone: it needs no port and no password, a
 dials the run's proxy for each request, on one machine and behind a separate gateway. It
 follows no redirect.
 
-`RunAPI` returns an error that starts with the fix in a closed run and in a run with no
-control plane. A request of the client fails once the run is closed.
+`RunAPI` returns an error that starts with the fix in a closed run and in a run without
+Qory Apiary. A request of the client fails once the run is closed.
 
 Qory Apiary gets the number of the session that sent each request, as `?session=<n>`.
 A request of the client has the run's last session whose join the gateway answered
@@ -1212,8 +1212,8 @@ err := run.SetRunAPICheck(func(ctx context.Context, req session.RunAPIRequest) (
 If you do not call it, the run's forwarder passes every POST on unchecked. It reads one
 request per connection either way, to set the session on each request to the run API:
 plain-HTTP keep-alive ends, and a head over the limits gets `431`. The call returns an
-error, and changes nothing, when the check is nil; the run has no wall or no control
-plane; the run is closed or closing; the check is set already; `Setup` passed its
+error, and changes nothing, when the check is nil; the run has no wall or runs without Qory
+Apiary; the run is closed or closing; the check is set already; `Setup` passed its
 checks, "Call SetRunAPICheck before Setup", also when `RemoveSetup` followed; a
 `RunStep` passed its checks; a `Join` other than the build join passed its checks,
 "Call SetRunAPICheck before the first numbered Join"; or a connection with the relay's
@@ -1268,7 +1268,7 @@ err := run.SetRunAPICheck(func(ctx context.Context, req session.RunAPIRequest) (
 })
 ```
 
-With the check set in a run with a control plane, the forwarder passes one request per
+With the check set in a run with Qory Apiary, the forwarder passes one request per
 connection through the wall, as it does for an unwalled agent: a CONNECT and its tunnel,
 or one plain request and its reply. There is no plain-HTTP keep-alive or pipelining: the
 connection closes after the reply, and a client opens another for its next request.
@@ -2431,7 +2431,7 @@ the credential the join request asks the gateway for, for this session.
     `model_key_switch`: the model provider returned `401` for a key of the session's
     key group, of any format, and a key of the group is usable or has its renewal
     pending. Close the run after its host work `paused` with `model_key_switch` and
-    `ExitCode`; a control plane continues it on a usable key, or once the renewal
+    `ExitCode`; Qory Apiary continues it on a usable key, or once the renewal
     returns a value.
   - When the gateway's answer to a batch had `stop`, `model_key_unauthorized`, `failed`
     and `model_key_unauthorized`: every model key of the run is out, and a `401` of the
@@ -2498,7 +2498,7 @@ setup container could not be removed. Close a run that no session joined with `f
 `write_needs_wall` and `-1` when its access is not read and it has no wall. `Close`
 refuses each of the ten codes with another state or exit code, or after a join, as
 the gateway does. Close a run whose last session ended with `model_key_limit` with
-`paused`, `model_key_limit` and that session's `ExitCode`: a control plane reads it as a
+`paused`, `model_key_limit` and that session's `ExitCode`: Qory Apiary reads it as a
 pause of the run. Close a run whose last session ended with `model_key_switch` the same
 way, `paused`, and one whose last session ended with `model_key_unauthorized` with
 `failed`. `Close` returns an error for `model_key_limit` or `model_key_switch` with
@@ -2559,7 +2559,7 @@ with `e2e` to check them together.
     answers, the pin of the server's keys, enrolment, the redemption of a run code, the
     instance id and its file, and
     the refusal codes of the server's answers.
-  - `receiver/`: a server of the contract that is not a control plane. It is the
+  - `receiver/`: a server of the contract that is not Qory Apiary. It is the
     handler the tests run Forager against. It is tested against the signed fixtures.
     It is a worked example of the contract's receiving rules.
   - `policy/`, `refusal/`, `event/`, `sink/`, `server/` (the client of the contract) and

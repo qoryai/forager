@@ -13,7 +13,7 @@ import (
 )
 
 // TestAnUnprivilegedSetupEndsItsWindowAtTheJoin pins a setup with Unprivileged in a run
-// with a control plane: the setup container gets no QORY_RUN_API; a join while it runs
+// with Qory Apiary: the setup container gets no QORY_RUN_API; a join while it runs
 // is refused and writes nothing; after RemoveSetup the first join starts the relay again
 // with a new token, which the agent's container's launch gets, and a second join does
 // not start it again.
@@ -86,7 +86,7 @@ func TestAFailedRestartFailsTheJoin(t *testing.T) {
 }
 
 // TestAPrivilegedSetupStartsNoRestart pins that a setup without Unprivileged in a run
-// with a control plane gets QORY_RUN_API, and that neither it nor the join after it
+// with Qory Apiary gets QORY_RUN_API, and that neither it nor the join after it
 // starts the relay again: no window opened.
 func TestAPrivilegedSetupStartsNoRestart(t *testing.T) {
 	sp, g := specGateway(t, "FAKE_EXIT=0")

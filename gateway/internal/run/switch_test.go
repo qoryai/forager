@@ -28,7 +28,7 @@ var buildImages = run.Images{Default: "with-docker", Defined: images, Allow: []s
 
 // buildConfig is a walled run of buildDoc, switched to switched at a reopen ("" for an
 // open).
-func buildConfig(t *testing.T, s *controlPlane, switched string) run.Config {
+func buildConfig(t *testing.T, s *fakeApiary, switched string) run.Config {
 	return run.Config{RunID: runID, Wall: true, Server: true, Images: buildImages, Fetched: computed(t, buildDoc, digest('1')), Secrets: s.fetch, Switched: switched}
 }
 
@@ -49,7 +49,7 @@ func usedNames(r *run.Run) []string {
 // registry alone, with registry_build's value gone; the same reference again is an
 // unchanged decision, and another is image_switched.
 func TestARunSwitchesItsImageOnce(t *testing.T) {
-	r := open(t, buildConfig(t, &controlPlane{answer: harnessValue}, ""))
+	r := open(t, buildConfig(t, &fakeApiary{answer: harnessValue}, ""))
 	if !r.BuildPhase() || r.Image() != images[1] || r.Switched() != "" {
 		t.Fatalf("before the switch: build phase %v, image %+v", r.BuildPhase(), r.Image())
 	}
@@ -111,7 +111,7 @@ func TestARunSwitchesItsImageOnce(t *testing.T) {
 // reference under no allowed prefix is image_not_allowed; a run without a wall switches
 // nothing. Each leaves the run as it was.
 func TestASwitchToAnImageThatIsNotPinnedOrAllowedIsRefused(t *testing.T) {
-	r := open(t, buildConfig(t, &controlPlane{answer: harnessValue}, ""))
+	r := open(t, buildConfig(t, &fakeApiary{answer: harnessValue}, ""))
 	for ref, want := range map[string]string{
 		"registry.example/build/app:latest": run.CodeImageNotPinned,
 		"base":                              run.CodeImageNotPinned,
@@ -127,7 +127,7 @@ func TestASwitchToAnImageThatIsNotPinnedOrAllowedIsRefused(t *testing.T) {
 	if r.Image() != images[1] || !r.BuildPhase() {
 		t.Errorf("after refused switches: image %+v, build phase %v", r.Image(), r.BuildPhase())
 	}
-	unwalled := open(t, run.Config{RunID: runID, Server: true, Fetched: computed(t, buildDoc, digest('1')), Secrets: (&controlPlane{answer: harnessValue}).fetch})
+	unwalled := open(t, run.Config{RunID: runID, Server: true, Fetched: computed(t, buildDoc, digest('1')), Secrets: (&fakeApiary{answer: harnessValue}).fetch})
 	if _, err := unwalled.SwitchImage(context.Background(), built); err == nil {
 		t.Error("a run without a wall switched")
 	}
@@ -138,14 +138,14 @@ func TestASwitchToAnImageThatIsNotPinnedOrAllowedIsRefused(t *testing.T) {
 // Docker, and so does the run reopened after the switch.
 func TestASwitchUnderADockerPrefixGetsItsDocker(t *testing.T) {
 	want := run.Image{Ref: built, Runtime: "sysbox-runc", Docker: true, Reference: true}
-	cfg := buildConfig(t, &controlPlane{answer: harnessValue}, "")
+	cfg := buildConfig(t, &fakeApiary{answer: harnessValue}, "")
 	cfg.Images.Allow, cfg.Images.Prefixes = nil, []run.ImagePrefix{{Prefix: "registry.example/build/", Runtime: "sysbox-runc", Docker: true}}
 	r := open(t, cfg)
 	d, err := r.SwitchImage(context.Background(), built)
 	if err != nil || d.Image != want {
 		t.Fatalf("the decision %+v, %v; want %+v", d.Image, err, want)
 	}
-	cfg = buildConfig(t, &controlPlane{answer: harnessValue}, built)
+	cfg = buildConfig(t, &fakeApiary{answer: harnessValue}, built)
 	cfg.Images.Allow, cfg.Images.Prefixes = nil, []run.ImagePrefix{{Prefix: "registry.example/build/", Runtime: "sysbox-runc", Docker: true}}
 	if r := open(t, cfg); r.Image() != want {
 		t.Errorf("the reopened run's image %+v, want %+v", r.Image(), want)
@@ -156,7 +156,7 @@ func TestASwitchUnderADockerPrefixGetsItsDocker(t *testing.T) {
 // configuration still names no image, which the opening image is checked against, so
 // the reload takes effect, keeps the switched image and leaves registry_build out.
 func TestAReloadAfterTheSwitchKeepsTheSwitchedImage(t *testing.T) {
-	r := open(t, buildConfig(t, &controlPlane{answer: harnessValue}, ""))
+	r := open(t, buildConfig(t, &fakeApiary{answer: harnessValue}, ""))
 	d, err := r.SwitchImage(context.Background(), built)
 	if err != nil {
 		t.Fatal(err)
@@ -185,7 +185,7 @@ func TestAReloadAfterTheSwitchKeepsTheSwitchedImage(t *testing.T) {
 // registry_build out, and the proxy sets registry alone. A switched reference the
 // machine no longer allows fails the reopen.
 func TestAReopenAfterTheSwitchStartsInTheSwitchedImage(t *testing.T) {
-	s := &controlPlane{answer: harnessValue}
+	s := &fakeApiary{answer: harnessValue}
 	r := open(t, buildConfig(t, s, built))
 	if r.Image().Ref != built || r.Image().Runtime != "sysbox-runc" || r.Image().Docker || r.BuildPhase() || r.Switched() != built {
 		t.Errorf("the reopened run: image %+v, build phase %v", r.Image(), r.BuildPhase())
@@ -196,7 +196,7 @@ func TestAReopenAfterTheSwitchStartsInTheSwitchedImage(t *testing.T) {
 	if got := usedNames(r); !slices.Equal(got, []string{"registry"}) {
 		t.Errorf("the proxy sets %v, want registry alone", got)
 	}
-	cfg := buildConfig(t, &controlPlane{answer: harnessValue}, strings.Replace(built, "registry.example/build/", "elsewhere.example/", 1))
+	cfg := buildConfig(t, &fakeApiary{answer: harnessValue}, strings.Replace(built, "registry.example/build/", "elsewhere.example/", 1))
 	if _, err := run.Decide(cfg); err == nil || !strings.Contains(err.Error(), "the image the run switched to") {
 		t.Errorf("a switched image the machine no longer allows: %v", err)
 	}
@@ -208,7 +208,7 @@ func TestAReopenAfterTheSwitchStartsInTheSwitchedImage(t *testing.T) {
 // secrets request leaves registry_build out, and the proxy never sets it, not even
 // during a build join.
 func TestAReopenWithANumberedJoinLeavesTheBuildOnlyCredentialOut(t *testing.T) {
-	s := &controlPlane{answer: harnessValue}
+	s := &fakeApiary{answer: harnessValue}
 	cfg := buildConfig(t, s, "")
 	cfg.BuildOver = true
 	r := open(t, cfg)
@@ -223,14 +223,14 @@ func TestAReopenWithANumberedJoinLeavesTheBuildOnlyCredentialOut(t *testing.T) {
 	}
 }
 
-// TestRenewalsAndReloadsAfterTheSwitchLeaveTheBuildOnlyCredentialOut pins a control
-// plane whose values of both credentials expire, and that seals a value of
+// TestRenewalsAndReloadsAfterTheSwitchLeaveTheBuildOnlyCredentialOut pins Qory
+// Apiary whose values of both credentials expire, and that seals a value of
 // registry_build whenever it is asked for one: after the build join and the switch, the
 // renewal asks for registry alone, the proxy then sets registry's renewed value alone,
 // and a reload of another run configuration after it leaves registry_build out too.
 func TestRenewalsAndReloadsAfterTheSwitchLeaveTheBuildOnlyCredentialOut(t *testing.T) {
 	c := &fakeClock{now: start}
-	s := &controlPlane{answer: func(name string, call int) (answer, error) {
+	s := &fakeApiary{answer: func(name string, call int) (answer, error) {
 		return answer{value: fmt.Sprintf("%s-%d", name, call), expires: start.Add(time.Hour + time.Duration(call)*time.Hour)}, nil
 	}}
 	cfg := buildConfig(t, s, "")

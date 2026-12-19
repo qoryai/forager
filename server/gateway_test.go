@@ -646,7 +646,7 @@ var endCodes = []string{"push_credential_missing", "push_refused", "prebuilt_ima
 // TestPostOutcomeSendsQorysEndCodesUnchanged pins qory's end codes on their way to the
 // server and back: PostOutcome sends each, with the state failed, as the body's reason,
 // byte for byte; and a delivery whose signed 202 contains the end member failed with the
-// code reads it unchanged. It pins each code unchanged at the control plane, and does
+// code reads it unchanged. It pins each code unchanged at Qory Apiary, and does
 // not reach the gateway's closeRule.
 func TestPostOutcomeSendsQorysEndCodesUnchanged(t *testing.T) {
 	a := newApiary(t)
@@ -670,12 +670,12 @@ func TestPostOutcomeSendsQorysEndCodesUnchanged(t *testing.T) {
 	}
 }
 
-// TestTheControlPlaneAppliesTheEndCodesStateRule pins that Forager does not apply the
+// TestApiaryAppliesTheEndCodesStateRule pins that Forager does not apply the
 // rule of integrations' contracts/run/v1/outcome.schema.json that an end code goes only
-// with the state failed: the control plane applies it. PostOutcome sends push_refused
+// with the state failed: Qory Apiary applies it. PostOutcome sends push_refused
 // with the state succeeded unchanged, and ReadEnd reads that end unchanged. It pins the
-// code unchanged at the control plane, and does not reach the gateway's closeRule.
-func TestTheControlPlaneAppliesTheEndCodesStateRule(t *testing.T) {
+// code unchanged at Qory Apiary, and does not reach the gateway's closeRule.
+func TestApiaryAppliesTheEndCodesStateRule(t *testing.T) {
 	a := newApiary(t)
 	a.answer = func(*http.Request, []byte) (int, http.Header, string) { return 200, nil, `{"version":1}` }
 	if err := a.client().PostOutcome(context.Background(), a.runURL(), gatewayRunID, server.Outcome{State: "succeeded", Reason: "push_refused", Time: "2026-10-11T12:30:00Z"}); err != nil {

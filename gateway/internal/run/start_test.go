@@ -37,7 +37,7 @@ func TestARunStartsInTheStartImage(t *testing.T) {
 // in the start image: the image it switches to starts under the default's runtime, runc,
 // with no Docker, not under the start image's sysbox-runc.
 func TestASwitchFromTheStartImageTakesTheDefaultsRuntime(t *testing.T) {
-	cfg := buildConfig(t, &controlPlane{answer: harnessValue}, "")
+	cfg := buildConfig(t, &fakeApiary{answer: harnessValue}, "")
 	cfg.Images = startImages
 	r := open(t, cfg)
 	if r.Image() != images[1] {
@@ -55,7 +55,7 @@ func TestASwitchFromTheStartImageTakesTheDefaultsRuntime(t *testing.T) {
 	if r.Image() != want {
 		t.Errorf("after the switch: %+v", r.Image())
 	}
-	cfg = buildConfig(t, &controlPlane{answer: harnessValue}, built)
+	cfg = buildConfig(t, &fakeApiary{answer: harnessValue}, built)
 	cfg.Images = startImages
 	if got := open(t, cfg).Image(); got != want {
 		t.Errorf("the reopen after the switch: %+v, want %+v", got, want)

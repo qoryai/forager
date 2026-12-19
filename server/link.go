@@ -320,7 +320,7 @@ type LinkRunAnswer struct {
 	// Labels are the run's labels as the gateway holds them, which run.started reports.
 	Labels map[string]string `json:"labels,omitempty"`
 	// RunAPI is the base URL of the run API, [link.RunAPIURL] of the run, which the
-	// session sets in QORY_RUN_API; empty for a run with no control plane.
+	// session sets in QORY_RUN_API; empty for a run without Qory Apiary.
 	RunAPI string `json:"run_api,omitempty"`
 	// Resume is the run configuration's resume: the paused run whose runtime session
 	// this run continues. Nil when the run continues none.

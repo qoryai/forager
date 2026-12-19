@@ -76,8 +76,8 @@ func isHostCall(method, path, runs string) bool {
 // The codes of the host calls' refusals of the gateway: a body over the limit, and no
 // valid answer from Qory Apiary.
 const (
-	codePayloadTooLarge         = "payload_too_large"
-	codeControlPlaneUnavailable = "control_plane_unavailable"
+	codePayloadTooLarge   = "payload_too_large"
+	codeApiaryUnavailable = "apiary_unavailable"
 )
 
 // hostCallTimeOf is the most time one host call has at Qory Apiary under c.
@@ -110,7 +110,7 @@ func (c Config) edgeReadWaitOf() time.Duration {
 //     status, code, names and message, from apiary, and with retry_after when it has a
 //     Retry-After of seconds. A 401 is never signed, so it never passes.
 //   - Every other answer, one that fails verification, and no answer are 502
-//     control_plane_unavailable, the gateway's, with one line in its log. Qory
+//     apiary_unavailable, the gateway's, with one line in its log. Qory
 //     Apiary's 410 is among them: on the link a 410 ends the session's run, and only
 //     the gateway ends a run there.
 //   - A run that ends or is suspended at the gateway while Qory Apiary has the request
@@ -119,7 +119,7 @@ func (c Config) edgeReadWaitOf() time.Duration {
 //
 // The gateway's other refusals: those of [Gateway.linkRunOf], and a suspended run's 503
 // with no body. A Content-Type other than application/json is 400 invalid_request, a
-// body over c.request bytes 413 payload_too_large, and a run with no control plane 404
+// body over c.request bytes 413 payload_too_large, and a run without Qory Apiary 404
 // not_found; Qory Apiary gets nothing for any of them. For a c.single, a GET with a body,
 // a Content-Length over 0 or a chunked one, is 400 invalid_request, and a Content-Length
 // over c.request is the 413 with none of the body counted: on the local link the gateway
@@ -256,7 +256,7 @@ func (g *Gateway) serveHostCall(s *side, w http.ResponseWriter, r *http.Request,
 	}
 	if g.client == nil || lr.r == nil {
 		refuse(w, http.StatusNotFound, codeNotFound, nil, accesskey.FromGateway,
-			fmt.Sprintf("Open the run with a control plane to send the %s request: this run has none.", c.name))
+			fmt.Sprintf("Open the run with Qory Apiary to send the %s request: this run was opened without Qory Apiary.", c.name))
 		return
 	}
 	conf, _ := g.config()
@@ -369,19 +369,19 @@ func (c *hostCall) tooLarge(w http.ResponseWriter) {
 }
 
 // hostCallFailed writes one line of the failure why of the host call c of the run
-// runID to the gateway's log, and writes 502 control_plane_unavailable: with again, a
+// runID to the gateway's log, and writes 502 apiary_unavailable: with again, a
 // text to send the request again, for c.readFirst after a read of what is stored, and
-// without it, for an answer that comes back the same, a text to check the control plane.
+// without it, for an answer that comes back the same, a text to check Qory Apiary.
 func (g *Gateway) hostCallFailed(w http.ResponseWriter, runID string, c *hostCall, again bool, why string) {
-	g.report(fmt.Sprintf("run %s: If this repeats, check the control plane: the %s request got no valid answer: %s", runID, c.name, why))
-	text := fmt.Sprintf("Check the control plane: the gateway does not pass on its answer to the %s request.\n%s", c.name, why)
+	g.report(fmt.Sprintf("run %s: If this repeats, check Qory Apiary: the %s request got no valid answer: %s", runID, c.name, why))
+	text := fmt.Sprintf("Check Qory Apiary: the gateway does not pass on its answer to the %s request.\n%s", c.name, why)
 	switch {
 	case again && c.readFirst:
-		text = fmt.Sprintf("Read the findings before you send the %s request again.\nThe gateway got no valid answer from the control plane.", c.name)
+		text = fmt.Sprintf("Read the findings before you send the %s request again.\nThe gateway got no valid answer from Qory Apiary.", c.name)
 	case again:
-		text = fmt.Sprintf("Send the %s request again: the gateway got no valid answer from the control plane.", c.name)
+		text = fmt.Sprintf("Send the %s request again: the gateway got no valid answer from Qory Apiary.", c.name)
 	}
-	refuse(w, http.StatusBadGateway, codeControlPlaneUnavailable, nil, accesskey.FromGateway, text)
+	refuse(w, http.StatusBadGateway, codeApiaryUnavailable, nil, accesskey.FromGateway, text)
 }
 
 // shownNames are the names of a refusal of Qory Apiary's as the link lists them: each

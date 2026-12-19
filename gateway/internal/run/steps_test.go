@@ -20,7 +20,7 @@ func TestARunConfigurationsStepsReachTheProxy(t *testing.T) {
 	}
 	doc := strings.Replace(string(b), `"credentials": [`,
 		`"credentials": [{"name": "work-1", "apply": [{"hosts": ["pypi.example.com"], "scheme": "bearer", "paths": ["/other/*"]}]}, `, 1)
-	r := open(t, run.Config{RunID: runID, Wall: true, Server: true, Fetched: computed(t, doc, digest('1')), Secrets: (&controlPlane{answer: harnessValue}).fetch})
+	r := open(t, run.Config{RunID: runID, Wall: true, Server: true, Fetched: computed(t, doc, digest('1')), Secrets: (&fakeApiary{answer: harnessValue}).fetch})
 	want := map[string]bool{"npm-source": true, "pypi-source": true, "work-1": false}
 	seen := map[string]bool{}
 	for _, u := range r.Uses() {

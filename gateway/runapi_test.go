@@ -206,7 +206,7 @@ func (o *runAPIRun) egress(n int) []map[string]any {
 }
 
 // TestTheRunAnswerNamesTheRunAPI pins the run answer's run_api: the run's base URL, with
-// a control plane.
+// Qory Apiary.
 func TestTheRunAnswerNamesTheRunAPI(t *testing.T) {
 	o := openRunAPIRun(t)
 	if want := "http://run-api.qory.invalid/v1/runs/" + o.a.RunID; o.a.RunAPI != want {
@@ -217,10 +217,10 @@ func TestTheRunAnswerNamesTheRunAPI(t *testing.T) {
 // noRoute is the text of a denial on a proxy with no route to the run API.
 const noRoute = "this proxy has no route to the run API"
 
-// TestARunWithNoControlPlaneHasNoRoute pins a gateway with no server: the run answer
+// TestARunWithoutApiaryHasNoRoute pins a gateway with no server: the run answer
 // has no run_api, and a request to the host gets the proxy's ordinary denial, with no
 // channel in its record.
-func TestARunWithNoControlPlaneHasNoRoute(t *testing.T) {
+func TestARunWithoutApiaryHasNoRoute(t *testing.T) {
 	h := start(t, gateway.Config{})
 	o := startRunAPIRun(t, h, nil)
 	a := o.a

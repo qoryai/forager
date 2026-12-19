@@ -140,7 +140,7 @@ func (k *Link) hostCall(ctx context.Context, what, runURL, runID, method, path s
 	}
 	if a.body == nil {
 		// send drops a body over most, and reads an empty one as an empty slice.
-		return nil, fmt.Errorf("Check the gateway and the control plane: the answer is over the call's limit.\n%s: more than %d bytes", what, most)
+		return nil, fmt.Errorf("Check the gateway and Qory Apiary: the answer is over the call's limit.\n%s: more than %d bytes", what, most)
 	}
 	return a.body, nil
 }

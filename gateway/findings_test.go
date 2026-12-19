@@ -87,7 +87,7 @@ func sendRaw(t *testing.T, h *harness, method, path string, body []byte) (int, [
 // the one address: a GET of findings is sent as a GET, with no body and no Content-Type
 // though the caller sent one, and a POST as a POST; a GET of next-session and of
 // pushed-commits is no host call, but a reload of no run; and any other method of
-// findings gets the 405 it gets of next-session. The control plane gets the GET and the
+// findings gets the 405 it gets of next-session. Qory Apiary gets the GET and the
 // POST of findings alone.
 func TestAHostCallHasItsMethod(t *testing.T) {
 	others := []string{http.MethodPut, http.MethodPatch, http.MethodDelete, http.MethodHead}
@@ -96,11 +96,11 @@ func TestAHostCallHasItsMethod(t *testing.T) {
 		seen := f.requests()
 		if len(seen) != 2 || seen[0].method != http.MethodGet || len(seen[0].body) != 0 || seen[0].header.Get("Content-Type") != "" ||
 			seen[1].method != http.MethodPost || string(seen[1].body) != `{"a":1}` {
-			t.Errorf("the control plane got %+v", seen)
+			t.Errorf("Qory Apiary got %+v", seen)
 		}
 		for _, s := range seen {
 			if s.target != "/v1/runs/"+runID+"/findings" {
-				t.Errorf("the control plane got %s", s.target)
+				t.Errorf("Qory Apiary got %s", s.target)
 			}
 		}
 	}
@@ -164,7 +164,7 @@ func TestAHostCallHasItsMethod(t *testing.T) {
 
 // TestAFindingsAnswerHasItsLimit pins the largest answers of the findings calls on the
 // local link and on the one address: 16 MiB of a GET's 200 and 64 KiB of a POST's pass
-// byte for byte, and one byte more is 502 control_plane_unavailable.
+// byte for byte, and one byte more is 502 apiary_unavailable.
 func TestAFindingsAnswerHasItsLimit(t *testing.T) {
 	c := gatewayControl(t)
 	f := runAPIOf(c)
@@ -197,8 +197,8 @@ func TestAFindingsAnswerHasItsLimit(t *testing.T) {
 				}
 				continue
 			}
-			refusalWith(t, what, err, http.StatusBadGateway, "control_plane_unavailable", accesskey.FromGateway)
-			if signed.status != http.StatusBadGateway || signed.refusal()["error"] != "control_plane_unavailable" {
+			refusalWith(t, what, err, http.StatusBadGateway, "apiary_unavailable", accesskey.FromGateway)
+			if signed.status != http.StatusBadGateway || signed.refusal()["error"] != "apiary_unavailable" {
 				t.Errorf("%s on the one address: %d, %d bytes", what, signed.status, len(signed.body))
 			}
 		}
@@ -289,7 +289,7 @@ func TestAPostFindingsBodyVerifiesWhole(t *testing.T) {
 		}
 	}
 	if seen := f.requests(); len(seen) != 3 || !bytes.Equal(seen[0].body, body) {
-		t.Errorf("the control plane got %d requests", len(seen))
+		t.Errorf("Qory Apiary got %d requests", len(seen))
 	}
 	isFree(t, "after the bodies", r.g)
 }
@@ -480,7 +480,7 @@ func TestAFullBudgetRefusesAFindingsCall(t *testing.T) {
 			}
 		}
 		if n := len(at.f.requests()); n != sent {
-			t.Errorf("the control plane got %d POSTs past the budget", n-sent)
+			t.Errorf("Qory Apiary got %d POSTs past the budget", n-sent)
 		}
 		answerOf(freeBytes)
 		if status, code, _, _ := at.call(http.MethodGet, nil); status != http.StatusOK {
@@ -534,9 +534,9 @@ func TestTheSignedCopyOfAnAnswerCounts(t *testing.T) {
 // TestAFindingsBodyCountsBeforeItIsSigned pins the order on a POST findings: the body is
 // bounded and counted as it arrives, and only then signed and sent. A body over the
 // budget's room ends the count with nothing sent while its last bytes are still to come;
-// a body that arrives counts past its first 1 MiB; at the control plane the count is
+// a body that arrives counts past its first 1 MiB; at Qory Apiary the count is
 // whole; and it is free after the answer and after a caller that hangs up, while its body
-// arrives and while the control plane has the request.
+// arrives and while Qory Apiary has the request.
 func TestAFindingsBodyCountsBeforeItIsSigned(t *testing.T) {
 	budgetWays(t, func(*gateway.Config) {}, func(t *testing.T, at *budgetAt) {
 		const size = 3 << 20
@@ -547,7 +547,7 @@ func TestAFindingsBodyCountsBeforeItIsSigned(t *testing.T) {
 			at.f.sign(w, r, http.StatusOK, []byte(`{}`))
 		})
 		if status, code, _, _ := at.call(http.MethodPost, make([]byte, size)); status != http.StatusOK || !<-counted {
-			t.Errorf("the body's count at the control plane: %d %s", status, code)
+			t.Errorf("the body's count at Qory Apiary: %d %s", status, code)
 		}
 		isFree(t, "after the answer", at.g)
 
@@ -594,21 +594,21 @@ func TestAFindingsBodyCountsBeforeItIsSigned(t *testing.T) {
 		conn.Close()
 		release()
 		if seen := at.f.requests(); len(seen) != 0 {
-			t.Errorf("the control plane got %d requests", len(seen))
+			t.Errorf("Qory Apiary got %d requests", len(seen))
 		}
 		isFree(t, "after a body past the room", at.g)
 
-		// A caller that hangs up while the control plane has the request.
+		// A caller that hangs up while Qory Apiary has the request.
 		arrived, ended := holdHostCalls(at.f)
 		conn = at.dial()
 		fmt.Fprintf(conn, "%sContent-Length: %d\r\n\r\n", at.head(http.MethodPost), size)
 		conn.Write(make([]byte, size))
-		within(t, "the request at the control plane", arrived, 10*time.Second)
+		within(t, "the request at Qory Apiary", arrived, 10*time.Second)
 		if hasRoom(at.g, memoryBudget) {
-			t.Error("a body at the control plane does not count")
+			t.Error("a body at Qory Apiary does not count")
 		}
 		conn.Close()
-		within(t, "the control plane's request cancelled", ended, 5*time.Second)
+		within(t, "Qory Apiary's request cancelled", ended, 5*time.Second)
 		isFree(t, "after a caller that hung up", at.g)
 	})
 }
@@ -665,14 +665,14 @@ func TestAFindingsBodyIsBounded(t *testing.T) {
 			t.Errorf("a body over the limit of another run id: %d", status)
 		}
 		if seen := at.f.requests(); len(seen) != 0 {
-			t.Errorf("the control plane got %d requests", len(seen))
+			t.Errorf("Qory Apiary got %d requests", len(seen))
 		}
 		isFree(t, "after the refusals", at.g)
 		if status := send(at.head(http.MethodPost), limit, limit); status != http.StatusOK {
 			t.Errorf("a body at the limit: %d", status)
 		}
 		if seen := at.f.requests(); len(seen) != 1 || len(seen[0].body) != limit {
-			t.Errorf("the control plane got %d requests", len(seen))
+			t.Errorf("Qory Apiary got %d requests", len(seen))
 		}
 		isFree(t, "after the answer", at.g)
 	})
@@ -703,7 +703,7 @@ func TestAFindingsAnswerCountsUntilItIsWritten(t *testing.T) {
 }
 
 // TestAFindingsAnswerCountsAsItArrives pins that a GET findings answer counts past its
-// first 1 MiB as its bytes arrive from the control plane, before it is whole, and that
+// first 1 MiB as its bytes arrive from Qory Apiary, before it is whole, and that
 // the count is free once the caller has it.
 func TestAFindingsAnswerCountsAsItArrives(t *testing.T) {
 	const size, half = 16 << 20, 8 << 20
@@ -766,7 +766,7 @@ func TestAFindingsGETWithABodyIsRefused(t *testing.T) {
 			}
 		}
 		if seen := at.f.requests(); len(seen) != 2 {
-			t.Errorf("the control plane got %d requests", len(seen))
+			t.Errorf("Qory Apiary got %d requests", len(seen))
 		}
 		isFree(t, "after the GETs", at.g)
 	})
@@ -835,7 +835,7 @@ func TestAFindingsHeadIsCheckedBeforeThePlace(t *testing.T) {
 				body = []byte(`{}`)
 			}
 			go func() { done <- at.send(0, method, "/findings", body).status }()
-			within(t, method+" findings at the control plane", arrived, 10*time.Second)
+			within(t, method+" findings at Qory Apiary", arrived, 10*time.Second)
 		}
 
 		conn := at.dial()
@@ -857,7 +857,7 @@ func TestAFindingsHeadIsCheckedBeforeThePlace(t *testing.T) {
 			t.Errorf("a Content-Length over the limit beside a POST in flight: %d", status)
 		}
 		if n := len(at.f.requests()); n != 2 {
-			t.Errorf("the control plane got %d requests", n)
+			t.Errorf("Qory Apiary got %d requests", n)
 		}
 		close(let)
 		for range 2 {
@@ -870,7 +870,7 @@ func TestAFindingsHeadIsCheckedBeforeThePlace(t *testing.T) {
 }
 
 // TestAFindingsBodyCountsUntilTheCallEnds pins that a POST findings body is free once the
-// call to the control plane ends: while the gateway writes the line of a failed call to its
+// call to Qory Apiary ends: while the gateway writes the line of a failed call to its
 // log, and while the caller does not read the answer; and that the run's next POST passes
 // once the time of a host call passed.
 func TestAFindingsBodyCountsUntilTheCallEnds(t *testing.T) {
@@ -883,7 +883,7 @@ func TestAFindingsBodyCountsUntilTheCallEnds(t *testing.T) {
 		defer unhold()
 		failed := make(chan int, 1)
 		go func() { failed <- at.send(0, http.MethodPost, "/findings", make([]byte, 3<<20)).status }()
-		eventually(t, "the POST at the control plane", func() bool { return len(at.f.requests()) == 1 })
+		eventually(t, "the POST at Qory Apiary", func() bool { return len(at.f.requests()) == 1 })
 		freeWithin(t, "while the gateway reports the failed call", at.g, wait/2)
 		unhold()
 		if status := <-failed; status != http.StatusBadGateway {
@@ -911,7 +911,7 @@ func TestAFindingsBodyCountsUntilTheCallEnds(t *testing.T) {
 // rate_limited from the gateway, with nothing sent and nothing counted, its body over
 // 1 MiB among them; one POST beside one GET, another run's, and two next-session requests
 // pass; and the next one passes after an answer, a refusal, a failed call, a body cut off,
-// and a caller that hangs up while the control plane has the request, which ends the
+// and a caller that hangs up while Qory Apiary has the request, which ends the
 // request's handler in a panic.
 func TestARunHasOneFindingsCallOfAMethodInFlight(t *testing.T) {
 	budgetWays(t, func(*gateway.Config) {}, func(t *testing.T, at *budgetAt) {
@@ -936,7 +936,7 @@ func TestARunHasOneFindingsCallOfAMethodInFlight(t *testing.T) {
 		hold := func(run int, method, path string, body []byte) {
 			t.Helper()
 			go func() { done <- at.send(run, method, path, body).status }()
-			within(t, fmt.Sprintf("run %d: %s %s at the control plane", run, method, path), arrived, 10*time.Second)
+			within(t, fmt.Sprintf("run %d: %s %s at Qory Apiary", run, method, path), arrived, 10*time.Second)
 		}
 		hold(0, http.MethodPost, "/findings", make([]byte, 3<<20))
 		refused("a second POST", http.MethodPost, []byte(`{}`))
@@ -956,7 +956,7 @@ func TestARunHasOneFindingsCallOfAMethodInFlight(t *testing.T) {
 		hold(0, http.MethodPost, "/next-session", []byte(`{}`))
 		hold(0, http.MethodPost, "/next-session", []byte(`{}`))
 		if n := len(at.f.requests()); n != 6 {
-			t.Errorf("the control plane got %d requests", n)
+			t.Errorf("Qory Apiary got %d requests", n)
 		}
 		close(let)
 		for range 6 {
@@ -1011,10 +1011,10 @@ func TestARunHasOneFindingsCallOfAMethodInFlight(t *testing.T) {
 				head += "Content-Length: 0\r\n"
 			}
 			io.WriteString(conn, head+"\r\n")
-			within(t, "the request at the control plane", arrived, 10*time.Second)
+			within(t, "the request at Qory Apiary", arrived, 10*time.Second)
 			refused("a second "+method+" before the hang up", method, nil)
 			conn.Close()
-			within(t, "the control plane's request cancelled", ended, 10*time.Second)
+			within(t, "Qory Apiary's request cancelled", ended, 10*time.Second)
 			frees("a "+method+" after a hang up", method)
 		}
 		isFree(t, "at the end", at.g)
@@ -1054,7 +1054,7 @@ func TestAFindingsRunIDIsCheckedBeforeItsBody(t *testing.T) {
 			t.Errorf("%d %s from %s", status, code, from)
 		}
 		if n := len(at.f.requests()); n != 2 {
-			t.Errorf("the control plane got %d requests", n)
+			t.Errorf("Qory Apiary got %d requests", n)
 		}
 		if !at.remote {
 			return
@@ -1063,7 +1063,7 @@ func TestAFindingsRunIDIsCheckedBeforeItsBody(t *testing.T) {
 		held := at.dial()
 		defer held.Close()
 		io.WriteString(held, at.head(http.MethodPost)+"Content-Length: 0\r\n\r\n")
-		within(t, "a POST at the control plane", arrived, 10*time.Second)
+		within(t, "a POST at Qory Apiary", arrived, 10*time.Second)
 		path := "/qory-link/run-configuration/" + at.runs[0] + "/findings"
 		if status, code, _, _ := at.refusalOf(at.sendTo(1, http.MethodPost, path, []byte(`{}`))); status != http.StatusBadRequest || code != want {
 			t.Errorf("another run's key while the run has a POST in flight: %d %s", status, code)
@@ -1129,7 +1129,7 @@ func TestAFindingsBodyOnTheLocalLinkHasItsTime(t *testing.T) {
 		empty := at.dial()
 		defer empty.Close()
 		io.WriteString(empty, at.head(http.MethodPost)+"Content-Length: 0\r\n\r\n")
-		within(t, "a POST with no body at the control plane", arrived, 10*time.Second)
+		within(t, "a POST with no body at Qory Apiary", arrived, 10*time.Second)
 		if status := statusOn(t, empty); status != http.StatusBadGateway {
 			t.Errorf("a POST with no body past the time of a host call: %d", status)
 		}
@@ -1160,7 +1160,7 @@ func TestAFindingsBodyOfARunThatEndedCountsNothing(t *testing.T) {
 			t.Errorf("a POST findings of a run that ended: %d", status)
 		}
 		if n := len(at.f.requests()); n != 0 {
-			t.Errorf("the control plane got %d requests", n)
+			t.Errorf("Qory Apiary got %d requests", n)
 		}
 	})
 }
@@ -1179,12 +1179,12 @@ func TestNoContainerAddsToTheFindingsBudget(t *testing.T) {
 		routeError(t, method+" findings through the run API route", resp, b, http.StatusNotFound, "not_found")
 	}
 	if got := o.f.requests(); len(got) != 0 {
-		t.Errorf("the control plane got %+v", got)
+		t.Errorf("Qory Apiary got %+v", got)
 	}
 }
 
 // TestAFindingsCallEndsWithItsRun pins the findings calls of a run that ends at the
-// gateway while the control plane has the request: the caller gets the run's 410, and the
+// gateway while Qory Apiary has the request: the caller gets the run's 410, and the
 // budget is free.
 func TestAFindingsCallEndsWithItsRun(t *testing.T) {
 	for _, method := range []string{http.MethodGet, http.MethodPost} {
@@ -1197,7 +1197,7 @@ func TestAFindingsCallEndsWithItsRun(t *testing.T) {
 			_, err := hostCallOn(ctx, o.h, o.a.RunID, method+" /findings", make([]byte, 2<<20))
 			done <- err
 		}()
-		within(t, "the request at the control plane", arrived, 10*time.Second)
+		within(t, "the request at Qory Apiary", arrived, 10*time.Second)
 		o.h.post(exited(o.a.RunID))
 		err := <-done
 		if end, ok := server.Ended(err); !ok || end.From != accesskey.FromGateway {

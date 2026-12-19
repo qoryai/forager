@@ -32,14 +32,14 @@ type keyRun struct {
 	r      *run.Run
 	g      *modelkey.Group
 	c      *fakeClock
-	s      *controlPlane
+	s      *fakeApiary
 	log    *reports
 	report *reports
 }
 
 func newKeyRun(t *testing.T, fail func(call int) error) *keyRun {
 	t.Helper()
-	k := &keyRun{c: &fakeClock{now: start}, s: &controlPlane{answer: expiring, fail: fail}, log: &reports{}, report: &reports{}}
+	k := &keyRun{c: &fakeClock{now: start}, s: &fakeApiary{answer: expiring, fail: fail}, log: &reports{}, report: &reports{}}
 	k.r = renewRun(t, renewDoc, k.s, k.c, k.report, k.log)
 	k.g = modelkey.New([]modelkey.Key{{Name: "model", PauseFor: time.Hour}}, "model", k.c.Now)
 	k.r.SetKeyGroups(oneGroup(k.g))
@@ -112,7 +112,7 @@ func TestA409TakesTheKeyOut(t *testing.T) {
 			for len(k.log.lines()) == 0 && time.Now().Before(deadline) {
 				time.Sleep(time.Millisecond)
 			}
-			if l := k.log.lines(); len(l) != 1 || !strings.HasPrefix(l[0], `Store in the control plane a value of the model key "model" that its provider accepts; the run stops setting the key: the provider returned 401 (unauthorized) for the key, and the renewal returned no value the run can set: `) {
+			if l := k.log.lines(); len(l) != 1 || !strings.HasPrefix(l[0], `Store in Qory Apiary a value of the model key "model" that its provider accepts; the run stops setting the key: the provider returned 401 (unauthorized) for the key, and the renewal returned no value the run can set: `) {
 				t.Errorf("the record %q", l)
 			}
 			calls := len(k.s.called())
@@ -153,7 +153,7 @@ func TestA503KeepsTheKeyCoolingAndTriesAgain(t *testing.T) {
 				t.Fatalf("after the failure: pending %v, model %s", k.g.Pending("model"), value(k.r, "model"))
 			}
 			if !slices.ContainsFunc(k.report.lines(), func(l string) bool {
-				return strings.HasPrefix(l, `run `+runID+`: If this repeats, check the control plane: credential "model" was not renewed: `)
+				return strings.HasPrefix(l, `run `+runID+`: If this repeats, check Qory Apiary: credential "model" was not renewed: `)
 			}) {
 				t.Errorf("reports %q", k.report.lines())
 			}
@@ -211,7 +211,7 @@ const twoKeysDoc = `{"version":1,"security_policy":{"version":1,"egress":{"mode"
 // since the server returns 409 to a whole request that has a name it cannot seal.
 func TestEachKeyAfterA401IsRenewedAlone(t *testing.T) {
 	c := &fakeClock{now: start}
-	s := &controlPlane{answer: func(name string, call int) (answer, error) {
+	s := &fakeApiary{answer: func(name string, call int) (answer, error) {
 		if name == "model-2" {
 			return answer{value: fmt.Sprintf("model-2-%d", call), expires: start.Add(time.Hour)}, nil
 		}
@@ -258,7 +258,7 @@ func TestEachKeyAfterA401IsRenewedAlone(t *testing.T) {
 // of the rest, model gets no value, and no renewal requests it.
 func TestARevokedKeyIsLeftOutOfTheReopen(t *testing.T) {
 	c := &fakeClock{now: start}
-	s := &controlPlane{answer: expiring}
+	s := &fakeApiary{answer: expiring}
 	f := document(t, twoKeysDoc, digest('1'))
 	f.Document.Computed = digest('c')
 	n := c.count()
@@ -297,7 +297,7 @@ func TestAPendingKeyIsRenewedAloneAfterTheReopen(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			clock := &fakeClock{now: start}
-			s := &controlPlane{answer: expiring, fail: func(call int) error {
+			s := &fakeApiary{answer: expiring, fail: func(call int) error {
 				if call == 1 {
 					return c.fail
 				}
@@ -357,7 +357,7 @@ const keysOnlyDoc = `{"version":1,"security_policy":{"version":1,"egress":{"mode
 // pending key puts that one in place beside it.
 func TestAReopenWithEveryKeyLeftOutSendsNoRequest(t *testing.T) {
 	clock := &fakeClock{now: start}
-	s := &controlPlane{answer: func(name string, call int) (answer, error) {
+	s := &fakeApiary{answer: func(name string, call int) (answer, error) {
 		return answer{value: fmt.Sprintf("%s-%d", name, call), expires: start.Add(time.Hour)}, nil
 	}}
 	f := document(t, keysOnlyDoc, digest('1'))
@@ -409,11 +409,11 @@ func TestAPendingKeysFirstApplyIsTaken(t *testing.T) {
 		{"same", sealed.Apply{Hosts: []string{"api.model.example"}, Scheme: "header", Header: "x-api-key"}, "model-2", ""},
 		{"other paths", sealed.Apply{Hosts: []string{"api.model.example"}, Scheme: "header", Header: "x-api-key", Paths: []string{"/anthropic/*"}}, "(none)",
 			`Store a value of the model key "model" whose apply matches the key's entry in the run configuration`},
-		{"outside", sealed.Apply{Hosts: []string{"other.example"}, Scheme: "header", Header: "x-api-key"}, "(none)", `Store in the control plane a value of the model key "model"`},
+		{"outside", sealed.Apply{Hosts: []string{"other.example"}, Scheme: "header", Header: "x-api-key"}, "(none)", `Store in Qory Apiary a value of the model key "model"`},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			clock := &fakeClock{now: start}
-			s := &controlPlane{answer: func(name string, call int) (answer, error) {
+			s := &fakeApiary{answer: func(name string, call int) (answer, error) {
 				if name == "model" {
 					return answer{value: fmt.Sprintf("model-%d", call), expires: start.Add(time.Hour), apply: []sealed.Apply{c.apply}}, nil
 				}
@@ -469,7 +469,7 @@ func TestEachModelKeyIsRenewedAlone(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			clock := &fakeClock{now: start}
-			s := &controlPlane{
+			s := &fakeApiary{
 				answer: func(name string, call int) (answer, error) {
 					return answer{value: fmt.Sprintf("%s-%d", name, call), expires: start.Add(time.Hour + time.Duration(call)*time.Hour)}, nil
 				},

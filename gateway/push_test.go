@@ -662,7 +662,7 @@ func TestAReloadAddsNoPushCredential(t *testing.T) {
 	}
 	o.c.serveDocument(pushRunDoc(true), 'b')
 	h.post(logged(a.RunID))
-	line := reloadRefused(t, o.c, "Start a new run to use other credentials.", "a run's credentials from the control plane are fixed when it starts, and this run configuration has other credentials than the run started with; the policy in force stays")
+	line := reloadRefused(t, o.c, "Start a new run to use other credentials.", "a run's credentials from Qory Apiary are fixed when it starts, and this run configuration has other credentials than the run started with; the policy in force stays")
 	eventually(t, "the failed reload's report", func() bool {
 		h.post(heartbeat(a.RunID))
 		return h.reportedWhole(line)

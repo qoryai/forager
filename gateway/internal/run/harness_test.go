@@ -34,7 +34,7 @@ func TestTheStackProxysCredentialsKeepTheirMethods(t *testing.T) {
 		doc  string
 		want []string
 	}{{doc, []string{"GET", "HEAD"}}, {harnessDoc, nil}} {
-		r := open(t, run.Config{RunID: runID, Wall: true, Server: true, Fetched: computed(t, c.doc, digest('1')), Secrets: (&controlPlane{answer: harnessValue}).fetch})
+		r := open(t, run.Config{RunID: runID, Wall: true, Server: true, Fetched: computed(t, c.doc, digest('1')), Secrets: (&fakeApiary{answer: harnessValue}).fetch})
 		if uses := r.StackUses(); len(uses) != 1 || !slices.Equal(uses[0].Methods, c.want) || (uses[0].Methods == nil) != (c.want == nil) {
 			t.Errorf("the stack proxy's credentials %+v; want harness-1 with the methods %q", uses, c.want)
 		}
@@ -64,7 +64,7 @@ func stackValue(r *run.Run, name string) string {
 // on its item, though both are on git.example; CloseHarness clears harness-1's value and
 // leaves work-1's.
 func TestAHarnessCredentialIsTheStackProxysAlone(t *testing.T) {
-	s := &controlPlane{answer: harnessValue}
+	s := &fakeApiary{answer: harnessValue}
 	r := open(t, run.Config{RunID: runID, Wall: true, Server: true, Fetched: computed(t, harnessDoc, digest('1')), Secrets: s.fetch})
 	if got := s.called(); len(got) != 1 || !slices.Equal(got[0], []string{digest('c'), "work-1", "harness-1"}) {
 		t.Fatalf("the secrets requests %v, want one for work-1 and harness-1", got)
@@ -102,7 +102,7 @@ func TestAWorkCredentialOverlappingAHarnessCredentialIsNoConflict(t *testing.T) 
 	if doc == harnessDoc {
 		t.Fatal("harnessDoc has no apply item of work-1 to give paths")
 	}
-	r := open(t, run.Config{RunID: runID, Wall: true, Server: true, Fetched: computed(t, doc, digest('1')), Secrets: (&controlPlane{answer: harnessValue}).fetch})
+	r := open(t, run.Config{RunID: runID, Wall: true, Server: true, Fetched: computed(t, doc, digest('1')), Secrets: (&fakeApiary{answer: harnessValue}).fetch})
 	uses := r.Uses()
 	if len(uses) != 1 || uses[0].Name != "work-1" || !slices.Equal(uses[0].Paths, []string{"/example-org/*"}) || value(r, "work-1") != "value-of-work-1" {
 		t.Errorf("the run's proxy sets %+v; want work-1 alone on /example-org/*", uses)
@@ -117,7 +117,7 @@ func TestAWorkCredentialOverlappingAHarnessCredentialIsNoConflict(t *testing.T) 
 // configuration with harness_hidden true, false without it.
 func TestHarnessHiddenIsTheStartsDocuments(t *testing.T) {
 	hidden := strings.Replace(harnessDoc, `{"version":1,`, `{"version":1,"harness_hidden":true,`, 1)
-	r := open(t, run.Config{RunID: runID, Wall: true, Server: true, Fetched: computed(t, hidden, digest('1')), Secrets: (&controlPlane{answer: harnessValue}).fetch})
+	r := open(t, run.Config{RunID: runID, Wall: true, Server: true, Fetched: computed(t, hidden, digest('1')), Secrets: (&fakeApiary{answer: harnessValue}).fetch})
 	if !r.HarnessHidden() {
 		t.Error("HarnessHidden is false for harness_hidden true")
 	}
@@ -181,7 +181,7 @@ func TestAHarnessCredentialTheStackProxyCannotSetIsRefused(t *testing.T) {
 		{"two on one host with paths apart", doc(`"git.example"`, entry("harness-1", "git.example", `"/example-org/a.git/*"`, ""), entry("harness-2", "git.example", `"/example-org/b.git/*"`, "")), nil, nil, "", nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			s := &controlPlane{answer: harnessValue}
+			s := &fakeApiary{answer: harnessValue}
 			r, err := run.Open(context.Background(), run.Config{RunID: runID, Wall: true, Server: true, Node: c.node, StackHosts: c.yaml,
 				Fetched: computed(t, c.doc, digest('1')), Secrets: s.fetch})
 			if c.want == "" {
@@ -215,7 +215,7 @@ func TestCloseHarnessStopsItsRenewals(t *testing.T) {
 		return answer{value: name + "-" + string(rune('0'+call)), expires: start.Add(time.Hour + time.Duration(call)*time.Hour)}, nil
 	}
 	c := &fakeClock{now: start}
-	s := &controlPlane{answer: expiring}
+	s := &fakeApiary{answer: expiring}
 	r := renewRun(t, harnessDoc, s, c, &reports{}, nil)
 	if uses := r.StackUses(); len(uses) != 1 || uses[0].Rejected == nil {
 		t.Fatalf("the stack proxy's credentials %+v; want harness-1 with a renewal on a 401", uses)
@@ -240,7 +240,7 @@ func TestARenewalInFlightPutsNoHarnessValueBack(t *testing.T) {
 	c := &fakeClock{now: start}
 	release := make(chan struct{})
 	closed := make(chan struct{})
-	s := &controlPlane{answer: func(name string, call int) (answer, error) {
+	s := &fakeApiary{answer: func(name string, call int) (answer, error) {
 		if call == 1 && name == "harness-1" {
 			close(release)
 			<-closed
@@ -268,7 +268,7 @@ func TestTheHarnessPlaceholdersFixtureIsRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = run.Open(context.Background(), run.Config{RunID: runID, Wall: true, Server: true, Fetched: computed(t, string(b), digest('1')),
-		Secrets: (&controlPlane{answer: harnessValue}).fetch})
+		Secrets: (&fakeApiary{answer: harnessValue}).fetch})
 	if code, names := refusalOf(err); code != refusal.RunConfigurationInvalid || !slices.Equal(names, []string{"harness-1"}) ||
 		!strings.HasPrefix(err.Error(), "Remove placeholders from the harness credential") {
 		t.Errorf("Open: %v; want the placeholders refused", err)
@@ -281,7 +281,7 @@ func TestTheHarnessPlaceholdersFixtureIsRefused(t *testing.T) {
 // or lock before CloseHarness, so only the renewer's lock orders them.
 func TestAReloadWhileTheStackClosesIsNoRace(t *testing.T) {
 	c := &fakeClock{now: start}
-	s := &controlPlane{answer: func(name string, call int) (answer, error) {
+	s := &fakeApiary{answer: func(name string, call int) (answer, error) {
 		return answer{value: name + "-" + string(rune('0'+call)), expires: start.Add(time.Hour + time.Duration(call)*time.Hour)}, nil
 	}}
 	r := renewRun(t, harnessDoc, s, c, &reports{}, nil)

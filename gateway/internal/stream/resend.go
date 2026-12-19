@@ -33,7 +33,7 @@ const (
 type ResendConfig struct {
 	// Dir is the run's record directory; its name is the run id.
 	Dir string
-	// Sink, when not nil, opens the control-plane sink that posts the record, spooling
+	// Sink, when not nil, opens the Qory Apiary sink that posts the record, spooling
 	// under the directory it is given: the caller has fetched the server's
 	// configuration document first, as a run does. Nil completes the record and sends
 	// nothing.

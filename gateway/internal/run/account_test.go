@@ -37,7 +37,7 @@ const accountDoc = `{"version":1,"security_policy":{"version":1,"egress":{"mode"
 
 // claimRefusal is the start of the refusal of a run whose key group openai, of
 // accountDoc, has no key with a string at its account_claim.
-const claimRefusal = "Store in the control plane a value of a key of group \"openai\" with a string at its account_claim.\n" +
+const claimRefusal = "Store in Qory Apiary a value of a key of group \"openai\" with a string at its account_claim.\n" +
 	"No key of the group has one in the run configuration " + runURL + ": run_configuration_invalid"
 
 // accountValues answers each subscription with a token of its account id, and every
@@ -61,7 +61,7 @@ func accountValues(values map[string]string) func(string, int) (answer, error) {
 // the key's, or the key's paths gone, the run does not open.
 func TestAPathLimitedSubscriptionSitsBesideAHostCredential(t *testing.T) {
 	r := open(t, run.Config{RunID: runID, Wall: true, Server: true, Fetched: computed(t, accountDoc, digest('1')),
-		Secrets: (&controlPlane{answer: accountValues(nil)}).fetch})
+		Secrets: (&fakeApiary{answer: accountValues(nil)}).fetch})
 	if got := keysOf(r, "subscription"); !slices.Equal(got, []string{"subscription", "subscription-2"}) {
 		t.Errorf("Group %v; want the two subscriptions", got)
 	}
@@ -101,7 +101,7 @@ func TestAPathLimitedSubscriptionSitsBesideAHostCredential(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			r, err := run.Open(t.Context(), run.Config{RunID: runID, Wall: true, Server: true, Fetched: computed(t, c.doc, digest('1')),
-				Secrets: (&controlPlane{answer: accountValues(nil)}).fetch})
+				Secrets: (&fakeApiary{answer: accountValues(nil)}).fetch})
 			if err == nil {
 				r.Close()
 				t.Fatal("the run opened")
@@ -129,12 +129,12 @@ func TestAValueWithoutItsClaimLeavesTheGroup(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			log := &reports{}
 			r := open(t, run.Config{RunID: runID, Wall: true, Server: true, Fetched: computed(t, accountDoc, digest('1')), Log: log.report,
-				Secrets: (&controlPlane{answer: accountValues(map[string]string{"subscription": c.value})}).fetch})
+				Secrets: (&fakeApiary{answer: accountValues(map[string]string{"subscription": c.value})}).fetch})
 			if out := r.KeysOut(); !slices.Equal(out, []string{"subscription"}) {
 				t.Errorf("KeysOut %v; want subscription", out)
 			}
 			lines := log.lines()
-			if len(lines) != 1 || !strings.HasPrefix(lines[0], `Store in the control plane a value of the model key "subscription" with a string at its account_claim; the run does not set the key: `+c.cause) {
+			if len(lines) != 1 || !strings.HasPrefix(lines[0], `Store in Qory Apiary a value of the model key "subscription" with a string at its account_claim; the run does not set the key: `+c.cause) {
 				t.Fatalf("the record's lines %q", lines)
 			}
 			if strings.Contains(lines[0], c.value) || strings.Contains(lines[0], "acct-fake") || strings.Contains(lines[0], "org-fake") {
@@ -152,7 +152,7 @@ func TestAValueWithoutItsClaimLeavesTheGroup(t *testing.T) {
 	t.Run("no key left", func(t *testing.T) {
 		none := fakeToken(`{"sub":"fake"}`)
 		r, err := run.Open(t.Context(), run.Config{RunID: runID, Wall: true, Server: true, Fetched: computed(t, accountDoc, digest('1')),
-			Secrets: (&controlPlane{answer: accountValues(map[string]string{"subscription": none, "subscription-2": none})}).fetch})
+			Secrets: (&fakeApiary{answer: accountValues(map[string]string{"subscription": none, "subscription-2": none})}).fetch})
 		if err == nil {
 			r.Close()
 			t.Fatal("the run opened")
@@ -176,7 +176,7 @@ func TestAnotherGroupWithoutTheClaimIsRefused(t *testing.T) {
 	none := fakeToken(`{"sub":"fake"}`)
 	t.Run("no key left", func(t *testing.T) {
 		r, err := run.Open(t.Context(), run.Config{RunID: runID, Wall: true, Server: true, Fetched: computed(t, doc, digest('1')),
-			Secrets: (&controlPlane{answer: accountValues(map[string]string{"subscription": none, "subscription-2": none})}).fetch})
+			Secrets: (&fakeApiary{answer: accountValues(map[string]string{"subscription": none, "subscription-2": none})}).fetch})
 		if err == nil {
 			r.Close()
 			t.Fatal("the run opened")
@@ -188,7 +188,7 @@ func TestAnotherGroupWithoutTheClaimIsRefused(t *testing.T) {
 	})
 	t.Run("one key left", func(t *testing.T) {
 		r := open(t, run.Config{RunID: runID, Wall: true, Server: true, Fetched: computed(t, doc, digest('1')),
-			Secrets: (&controlPlane{answer: accountValues(map[string]string{"subscription": none})}).fetch})
+			Secrets: (&fakeApiary{answer: accountValues(map[string]string{"subscription": none})}).fetch})
 		if out := r.KeysOut(); !slices.Equal(out, []string{"subscription"}) {
 			t.Errorf("KeysOut %v; want subscription", out)
 		}
@@ -201,7 +201,7 @@ func TestAnotherGroupWithoutTheClaimIsRefused(t *testing.T) {
 func TestARenewalWithoutTheClaimKeepsTheValue(t *testing.T) {
 	clock := &fakeClock{now: start}
 	first, renewed := accountOf("acct-fake-first"), fakeToken(`{"sub":"fake"}`)
-	s := &controlPlane{answer: func(name string, call int) (answer, error) {
+	s := &fakeApiary{answer: func(name string, call int) (answer, error) {
 		switch {
 		case name == "subscription" && call == 0:
 			return answer{value: first, expires: start.Add(time.Hour)}, nil
@@ -213,7 +213,7 @@ func TestARenewalWithoutTheClaimKeepsTheValue(t *testing.T) {
 	rep := &reports{}
 	r := renewRun(t, accountDoc, s, clock, rep, nil)
 	clock.step(t, time.Hour-credential.RenewBefore)
-	want := `run ` + runID + `: If this repeats, check the control plane: credential "subscription" was not renewed: the value's JWT payload has no string at account_claim "/https:~1~1auth.model.example~1auth/account_id"`
+	want := `run ` + runID + `: If this repeats, check Qory Apiary: credential "subscription" was not renewed: the value's JWT payload has no string at account_claim "/https:~1~1auth.model.example~1auth/account_id"`
 	if value(r, "subscription") != first || !rep.reported(want) {
 		t.Fatalf("after the renewal: the value is the first %v, reports %q", value(r, "subscription") == first, rep.lines())
 	}
@@ -237,7 +237,7 @@ func TestAGroupWithoutTheClaimIsRefusedBesideALocalModelProviderCredential(t *te
 	none := fakeToken(`{"sub":"fake"}`)
 	r, err := run.Open(t.Context(), run.Config{RunID: runID, Wall: true, Server: true, Fetched: computed(t, doc, digest('1')),
 		Credentials: []run.Credential{{Name: "machine", Env: "QORY_TEST_LOCAL_MODEL_PROVIDER_CREDENTIAL", Format: "anthropic-messages", Endpoint: "https://api.machine.example/v1", Scheme: "header", Header: "x-api-key"}},
-		Secrets:     (&controlPlane{answer: accountValues(map[string]string{"subscription": none, "subscription-2": none})}).fetch})
+		Secrets:     (&fakeApiary{answer: accountValues(map[string]string{"subscription": none, "subscription-2": none})}).fetch})
 	if err == nil {
 		r.Close()
 		t.Fatal("the run opened")
@@ -258,7 +258,7 @@ func TestAGroupAfterA401IsNotRefusedForTheClaim(t *testing.T) {
 	doc := strings.Replace(accountDoc, `"default_model_provider_credential_name":"subscription"`, `"default_model_provider_credential_name":"api-key"`, 1)
 	none := fakeToken(`{"sub":"fake"}`)
 	r := open(t, run.Config{RunID: runID, Wall: true, Server: true, Fetched: computed(t, doc, digest('1')), Revoked: []string{"subscription"},
-		Secrets: (&controlPlane{answer: accountValues(map[string]string{"subscription-2": none})}).fetch})
+		Secrets: (&fakeApiary{answer: accountValues(map[string]string{"subscription-2": none})}).fetch})
 	if out := r.KeysOut(); !slices.Equal(out, []string{"subscription-2"}) {
 		t.Errorf("KeysOut %v; want subscription-2", out)
 	}
@@ -295,7 +295,7 @@ func TestAGroupWithoutAnAccountClaimIsNeverRefused(t *testing.T) {
 	}
 	opaque := map[string]string{"subscription": "opaque-fake-token", "subscription-2": "opaque-fake-token-2", "api-key": "opaque-fake-key"}
 	r := open(t, run.Config{RunID: runID, Wall: true, Server: true, Fetched: computed(t, doc, digest('1')),
-		Secrets: (&controlPlane{answer: accountValues(opaque)}).fetch})
+		Secrets: (&fakeApiary{answer: accountValues(opaque)}).fetch})
 	if out := r.KeysOut(); len(out) != 0 {
 		t.Errorf("KeysOut %v; want none", out)
 	}

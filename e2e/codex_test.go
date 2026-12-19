@@ -29,7 +29,7 @@ import (
 )
 
 // The tests of Codex run Codex 0.167.2 itself behind the wall against a stub of the
-// Responses API: fake model keys from a fake control plane, each set by the gateway's
+// Responses API: fake model keys from a fake Qory Apiary, each set by the gateway's
 // proxy on the paths of its credential alone. The stub reads the key's mark in the
 // value, -SERV-, -LIMT- or -UNAU-, and serves each POST to /v1/responses by it: a
 // streamed answer with a text, a 429 with the x-codex-* headers and the body of a
@@ -496,7 +496,7 @@ func (k codexWall) run(t *testing.T, login bool, keys ...[2]string) (keysOutcome
 	return k.runOn(t, startKeysControl(t), event.NewRunID(), "Say hi in one word.", nil, login, keys...)
 }
 
-// runOn is [codexWall.run] with the control plane ctl, the run's id runID, the prompt,
+// runOn is [codexWall.run] with Qory Apiary ctl, the run's id runID, the prompt,
 // and the run configuration's resume when it is not nil.
 func (k codexWall) runOn(t *testing.T, ctl *keysControl, runID, prompt string, resume map[string]any, login bool, keys ...[2]string) (keysOutcome, []codexEntry, keysSession) {
 	t.Helper()
@@ -819,9 +819,9 @@ func codexExited(t *testing.T, o keysOutcome, state, reason string) {
 // an empty environment otherwise, as qory starts it, with --sandbox and --add-dir
 // ([codexResumable]). Run 1, with one key, prints the stub's Hi; its session looks up
 // the rollout below ${CODEX_HOME}/sessions/, in the transcript directory the wall binds
-// there, and sends it as dev.qory.session.transcript chunks, which the control plane
+// there, and sends it as dev.qory.session.transcript chunks, which Qory Apiary
 // stores. Run 2's run configuration has resume, with run 1's id, thread id and rollout
-// path, and another key; the control plane serves run 1's chunks. Run 2 restores the
+// path, and another key; Qory Apiary serves run 1's chunks. Run 2 restores the
 // rollout alone at the same path, starts codex exec with its options and resume <thread
 // id> right before the prompt, and its first request goes with the second key and
 // contains run 1's prompt and Codex's answer to it, then run 2's prompt. Run 2's

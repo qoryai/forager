@@ -236,7 +236,7 @@ reach Claude Code.
 If the runtime reads no key for the format or the `auth`, the run stops with
 `run_configuration_invalid`.
 
-A run may have several model keys, from `forager.yaml` and from the control plane. The
+A run may have several model keys, from `forager.yaml` and from Qory Apiary. The
 gateway holds every one and sets only the default model provider credential, the one the
 runtime starts with. The proxy sets the default model provider credential only on a
 request to its endpoint's host that carries its placeholder. Under `enforce`, a request
@@ -326,7 +326,7 @@ batch has `stop`, `model_key_limit`, so the session stops, and the run pauses at
 session. A key of another group never takes the place of the session's group. The next
 join gets the group's active key again.
 
-The gateway reports each key's limit windows to the control plane, at most once a
+The gateway reports each key's limit windows to Qory Apiary, at most once a
 second, and takes the cooldowns other runs found from the answer. A cooldown from
 another run counts for at most 7 days, and so does a reset. A run then stops
 setting a key that another run found at its limit once the answer to its next report
@@ -339,7 +339,7 @@ status, the names of the limit headers and the error's type, and no value.
 
 ## From Qory Apiary
 
-A run configuration may list `credentials`, with no value; the control plane stores the
+A run configuration may list `credentials`, with no value; Qory Apiary stores the
 values. An entry is one of two kinds:
 
 - An API credential is a model key: `{name, format, endpoint, auth, paths,
@@ -410,7 +410,7 @@ values. An entry is one of two kinds:
 - When the run starts, the gateway fetches the values, sealed to its access key, and
   opens them. The values stay outside the container. A model key's value that starts
   with none of its `key_prefixes` stops the run with `run_configuration_invalid`.
-- The control plane may send a value with `expires_at`, when it stops working, and
+- Qory Apiary may send a value with `expires_at`, when it stops working, and
   `apply`, where it is set. `apply` may narrow the entry's items, such as to fewer hosts,
   paths or methods, with the same `push_refs` in any order, and never widen them. Each
   item lies within one item of the entry: an item with no `methods` lies only within an
@@ -420,13 +420,13 @@ values. An entry is one of two kinds:
   after a host answers `401` to a request with the value, at most every 30 seconds per
   credential. The renewed value takes the old value's place, and the gateway overwrites the
   old bytes with zeros. A value without `expires_at` is fetched once. A model key is
-  renewed in a request that names it alone, so a key the control plane cannot seal
+  renewed in a request that names it alone, so a key Qory Apiary cannot seal
   blocks no other credential's renewal.
 - If a renewal fails, or its `expires_at` is not after the machine's clock, the run
-  keeps the old value and the gateway reports `run <run id>: If this repeats, check the
-  control plane: credential "forge" was not renewed:` with the cause, then tries again
+  keeps the old value and the gateway reports `run <run id>: If this repeats, check
+  Qory Apiary: credential "forge" was not renewed:` with the cause, then tries again
   30 seconds later. At `expires_at` with no renewal, the
-  run's record gets one line, `Start another run once the control plane answers:
+  run's record gets one line, `Start another run once Qory Apiary answers:
   credential "forge" expired at 2026-10-24T13:00:00Z`, and the proxy sets the value no
   more.
 - On a host that one of these credentials is for, its value replaces the machine's
@@ -471,7 +471,7 @@ in `forager.yaml`:
 
 ### Paths and an account header
 
-A model key from the control plane may have `paths`, 1 to 32 paths of its endpoint's
+A model key from Qory Apiary may have `paths`, 1 to 32 paths of its endpoint's
 host, in a host credential's grammar. The proxy then sets the key only on those paths:
 a request to another path of the host gets `403` under `enforce`, unless the run
 policy's `egress.paths` match it, and then goes with no key. Such a key may share its
@@ -513,8 +513,8 @@ A model provider's `401` to a request on the model API's path, `/v1/messages` un
 the endpoint for `anthropic-messages` and `/responses` for `openai-responses`, takes the
 key out of use:
 
-1. A key whose value has `expires_at` is renewed at once. A value puts it back; the
-   control plane's `409` takes it out for the run, and so do a first value the run
+1. A key whose value has `expires_at` is renewed at once. A value puts it back;
+   Qory Apiary's `409` takes it out for the run, and so do a first value the run
    cannot set, for a key with no value yet, and `expires_at` with no renewal; any other
    failure, including a renewed value the run cannot set, keeps it out of use, and the
    gateway tries again after 30 seconds.
@@ -525,7 +525,7 @@ key out of use:
    `401` took at least one out, `paused` with `model_key_switch` when a key is usable or
    has its renewal pending, and `paused` with `model_key_limit` when no key is usable
    and one is in cooldown.
-3. The gateway reports the keys out after a `401` to the control plane with its model
+3. The gateway reports the keys out after a `401` to Qory Apiary with its model
    keys report.
 
 A `401` on another path of the host, such as an account check, reaches the session as
@@ -675,7 +675,7 @@ registry. Mark that credential `build_only: true`:
   session switches the run to the built image. From the switch on, the gateway
   drops the value, closes every terminated tunnel to its hosts, and leaves it out after
   every reload and after a restart. A push token the registry issued before the switch
-  stays valid for the push token lifetime the control plane sets. Only the build
+  stays valid for the push token lifetime Qory Apiary sets. Only the build
   container could have kept one.
 - Until the switch, the gateway takes no join but the build join.
 - On each of its hosts it may share a path with one other credential, such as the

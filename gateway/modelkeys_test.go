@@ -424,7 +424,7 @@ func TestAReportAnsweredWithACooldownBarsTheKey(t *testing.T) {
 	g.mu.Unlock()
 	g.limit("model-3")
 	g.send(t)
-	line := "Upgrade the control plane to share model key cooldowns between runs: "
+	line := "Upgrade Qory Apiary to share model key cooldowns between runs: "
 	eventually(t, "the run.log line of a 404", func() bool {
 		for _, r := range g.h.record(g.runID) {
 			if r.Type == event.RunLog {

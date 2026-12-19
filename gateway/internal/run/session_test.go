@@ -161,7 +161,7 @@ func TestASessionSecretClashesWithTheGatewaysNames(t *testing.T) {
 // SessionSecrets is not called again and the start's values stay.
 func TestARenewalAsksForNoSessionSecret(t *testing.T) {
 	c := &fakeClock{now: start}
-	renewals := &controlPlane{answer: renewing}
+	renewals := &fakeApiary{answer: renewing}
 	var starts [][]string
 	startFetch := func(_ context.Context, digest string, names, session []string) (sealed.Values, error) {
 		starts = append(starts, slices.Concat([]string{digest}, names, []string{"|"}, session))

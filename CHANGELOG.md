@@ -227,7 +227,7 @@ release may change what an existing document does, and says so under Upgrading.
   the run configuration's API credential has `resets_at`, `schedule_resets_at` or
   `pause_for_s`, and ignores the run configuration's `resume`. It also ends a run `batch_refused` for a batch with
   `dev.qory.session.transcript`, or with `model_key_limit` as the reason of
-  `dev.qory.session.exited` or `dev.qory.run.exited`. With a control plane that sends
+  `dev.qory.session.exited` or `dev.qory.run.exited`. When Qory Apiary sends
   no `pause_for_s`, each key has the default cooldown in the next entry.
 - Send `pause_for_s` on a key of a key group to set its cooldown after a limit refusal
   with no reset. A key without it has a cooldown of 60 seconds for an API key, and of
@@ -242,9 +242,9 @@ release may change what an existing document does, and says so under Upgrading.
   reset, for a key whose stored use is at or above its percentage at the claim.
 - Send the key group in the order that breaks ties: the keys out of cooldown at the
   claim, then the keys in cooldown, each with `cooldown_until`; in each part the
-  provider's default key in the control plane first, then the others by when they were
+  provider's default key in Qory Apiary first, then the others by when they were
   added. The run starts on the key in `default_model_provider_credential_name`, which
-  can be another key than the provider's default key in the control plane. When the
+  can be another key than the provider's default key in Qory Apiary. When the
   active key goes into cooldown, the gateway makes active a key with no known reset
   first, ties broken by the order the server sent, then the key with the closest reset.
   A default model provider credential in cooldown is `run_configuration_invalid`.
@@ -256,7 +256,7 @@ release may change what an existing document does, and says so under Upgrading.
   `code` of `dev.qory.run.refused` and the `reason` of `dev.qory.session.exited` and
   `dev.qory.run.exited`. A gateway built before this change returns 400 to such a batch
   and ends the run `batch_refused`. A gateway with this change accepts the batches
-  of older sessions. A control plane reads the three codes in `reason` of
+  of older sessions. Qory Apiary reads the three codes in `reason` of
   `dev.qory.run.exited` as it reads `image_missing`.
 - Accept `dev.qory.run.egress_ended` where you check event types against a list: the
   gateway writes it in every run with a connection.
@@ -376,8 +376,8 @@ release may change what an existing document does, and says so under Upgrading.
   `500` in place of the registration's, the attach's or the reload's answer, and no
   digest on a batch's answer. Before, the receiver served the hook's digest as it was.
 - A walled run whose gateway holds credentials for it, and whose runtime's descriptor
-  lists model keys in `model.keys`, needs a model key: without a model key from the
-  control plane or forager.yaml, and without a value of a model key's variable from the
+  lists model keys in `model.keys`, needs a model key: without a model key from
+  Qory Apiary or forager.yaml, and without a value of a model key's variable from the
   run, the machine, the harness, the runtime's preparation or what the run inherits, it
   is `model_key_missing`. A setup whose walled Claude Code run has only a forge
   credential and finds its model key in a mount, the image, its settings or a login
@@ -625,7 +625,7 @@ release may change what an existing document does, and says so under Upgrading.
   all seven differ. Each item of an answer to the secrets request lies within one
   entry item, with its `methods` among that item's, and an item without `methods` only
   within an entry item without them. Any other answer stops the run,
-  `run_configuration_invalid`, with `Tell whoever runs the control plane: credential
+  `run_configuration_invalid`, with `Tell whoever runs Qory Apiary: credential
   "forge" sets git.example on other methods`. An adapter's renewal that answers other
   methods is reported and not taken, as for other paths. `server.Apply.Methods`,
   `sealed.Apply.Methods` and `policy.SameMethods` follow. A gateway built before this
@@ -763,7 +763,7 @@ release may change what an existing document does, and says so under Upgrading.
   The bodies are at most 4 KiB and 64 KiB, and the answers 1 MiB and 64 KiB. A signed
   coded refusal of Qory Apiary's passes with its status and `from: apiary`; the
   gateway's refusals are `413` `payload_too_large` for a body over the limit and `502`
-  `control_plane_unavailable` when no valid answer came. No container reaches either
+  `apiary_unavailable` when no valid answer came. No container reaches either
   call: they go over the link alone, and the run API's route returns `404` for both
   paths (§The gateway's link, The host calls).
 - A host credential may have `purpose: push`, for qory's push of the work item's branch
@@ -931,8 +931,8 @@ release may change what an existing document does, and says so under Upgrading.
   keys, `POST <run.url>/<run_id>/model-keys`, signed by its access key, at most once a
   second, and takes the newest state of every gateway from the answer, so a run sets no
   key that another run found at its limit. `model-keys-report.schema.json` and
-  `model-keys-answer.schema.json` define the body and the answer. With a control plane
-  that returns `404`, the cooldowns stay within the run. A report has at most 32 KiB
+  `model-keys-answer.schema.json` define the body and the answer. When Qory Apiary
+  returns `404`, the cooldowns stay within the run. A report has at most 32 KiB
   and 66 entries, 6 keys of 11 windows, and Qory Apiary stores only those windows. For
   a report whose `observed_at` is more than 300 seconds ahead of its clock, Qory Apiary
   returns `400` `invalid_request`. README §The server, The model keys.
@@ -1015,7 +1015,7 @@ release may change what an existing document does, and says so under Upgrading.
 - The record source `measure` in `record.schema.json`: the record the helper's exec
   sends to the session's socket, with `peak_memory_bytes` and `cpu_time_ms`.
 - The run API's route in the contract: the run answer's `run_api`, the base URL of a run
-  with a control plane; `QORY_RUN_API`, one of Forager's names; and the `channel`
+  with Qory Apiary; `QORY_RUN_API`, one of Forager's names; and the `channel`
   `run_api` of `dev.qory.run.egress`, with the rule `wall:run-api`. The README's §The run
   API lists the five requests, each status and the limits.
 - `accesskey.Answer.Digest`, which signs a file's answer over the digest of its bytes,
@@ -1524,10 +1524,10 @@ release may change what an existing document does, and says so under Upgrading.
   the entries that are due, with entries due within 30 s of each other in one request,
   under the digest of the run configuration in force. The answer's value takes the old
   one's place, whose bytes the gateway overwrites with zeros; a failed renewal keeps the
-  old value and reports `run <run id>: If this repeats, check the control plane:
+  old value and reports `run <run id>: If this repeats, check Qory Apiary:
   credential "forge" was not renewed: <cause>`, also for an `expires_at` that has
   passed. At `expires_at` with no renewal, the gateway writes
-  `Start another run once the control plane answers: credential "forge" expired at
+  `Start another run once Qory Apiary answers: credential "forge" expired at
   2026-10-24T13:00:00Z` to the run's record as `dev.qory.run.log` and sets the value no
   more. `apply` may narrow the entry's items and never widen them, and a renewal keeps
   the start's; a value that expired before the run started, or an item outside its
@@ -1934,6 +1934,9 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Upgrading
 
+- Match `apiary_unavailable` in place of `control_plane_unavailable`, the gateway's `502`
+  to a host call that got no valid answer. Forager's texts, the docs and the
+  contract say Qory Apiary where they said control plane.
 - Expect `model_key_switch`, `paused`, for every API format after a model provider's
   `401` for a model key, when a key of the session's key group is usable or has its
   renewal pending. Before this change the reason needed `openai-responses` and another
@@ -2130,7 +2133,7 @@ release may change what an existing document does, and says so under Upgrading.
   `model-keys-unauthorized.json`, so a gateway that starts again puts the same stop in
   its answers, leaves those keys out of its first secrets request, and renews each key
   whose renewal was pending in a request that names it alone.
-- A model key from the control plane with `paths` is set on those paths alone (README
+- A model key from Qory Apiary with `paths` is set on those paths alone (README
   §Credentials, Paths and an account header of a model key). Another path of its host
   gets `403` under `enforce`, unless the run policy's `egress.paths` match it; the
   request then goes with no key. Such a key may share its host with a host credential
@@ -2155,7 +2158,7 @@ release may change what an existing document does, and says so under Upgrading.
   `server.Client.HostCall`, signed with its access key, once, within 60 seconds. It
   reads at most 1 MiB of a next-session `200`, 64 KiB of a pushed-commits `2xx`, and
   64 KiB of any other status, and a longer answer is a `502`
-  `control_plane_unavailable` without the rest of its body read. A run that ends or is
+  `apiary_unavailable` without the rest of its body read. A run that ends or is
   suspended while Qory Apiary has the request gets the run's `410` or a `503`, and a
   caller that hangs up cancels the request to Qory Apiary. A `2xx` admits the
   connection on the one address.
@@ -2210,14 +2213,14 @@ release may change what an existing document does, and says so under Upgrading.
   the gateway could not send a request again with the next key after a limit response
   (a request over 8 MiB, a key whose credential does not cover the path, or an
   openai-responses request, whose session keeps one key).` The gateway reports each
-  key's limit windows to the control plane with a signed `POST
+  key's limit windows to Qory Apiary with a signed `POST
   <run.url>/<run_id>/model-keys`, and skips a key the answer has in cooldown. The
   gateway leaves out an answer's entry observed more than 300 seconds after the
   gateway's clock, and caps an entry's `resets_at` and `cooldown_until` at 7 days
   after that clock. A real longer cooldown from another run ends after 7 days, and the
-  provider's refusal of the next request with the key puts it in cooldown again. A
-  control plane without the route gets one report: the
-  run's record has one line, `Upgrade the control plane to share model key cooldowns
+  provider's refusal of the next request with the key puts it in cooldown again.
+  When Qory Apiary has no such route, it gets one report: the
+  run's record has one line, `Upgrade Qory Apiary to share model key cooldowns
   between runs`, and cooldowns stay within the run.
 - A key with `use_up_to_percent` is in cooldown while a window in its
   `use_up_to_windows` is at or above the percentage, until that window's `resets_at`
@@ -2234,7 +2237,7 @@ release may change what an existing document does, and says so under Upgrading.
   Qory Apiary with `server.Client.ResumeTranscript`, verifies it against the signed
   digest, and streams it as `application/x-ndjson`, at most 64 MiB. The run API's route
   keeps `404` for `GET /resume/transcript`.
-- The gateway's route to the run API, on a run's proxy, for a run with a control plane:
+- The gateway's route to the run API, on a run's proxy, for a run with Qory Apiary:
   a plain `http://` request to `run-api.qory.invalid` reaches Qory Apiary, signed with
   the gateway's access key, so no key enters the run. Only five requests pass, and each
   request writes one `dev.qory.run.egress`, with the path `outside` for any other. A
@@ -2399,7 +2402,7 @@ release may change what an existing document does, and says so under Upgrading.
   whole request when it cannot seal one of its names, so a model key it could not seal
   blocked the renewal of every credential in its request, such as a forge token.
 - The gateway waits 30 seconds for the answer to a secrets request
-  (`server.SecretsTimeout`), up from 10: the control plane may refresh a model key's
+  (`server.SecretsTimeout`), up from 10: Qory Apiary may refresh a model key's
   value before it sends its response. Every other request to the server keeps 10 seconds. A
   `server.Client` whose `HTTP` client has no `Timeout` gets the request's. A run with
   credentials behind a separate gateway may take about 170 seconds to open after a
@@ -3446,7 +3449,7 @@ release may change what an existing document does, and says so under Upgrading.
   reaches the gateway. Call `SetRunAPICheck` after `Open` and before `Setup` and the
   first `Join`; it returns an error once a connection with the wall relay's preamble
   reached the run's forwarder, or `Setup` or a `Join` passed its checks, and for a run
-  with no wall or no control plane. Close the run when it returns an error: the run
+  with no wall or without Qory Apiary. Close the run when it returns an error: the run
   would otherwise carry POSTs to the run API unchecked. A `Close` during the call waits
   for it.
   The run's forwarder reads the POST whole and calls the check. On `nil, nil` it sends
@@ -3489,7 +3492,7 @@ release may change what an existing document does, and says so under Upgrading.
   the last such record its socket read for the runtime's launch on the session's
   `dev.qory.session.exited`, behind a wall alone.
 - `QORY_RUN_API` in the agent's environment and in a setup container, with a wall and
-  without, for a run with a control plane, and `(*session.Run).RunAPI`, which returns a
+  without, for a run with Qory Apiary, and `(*session.Run).RunAPI`, which returns a
   client for host work and the base URL. `RunAPI` works from `Open` to `Close`, while a
   `Join` runs too, on one machine and behind a separate gateway. The session has no key
   for it: the gateway signs each request. Behind a wall, a caller's value of the name is

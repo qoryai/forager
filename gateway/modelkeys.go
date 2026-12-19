@@ -25,7 +25,7 @@ var reportBackoff = []time.Duration{time.Second, 2 * time.Second, 4 * time.Secon
 // keys of 11 windows.
 const maxReportKeys = 66
 
-// keyReporter sends the state of a run's key groups to the control plane, signed POST
+// keyReporter sends the state of a run's key groups to Qory Apiary, signed POST
 // <run.url>/<run_id>/model-keys (the contract's §The server, The model keys): one report
 // in flight at most, at most one a second, each with every window of every group and the
 // number of the session open when it was made, and takes the newer states of the answer
@@ -37,7 +37,7 @@ type keyReporter struct {
 	// reported writes a line to the gateway's log, and logLine one dev.qory.run.log line
 	// to the run's record.
 	reported, logLine func(string)
-	// runURL is the control plane's run endpoint, for the line of a 404.
+	// runURL is Qory Apiary's run endpoint, for the line of a 404.
 	runURL string
 	wake   chan struct{}
 	// gap and backoff, when set, replace reportGap and reportBackoff; tests set them.
@@ -154,7 +154,7 @@ func (k *keyReporter) waiting() bool {
 // take.
 const lastWait = 10 * time.Second
 
-// run sends reports until ctx ends, or the control plane returns 410 or 404: each
+// run sends reports until ctx ends, or Qory Apiary returns 410 or 404: each
 // boundary report, then one report per burst of changes. A report covers every change
 // up to the sum of the groups' change counts it was made at ([modelkey.Set.Snapshot]).
 // A wake for changes that the last report sent or dropped covers sends nothing: a
@@ -209,14 +209,14 @@ func (k *keyReporter) run(ctx context.Context) {
 				k.done(id)
 			case ae != nil && ae.Status == http.StatusNotFound:
 				k.stop()
-				k.logLine(fmt.Sprintf("Upgrade the control plane to share model key cooldowns between runs: %s returned 404 for model-keys", accesskey.ShownValue(k.runURL, false)))
+				k.logLine(fmt.Sprintf("Upgrade Qory Apiary to share model key cooldowns between runs: %s returned 404 for model-keys", accesskey.ShownValue(k.runURL, false)))
 				return
 			case ae != nil && ae.Signed && ae.Status == http.StatusGone:
 				k.stop()
 				return
 			case ae != nil && (ae.Status == http.StatusUnauthorized || ae.Signed && (ae.Status == http.StatusBadRequest || ae.Status == http.StatusRequestEntityTooLarge)),
 				ae == nil && !retried(err):
-				k.reported(fmt.Sprintf("run %s: If this repeats, check the control plane: the model keys report was dropped: %v", k.runID, accesskey.ShownError(err)))
+				k.reported(fmt.Sprintf("run %s: If this repeats, check Qory Apiary: the model keys report was dropped: %v", k.runID, accesskey.ShownError(err)))
 				sent = max(sent, covers)
 				k.done(id)
 			default:
@@ -244,8 +244,8 @@ func (k *keyReporter) unauthorized() []server.UnauthorizedKey {
 }
 
 // last sends, once each after the run's end and within [lastWait], the boundary reports
-// that wait and then the newest state, when a change came after sent, so the control
-// plane gets the last change and a report that waited in a backoff. Each starts the gap
+// that wait and then the newest state, when a change came after sent, so Qory
+// Apiary gets the last change and a report that waited in a backoff. Each starts the gap
 // after the one before, the first the gap after prev. Their answers are not merged: the
 // run sets no more keys. It writes one line to the gateway's log with the count of the
 // reports that were not sent or not accepted.
@@ -255,7 +255,7 @@ func (k *keyReporter) last(ctx context.Context, prev time.Time, sent uint64) {
 	lost := 0
 	defer func() {
 		if lost > 0 {
-			k.reported(fmt.Sprintf("run %s: If this repeats, check the control plane: %d model keys reports after the run's end were not sent or not accepted within %v", k.runID, lost, lastWait))
+			k.reported(fmt.Sprintf("run %s: If this repeats, check Qory Apiary: %d model keys reports after the run's end were not sent or not accepted within %v", k.runID, lost, lastWait))
 		}
 	}()
 	for {

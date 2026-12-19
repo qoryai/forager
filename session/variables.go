@@ -237,7 +237,7 @@ func resolve(spec runSpec, kind variables.Kind, rt runtimes.Runtime, served, sec
 
 // foragerNames are the names Forager and the runtime's preparation set for a session of
 // spec, which win over every source of a variable: QORY_RUN_ID, QORY_SESSION,
-// QORY_RUN_SOCKET, QORY_RUN_API, set for a run with a control plane and left out of
+// QORY_RUN_SOCKET, QORY_RUN_API, set for a run with Qory Apiary and left out of
 // every other, QORY_HOST_URL, set for a run with a route and left out of every other,
 // QORY_HARNESS_HOME when spec has a harness home, the proxy's variables, the names of
 // prepared.Env, bundle and the default model provider credential's endpoint variable.
