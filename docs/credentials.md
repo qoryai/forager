@@ -475,7 +475,9 @@ A model key from the control plane may have `paths`, 1 to 32 paths of its endpoi
 host, in a host credential's grammar. The proxy then sets the key only on those paths:
 a request to another path of the host gets `403` under `enforce`, unless the run
 policy's `egress.paths` match it, and then goes with no key. Such a key may share its
-host with a host credential whose paths overlap none of its paths. A path with a `.`
+host with a host credential whose paths overlap none of its paths. Two credentials on
+one host where one has no paths, or whose paths overlap, stop the run with
+`credential_conflict`, with the two credentials' names. A path with a `.`
 or `..` segment, an empty segment, a backslash, or an encoded slash, backslash, dot or
 percent sign stops the run with `run_configuration_invalid`, and so does a segment that
 is one of those before its first `;` or `%3B`, such as `/a/..;/b`. The same rule applies

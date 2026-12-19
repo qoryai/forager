@@ -423,8 +423,10 @@ records `dev.qory.run.refused` only in the session's record, since the gateway o
 run. A code of the server's comes with its status, and is recorded as the server sent
 it, `not_found` among them, and one the contract does not list yet too. A run the
 gateway could not open for a reason without a code, a `5xx` `internal`, is recorded
-nowhere: the run returns the error the gateway's message says. The contract describes
-each.
+nowhere by the session: the run returns the error the gateway's message says. When the
+server had accepted the run's registration, the gateway writes and posts its own
+`dev.qory.run.refused`, `wall_required` and `internal` included, so the server ends the
+run. The contract describes each.
 
 ## The runtime's events
 

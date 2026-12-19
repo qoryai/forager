@@ -405,16 +405,19 @@ func tryOpen(ctx context.Context, clock openClock, waits []time.Duration, deadli
 // answer, of a gateway that stopped as it opened, is removed first, so the run
 // attaches again ([stream.Stream.Reclaim]). A refusal is an [*accesskey.Refusal];
 // recorded says the run's record was made, so its id is used from now on.
-func (g *Gateway) open(req *server.LinkRunRequest, how opening) (lr *linkRun, recorded bool, err error) {
+// closeRecord, when not nil, closes the record of a run that did not open: the caller
+// runs it after it answers the run request, since its flush to the server may take up
+// to [stream.CloseWait].
+func (g *Gateway) open(req *server.LinkRunRequest, how opening) (lr *linkRun, recorded bool, closeRecord func(), err error) {
 	remote := how.remote
 	if remote {
 		if _, err := g.stream.Reclaim(req.RunID); err != nil {
-			return nil, false, err
+			return nil, false, nil, err
 		}
 	}
 	st, err := g.stream.Open(req.RunID)
 	if err != nil {
-		return nil, false, err
+		return nil, false, nil, err
 	}
 	ctx, cancel := context.WithCancel(g.base)
 	labels := maps.Clone(req.Labels)
@@ -422,21 +425,41 @@ func (g *Gateway) open(req *server.LinkRunRequest, how opening) (lr *linkRun, re
 		labels = map[string]string{}
 	}
 	lr = &linkRun{g: g, id: req.RunID, wall: req.Wall, labels: labels, remote: remote, st: st, ctx: ctx, cancel: cancel, seen: map[string]bool{}, done: make(chan struct{})}
-	fail := func(err error) (*linkRun, bool, error) {
+	// delivered says the server accepted the run and its record posts to the server.
+	delivered := false
+	fail := func(err error) (*linkRun, bool, func(), error) {
+		lr.mu.Lock()
+		// The run ends here: a server's end in an answer to its run.refused ends nothing
+		// more ([linkRun.serverEnd]).
+		lr.ended = true
+		lr.mu.Unlock()
 		lr.release()
-		err = codeless(err)
-		if _, cerr := st.Close(g.base); cerr != nil {
-			g.report(fmt.Sprintf("run %s: closing its record: %v", req.RunID, accesskey.ShownError(cerr)))
-		}
-		if remote {
-			// A run that did not open is never reopened: the files kept to reopen it, its
-			// CA key and run request among them, go from the disk.
-			if rerr := stream.RemoveKept(st.Dir()); rerr != nil {
-				g.report(keptNotRemoved(req.RunID, st.Dir(), rerr))
+		if delivered && !serverGone(err) && !errors.Is(err, errClosing) && !st.Started() {
+			// The server registered the run: its run.refused, with the code and names of
+			// the link's answer, ends the run there.
+			if eerr := st.Emit(event.RunRefused, openRefusalOf(err).event); eerr != nil {
+				g.report(fmt.Sprintf("run %s: writing its run.refused: %v", req.RunID, accesskey.ShownError(eerr)))
 			}
 		}
-		cancel()
-		return nil, true, err
+		err = codeless(err)
+		return nil, true, func() {
+			res, cerr := st.Close(g.base)
+			if cerr != nil {
+				g.report(fmt.Sprintf("run %s: closing its record: %v", req.RunID, accesskey.ShownError(cerr)))
+			}
+			// A run.refused the server did not take counts in Close's Delivery.
+			g.mu.Lock()
+			g.delivery.Undelivered += res.Undelivered
+			g.mu.Unlock()
+			if remote {
+				// A run that did not open is never reopened: the files kept to reopen it, its
+				// CA key and run request among them, go from the disk.
+				if rerr := stream.RemoveKept(st.Dir()); rerr != nil {
+					g.report(keptNotRemoved(req.RunID, st.Dir(), rerr))
+				}
+			}
+			cancel()
+		}, err
 	}
 	// ask is the context of the run's registration or attach: it ends when the
 	// gateway's Close starts, so Close does not wait for the tries.
@@ -448,7 +471,7 @@ func (g *Gateway) open(req *server.LinkRunRequest, how opening) (lr *linkRun, re
 		// registration, the run does not open: nothing more is written of it, and what
 		// its stream wrote goes too, so a retry of the run id opens.
 		failed := fail
-		fail = func(err error) (*linkRun, bool, error) {
+		fail = func(err error) (*linkRun, bool, func(), error) {
 			gone := how.request.Err()
 			if errors.Is(err, errClosing) {
 				gone = errClosing
@@ -466,7 +489,7 @@ func (g *Gateway) open(req *server.LinkRunRequest, how opening) (lr *linkRun, re
 				g.report(fmt.Sprintf("run %s: closing its record: %v", req.RunID, accesskey.ShownError(derr)))
 			}
 			cancel()
-			return nil, false, err
+			return nil, false, nil, err
 		}
 		defer context.AfterFunc(how.request, stopAsk)()
 	}
@@ -494,9 +517,9 @@ func (g *Gateway) open(req *server.LinkRunRequest, how opening) (lr *linkRun, re
 				}
 				cancel()
 				if stoppedByClose(how.request, g.openCtx, regErr) {
-					return nil, false, closing(codeless(regErr))
+					return nil, false, nil, closing(codeless(regErr))
 				}
-				return nil, false, codeless(regErr)
+				return nil, false, nil, codeless(regErr)
 			}
 		} else {
 			// The registration: built once, so every try sends the same bytes, its time
@@ -532,9 +555,9 @@ func (g *Gateway) open(req *server.LinkRunRequest, how opening) (lr *linkRun, re
 			}
 		}
 		// A signed 200 whose run configuration Forager refuses is a registration the
-		// server accepted: the record gets its run.registered, then the run is refused
-		// without a code, so no run.refused is written and nothing of the refusal reaches
-		// the server.
+		// server accepted: the record gets its run.registered, then the run is refused,
+		// and its run.refused goes to the server, internal unless the document's error
+		// wraps a refusal.
 		var refusedDocument *server.DocumentError
 		if regErr != nil && !errors.As(regErr, &refusedDocument) {
 			return fail(regErr)
@@ -554,6 +577,7 @@ func (g *Gateway) open(req *server.LinkRunRequest, how opening) (lr *linkRun, re
 			lr.posts.Close(g.base)
 			return fail(err)
 		}
+		delivered = true
 		if regErr != nil {
 			return fail(regErr)
 		}
@@ -635,7 +659,7 @@ func (g *Gateway) open(req *server.LinkRunRequest, how opening) (lr *linkRun, re
 	lr.mu.Lock()
 	lr.answer = newSecretBytes(answer)
 	lr.mu.Unlock()
-	return lr, true, nil
+	return lr, true, nil, nil
 }
 
 // decision is what a run is decided by besides the gateway's configuration: the run

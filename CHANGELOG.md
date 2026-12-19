@@ -1621,6 +1621,16 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Changed
 
+- The enum of `events/run.refused.schema.json` adds `wall_required`, `internal` and
+  `credential_conflict`: the gateway writes the first two in its own
+  `dev.qory.run.refused`, and a session still cannot post them on the link.
+  `link-batch.schema.json` adds only `credential_conflict`, a code of
+  `refusal.Decides`, to the codes of a run.refused and the reasons of a
+  session.exited.
+- Two credentials, or two apply items of one credential, that claim one host where one
+  has no paths or their paths overlap are `credential_conflict`, a `403` from `gateway`
+  whose names are the credentials' names, one name for two items of one credential. The
+  message is the same text as before. Before, the run failed with a `500` `internal`.
 - `mask.MaxSecretSize` is 16384, the largest sealed value, so a session secret can be
   masked; key shapes keep 4096 under `mask.MaxShapeSize`.
 - `mask.Masker.AddSecret` also looks for a value with a line break as a terminal writes
@@ -2568,6 +2578,20 @@ release may change what an existing document does, and says so under Upgrading.
   afterwards.
 
 #### Fixed
+
+- A run the gateway refuses at its open after the server accepted its registration or
+  attach now ends at the server too: the gateway writes a `dev.qory.run.refused` in the
+  run's record and posts it, with the code and names of its answer on the link,
+  `status` for a code of the server's, and `internal` for a failure without a code.
+  Before, the server got nothing and marked the run lost after 600 seconds. The
+  gateway writes none for a server's `410`, nor when the session's run request has
+  gone. The session gets its refusal first, and the delivery then has up to 15 seconds,
+  with the rest spooled.
+
+- A refused run stays refused, even when a separate gateway restarts: its record holds
+  the `dev.qory.run.refused`, so a run request with the same run key is a `409`
+  `run_attached`. To run the work again, start a new run. Before, a gateway that started
+  again could attach the run once more after a refusal without a code.
 
 - On the one address, a request other than a `POST` that declares a body, such as a
   `GET`, gets its refusal at once and its connection closes right after it, with none of

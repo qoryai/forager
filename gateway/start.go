@@ -609,16 +609,19 @@ func (g *Gateway) reserved() []string {
 // opens and the reopens ended, so each run request has its answer, the one address
 // closes, and Close waits for every run's suspend.
 //
-// What bounds Close with Listen, with values in code, the three running side by side:
+// What bounds Close with Listen, with values in code, the four running side by side:
 // a live run closes its two proxies within 1 second each, stops its tools within one
 // grace pair of the tool package's stopGrace, 10 seconds, and flushes within
 // stream.CloseWait, 15 seconds, 27 seconds in all; a reopen that Close stops stops its
 // tools within 10 seconds and flushes its record within stream.CloseWait, 25 seconds,
 // and the one address then closes within 1 second, 26; an open that Close stops stops
-// its tools within 10 seconds. A credential adapter whose child holds its output open,
+// its tools within 10 seconds; and an open refused after the server registered it, its
+// refusal answered, flushes its record within stream.CloseWait, 15 seconds, before
+// Close goes on past the opens. A credential adapter whose child holds its output open,
 // and a server that returns nothing to a flush's last try, are not bounded here.
 //
-// The Delivery is what the runs came to: their undelivered events, and who closed a
+// The Delivery is what the runs came to: their undelivered events, those of an open
+// refused after the server registered it among them, and who closed a
 // run that ended at the gateway, and how it ended. Close again waits for the first.
 func (g *Gateway) Close(ctx context.Context) (Delivery, error) {
 	g.mu.Lock()

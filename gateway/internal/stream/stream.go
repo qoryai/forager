@@ -339,7 +339,8 @@ func (r *Run) Accept(evs []event.Event) (int, error) {
 
 // Emit numbers one of the events the gateway writes: run.egress, a run.log line of a
 // credential's value that expired, or for a run with no session its run.started,
-// run.policy_applied, heartbeats; and run.exited when the run ends at the gateway. A
+// run.policy_applied, heartbeats; run.exited when the run ends at the gateway; and
+// run.refused when the gateway refuses the run's open after the server registered it. A
 // run.egress before run.started waits for it, and follows it;
 // in a run that never starts it comes before the run's end. A run.egress while a
 // [Hold] waits joins the newest one.

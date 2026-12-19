@@ -105,6 +105,10 @@ const (
 	// write: its workspace or one of its writable mounts. Its names are the working
 	// directory and that place, in that order.
 	WorkspaceSharedWithBuild = "workspace_shared_with_build"
+	// CredentialConflict is two credentials, or two apply items of one, that claim one
+	// host where one has no paths or their paths overlap. Its names are the credentials'
+	// names, one when both items are of one credential.
+	CredentialConflict = "credential_conflict"
 )
 
 // Decides reports whether Forager decides the code, one of this package's: a
@@ -113,7 +117,7 @@ func Decides(code string) bool {
 	switch code {
 	case RunConfigurationInvalid, ToolUnknown, ImageUnknown, ImageNotAllowed, ImageUserRoot, ImageMissing,
 		ImageAccessDenied, ImageRateLimited, ImageRegistryUnreachable, VariableReserved, PlaceholderConflict, ModelKeyMissing, MountContainsForagerFiles, MountModeConflict, MountTargetConflict, MountSharedWithRun,
-		MountThroughLink, EngineUnreachable, WorkspaceSharedWithBuild:
+		MountThroughLink, EngineUnreachable, WorkspaceSharedWithBuild, CredentialConflict:
 		return true
 	}
 	return false
@@ -172,11 +176,12 @@ func ByGateway(code string, names []string, format string, a ...any) *accesskey.
 	return r
 }
 
-// WallRequired is the gateway's link's code, and the link's alone, of a run without a
-// wall whose policy in force selects what needs one: a 403 from the gateway whose names
-// are tools and paths, each one the policy selects, image=<name>, or session_secrets,
-// for a run configuration with session secrets. A credential needs no wall. It is not one of [Decides] and never appears in an event: the session turns
-// it back into the error it gives today, [NeedsWall].
+// WallRequired is the gateway's code of a run without a wall whose policy in force
+// selects what needs one: a 403 from the gateway whose names are tools and paths, each
+// one the policy selects, image=<name>, or session_secrets, for a run configuration with
+// session secrets. A credential needs no wall. It is not one of [Decides], so a session
+// never posts it: the session turns it back into the error it gives today, [NeedsWall].
+// A gateway whose server accepted the run writes it in its dev.qory.run.refused.
 const WallRequired = "wall_required"
 
 // NeedsWall is a run without a wall whose policy selects what needs one, with the names

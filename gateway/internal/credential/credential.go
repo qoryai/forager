@@ -566,17 +566,23 @@ func (h *Held) check(mode policy.Mode, allow []string) error {
 
 // claimedTogether is why two uses that claim host together cannot both be held, u after
 // other: one has no paths, or their paths overlap; nil when their paths do not overlap.
+// It is a [refusal.CredentialConflict] with the credentials' names, its text the error's.
 func claimedTogether(u, other *Use, host string) error {
 	first, second, shown := accesskey.ShownName(other.Name, false), accesskey.ShownName(u.Name, false), accesskey.ShownValue(host, false)
+	conflict := func(format string, a ...any) error {
+		r := refusal.New(refusal.CredentialConflict, refusal.Shown(other.Name, u.Name), format, a...)
+		r.Text = r.Detail
+		return r
+	}
 	if len(u.Paths) == 0 || len(other.Paths) == 0 {
-		return fmt.Errorf("claim %s in only one of the credentials %s and %s; both claim it, and a credential without paths is alone on its hosts", shown, first, second)
+		return conflict("claim %s in only one of the credentials %s and %s; both claim it, and a credential without paths is alone on its hosts", shown, first, second)
 	}
 	if a, b, ok := overlap(other.Paths, u.Paths); ok {
 		if other.Name == u.Name {
-			return fmt.Errorf("give the apply items of the credential %s paths that do not overlap on %s: their paths %s and %s overlap",
+			return conflict("give the apply items of the credential %s paths that do not overlap on %s: their paths %s and %s overlap",
 				first, shown, accesskey.ShownValue(a, false), accesskey.ShownValue(b, false))
 		}
-		return fmt.Errorf("give the credentials %s and %s paths that do not overlap on %s, or claim it in only one of them: their paths %s and %s overlap",
+		return conflict("give the credentials %s and %s paths that do not overlap on %s, or claim it in only one of them: their paths %s and %s overlap",
 			first, second, shown, accesskey.ShownValue(a, false), accesskey.ShownValue(b, false))
 	}
 	return nil

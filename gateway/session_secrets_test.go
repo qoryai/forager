@@ -100,7 +100,8 @@ func TestASessionSecretReachesTheRunAnswerAlone(t *testing.T) {
 
 // TestAnUnwalledRunWithSessionSecretsIsRefused pins that a run without a wall whose run
 // configuration has session secrets gets wall_required with session_secrets, its fix
-// first, and that the gateway sends no secrets request.
+// first, that the gateway sends no secrets request, and that the server gets the run's
+// run.refused wall_required with session_secrets.
 func TestAnUnwalledRunWithSessionSecretsIsRefused(t *testing.T) {
 	ref := newReference(t, "localhost")
 	asked := withSessionSecrets(ref, sessionKey)
@@ -112,15 +113,20 @@ func TestAnUnwalledRunWithSessionSecretsIsRefused(t *testing.T) {
 		t.Errorf("an unwalled run: %v", err)
 	}
 	ref.mu.Lock()
-	defer ref.mu.Unlock()
 	if len(*asked) != 0 || len(ref.asked) != 0 {
 		t.Errorf("a secrets request was sent: %q, %q", *asked, ref.asked)
+	}
+	ref.mu.Unlock()
+	// The server registered the run, and gets its run.refused.
+	h.close()
+	if got := refusedAt(t, ref.stored); !slices.Equal(got, []string{`{"code":"wall_required","names":["session_secrets"]}`}) {
+		t.Errorf("the server got %q", got)
 	}
 }
 
 // TestARunAnswerOverTheLinksBoundIsRefused pins that a run whose run answer would be
 // over server.MaxDocument bytes, from its session secrets' values, is refused with
-// run_configuration_invalid and the fix first.
+// run_configuration_invalid and the fix first, and the server gets its run.refused.
 func TestARunAnswerOverTheLinksBoundIsRefused(t *testing.T) {
 	ref := newReference(t, "localhost")
 	withSessionSecrets(ref, strings.Repeat("k", 16384))
@@ -134,5 +140,10 @@ func TestARunAnswerOverTheLinksBoundIsRefused(t *testing.T) {
 	var r *accesskey.Refusal
 	if !errors.As(err, &r) || r.Code != refusal.RunConfigurationInvalid || !regexp.MustCompile(`Remove session secrets or variables until the run answer has 1048576 bytes at most\.\nIt has \d+ bytes`).MatchString(err.Error()) {
 		t.Errorf("a run answer over the bound: %v", err)
+	}
+	// The run was refused after it opened at the gateway: the server gets its run.refused.
+	h.close()
+	if got := refusedAt(t, ref.stored); !slices.Equal(got, []string{`{"code":"run_configuration_invalid"}`}) {
+		t.Errorf("the server got %q", got)
 	}
 }

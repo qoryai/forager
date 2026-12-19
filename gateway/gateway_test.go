@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -27,6 +28,7 @@ import (
 	"github.com/qoryai/forager/event"
 	"github.com/qoryai/forager/gateway"
 	"github.com/qoryai/forager/link"
+	"github.com/qoryai/forager/refusal"
 	"github.com/qoryai/forager/server"
 )
 
@@ -940,16 +942,26 @@ func TestARunThatFailsWithoutACodeIsAnInternal500(t *testing.T) {
 // TestRefuseOpen pins how a refusal passes on: the server's keeps its status and from
 // apiary, a code Forager decides among them; the gateway's own of such a code is a
 // 403; and an error's text in a 500's message keeps tab and newline, has a space for
-// any other control character, and is cut to 8192 characters.
+// any other control character, and is cut to 8192 characters. The run.refused of each
+// has the answer's code and names, the server's status for a code of the server's, and
+// no message.
 func TestRefuseOpen(t *testing.T) {
 	for _, c := range []struct {
 		err    error
 		status int
 		from   string
+		data   map[string]any
 	}{
-		{&accesskey.Refusal{Code: "run_configuration_invalid", Status: http.StatusUnprocessableEntity, From: "apiary"}, http.StatusUnprocessableEntity, "apiary"},
-		{&accesskey.Refusal{Code: "run_configuration_invalid", Status: http.StatusOK}, http.StatusForbidden, "gateway"},
-		{&accesskey.Refusal{Code: "instance_limit", Status: http.StatusConflict, From: "apiary"}, http.StatusConflict, "apiary"},
+		{&accesskey.Refusal{Code: "run_configuration_invalid", Status: http.StatusUnprocessableEntity, From: "apiary", Names: []string{"model"}}, http.StatusUnprocessableEntity, "apiary",
+			map[string]any{"code": "run_configuration_invalid", "names": []string{"model"}, "status": http.StatusUnprocessableEntity}},
+		{&accesskey.Refusal{Code: "run_configuration_invalid", Status: http.StatusOK}, http.StatusForbidden, "gateway", map[string]any{"code": "run_configuration_invalid"}},
+		{&accesskey.Refusal{Code: "instance_limit", Status: http.StatusConflict, From: "apiary"}, http.StatusConflict, "apiary", map[string]any{"code": "instance_limit", "status": http.StatusConflict}},
+		{&accesskey.Refusal{Code: refusal.CredentialConflict, Names: []string{"harness", "product"}, Text: "give the credentials product and harness paths that do not overlap"}, http.StatusForbidden, "gateway",
+			map[string]any{"code": "credential_conflict", "names": []string{"harness", "product"}}},
+		{&accesskey.Refusal{Code: "answer_unsigned", Status: http.StatusOK}, http.StatusBadGateway, "gateway", map[string]any{"code": "answer_unsigned"}},
+		{&refusal.NeedsWall{Names: []string{"session_secrets"}}, http.StatusForbidden, "gateway", map[string]any{"code": "wall_required", "names": []string{"session_secrets"}}},
+		{fmt.Errorf("run x: %w", &refusal.NeedsWall{Names: []string{"image=qak_0123"}}), http.StatusForbidden, "gateway", map[string]any{"code": "wall_required", "names": []string{"image=(a name that contains an access key secret)"}}},
+		{errors.New("a disk failure"), http.StatusInternalServerError, "gateway", map[string]any{"code": "internal"}},
 	} {
 		w := httptest.NewRecorder()
 		gateway.RefuseOpen(w, c.err)
@@ -957,6 +969,16 @@ func TestRefuseOpen(t *testing.T) {
 		json.Unmarshal(w.Body.Bytes(), &r)
 		if w.Code != c.status || r.From != c.from {
 			t.Errorf("%v: %d %s", c.err, w.Code, w.Body)
+		}
+		data := gateway.RefusedData(c.err)
+		if !reflect.DeepEqual(data, c.data) {
+			t.Errorf("%v: run.refused %v; want %v", c.err, data, c.data)
+		}
+		if names, _ := data["names"].([]string); data["code"] != r.Error || !slices.Equal(names, r.Names) {
+			t.Errorf("%v: run.refused %v; want the answer's code and names, %s", c.err, data, w.Body)
+		}
+		if w.Header().Get("Content-Length") != strconv.Itoa(w.Body.Len()) {
+			t.Errorf("%v: Content-Length %q for %d bytes", c.err, w.Header().Get("Content-Length"), w.Body.Len())
 		}
 	}
 	if got := gateway.MessageOf(errors.New("one\ttwo\nthree\rfour\x00five\x1bsix\x7fseven\u009beight\u0080nine\u009fend\u202eten\u200bend")); got != "one\ttwo\nthree four five six seven eight nine end ten end" {
