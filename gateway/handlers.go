@@ -160,7 +160,12 @@ func (g *Gateway) openRun(s *side, w http.ResponseWriter, r *http.Request) {
 		// from that address wait during a Qory Apiary restart.
 		releaseSource(r.Context())
 	}
-	lr, recorded, err := g.open(req, how)
+	lr, recorded, closeRecord, err := g.open(req, how)
+	if closeRecord != nil {
+		// The record closes after the refusal is answered, and before g.opens is done, so
+		// the gateway's Close waits for its flush to the server.
+		defer closeRecord()
+	}
 	if g.cfg.afterOpen != nil {
 		g.cfg.afterOpen()
 	}
@@ -204,6 +209,10 @@ func (g *Gateway) openRun(s *side, w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		refuseOpen(w, err)
+		if closeRecord != nil {
+			// The session has its answer before the record's flush to the server.
+			answerNow(w)
+		}
 		return
 	}
 	if lr == nil {
@@ -317,42 +326,76 @@ func (g *Gateway) discard(lr *linkRun) {
 	g.mu.Unlock()
 }
 
-// refuseOpen answers a run that did not open. A refusal passes on with its code and
-// names, and who refused: the server's, apiary, whatever its code, with its status and
-// the retry_after of the Retry-After of its last answer as the run opens, to the
-// registration or attach, the reload after the attach, or the secrets request; the
-// gateway's, gateway, a 403 for a refusal of the run's configuration Forager decides
-// and for a run without a wall whose policy needs one, wall_required. Any other failure
-// is a 500 internal. Each has the error's text as its message, which the session
-// returns as its error, the text today's session returned; the gateway writes none of
-// it to the user.
+// refuseOpen answers a run that did not open, as [openRefusalOf] says.
+func refuseOpen(w http.ResponseWriter, err error) {
+	o := openRefusalOf(err)
+	answerRefusal(w, o.status, o.answer)
+}
+
+// answerNow writes the refusal w holds before the handler returns: on the one address
+// as the edge writes any refusal ([signedWriter.refused]), on the local link by a flush.
+func answerNow(w http.ResponseWriter) {
+	if sw, ok := w.(*signedWriter); ok {
+		sw.refused()
+		return
+	}
+	http.NewResponseController(w).Flush()
+}
+
+// openRefusal is a run that did not open: the link's answer, status and body, and the
+// data of the dev.qory.run.refused a gateway writes once the server registered the run.
+type openRefusal struct {
+	status int
+	answer linkRefusal
+	event  map[string]any
+}
+
+// openRefusalOf is the refusal of a run that did not open with err. A refusal passes on
+// with its code and names, and who refused: the server's, apiary, whatever its code,
+// with its status and the retry_after of the Retry-After of its last answer as the run
+// opens, to the registration or attach, the reload after the attach, or the secrets
+// request; the gateway's, gateway, a 403 for a refusal of the run's configuration
+// Forager decides and for a run without a wall whose policy needs one, wall_required.
+// Any other failure is a 500 internal. Each has the error's text as its message, which
+// the session returns as its error, the text today's session returned; the gateway
+// writes none of it to the user. The event has the answer's code and names, and the
+// server's status for a code of the server's; never the message.
 // A server's 410 is no refusal: it is a failure without a code, so no 410 crosses the
 // link from here, signed or not.
-func refuseOpen(w http.ResponseWriter, err error) {
+func openRefusalOf(err error) openRefusal {
 	err = codeless(err)
+	o := openRefusal{answer: linkRefusal{From: accesskey.FromGateway}}
 	var wall *refusal.NeedsWall
-	if errors.As(err, &wall) {
-		refuse(w, http.StatusForbidden, refusal.WallRequired, shownWallNames(wall.Names), accesskey.FromGateway, err.Error())
-		return
-	}
 	var ref *accesskey.Refusal
-	if !errors.As(err, &ref) {
-		refuse(w, http.StatusInternalServerError, codeInternal, nil, accesskey.FromGateway, accesskey.ShownError(err).Error())
-		return
-	}
-	from := ref.From
-	if from == "" {
-		from = accesskey.FromGateway
-	}
-	status := ref.Status
 	switch {
-	case from != accesskey.FromApiary && refusal.Decides(ref.Code):
-		status = http.StatusForbidden
-	case status < 400 || status > 599:
-		// A refusal of an answer that came without one, answer_unsigned to a 2xx say.
-		status = http.StatusBadGateway
+	case errors.As(err, &wall):
+		o.status = http.StatusForbidden
+		o.answer.Error, o.answer.Names, o.answer.Message = refusal.WallRequired, shownWallNames(wall.Names), message(err.Error())
+	case !errors.As(err, &ref):
+		o.status = http.StatusInternalServerError
+		o.answer.Error, o.answer.Message = codeInternal, message(accesskey.ShownError(err).Error())
+	default:
+		if ref.From != "" {
+			o.answer.From = ref.From
+		}
+		o.status = ref.Status
+		switch {
+		case o.answer.From != accesskey.FromApiary && refusal.Decides(ref.Code):
+			o.status = http.StatusForbidden
+		case o.status < 400 || o.status > 599:
+			// A refusal of an answer that came without one, answer_unsigned to a 2xx say.
+			o.status = http.StatusBadGateway
+		}
+		o.answer.Error, o.answer.Names, o.answer.Message, o.answer.RetryAfter = ref.Code, accesskey.ShownNames(ref.Names), message(err.Error()), seconds(ref.RetryAfter)
 	}
-	answerRefusal(w, status, linkRefusal{Error: ref.Code, Names: accesskey.ShownNames(ref.Names), Message: message(err.Error()), From: from, RetryAfter: seconds(ref.RetryAfter)})
+	o.event = map[string]any{"code": o.answer.Error}
+	if len(o.answer.Names) > 0 {
+		o.event["names"] = o.answer.Names
+	}
+	if ref != nil && o.answer.From == accesskey.FromApiary && ref.Status != 0 {
+		o.event["status"] = ref.Status
+	}
+	return o
 }
 
 // markOpening marks the run id as opening for the run request r, which the CA key sweep
@@ -396,6 +439,14 @@ func codeless(err error) error {
 		return err
 	}
 	return fmt.Errorf("%s: status %d", ref.Detail, ref.Status)
+}
+
+// serverGone reports whether err is a server's 410, which [codeless] turns into a
+// failure without a code: the server has ended the run.
+func serverGone(err error) bool {
+	var uncoded *server.AnswerError
+	var ref *accesskey.Refusal
+	return (errors.As(err, &uncoded) && uncoded.Status == http.StatusGone) || (errors.As(err, &ref) && ref.Status == http.StatusGone)
 }
 
 // codeInternal is the code of a run that failed to open for a reason without one.

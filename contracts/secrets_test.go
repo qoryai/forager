@@ -1054,10 +1054,10 @@ func TestRunRefusedCodes(t *testing.T) {
 	load(t, "events/run.refused.schema.json", &s)
 	want := []string{
 		"answer_unsigned", "apiary_public_key_missing", "bad_request", "batch_refused",
-		"credential_check_invalid", "credential_check_unreachable", "credential_expired",
+		"credential_check_invalid", "credential_check_unreachable", "credential_conflict", "credential_expired",
 		"differs_from_credential", "engine_unreachable", "image_access_denied", "image_missing", "image_not_allowed",
 		"image_rate_limited", "image_registry_unreachable", "image_unknown", "image_user_root", "instance_limit",
-		"invalid_request", "key_invalid", "key_limit", "labels_changed", "model_key_missing",
+		"internal", "invalid_request", "key_invalid", "key_limit", "labels_changed", "model_key_missing",
 		"mount_contains_forager_files", "mount_mode_conflict", "mount_shared_with_run", "mount_target_conflict",
 		"mount_through_link", "not_found", "placeholder_conflict", "rate_limited", "run_attached",
 		"run_closed", "run_configuration_invalid", "run_configuration_superseded",
@@ -1065,10 +1065,10 @@ func TestRunRefusedCodes(t *testing.T) {
 		"secrets_not_allowed",
 		"server_needs_wall", "session_lost", "stopped", "target_differs_from_credential",
 		"tool_unknown", "unauthorized", "unavailable", "unsupported_contract_version",
-		"variable_reserved", "workspace_not_served", "workspace_shared_with_build", "wrong_gateway",
+		"variable_reserved", "wall_required", "workspace_not_served", "workspace_shared_with_build", "wrong_gateway",
 	}
-	if len(want) != 51 {
-		t.Fatalf("%d codes in the test's list; want 51", len(want))
+	if len(want) != 54 {
+		t.Fatalf("%d codes in the test's list; want 54", len(want))
 	}
 	if got := slices.Sorted(slices.Values(s.Then.Properties.Code.Enum)); !slices.Equal(got, want) {
 		t.Errorf("run.refused codes %q; want %q", got, want)

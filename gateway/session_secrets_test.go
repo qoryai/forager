@@ -100,7 +100,8 @@ func TestASessionSecretReachesTheRunAnswerAlone(t *testing.T) {
 
 // TestAnUnwalledRunWithSessionSecretsIsRefused pins that a run without a wall whose run
 // configuration has session secrets gets wall_required with session_secrets, its fix
-// first, and that the gateway sends no secrets request.
+// first, that the gateway sends no secrets request, and that the server gets the run's
+// run.refused wall_required with session_secrets.
 func TestAnUnwalledRunWithSessionSecretsIsRefused(t *testing.T) {
 	ref := newReference(t, "localhost")
 	asked := withSessionSecrets(ref, sessionKey)
@@ -112,9 +113,14 @@ func TestAnUnwalledRunWithSessionSecretsIsRefused(t *testing.T) {
 		t.Errorf("an unwalled run: %v", err)
 	}
 	ref.mu.Lock()
-	defer ref.mu.Unlock()
 	if len(*asked) != 0 || len(ref.asked) != 0 {
 		t.Errorf("a secrets request was sent: %q, %q", *asked, ref.asked)
+	}
+	ref.mu.Unlock()
+	// The server registered the run, and gets its run.refused.
+	h.close()
+	if got := refusedAt(t, ref.stored); !slices.Equal(got, []string{`{"code":"wall_required","names":["session_secrets"]}`}) {
+		t.Errorf("the server got %q", got)
 	}
 }
 

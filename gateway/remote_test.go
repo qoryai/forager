@@ -1393,26 +1393,51 @@ func TestCloseStopsEveryOpenWithinTheStopGrace(t *testing.T) {
 
 // TestAnAttachedRunWhoseConfigurationIsRefusedKeepsItsRecord pins an attach the server
 // accepted whose run configuration Forager refuses: the run does not open, a 403
-// run_configuration_invalid from the gateway, but its record is kept, its first line
-// run.registered, and the run request that comes again with the same run key is a 409
-// run_attached, with no second attach.
+// run_configuration_invalid from the gateway with Connection: close, sent before the
+// delivery of the run's run.refused to the server ends, the server gets it, and its
+// record is kept, run.registered then run.refused. The run request that comes again with
+// the same run key, also to a gateway that started again, is a 409 run_attached, with no
+// second attach.
 func TestAnAttachedRunWhoseConfigurationIsRefusedKeepsItsRecord(t *testing.T) {
 	c := gatewayControl(t)
 	c.serve(`{"version":1,"egress":{"mode":"bogus"}}`, 'a')
 	r := startRemote(t, c, gateway.Config{})
 	runID := event.NewRunID()
 	key := runKeyFor(t, runID, nil)
-	if a := r.tryOpen(t, key, server.LinkRunRequest{}); a.status != http.StatusForbidden || a.refusal()["error"] != "run_configuration_invalid" || a.refusal()["from"] != "gateway" {
-		t.Fatalf("the run request: %d %s", a.status, a.body)
+	// The deliveries wait until the session has its answer, which closes its connection.
+	release := make(chan struct{})
+	hold := func(w http.ResponseWriter, req *http.Request) bool {
+		if req.URL.Path == receiver.DefaultEventsPath {
+			select {
+			case <-release:
+			case <-req.Context().Done():
+				return true
+			}
+		}
+		return false
 	}
+	c.intercept.Store(&hold)
+	start := time.Now()
+	if a := r.tryOpen(t, key, server.LinkRunRequest{}); a.status != http.StatusForbidden || a.refusal()["error"] != "run_configuration_invalid" || a.refusal()["from"] != "gateway" || !a.close {
+		t.Fatalf("the run request: %d close=%v %s", a.status, a.close, a.body)
+	}
+	if took := time.Since(start); took > 5*time.Second {
+		t.Errorf("the refusal took %v; want it before the flush", took)
+	}
+	close(release)
 	eventually(t, "the run's record", func() bool {
-		rec := r.record(runID)
-		return len(rec) > 0 && rec[0].Type == "dev.qory.run.registered"
+		return slices.Equal(types(r.record(runID)), []string{event.RunRegistered, event.RunRefused})
 	})
 	c.serve(`{"version":1,"egress":{"mode":"enforce","allow":["api.example"]}}`, 'b')
 	refused(t, "the run request again", r.tryOpen(t, key, server.LinkRunRequest{}), http.StatusConflict, "run_attached", "gateway", r.attachLine(runID, "run_attached"))
+	// The record holds the run.refused, so a gateway that starts again keeps it.
+	after := r.restart(t, gateway.Config{})
+	refused(t, "the run request after a restart", after.tryOpen(t, key, server.LinkRunRequest{}), http.StatusConflict, "run_attached", "gateway", after.attachLine(runID, "run_attached"))
 	if n := len(r.c.attached()); n != 1 {
 		t.Errorf("%d attaches", n)
+	}
+	if got := refusedAt(t, c.received); !slices.Equal(got, []string{`{"code":"run_configuration_invalid"}`}) {
+		t.Errorf("the server got %q", got)
 	}
 }
 

@@ -281,10 +281,12 @@ func refuse(w http.ResponseWriter, status int, code string, names []string, from
 	answerRefusal(w, status, linkRefusal{Error: code, Names: names, Message: message(text), From: from})
 }
 
-// answerRefusal answers the refusal ref with status.
+// answerRefusal answers the refusal ref with status, and its Content-Length, so a flush
+// before the handler returns sends the whole answer.
 func answerRefusal(w http.ResponseWriter, status int, ref linkRefusal) {
 	b, _ := json.Marshal(ref)
 	w.Header().Set("Content-Type", server.LinkContentType)
+	w.Header().Set("Content-Length", strconv.Itoa(len(b)))
 	w.WriteHeader(status)
 	w.Write(b)
 }

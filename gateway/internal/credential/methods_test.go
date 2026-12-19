@@ -2,11 +2,14 @@ package credential
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/qoryai/forager/accesskey"
 	"github.com/qoryai/forager/policy"
+	"github.com/qoryai/forager/refusal"
 )
 
 // TestAnAdaptersMethodsAreKept pins an adapter's methods: each use has the methods of
@@ -48,6 +51,11 @@ JSON
 		}
 		if !strings.HasPrefix(err.Error(), "give the apply items of the credential product paths that do not overlap on api.git.example.com: their paths") {
 			t.Errorf("%s: %v", name, err)
+		}
+		// Two items of one credential are credential_conflict with its name once.
+		var ref *accesskey.Refusal
+		if !errors.As(err, &ref) || ref.Code != refusal.CredentialConflict || !slices.Equal(ref.Names, []string{"product"}) {
+			t.Errorf("%s: %#v; want credential_conflict with product", name, err)
 		}
 	}
 }

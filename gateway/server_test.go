@@ -332,7 +332,8 @@ func TestA404ToTheReloadKeepsThePolicy(t *testing.T) {
 
 // TestRefusalsAtTheStartPassOn pins a refusal at a run's start: the server's reaches the
 // session with its code and status, from apiary; one of the run's configuration the
-// gateway decides is a 403 from the gateway.
+// gateway decides is a 403 from the gateway. Only the run the server registered gets a
+// run.refused at the server.
 func TestRefusalsAtTheStartPassOn(t *testing.T) {
 	c := newControl(t)
 	c.serve(`{"version":1,"egress":{"mode":"bogus"}}`, 'a')
@@ -350,6 +351,10 @@ func TestRefusalsAtTheStartPassOn(t *testing.T) {
 	c.limit.Store(false)
 	if _, err := h.tryOpen(server.LinkRunRequest{}); !errors.As(err, &r) || r.Code != "run_configuration_invalid" || r.From != "gateway" || r.Status != http.StatusForbidden {
 		t.Errorf("an invalid run configuration: %v", err)
+	}
+	h.close()
+	if got := refusedAt(t, c.received); !slices.Equal(got, []string{`{"code":"run_configuration_invalid"}`}) {
+		t.Errorf("the server got %q", got)
 	}
 }
 

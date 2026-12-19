@@ -466,16 +466,8 @@ func (g *Gateway) edgeHandler(s *side) http.Handler {
 		success := sw.status == 0 || sw.status >= 200 && sw.status < 300
 		if !success {
 			// A run key that passed, of a run that ended or that the server refused among
-			// them: the connection goes with the answer, signed over a body read whole
-			// within [refusedWait]; one that is not gets no answer, as a refused run key's.
-			// A body the signature does not cover is not read at all.
-			sw.header.Set("Connection", "close")
-			rc := http.NewResponseController(w)
-			rc.SetReadDeadline(refusedDeadline(r, body))
-			if !sw.flush(true) {
-				rc.SetReadDeadline(time.Now())
-				panic(http.ErrAbortHandler)
-			}
+			// them.
+			sw.refused()
 		}
 		sw.Flush()
 		if success && live && admit != nil {
@@ -623,6 +615,23 @@ func (s *signedWriter) Unwrap() http.ResponseWriter { return s.w }
 
 // Flush signs and writes the answer held, once.
 func (s *signedWriter) Flush() { s.flush(false) }
+
+// refused writes the answer held, one other than a 2xx, once: the connection goes with
+// the answer, signed over a body read whole within [refusedWait]; one that is not gets
+// no answer, as a refused run key's, and the handler aborts. A body the signature does
+// not cover is not read at all.
+func (s *signedWriter) refused() {
+	if s.done {
+		return
+	}
+	s.header.Set("Connection", "close")
+	rc := http.NewResponseController(s.w)
+	rc.SetReadDeadline(refusedDeadline(s.req, s.body))
+	if !s.flush(true) {
+		rc.SetReadDeadline(time.Now())
+		panic(http.ErrAbortHandler)
+	}
+}
 
 // flush signs and writes the answer held, once, and reports whether it did: with whole,
 // it writes nothing when the request's body was not read whole

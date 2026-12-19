@@ -156,11 +156,12 @@ const endedBeforeStart = "the run did not start: it has ended already"
 
 // refused ends a run the gateway did not open, with fail when it records why and quit
 // when it records nothing. A 410 is the run closed before it started. wall_required is the error the session gave for it before there was a
-// gateway, word for word, and is recorded nowhere. Any other refusal with a code is
-// returned as the gateway gave it, From and all, and its dev.qory.run.refused is in the
-// session's record alone: the refusal opened no run at the gateway. A 5xx is a failure
-// without a code at the gateway: its message, the error's text as the user is told it,
-// when it carries one, recorded nowhere. Nothing is posted on the link.
+// gateway, word for word, and the session records it nowhere. Any other refusal with a
+// code is returned as the gateway gave it, From and all, and its dev.qory.run.refused is
+// in the session's record alone: the refusal opened no run at the gateway. A 5xx is a
+// failure without a code at the gateway: its message, the error's text as the user is
+// told it, when it carries one, recorded nowhere by the session. Nothing is posted on the
+// link; the gateway posts its own dev.qory.run.refused to a server that registered the run.
 func refused(err error, fail, quit func(error) error, own func(string, any), end func(server.RunEnd)) error {
 	if e, ok := server.Ended(err); ok {
 		end(e)

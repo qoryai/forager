@@ -56,6 +56,10 @@ func SetLinkUID(c *Config, uid int) { c.uid = &uid }
 // RefuseOpen answers a run that did not open with err.
 func RefuseOpen(w http.ResponseWriter, err error) { refuseOpen(w, err) }
 
+// RefusedData is the data of the dev.qory.run.refused of a run that did not open with
+// err.
+func RefusedData(err error) map[string]any { return openRefusalOf(err).event }
+
 // MessageOf is err's text as a refusal's message holds it.
 func MessageOf(err error) string { return message(err.Error()) }
 

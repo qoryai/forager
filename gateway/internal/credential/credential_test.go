@@ -14,9 +14,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/qoryai/forager/accesskey"
 	"github.com/qoryai/forager/contracts"
 	"github.com/qoryai/forager/mask"
 	"github.com/qoryai/forager/policy"
+	"github.com/qoryai/forager/refusal"
 )
 
 // adapter writes a program that answers as a source code host's adapter would for the
@@ -191,8 +193,21 @@ func TestCredentialsWithPathsThatDoNotOverlapShareAHost(t *testing.T) {
 		if err == nil {
 			held.Close()
 			t.Errorf("%s: the credentials resolved", what)
+			continue
 		} else if err.Error() != c.want {
 			t.Errorf("%s:\n got %v\nwant %s", what, err, c.want)
+		}
+		// Two credentials that claim the host are credential_conflict, with their names
+		// and no value; a path of one credential stays a failure without a code.
+		var ref *accesskey.Refusal
+		claimed := strings.HasPrefix(c.want, "give the credentials") || c.want == alone
+		switch {
+		case claimed && (!errors.As(err, &ref) || ref.Code != refusal.CredentialConflict || !slices.Equal(ref.Names, []string{"harness", "product"})):
+			t.Errorf("%s: %#v; want credential_conflict with harness and product", what, err)
+		case !claimed && errors.As(err, &ref):
+			t.Errorf("%s: %#v; want no code", what, ref)
+		case strings.Contains(err.Error(), "token-"):
+			t.Errorf("%s: %v contains a value", what, err)
 		}
 	}
 }
