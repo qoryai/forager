@@ -291,7 +291,7 @@ same list, as `session.Applied`, with each name as it is.
 
 ## Qory Apiary
 
-Qory Apiary is the same server every run has:
+Qory Apiary is a server that also:
 
 - it opens the run at its registration;
 - it supplies the run's policy, as the server's run configuration, the registration's

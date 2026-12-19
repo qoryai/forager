@@ -1212,7 +1212,7 @@ err := run.SetRunAPICheck(func(ctx context.Context, req session.RunAPIRequest) (
 If you do not call it, the run's forwarder passes every POST on unchecked. It reads one
 request per connection either way, to set the session on each request to the run API:
 plain-HTTP keep-alive ends, and a head over the limits gets `431`. The call returns an
-error, and changes nothing, when the check is nil; the run has no wall or is without Qory
+error, and changes nothing, when the check is nil; the run has no wall or runs without Qory
 Apiary; the run is closed or closing; the check is set already; `Setup` passed its
 checks, "Call SetRunAPICheck before Setup", also when `RemoveSetup` followed; a
 `RunStep` passed its checks; a `Join` other than the build join passed its checks,

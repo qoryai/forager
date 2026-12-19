@@ -256,7 +256,7 @@ func (g *Gateway) serveHostCall(s *side, w http.ResponseWriter, r *http.Request,
 	}
 	if g.client == nil || lr.r == nil {
 		refuse(w, http.StatusNotFound, codeNotFound, nil, accesskey.FromGateway,
-			fmt.Sprintf("Open the run with Qory Apiary to send the %s request: this run was opened without it.", c.name))
+			fmt.Sprintf("Open the run with Qory Apiary to send the %s request: this run was opened without Qory Apiary.", c.name))
 		return
 	}
 	conf, _ := g.config()

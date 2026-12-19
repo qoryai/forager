@@ -61,7 +61,7 @@ type linkRun struct {
 	// each with the stop's reason, empty until an answer had it; nil when no record
 	// keeps them. Under marking.
 	marked map[string]string
-	// reporter sends the key groups' reports, nil when the run has no key group or is
+	// reporter sends the key groups' reports, nil when the run has no key group or runs
 	// without Qory Apiary. Set under mu.
 	reporter *keyReporter
 	// writes numbers the git pushes the run's proxy reads, nil until the proxy is made.

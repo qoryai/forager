@@ -100,7 +100,7 @@ func (r *Run) PostFindings(ctx context.Context, body []byte) ([]byte, error) {
 	return r.link.PostFindings(ctx, r.disc.Run.URL, r.id, body)
 }
 
-// hostCallAllowed is the error of the host call name in a run that is closed or is
+// hostCallAllowed is the error of the host call name in a run that is closed or runs
 // without Qory Apiary, nil otherwise.
 func (r *Run) hostCallAllowed(name string) error {
 	// The *Run that Open returns with an error, when start failed, is closed too, and so
@@ -109,7 +109,7 @@ func (r *Run) hostCallAllowed(name string) error {
 	case r.runAPIClosed():
 		return fmt.Errorf("Open another run to send the %s request: %w.", name, ErrRunClosed)
 	case r.answer.RunAPI == "":
-		return fmt.Errorf("Open the run with Qory Apiary to send the %s request: this run was opened without it.", name)
+		return fmt.Errorf("Open the run with Qory Apiary to send the %s request: this run was opened without Qory Apiary.", name)
 	}
 	return nil
 }

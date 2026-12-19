@@ -5511,7 +5511,7 @@ comes and the connection closes. The other answers:
 
 | Status | `error` | `from` | When |
 |---|---|---|---|
-| `404` | `not_found` | `gateway` | the run configuration has no `resume`, or the run is without Qory Apiary; nothing is sent |
+| `404` | `not_found` | `gateway` | the run configuration has no `resume`, or the run runs without Qory Apiary; nothing is sent |
 | `404` | `not_found` | `apiary` | Qory Apiary answered a signed `404` |
 | `502` | `transcript_unavailable` | `gateway` | any other answer of Qory Apiary, one that fails verification, or none; the gateway writes one line to its log |
 | `410` | the end's code | `gateway` | the run ended at the gateway |
@@ -5568,7 +5568,7 @@ other answers:
 | Qory Apiary's | Qory Apiary's | `apiary` | a signed answer of Qory Apiary's with a code and a status from `400` to `599` but `401` and `410`, such as `409` `run_ended` or `503` `unavailable`, with its `names` and its `message`; a name that contains a secret is a phrase in its place. With a `Retry-After` of whole seconds, such as on a `429` `rate_limited`, it has `retry_after`, those seconds (Waiting before a request again, below) |
 | `400` | `invalid_request` | `gateway` | a GET findings with a body; a `POST` with a `Content-Type` other than `application/json`, or whose body the gateway did not read whole, on the local link a POST findings body that did not arrive within 60 seconds among them; on the local link, a run id of no run there; nothing is sent |
 | `400` | `run_key_invalid` | `gateway` | behind a separate gateway, a run id that is not the run key's; nothing is sent |
-| `404` | `not_found` | `gateway` | the run is without Qory Apiary; nothing is sent |
+| `404` | `not_found` | `gateway` | the run runs without Qory Apiary; nothing is sent |
 | `413` | `payload_too_large` | `gateway` | the body is over its limit; nothing is sent. A POST findings whose `Content-Length` is over 8 MiB gets it with none of the body counted. On the local link the gateway reads none of it; behind a separate gateway it reads up to 8 MiB and one byte, only to sign the `413`. For a POST findings body over 8 MiB, the session's link returns an error with nothing sent, so only another client gets this `413` |
 | `429` | `rate_limited` | `gateway` | a GET findings or a POST findings of a run that has one of the same method in flight, nothing of which is sent; a POST findings body over 1 MiB, nothing of which is sent, or a GET findings answer over 1 MiB, which the gateway drops, while the gateway's 512 MiB are full (below); no `retry_after` |
 | `410` | the end's code | `gateway` | the run ended at the gateway: nothing is sent, or the gateway cancels the request it sent |

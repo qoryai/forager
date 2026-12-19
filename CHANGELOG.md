@@ -2219,7 +2219,7 @@ release may change what an existing document does, and says so under Upgrading.
   gateway's clock, and caps an entry's `resets_at` and `cooldown_until` at 7 days
   after that clock. A real longer cooldown from another run ends after 7 days, and the
   provider's refusal of the next request with the key puts it in cooldown again.
-  Qory Apiary without the route gets one report: the
+  When Qory Apiary has no such route, it gets one report: the
   run's record has one line, `Upgrade Qory Apiary to share model key cooldowns
   between runs`, and cooldowns stay within the run.
 - A key with `use_up_to_percent` is in cooldown while a window in its
