@@ -228,7 +228,10 @@ func (s *service) take(c *net.Conn) (more, failed bool) {
 // route reads c's first bytes within [link.PreambleWait], the TLS handshake among
 // them, and hands c on: a first line of [link.BindWord] is bound ([service.bind]);
 // anything else goes to the relay. What it read is read again by whoever it hands c to.
-// A connection that sends nothing it can route in time is closed unanswered.
+// A connection that sends nothing it can route in time is closed unanswered. From the
+// start of Close, a connection is closed before its TLS handshake, so its dial fails
+// as when nothing listens, and a session's forwarder dials the next gateway within its
+// hold.
 func (s *service) route(raw net.Conn) {
 	defer s.wg.Done()
 	handed := false
@@ -240,6 +243,12 @@ func (s *service) route(raw net.Conn) {
 			raw.Close()
 		}
 	}()
+	s.g.mu.Lock()
+	closing := s.g.closing
+	s.g.mu.Unlock()
+	if closing {
+		return
+	}
 	deadline := time.Now().Add(link.PreambleWait)
 	raw.SetDeadline(deadline)
 	tc := tls.Server(raw, s.tls)

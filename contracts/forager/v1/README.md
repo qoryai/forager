@@ -5008,9 +5008,11 @@ refusal or no answer, leaves nothing of the run at the gateway: the run request 
 comes again, with the same run key, asks for the attach again.
 
 **A restart.** A separate gateway's `Close` keeps its runs for the gateway that starts
-again on the same directory. From the start of `Close`, every request of a run, every
-request that waits for a reopen and every connection to a run's proxy or stack proxy
-gets a `503` with no body or is closed. A run that is opening stops at any step before
+again on the same directory. From the start of `Close`, the one address closes each new
+connection before its TLS handshake, as when nothing listens, so a session's forwarder
+holds the agent's connection and dials the gateway that starts next. A request of a run,
+a request that waits for a reopen and a connection to a run's proxy or stack proxy on a
+connection bound before `Close` started gets a `503` with no body or is closed. A run that is opening stops at any step before
 its run answer, and its run request gets a `503` (Tries as a run opens); a reopen stops
 the same way, a failure that may pass, and the run keeps its record. At the same time
 every live run is suspended, all in parallel: the gateway lets go of the run's proxy,
@@ -6230,8 +6232,10 @@ address, such as a connection refused or reset, a TLS handshake cut short or a b
 that fails, the forwarder keeps the connection it took open, writes nothing to it, and
 dials again for up to 120 seconds, waiting 250 ms after the first failed dial and twice
 as long after each one after it, up to 2 seconds; after them it closes the connection.
-When a dial after the first succeeds, the forwarder first checks the agent's
-connection: if the agent closed it, or it reset, during the hold, the forwarder closes
+A gateway in `Close` closes each new connection before its TLS handshake, so a
+connection the agent opens while the gateway restarts waits in this hold for the
+gateway that starts next (A restart, above). When a dial after the first succeeds,
+the forwarder first checks the agent's connection: if the agent closed it, or it reset, during the hold, the forwarder closes
 both connections and sends nothing, so a plain request or a `POST` to the run API on a
 closed connection never runs. On each connection it sends the run key only once the
 binding passed. Without a wall, on

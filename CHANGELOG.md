@@ -2582,6 +2582,15 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Fixed
 
+- A separate gateway in `Close` closes each new connection to its one address before
+  the TLS handshake, as when nothing listens. A session's forwarder then holds the
+  agent's connection and dials again within its 120-second hold, so a CONNECT the agent
+  sends while the gateway restarts is served by the gateway that starts next. Before,
+  the gateway answered the binding and then closed the connection unanswered: the
+  forwarder counted the dial as a success, and the agent read an end of stream. A link
+  request on a new connection during `Close` now fails at the dial, as it does once the
+  one address has closed, in place of a `503` with no body.
+
 - A run API GET through the gateway's route waits while Qory Apiary restarts. When a
   proxy in front of Qory Apiary returns an unsigned `502`, `503` or `504`, the gateway
   sends the GET again each second, within the request's 60 seconds. If Qory Apiary does

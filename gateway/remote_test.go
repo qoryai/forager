@@ -1391,6 +1391,96 @@ func TestCloseStopsEveryOpenWithinTheStopGrace(t *testing.T) {
 	}
 }
 
+// TestAConnectionDuringCloseIsServedByTheNextGateway pins a connection to a run's proxy
+// that comes while Close runs and the one address still listens, as an open Close
+// stopped winds down its tool: its dial fails, as when nothing listens, so a forwarder
+// that dials again within its hold, as a session's does, reaches the gateway that starts
+// next. That gateway reopens the run and answers the CONNECT, and the agent never reads
+// an end of stream with no answer.
+func TestAConnectionDuringCloseIsServedByTheNextGateway(t *testing.T) {
+	tools := t.TempDir()
+	t.Setenv(envTool, "serve")
+	t.Setenv(envToolDir, tools)
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := gatewayControl(t)
+	serveToolAndKeys(c)
+	cfg := gateway.Config{Dir: t.TempDir(), Tools: []gateway.Tool{{Name: "svc", Command: []string{exe}, Serves: []string{"svc.example"}}}}
+	r := startRemote(t, c, cfg)
+	e := r.open(t, runKeyFor(t, event.NewRunID(), nil), server.LinkRunRequest{Wall: true})
+	// An open whose tool never listens keeps Close, and the one address, going.
+	if err := os.WriteFile(filepath.Join(tools, "hold"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	toolWait := make(chan answer, 1)
+	go func() {
+		toolWait <- r.tryOpen(t, runKeyFor(t, event.NewRunID(), nil), server.LinkRunRequest{Wall: true})
+	}()
+	eventually(t, "the tool that does not listen", func() bool {
+		entries, _ := os.ReadDir(tools)
+		return len(entries) > 1
+	})
+
+	var current atomic.Pointer[remote]
+	current.Store(r)
+	dial := func() (net.Conn, error) {
+		return current.Load().through(link.RelayLine(e.key)).Transport.(*http.Transport).DialContext(context.Background(), "tcp", "")
+	}
+	closed := make(chan struct{})
+	go func() {
+		defer close(closed)
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		r.g.Close(ctx)
+	}()
+	eventually(t, "a failed dial while Close runs", func() bool {
+		up, err := dial()
+		if err == nil {
+			up.Close()
+		}
+		return err != nil
+	})
+	select {
+	case a := <-toolWait:
+		t.Fatalf("the open ended before the dial failed, so the one address may have closed: %d", a.status)
+	default:
+	}
+
+	// The forwarder's hold: dial again after each failed dial, while the next gateway
+	// starts.
+	held := make(chan net.Conn, 1)
+	go func() {
+		for deadline := time.Now().Add(time.Minute); time.Now().Before(deadline); time.Sleep(250 * time.Millisecond) {
+			if up, err := dial(); err == nil {
+				held <- up
+				return
+			}
+		}
+		held <- nil
+	}()
+	<-closed
+	if err := os.Remove(filepath.Join(tools, "hold")); err != nil {
+		t.Fatal(err)
+	}
+	current.Store(startRemote(t, c, cfg))
+	up := <-held
+	if up == nil {
+		t.Fatal("no dial reached the next gateway")
+	}
+	defer up.Close()
+	fmt.Fprint(up, "CONNECT denied.example:443 HTTP/1.1\r\nHost: denied.example:443\r\n\r\n")
+	resp, err := http.ReadResponse(bufio.NewReader(up), &http.Request{Method: http.MethodConnect})
+	if err != nil {
+		t.Fatalf("the CONNECT got no answer: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Errorf("the CONNECT to a denied host: %d", resp.StatusCode)
+	}
+}
+
 // TestAnAttachedRunWhoseConfigurationIsRefusedKeepsItsRecord pins an attach the server
 // accepted whose run configuration Forager refuses: the run does not open, a 403
 // run_configuration_invalid from the gateway with Connection: close, sent before the
