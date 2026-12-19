@@ -443,9 +443,14 @@ func (g *Gateway) open(req *server.LinkRunRequest, how opening) (lr *linkRun, re
 		}
 		err = codeless(err)
 		return nil, true, func() {
-			if _, cerr := st.Close(g.base); cerr != nil {
+			res, cerr := st.Close(g.base)
+			if cerr != nil {
 				g.report(fmt.Sprintf("run %s: closing its record: %v", req.RunID, accesskey.ShownError(cerr)))
 			}
+			// A run.refused the server did not take counts in Close's Delivery.
+			g.mu.Lock()
+			g.delivery.Undelivered += res.Undelivered
+			g.mu.Unlock()
 			if remote {
 				// A run that did not open is never reopened: the files kept to reopen it, its
 				// CA key and run request among them, go from the disk.

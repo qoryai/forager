@@ -465,8 +465,8 @@ func (g *Gateway) edgeHandler(s *side) http.Handler {
 		next.ServeHTTP(sw, r)
 		success := sw.status == 0 || sw.status >= 200 && sw.status < 300
 		if !success {
-			// A run key that passed, of a run that ended or that the server refused among
-			// them.
+			// A run key that passed gets this answer too, for a run that ended or that the
+			// server refused.
 			sw.refused()
 		}
 		sw.Flush()

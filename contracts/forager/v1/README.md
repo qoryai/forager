@@ -823,9 +823,10 @@ credentials claim, unless both are model keys or both have `paths` and no path o
 overlaps a path of the other, a claim above the definition's, and under `enforce` a
 credential's host that no entry of the run's allow list covers: `add api.model.example
 to the run's egress allow list, or remove the credential model: the credential model is
-for api.model.example, which no allow entry covers`. A host two credentials claim is
-`credential_conflict`, a `403` from `gateway` whose names are the two credentials'
-names, or the one credential's name for two of its apply items, and never a value. The host of a model key, whether
+for api.model.example, which no allow entry covers`. Two credentials that claim one
+host where one has no `paths` or their paths overlap are `credential_conflict`, a `403`
+from `gateway` whose names are the two credentials' names, or the one credential's
+name for two of its apply items, and never a value. The host of a model key, whether
 stored in the control plane or a local model provider credential, is its endpoint's
 host. The gateway runs an adapter again five minutes before `expires_at`, and when a
 host returns 401 to a request it set the secret on, at most once every thirty seconds.
@@ -5158,8 +5159,8 @@ gateway; a join that conflicts with a placeholder is a `403` `placeholder_confli
 `gateway` too. A run that fails to open for a reason without a code is a `500` from
 `gateway` with the code `internal`: `{"error": "internal", "message": "…", "from":
 "gateway"}`. Once the server has accepted the run's registration or attach, the gateway
-also posts a `dev.qory.run.refused` with the code of each of these refusals (The run
-request, below). `message` is up to 8192 characters and may span lines: tab and newline are
+also posts a `dev.qory.run.refused` with the code of its refusal of the run's start,
+`internal` included (The run request, below). `message` is up to 8192 characters and may span lines: tab and newline are
 its only control characters, and every other C0 control character, DEL and every C1
 control character, U+0080 to U+009F, is refused. It holds no secret and no image
 reference. Every `410` on the link has this body (The end of a run at the gateway,

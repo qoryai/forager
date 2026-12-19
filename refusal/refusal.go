@@ -176,13 +176,12 @@ func ByGateway(code string, names []string, format string, a ...any) *accesskey.
 	return r
 }
 
-// WallRequired is the gateway's link's code, and the link's alone, of a run without a
-// wall whose policy in force selects what needs one: a 403 from the gateway whose names
-// are tools and paths, each one the policy selects, image=<name>, or session_secrets,
-// for a run configuration with session secrets. A credential needs no wall. It is not one
-// of [Decides], so a session never posts it: the session turns it back into the error it
-// gives today, [NeedsWall]. A gateway whose server accepted the run writes it in its
-// dev.qory.run.refused.
+// WallRequired is the gateway's code of a run without a wall whose policy in force
+// selects what needs one: a 403 from the gateway whose names are tools and paths, each
+// one the policy selects, image=<name>, or session_secrets, for a run configuration with
+// session secrets. A credential needs no wall. It is not one of [Decides], so a session
+// never posts it: the session turns it back into the error it gives today, [NeedsWall].
+// A gateway whose server accepted the run writes it in its dev.qory.run.refused.
 const WallRequired = "wall_required"
 
 // NeedsWall is a run without a wall whose policy selects what needs one, with the names

@@ -101,32 +101,57 @@ func TestAFailureWithoutACodeAfterTheRegistrationReachesTheServer(t *testing.T) 
 	}
 }
 
-// TestAServersEndToTheRunRefusedEndsNothingMore pins a server whose answer to the
-// delivery of a refused run's run.refused has an end: the run's record holds
-// run.registered then run.refused and nothing after, and the gateway reports nothing.
+// TestAServersEndToTheRunRefusedEndsNothingMore pins a run that fails after it opened
+// at a separate gateway, its policy members not written to its record, whose server
+// answers the delivery of its run.refused with an end: the end ends nothing more, so
+// the record holds run.registered then run.refused, the run request that comes again
+// with the same run key is a 409 run_attached, and Close reports no run it closed.
 func TestAServersEndToTheRunRefusedEndsNothingMore(t *testing.T) {
-	ctl, h := sealedGateway(t, sealedDoc, map[string]string{"model": sealedValue})
-	ctl.mu.Lock()
-	ctl.secretsAnswer = func(server.SecretsRequest, string) (int, []byte) {
-		return http.StatusConflict, []byte(`{"error":"secrets_not_allowed"}`)
-	}
-	ctl.mu.Unlock()
-	ctl.end.Store(&server.ServerEnd{State: "cancelled"})
+	c := gatewayControl(t)
+	c.end.Store(&server.ServerEnd{State: "cancelled"})
+	r := startRemote(t, c, gateway.Config{})
 	runID := event.NewRunID()
-	if _, err := h.tryOpen(server.LinkRunRequest{RunID: runID, Wall: true}); err == nil {
-		t.Fatal("the run opened")
+	key := runKeyFor(t, runID, nil)
+	// A directory where the record's given.jsonl goes: the open fails after the run opened.
+	if err := os.MkdirAll(filepath.Join(r.cfg.Dir, "runs", runID, "given.jsonl"), 0o700); err != nil {
+		t.Fatal(err)
 	}
-	h.close()
-	if got := types(h.record(runID)); !slices.Equal(got, []string{event.RunRegistered, event.RunRefused}) {
+	if a := r.tryOpen(t, key, server.LinkRunRequest{}); a.status != http.StatusInternalServerError || a.refusal()["error"] != "internal" {
+		t.Fatalf("the run request: %d %s", a.status, a.body)
+	}
+	eventually(t, "the run.refused at the server", func() bool { return len(refusedAt(t, c.received)) == 1 })
+	refused(t, "the run request again", r.tryOpen(t, key, server.LinkRunRequest{}), http.StatusConflict, "run_attached", "gateway", r.attachLine(runID, "run_attached"))
+	if got := types(r.record(runID)); !slices.Equal(got, []string{event.RunRegistered, event.RunRefused}) {
 		t.Errorf("the record %v", got)
 	}
-	if got := refusedAt(t, ctl.received); len(got) != 1 {
-		t.Errorf("the server got %q", got)
+	// An end that ended the run as well would be in Close's Delivery by now.
+	time.Sleep(200 * time.Millisecond)
+	if d, err := r.g.Close(context.Background()); err != nil || d.RunClosed {
+		t.Errorf("Close: %+v, %v; want no run closed", d, err)
 	}
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if len(h.reports) != 0 {
-		t.Errorf("reported %q", h.reports)
+}
+
+// TestARunRefusedTheServerDoesNotTakeIsUndelivered pins a run.refused whose delivery
+// the server answers 503 until the record's flush ends: Close's Delivery counts it.
+func TestARunRefusedTheServerDoesNotTakeIsUndelivered(t *testing.T) {
+	t.Setenv("GATEWAY_TEST_MODEL_KEY", localValue)
+	c := newControl(t)
+	c.serveDocument(sealedDoc, 'a')
+	c.mu.Lock()
+	c.secretsAnswer = func(server.SecretsRequest, string) (int, []byte) {
+		return http.StatusConflict, []byte(`{"error":"secrets_not_allowed"}`)
+	}
+	c.mu.Unlock()
+	c.refuse.Store(http.StatusServiceUnavailable)
+	cfg := gateway.Config{Server: c.server(), Credentials: []gateway.Credential{localModel}}
+	gateway.SetCloseWait(&cfg, 300*time.Millisecond)
+	h := start(t, cfg)
+	h.secrets = append(h.secrets, sealedValue, localValue)
+	if _, err := h.tryOpen(server.LinkRunRequest{Wall: true}); err == nil {
+		t.Fatal("the run opened")
+	}
+	if d := h.close(); d.Undelivered != 1 {
+		t.Errorf("Close: %+v; want 1 undelivered", d)
 	}
 }
 

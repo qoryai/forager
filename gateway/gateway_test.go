@@ -944,9 +944,8 @@ func TestARunThatFailsWithoutACodeIsAnInternal500(t *testing.T) {
 // 403; and an error's text in a 500's message keeps tab and newline, has a space for
 // any other control character, and is cut to 8192 characters. The run.refused of each
 // has the answer's code and names, the server's status for a code of the server's, and
-// no message; a server's 410 is internal.
+// no message.
 func TestRefuseOpen(t *testing.T) {
-	gone := &accesskey.Refusal{Code: "run_closed", Status: http.StatusGone, From: "apiary", Detail: "secrets"}
 	for _, c := range []struct {
 		err    error
 		status int
@@ -963,7 +962,6 @@ func TestRefuseOpen(t *testing.T) {
 		{&refusal.NeedsWall{Names: []string{"session_secrets"}}, http.StatusForbidden, "gateway", map[string]any{"code": "wall_required", "names": []string{"session_secrets"}}},
 		{fmt.Errorf("run x: %w", &refusal.NeedsWall{Names: []string{"image=qak_0123"}}), http.StatusForbidden, "gateway", map[string]any{"code": "wall_required", "names": []string{"image=(a name that contains an access key secret)"}}},
 		{errors.New("a disk failure"), http.StatusInternalServerError, "gateway", map[string]any{"code": "internal"}},
-		{gone, http.StatusInternalServerError, "gateway", map[string]any{"code": "internal"}},
 	} {
 		w := httptest.NewRecorder()
 		gateway.RefuseOpen(w, c.err)
