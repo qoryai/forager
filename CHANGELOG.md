@@ -1935,7 +1935,7 @@ release may change what an existing document does, and says so under Upgrading.
 #### Upgrading
 
 - Match `apiary_unavailable` in place of `control_plane_unavailable`, the gateway's `502`
-  to a host call that got no valid answer. The gateway's texts, the docs and the
+  to a host call that got no valid answer. Forager's texts, the docs and the
   contract say Qory Apiary where they said control plane.
 - Expect `model_key_switch`, `paused`, for every API format after a model provider's
   `401` for a model key, when a key of the session's key group is usable or has its
@@ -2218,7 +2218,7 @@ release may change what an existing document does, and says so under Upgrading.
   gateway leaves out an answer's entry observed more than 300 seconds after the
   gateway's clock, and caps an entry's `resets_at` and `cooldown_until` at 7 days
   after that clock. A real longer cooldown from another run ends after 7 days, and the
-  provider's refusal of the next request with the key puts it in cooldown again. A
+  provider's refusal of the next request with the key puts it in cooldown again.
   Qory Apiary without the route gets one report: the
   run's record has one line, `Upgrade Qory Apiary to share model key cooldowns
   between runs`, and cooldowns stay within the run.
