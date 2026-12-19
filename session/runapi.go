@@ -17,7 +17,7 @@ import (
 var errRunAPIClosed = errors.New("Open another run to reach the run API: this run is closed.")
 
 // errNoRunAPI is the error of [Run.RunAPI] for a run without Qory Apiary.
-var errNoRunAPI = errors.New("Open the run through a gateway that has Qory Apiary to reach the run API: this run was opened without Qory Apiary, so it has no QORY_RUN_API.")
+var errNoRunAPI = errors.New("Open the run through a gateway linked to Qory Apiary to reach the run API: this run was opened without Qory Apiary, so it has no QORY_RUN_API.")
 
 // RunAPI returns a client for the run's host work and the base URL of the run API,
 // http://run-api.qory.invalid/v1/runs/<run id>, the value of QORY_RUN_API. Send requests

@@ -123,7 +123,7 @@ func (r *Run) SetRunAPICheck(check func(ctx context.Context, req RunAPIRequest) 
 		return errors.New("Open the run with a wall to check its run API: the check runs in the run's forwarder behind the wall.")
 	}
 	if r.answer.RunAPI == "" {
-		return errors.New("Open the run at a gateway that has Qory Apiary to check its run API: the run has no run API.")
+		return errors.New("Open the run at a gateway linked to Qory Apiary to check its run API: the run has no run API.")
 	}
 	r.checkMu.Lock()
 	defer r.checkMu.Unlock()

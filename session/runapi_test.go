@@ -251,7 +251,7 @@ func TestRunAPIWithoutApiary(t *testing.T) {
 	}
 	defer r.Close(ctx, session.Outcome{State: event.StateCancelled})
 	client, base, err := r.RunAPI()
-	if err == nil || client != nil || base != "" || !strings.HasPrefix(err.Error(), "Open the run through a gateway that has Qory Apiary") {
+	if err == nil || client != nil || base != "" || !strings.HasPrefix(err.Error(), "Open the run through a gateway linked to Qory Apiary") {
 		t.Errorf("%v %q %v", client, base, err)
 	}
 	env, err := r.AgentEnv(sp.SessionSpec)
@@ -263,7 +263,7 @@ func TestRunAPIWithoutApiary(t *testing.T) {
 	}
 }
 
-// hasRunAPI is a fake gateway's run answer with run_api, as a gateway that has Qory
+// hasRunAPI is a fake gateway's run answer with run_api, as a gateway linked to Qory
 // Apiary gives it.
 func hasRunAPI(g *linktest.Fake) {
 	g.OnRun(func(req server.LinkRunRequest) linktest.Reply {
@@ -842,7 +842,7 @@ func TestSetRunAPICheckIsRefusedWhenItCannotCheckEveryRequest(t *testing.T) {
 	})
 	t.Run("a run without Qory Apiary", func(t *testing.T) {
 		r, _, _ := open(t, &setupWall{}, true)
-		refused(t, r.SetRunAPICheck(pass), "Open the run at a gateway that has Qory Apiary")
+		refused(t, r.SetRunAPICheck(pass), "Open the run at a gateway linked to Qory Apiary")
 	})
 	t.Run("a second call", func(t *testing.T) {
 		r, _, _ := open(t, &setupWall{}, false)
