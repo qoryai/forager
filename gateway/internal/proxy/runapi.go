@@ -63,6 +63,9 @@ const (
 	runAPIQueueWait = 5 * time.Second
 	runAPIPostWait  = 60 * time.Second
 	runAPIFileWait  = 10 * time.Minute
+	// runAPIRetryGap is the pause before a GET is sent again after an unsigned 502, 503
+	// or 504 ([server.ErrRunAPIUnavailable]).
+	runAPIRetryGap = time.Second
 )
 
 // maxRunAPITarget is the longest request target the route takes, as sent. Escaping can
@@ -502,14 +505,15 @@ func (a *RunAPI) take(ctx context.Context) error {
 	return nil
 }
 
-// send signs and sends one request, once the gateway's limits allow it: POST artifacts
+// send signs and sends one request, once the gateway's limits allow it, and sends a GET
+// again while Qory Apiary is unavailable ([RunAPI.again]) until retryUntil: POST artifacts
 // with a body over [runAPIFreeBytes] holds a send slot until its answer is read, which
 // [RunAPI.Send] does for a POST, and every request takes a token of the gateway's bucket.
 // A small push takes no slot, so pushes that wait for a token keep no other run's push
 // from its send. sent is false when nothing was signed: err is [errRunAPIBusy] or
 // [errRunAPIWaiting] when a limit had no room, or ctx's error, for a wait that ended
 // early or a context that ended after it.
-func (a *RunAPI) send(ctx context.Context, method string, t runAPITarget, session int, body []byte) (ans *server.RunAPIAnswer, sent bool, err error) {
+func (a *RunAPI) send(ctx context.Context, method string, t runAPITarget, session int, body []byte, retryUntil time.Time) (ans *server.RunAPIAnswer, sent bool, err error) {
 	if t.artifacts && int64(len(body)) > runAPIFreeBytes {
 		if err := a.Limits.enter(ctx); err != nil {
 			return nil, false, err
@@ -523,7 +527,21 @@ func (a *RunAPI) send(ctx context.Context, method string, t runAPITarget, sessio
 		return nil, false, err
 	}
 	ans, err = a.Send(ctx, method, t.path, session, body, t.file)
+	for method == http.MethodGet && errors.Is(err, server.ErrRunAPIUnavailable) && a.again(ctx, retryUntil) {
+		ans, err = a.Send(ctx, method, t.path, session, body, t.file)
+	}
 	return ans, true, err
+}
+
+// again waits [runAPIRetryGap] and takes a token of the gateway's bucket for one more
+// send of a GET, and reports whether to send it: false when that send would start
+// less than one more gap before retryUntil, or the wait or the token failed. A POST is
+// never sent again: Qory Apiary may have taken it before the proxy's 502 or 504.
+func (a *RunAPI) again(ctx context.Context, retryUntil time.Time) bool {
+	if time.Now().Add(2 * runAPIRetryGap).After(retryUntil) {
+		return false
+	}
+	return a.Limits.sleep(ctx, runAPIRetryGap) && a.take(ctx) == nil && ctx.Err() == nil
 }
 
 // wait is how long t's request has from the moment the route admits it: the read of a
@@ -534,7 +552,15 @@ func (a *RunAPI) wait(t runAPITarget) time.Duration {
 		return a.fileWait
 	case t.file:
 		return runAPIFileWait
-	case a.postWait != 0:
+	}
+	return a.postWaitOf()
+}
+
+// postWaitOf is how long a request other than a file has: [runAPIPostWait], or postWait
+// when set. A GET of a file is sent again while Qory Apiary is unavailable within this
+// time too.
+func (a *RunAPI) postWaitOf() time.Duration {
+	if a.postWait != 0 {
 		return a.postWait
 	}
 	return runAPIPostWait
@@ -696,6 +722,7 @@ func (p *Proxy) serveRunAPI(w http.ResponseWriter, r *http.Request, a *RunAPI) {
 	}
 	wait := a.wait(t)
 	deadline := time.Now().Add(wait)
+	retryUntil := time.Now().Add(min(wait, a.postWaitOf()))
 	ctx, cancel := context.WithDeadline(r.Context(), deadline)
 	defer cancel()
 	defer context.AfterFunc(p.stopped, cancel)()
@@ -733,7 +760,7 @@ func (p *Proxy) serveRunAPI(w http.ResponseWriter, r *http.Request, a *RunAPI) {
 		}
 		rc.SetReadDeadline(time.Time{})
 	}
-	ans, sent, err := a.send(ctx, r.Method, t, session, body)
+	ans, sent, err := a.send(ctx, r.Method, t, session, body, retryUntil)
 	if !sent {
 		switch {
 		case errors.Is(err, errRunAPIBusy):

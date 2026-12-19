@@ -24,6 +24,11 @@ const MaxRunAPIAnswer = 16 << 20
 // the end of the body, in place of [io.EOF].
 var ErrRunAPIUnverified = errors.New("the answer failed verification under the pin")
 
+// ErrRunAPIUnavailable is the error of an unsigned 502, 503 or 504 of the run API: a
+// proxy in front of Qory Apiary sends one while Qory Apiary restarts. It is not
+// [ErrRunAPIUnverified]: a later try may get a signed answer.
+var ErrRunAPIUnavailable = errors.New("an unsigned 502, 503 or 504: Qory Apiary is unavailable")
+
 // ErrRunAPITooLarge is the error of an answer of the run API over the bound the gateway
 // reads: [MaxRunAPIAnswer] for a 200, or the call's limit for a host call
 // ([Client.HostCall]), and [MaxRefusal] otherwise. The gateway dropped it unverified. A
@@ -80,7 +85,8 @@ func (f *runAPIFile) Close() error { return f.body.Close() }
 //
 // The time a request has is ctx's, not [Timeout], since a file takes minutes, and a
 // file's ctx must outlive its read. An answer that fails verification under the pin is
-// [ErrRunAPIUnverified], one over the bound is [ErrRunAPITooLarge], and any other error
+// [ErrRunAPIUnverified], an unsigned 502, 503 or 504 [ErrRunAPIUnavailable], one over
+// the bound is [ErrRunAPITooLarge], and any other error
 // is a transport failure: no answer. A POST
 // goes out once: net/http does not send it again on a connection that failed.
 func (c *Client) RunAPI(ctx context.Context, runURL, runID, method, path string, session int, body []byte, file bool) (*RunAPIAnswer, error) {
@@ -142,6 +148,10 @@ func (c *Client) runAPI(ctx context.Context, runURL, runID, method, path string,
 		return nil, ErrRunAPITooLarge
 	}
 	if !a.signed {
+		switch a.status {
+		case http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+			return nil, ErrRunAPIUnavailable
+		}
 		return nil, ErrRunAPIUnverified
 	}
 	return &RunAPIAnswer{Status: a.status, Header: a.header, Body: a.body}, nil

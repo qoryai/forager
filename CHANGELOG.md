@@ -2582,6 +2582,17 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Fixed
 
+- A run API GET through the gateway's route waits while Qory Apiary restarts. When a
+  proxy in front of Qory Apiary returns an unsigned `502`, `503` or `504`, the gateway
+  sends the GET again each second, within the request's 60 seconds. If Qory Apiary does
+  not come back in that time, the caller gets `503` `unavailable`. A POST gets the same
+  `503` and is not sent again, since Qory Apiary may have taken it. Before, the caller got
+  `502` `answer_unverified` at once, with the text to check the clock, the access key and
+  the pin. Every other unsigned answer is still `answer_unverified`. The Go client returns
+  the added `server.ErrRunAPIUnavailable` for these three statuses, from `RunAPI`,
+  `HostCall` and `ResumeTranscript`; a host call and a transcript give the same answers
+  as before.
+
 - A run the gateway refuses at its open after the server accepted its registration or
   attach now ends at the server too: the gateway writes a `dev.qory.run.refused` in the
   run's record and posts it, with the code and names of its answer on the link,

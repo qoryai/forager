@@ -6489,6 +6489,12 @@ gateway's. No header of the caller's crosses: not `Authorization`,
 The gateway reads a POST's body whole first, since Ed25519 signs the whole message, and
 sends a POST once: it sends none again after a failure.
 
+**While Qory Apiary restarts.** A proxy in front of Qory Apiary may return an unsigned
+`502`, `503` or `504` while Qory Apiary restarts. The gateway sends a GET again a second
+after such an answer, within the request's 60 seconds, a file's GET included, and passes
+the first answer that verifies. A GET still without a verified answer, and a POST, get
+`503` `unavailable`.
+
 **What the caller gets.** An answer that verifies under the gateway's pin passes with its
 status, its body, and only these headers: `Content-Type`, `Content-Length`,
 `Content-Disposition`, `X-Content-Type-Options`, `Content-Security-Policy` and
@@ -6503,9 +6509,9 @@ with the fix.
 | `404` | `not_found` | the request is outside the five, `GET /resume/transcript` among them, which the session reads over the gateway's link (The transcript of a paused run, below), and `POST /next-session`, `POST /pushed-commits`, `GET /findings` and `POST /findings`, the link's host calls |
 | `413` | `payload_too_large` | a POST's body is over its limit; nothing is sent |
 | `429` | `rate_limited` | a limit below, or a body or answer over 1 MiB while the gateway's 512 MiB are full; with `Retry-After: 1` |
-| `502` | `answer_unverified` | the answer fails verification under the pin, an unsigned `401` among them; its body does not reach the caller |
+| `502` | `answer_unverified` | the answer fails verification under the pin, an unsigned `401` among them, but not an unsigned `502`, `503` or `504`; its body does not reach the caller |
 | `502` | `answer_too_large` | the answer is over the bound the gateway reads, 16 MiB for a `200` other than a file and 64 KiB for any status other than `200` and `401`; a `401` over 64 KiB is `answer_unverified`. The gateway verifies nothing, and the body does not reach the caller |
-| `503` | `unavailable` | the gateway did not reach Qory Apiary, the caller cut a POST's body, or the request ran out of time |
+| `503` | `unavailable` | the gateway did not reach Qory Apiary, the answer was an unsigned `502`, `503` or `504` (While Qory Apiary restarts, above), the caller cut a POST's body, or the request ran out of time |
 
 **A file.** A `200` of `GET /artifacts/<version_id>/files/<filename>` streams, chunked, with
 no `Content-Length`. Qory Apiary signs the digest of the file's bytes, so the gateway
