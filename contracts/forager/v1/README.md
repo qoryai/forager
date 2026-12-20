@@ -2131,7 +2131,8 @@ when the run has an authority, a variable that points at the CA bundle is set to
 bundle's path, even one of `model.keys`. Without a wall these are the names the caller
 gives in `OpenSpec.CAEnv`, or `wall.DefaultCAEnv` when it is nil; `qory` is to set it
 from `wall.ca_env`. Behind a wall they are the names in `CAEnv` of `wall.Docker`, or
-`wall.DefaultCAEnv` when it is nil, each set to `/qory/ca-bundle.pem`. No check compares
+`wall.DefaultCAEnv` when it is nil, then the variables of its `CATrust` (§The wall, The
+run's authority in the image's trust stores), each set to `/qory/ca-bundle.pem`. No check compares
 these names with `model.keys`, and a walled run does not unset them. Claude Code also
 applies the `env` object of a settings file. The session copies the `env` of the
 `--settings` file into the run's `settings.json` without these names: in every run the
@@ -2392,7 +2393,7 @@ The runtime's, produced by a descriptor from what the runtime reports:
 | `dev.qory.runtime.text` | the runtime printed a text or thinking block, of the main conversation or of a subagent, on its standard output | `session_id`, `text`, `kind`, `role`, `agent_id`, `agent_type`, `message_id`, `truncated` |
 | `dev.qory.runtime.notification` | the runtime notified its user: waiting for a permission, idle | `session_id`, `kind`, `message`, `title` |
 | `dev.qory.runtime.ended` | the runtime closed its session | `session_id`, `reason` |
-| `dev.qory.runtime.result` | a non-interactive session printed its result, or a launch of Codex ended | `session_id`, `outcome`, `is_error`, `turns`, `duration_ms`, `cost_usd`, `result`, `usage` |
+| `dev.qory.runtime.result` | a non-interactive session printed its result, or a launch of a runtime with `result: exit`, such as Codex, ended | `session_id`, `outcome`, `is_error`, `turns`, `duration_ms`, `cost_usd`, `result`, `usage` |
 
 **Work in the background.** A runtime that starts a command or a subagent in the
 background reports it where it reports everything else: the start is a tool call,
@@ -2448,12 +2449,14 @@ total too. The line's `usage` counts neither the subagents nor the lines before,
 `turns` counts the turns since the line before. A line with no `modelUsage` gives no
 `usage`.
 
-**Codex's result.** Codex 0.167.2 prints no result line, so the session writes one
-`dev.qory.runtime.result` at the end of each launch of Codex, right before
-`dev.qory.session.exited`, with `session_id`, the launch's thread id from its
-`dev.qory.runtime.started`, and no `line`, `turns`, `duration_ms`, `cost_usd` or
+**Codex's result.** A runtime whose descriptor has `result: exit` prints no result
+line, so the session writes one `dev.qory.runtime.result` at the end of each launch,
+right before `dev.qory.session.exited`, with `session_id`, the launch's session id from
+its `dev.qory.runtime.started`, and no `line`, `turns`, `duration_ms`, `cost_usd` or
 `result`. A launch with no `dev.qory.runtime.started` gets none, and a run closed from
-outside gets none.
+outside gets none. The runtime's module in Forager reads `usage`; with no module that
+reads it, the result has no `usage`. Codex 0.167.2 is such a runtime, and the rest of
+this section is about Codex: its session id is the launch's thread id.
 
 | The launch | `outcome` | `is_error` |
 |---|---|---|
@@ -3079,16 +3082,27 @@ prefix, whose missing parents the engine makes owned by root. The session reads 
 in the directory, the part of `resume.path` below `resume.prefix`, such as
 `<slug>/<session id>.jsonl` for Claude Code, with `<slug>` from the working directory
 inside, or the one file a pattern matches, and ignores `resume.path_from`. It takes the session id from the first hook input
-or `dev.qory.runtime.started` with `session_id`, and reads only under an id that is a
-UUID in lower case, such as `5d0c6a51-3b2e-4f7a-9c1d-8e6f4a2b0c37`. It opens the file
+with the member `resume.session_id_from`, `session_id` by default, or
+`dev.qory.runtime.started` with `session_id`, and reads only under an id of 1 to 128
+ASCII letters, digits, `-` or `_` that starts with a letter or digit,
+`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`, such as `5d0c6a51-3b2e-4f7a-9c1d-8e6f4a2b0c37` or
+`Thread_7Kx`: no `/`, `.`, `*`, NUL or newline. It opens the file
 with no symbolic link among its names and without waiting for a writer, and reads it
 only when it is a regular file with one link and at most 67108864 bytes (64 MiB). A
 session id of another shape, or any other file, sends nothing of it and writes one
-line: `Use a runtime whose session ids are UUIDs in lower case. A continuation of this
-run starts the runtime without a resume: the runtime's session id "<id>" is not a UUID
-in lower case, so the session reads no transcript`, with at most the id's first 64 bytes,
-quoted, or `<fix>. A continuation of this run starts the runtime without a resume: the
-session reads no transcript at <path>: <cause>`. A file that does not exist yet is read
+line: `Use a runtime whose session ids are 1 to 128 letters, digits, - or _, starting
+with a letter or digit. A continuation of this run starts the runtime without a resume:
+the runtime's session id "<id>" has another shape, so the session reads no transcript`,
+with at most the id's first 64 bytes, quoted, or `<fix>. A continuation of this run
+starts the runtime without a resume: the session reads no transcript at <path>:
+<cause>`. On a case-insensitive folder, such as macOS APFS by default, two ids that
+differ only in letter case map to one file. So the session also reads nothing under an id
+that equals, in all but case, another session id that a walled session of the run took,
+or the id of a file below `resume.prefix` that `resume.path` matches, and writes one
+line: `Use session ids that differ by more than letter case. Id "<id>" matches transcript
+"<path>" in all but case.`, with at most the path's first 256 bytes. It checks on every
+host, by listing the directories whose name has `{session_id}`, at most 10000 entries;
+a search that lists more, or fails, reads nothing too, with one line. A file that does not exist yet is read
 once it exists; one that still does not exist when the runtime exits writes `Check that
 the runtime writes its transcript at <path>. A continuation of this run starts the
 runtime without a resume: the file does not exist, so the session sent no transcript`.
@@ -3321,12 +3335,11 @@ which qory closed the run, the same `fault` as in integrations'
 
 - `module`: the module's name, such as `core`, 1 to 64 characters. Qory Apiary writes
   it only to its logs and diagnostics.
-- `from`: where the module comes from. `qory`: the Qory harness, from its git source or
-  from the base stack that the target's `qory.yaml` extends; the `core` module, and a
-  module that qory cannot place. `workspace`: a module that the checkout or the
-  workspace adds, such as the path module `./harness`, or a module from a git source
-  that the workspace sets. Qory Apiary uses it to tell a defect in Qory from a defect
-  in the workspace.
+- `from`: where the module comes from. `qory`: the module comes from
+  github.com/qoryai/harness, or for `core` and the modules of a base stack, the base
+  stack does; also a module name that qory's compose does not list. `workspace`: any
+  other module. Qory Apiary uses it to tell a defect in Qory from a defect in the
+  workspace.
 
 The close writes `fault` from `(*session.Run).CloseWithFault`, and refuses a fault the
 schema refuses. The gateway never writes it.
@@ -6599,7 +6612,10 @@ keeps `startup`. A hook input whose `resume.path_from` is the path of a file oth
 `<session id>.jsonl`, under any slug, writes one line, `Check that the runtime resumes
 from <path>. The session reads the restored transcript there, and <path_from> of the
 hook input is "<path>"`, and the session goes on reading the restored file. A
-`resume.session_id` that is not a UUID in lower case, or a `resume.path` other than
+`resume.session_id` that is not 1 to 128 letters, digits, `-` or `_` starting with a
+letter or digit, or that equals in all but case another session id of the run or the
+id of a file below `resume.prefix`, with the fix `Use session ids that differ by more
+than letter case`, or a `resume.path` other than
 `resume.prefix`, a slug, `/`, `resume.session_id` and `.jsonl`, is a failed resume, and
 so is a walled session whose transcript directory the wall does not bind, or whose
 absolute `resume.prefix` lies inside a read-only mount (§The events, A session's
@@ -6637,8 +6653,8 @@ start. `state` is one of three:
 
 In a run with `resume`, a session after the one that tried writes no
 `dev.qory.session.resume`. For example, `{"session": 1, "state": "not_restored", "fix":
-"Check resume.session_id in the run configuration", "cause": "its session id S-1 is not
-a UUID in lower case"}`.
+"Check resume.session_id in the run configuration", "cause": "its session id s.1 is not
+1 to 128 letters, digits, - or _, starting with a letter or digit"}`.
 
 `resume.runs`, optional, lists the paused runs this run continues, oldest first, through
 each run's continuation: a run that ended `paused` queued a continuation, which may end
@@ -6966,7 +6982,23 @@ descriptor selects an installer and never contains one, so a program that takes 
 another way needs an installer in Forager before a descriptor can select it.
 `claude-settings` adds a group per event under `hooks` in the JSON settings the launch
 passes with its first `--settings`, leaving the groups already there; a launch that
-passes `--settings` more than once is handled as §Sequence step 6 says. The forwarder
+passes `--settings` more than once is handled as §Sequence step 6 says.
+`settings-file` needs no installer in a runtime's module: it adds a hook per event to the
+runtime's JSON hook file below its home, as four more members of `hooks` say. `file`
+is `{home: <path>}`, `~/` or `${<resume.home_var>}/` and a path with no `.` or `..`
+name, such as `~/.agent/hooks.json`. `format` is `json`. `at` is the dotted path of one
+event's list of hooks, with `{event}` as one name, such as `hooks.{event}`; an object on
+the way that is missing or no object becomes `{}`, and a list that is missing or no
+list becomes `[]`. `entry` is the hook added to each listed event's list, an object in
+which the string `{command}` becomes the forwarder's command line and the string
+`{timeout}` the number 5; it must hold `{command}`. Behind a wall the session reads the
+image's file at that place, keeps every member of it, adds the entries, writes the
+result in the session's directory, and the wall binds it read-only at the place
+(docs/wall.md, A runtime's hook file below its home). An image's file that is no JSON
+object fails the launch. Without a wall the session changes no file and writes one
+line on its standard error: "Run <runtime> behind a wall to record its hook events."
+Only `settings-file` takes `file`,
+`format`, `at` and `entry`, and it needs all four. The forwarder
 writes the JSON it reads on its standard input to the local socket, as one record. A
 forwarder exits 0 and prints nothing, which every hook interface reads as no decision,
 so an installed hook observes and never changes what the runtime does.
@@ -7142,7 +7174,9 @@ refuses a descriptor whose keys break one of these rules when it reads it:
 `overrides`, optional, lists 1 to 64 distinct variables that would override the model id
 or effort value a composer writes. Behind a wall the session treats each as a name of
 `denies`, and also leaves out the harness's computed value of it (§Variables); without a
-wall `overrides` changes nothing. Every object of the section is closed. The session
+wall `overrides` changes nothing. The Codex descriptor has no `overrides`: Codex 0.167.2
+reads no variable for its model id or effort value, only `--model`, `--config`,
+`--profile` and its `config.toml` files. Every object of the section is closed. The session
 uses `keys`, `overrides` and `endpoint` of the section, and the gateway uses none of it.
 In a run with a default model provider credential, the session sets the endpoint's
 variable to the default model provider credential's endpoint. Without one, behind a
@@ -7289,10 +7323,78 @@ runtime only from the folder it was installed in`. Absent or `false`, a session 
 runtime may pass no folder and starts the command as the caller names it, such as from
 the run's image. `runtimes.json` lists it for every runtime.
 
+**Install**, optional: `install`, where an installer gets the runtime's program. No
+Forager code installs a runtime; a composer and a registry read it from
+`runtimes.json`.
+
+- `source` is `kind`, the publisher, `npm` today, `package`, the runtime's package, and
+  `dist_tag`, the dist-tag of that package that points to the newest version.
+- `platforms` lists 1 to 16 builds, each `os` and `arch` once, as an OCI platform names
+  them, with `package`, the package that has the build, and optional `suffix`, what
+  follows the runtime's version in the version of `package` that has the build. The
+  order is kept as written: it sets the order of an image index's manifests, and so its
+  digest.
+- `layout` is where the program is in a build's tarball: `program`, its path in the
+  tarball, or in the folder when `folder` is set; `folder`, optional, by platform as
+  `<os>/<arch>`, the folder of the tarball an installer extracts whole, ending in `/`,
+  one for each platform; and `files`, optional with `folder`, the other files that the
+  folder must contain. Each path is relative, and no name in it starts with `.`.
+
+The Claude Code descriptor has `@anthropic-ai/claude-code` with dist-tag `latest`, the
+builds `@anthropic-ai/claude-code-linux-x64` for `linux/amd64` and
+`@anthropic-ai/claude-code-linux-arm64` for `linux/arm64`, and the program
+`package/claude`. The Codex descriptor has `@openai/codex` with dist-tag `latest`, the
+builds `@openai/codex` with suffix `-linux-x64` for `linux/amd64` and `-linux-arm64` for
+`linux/arm64`, the folders `package/vendor/x86_64-unknown-linux-musl/` and
+`package/vendor/aarch64-unknown-linux-musl/`, the program `bin/codex`, and the files
+`codex-resources/bwrap`, `codex-path/rg` and `bin/codex-code-mode-host`. Both list the
+platforms in the order of the registry's runtime bridge.
+
+**System config, protected folders and variable prefixes**, each optional, each 1 to 16
+entries, each once. No Forager code reads them; a composer reads them from
+`runtimes.json`, and from the runtime's `SystemConfigPaths`, `ProtectedFolders` and
+`EnvPrefixes` in Go.
+
+- `system_config` lists the absolute paths of the folders the runtime reads system-wide
+  settings from, which apply over a user's settings: `/etc/claude-code` for Claude Code,
+  `/etc/codex` for Codex.
+- `protected_folders` lists the names of the folders in a project that hold the
+  runtime's settings for that project: `.claude` for Claude Code, `.codex` for Codex.
+- `env_prefixes` lists the first characters of the variables the runtime reads its
+  settings from, each a variable name: `CLAUDE_` and `ANTHROPIC_` for Claude Code,
+  `CODEX_` for Codex.
+
+**Limits**, optional: `limits`, the runtime's limits on the agent's shell calls, for a
+harness to plan its commands by, with at least one member. No Forager code applies
+them.
+
+- `shell_call_max_ms`, an integer of at least 1, is the most milliseconds one shell call
+  runs before the runtime stops it. A runtime with no such cap leaves it out.
+- `shell_call_setting`, optional with `shell_call_max_ms`, is the setting that raises
+  the cap, which a composer sets to `shell_call_max_ms`.
+- `background_calls`, a boolean, is `true` when the runtime can run a shell call in the
+  background, one that goes on running after the call returns. It is what the runtime
+  can do: a harness may still turn it off in its settings, such as with
+  `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS` for Claude Code.
+
+The Claude Code descriptor has `shell_call_max_ms` 3600000, one hour, under
+`BASH_MAX_TIMEOUT_MS`, and `background_calls` `true`, for the Bash tool's
+`run_in_background`. The Codex descriptor has `background_calls` `true` alone: Codex
+0.167.2 has no cap on a shell call, and its `exec_command` keeps a command running after
+the call returns.
+
+**Result**, optional: `result: exit` for a runtime that prints no result line, such as
+Codex. The session writes the `dev.qory.runtime.result` of each launch at its end, with
+the outcome from the session's end and the usage that the runtime's module reads (§The
+events, Codex's result). Absent, the session writes no result: the runtime's rules map
+its result line, if it prints one.
+
 **Resume**, optional: where the runtime writes the transcript of its session, and how
 the session starts the runtime again from it. `path_from`, optional, is the member of a
 hook's input that contains the transcript's path, `transcript_path` for Claude Code;
-absent, the session takes the path from `path` alone. `path` is the path while no hook
+absent, the session takes the path from `path` alone. `session_id_from`, optional, is
+the member of a hook's input that contains the runtime's session id, `session_id` when
+absent. Each is a dotted path, such as `transcriptPath` or `sessionId`. `path` is the path while no hook
 input contains it, a template with `{session_id}` and `{cwd_slug}`:
 `~/.claude/projects/{cwd_slug}/{session_id}.jsonl`. A `*` in `path` matches any
 characters other than `/` inside one path name, for a runtime that puts a date in the
@@ -7310,7 +7412,8 @@ start with exactly `${<home_var>}/`; without it, they start with `~/` or `/`.
 for the rollouts of its child agents, `${CODEX_HOME}/sessions/*/*/*/rollout-*.jsonl`.
 A session with `SessionSpec.Inactivity` and no wall counts the growth of each file it
 matches as progress, beside the main transcript. With `{session_id}`, `{cwd_slug}`
-matches any slug, as after a resume. Without `{session_id}`, other sessions' files may
+matches any slug, as after a resume, and a session id that is not 1 to 128 letters,
+digits, `-` or `_` starting with a letter or digit matches no file. Without `{session_id}`, other sessions' files may
 match too: a file created before the runtime's start does not count, and one that
 another session creates after the start counts too. Behind a wall, every file of the
 session's transcript directory counts, at most 8 directories down, with or without
@@ -7447,7 +7550,9 @@ in name order: `version`, 1, and `runtimes`, each with its `name`, `title`, `res
 `denies`, `credential_files`, `fixed`, the descriptor's fixed variables by name,
 `egress_hosts`, the hosts the runtime needs to reach, `agent_variables`, the variables
 the runtime sets to mark the processes it starts as run by an agent, `install_required`,
-`true` or `false`, `declares` with `id`, `title`, `name`, `hosts`, `auth` (`scheme`, and
+`true` or `false`, `sources`, the descriptor's sources, `output` before `hooks`,
+`system_config`, `protected_folders` and `env_prefixes`, `install` and `limits` in the
+descriptor's shape, each of these two when the descriptor has it, `declares` with `id`, `title`, `name`, `hosts`, `auth` (`scheme`, and
 `header` for the `header` scheme, `username` for the `basic` scheme and `oauth` when it
 is set), `paths` when the declaration has some, `one_of` with `id`, `required` and `of`,
 and `model`, the descriptor's model section in the same shape, `keys` with each key's
@@ -7461,7 +7566,9 @@ transcript's path against, when it has one. A `prefix` that starts with
 `${<home_var>}/` stands for any absolute path with no `.` or `..` name in that place: the
 transcript's path is absolute, below the variable's value in the run that sent it. Every list is
 present, empty when the descriptor has none, and so is `fixed`, an empty object;
-`model`, `config` and `resume` are absent when the descriptor has none, and so are `agent`, `keys` and `overrides` in a `model` that has none of them. `runtimes` is
+`model`, `config`, `install`, `limits` and `resume` are absent when the descriptor has
+none, and so are `agent`, `keys` and `overrides` in a `model` that has none of them. A
+platform's `suffix` is `""` when it has none. `runtimes` is
 a list of objects that a reader finds by `name`. A reader ignores a member of a runtime
 that it does not define, unless the runtime's `must_understand` lists it (§Versions,
 Members a reader does not define). `go generate ./contracts`
@@ -7972,11 +8079,12 @@ up in its parent, so two binds of one root are allowed:
   through another bind, and its path on the machine is, contains and lies inside no
   other place's: `mount_mode_conflict` for the other mode, otherwise
   `mount_target_conflict`. So the agent cannot change a read-only file through a
-  writable directory of the machine. A walled Codex run's hooks file is such a mount,
-  read-only at `/etc/codex/hooks.json`, which Codex 0.167.2 reads as managed hooks
-  because of that path; the file has the owner it has on the machine, and in an image
-  with no `/etc/codex` the agent cannot change, rename or replace the file, add a file
-  beside it, or rename `/etc/codex` (docs/wall.md, Codex's hooks file).
+  writable directory of the machine. A walled Codex run's system settings folder is
+  such a mount, read-only at `/etc/codex` and holding `hooks.json` alone, which Codex
+  0.170.0 reads as managed hooks because of that path; the folder and its file have
+  the owner and mode they have on the machine, and the agent cannot change, rename or
+  replace the file, add a file beside it, or rename `/etc/codex` (docs/wall.md, Codex's
+  hooks file).
   Inside, places are nested by their places inside, when one of them has a target: a
   read-only place may lie one name inside a writable one, such as a read-only
   `/var/lib/agent-home/hooks.json` in a writable `/var/lib/agent-home`, or deeper when
@@ -8170,6 +8278,49 @@ The wall's uid and gid alone fill the line; the image's files decide only whethe
 is added and its name. The wall adds no line for a wall's user given by name or as a uid
 alone, for a file that is a symbolic link or lies in an `/etc` that is one, for a file
 over 16 MiB, or where a mount of the launch shows something at the file's place.
+
+**The run's authority in the image's trust stores.** Behind `docker`, a run with an
+authority also gets the run's certificate in the image's trust stores, so a program
+that reads its authorities from a fixed file, and from no variable, trusts the proxy.
+`trust-stores.json` lists the stores in order, each an object with `encoding` and either
+`path`, a file of the image, or `variable`, which the wall sets to `/qory/ca-bundle.pem`.
+It holds the four files `/etc/ssl/certs/ca-certificates.crt`,
+`/etc/pki/tls/certs/ca-bundle.crt`, `/etc/ssl/ca-bundle.pem` and `/etc/ssl/cert.pem`, and
+the six variables of `wall.DefaultCAEnv`. `CATrust` of `wall.Docker` adds a
+deployment's entries after them; `qory` is to set it from `wall.ca_trust`. `Prepare`
+refuses an entry of `CATrust` with:
+
+- an encoding the wall does not write; `pem` is the only one;
+- both a `path` and a `variable`, or neither;
+- a path that is not absolute and clean, lies in `/qory`, or holds a comma, a quote or
+  a line break;
+- a variable whose name is not letters, digits and `_`.
+
+Its error gives the fix first and counts the entries of `CATrust` from 1, such as
+`wall docker: give trust store 2 of CATrust a path or a variable, not both`.
+
+For each path, the wall follows the image's symbolic links to the file at their end,
+writes a copy of that file with the run's certificate after it, mode `0644`, in the
+run's private directory, and binds the copy read-only over the file. Two paths that lead
+to one file get one bind. The agent's container, the build join's among them, After's,
+the setup containers, the step container and the app container bind the copies; the app
+container binds none at or inside `/workspace`. The wall reads the headers and the files
+out of a container of the run's image that never starts. The wall leaves a store as the
+image has it, with no error, when:
+
+- the path leads to no regular file, or through more than 40 symbolic links;
+- the file lies in `/qory`, `/run/qory`, `/proc`, `/sys` or `/dev`, or is
+  `/etc/passwd`, `/etc/group`, `/etc/hosts`, `/etc/resolv.conf` or `/etc/hostname`;
+- the file's place holds a comma, a quote or a line break;
+- the file is over 16 MiB;
+- the wall's user cannot read the file;
+- the wall's user can write the file, or can rename a folder on the way to it;
+- a mount of the container is at the file, above it or below it.
+
+A program that reads the variables finds the run's certificate in
+`/qory/ca-bundle.pem` either way. `/qory/ca-bundle.pem` is the image's bundle, then the
+run's certificate, which is always its last PEM block. A container that an inner Docker
+daemon starts gets no copy.
 
 **Setup.** `(*session.Run).Setup` runs a walled run's setup commands in the setup
 container, a separate container of the run's image on the enclosure's internal network,
@@ -8569,7 +8720,7 @@ root, with `no-new-privileges`, an init and a Docker daemon of its own, as the a
 container of a session with `SessionSpec.Docker` does, but with no filter: the app reaches
 the daemon's socket, in the wall's user's group with mode 0660, directly. It is on the
 inside network alone, by the name `qory-app`, with the helper, the bundle and the copies
-of `/etc/passwd` and `/etc/group`, and no other place of the machine. Its environment is
+of `/etc/passwd`, `/etc/group` and the trust stores, and no other place of the machine. Its environment is
 the relay's proxy variables with no password, the bundle's variables, the run's
 placeholders and `AppSpec.Env`: values from `Run.SetupEnv`, not credentials, refused as
 `SetupSpec.Env` is. A start runs in this order:

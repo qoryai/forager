@@ -55,6 +55,11 @@ secrets:
 # the key model and its effort value in the key model_reasoning_effort. Codex 0.167.2
 # also reads minimal, persistent and any other text that is not empty there
 # (protocol/src/openai_models.rs:149-166); the agent's values are the run's.
+#
+# The model has no overrides: Codex 0.167.2 reads no variable for its model id or its
+# effort value. It reads them from --model, --config, --profile and config.toml files
+# alone; CODEX_HOME, which moves those files, is in denies, and /etc/codex is in
+# system_config.
 model:
   formats: [openai-responses]
   model: {flag: --model}
@@ -104,6 +109,36 @@ agent_variables:
   - CODEX_THREAD_ID
   # The version of Codex in the agent's shell commands.
   - CODEX_VERSION
+# npm publishes each platform's build of Codex as a version of @openai/codex itself,
+# such as 0.170.0-linux-x64 next to the launcher 0.170.0. The build is the folder
+# package/vendor/<target>/: its codex-package.json sets bin/codex as the program, and
+# the program runs the helpers listed in files. The platform order is the registry's
+# runtime bridge's, which sets the digest of its image index.
+install:
+  source: {kind: npm, package: "@openai/codex", dist_tag: latest}
+  platforms:
+    - {os: linux, arch: amd64, package: "@openai/codex", suffix: -linux-x64}
+    - {os: linux, arch: arm64, package: "@openai/codex", suffix: -linux-arm64}
+  layout:
+    folder:
+      linux/amd64: package/vendor/x86_64-unknown-linux-musl/
+      linux/arm64: package/vendor/aarch64-unknown-linux-musl/
+    program: bin/codex
+    files: [codex-resources/bwrap, codex-path/rg, bin/codex-code-mode-host]
+# Codex 0.167.2 reads /etc/codex/config.toml, managed_config.toml and requirements.toml
+# (config/src/loader/mod.rs:81, 736, layer_io.rs:22).
+system_config: [/etc/codex]
+# A project's settings for Codex are in .codex.
+protected_folders: [.codex]
+# Codex reads its settings from variables that start with CODEX_.
+env_prefixes: [CODEX_]
+# Codex 0.167.2 has no cap on a shell call: exec_command keeps a command running after
+# the call returns, and the agent reads its output later (unified_exec, on by default).
+limits:
+  background_calls: true
+# Codex 0.167.2 prints no result line, so the session writes the result of each launch
+# at its end. codex.Module reads its usage from the rollouts below resume.prefix.
+result: exit
 # Codex writes the transcript of its session, the rollout, below CODEX_HOME, which a
 # composer sets through the launch's fixed variables: sessions/<yyyy>/<mm>/<dd>/
 # rollout-<time>-<thread id>.jsonl. codex exec resume <thread id> looks up the rollout by

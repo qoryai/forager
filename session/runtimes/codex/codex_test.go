@@ -26,6 +26,20 @@ func TestCodexIsARuntime(t *testing.T) {
 	if r, ok := rt.(runtimes.InstallRequired); !ok || r.InstallRequired() {
 		t.Error("Codex requires an installed folder; want a session that starts it from the image")
 	}
+	if r, ok := rt.(runtimes.SystemConfigPaths); !ok || !reflect.DeepEqual(r.SystemConfigPaths(), []string{"/etc/codex"}) {
+		t.Error("Codex's system settings folders are not [/etc/codex]")
+	}
+	if r, ok := rt.(runtimes.ProtectedFolders); !ok || !reflect.DeepEqual(r.ProtectedFolders(), []string{".codex"}) {
+		t.Error("Codex's protected folders are not [.codex]")
+	}
+	if r, ok := rt.(runtimes.EnvPrefixes); !ok || !reflect.DeepEqual(r.EnvPrefixes(), []string{"CODEX_"}) {
+		t.Error("Codex's variable prefixes are not [CODEX_]")
+	}
+	if m, ok := rt.(runtimes.Model); !ok {
+		t.Error("Codex has no model section")
+	} else if p, _ := m.Model(); p.Overrides != nil {
+		t.Errorf("Codex's overrides are %v; want none: Codex 0.167.2 reads no variable for its model or effort", p.Overrides)
+	}
 	runtimetest.Conforms(t, rt)
 	runtimetest.Replays(t, rt, contracts.FS, "runtimes/codex/fixtures")
 }
@@ -36,6 +50,22 @@ func TestCodexIsARuntime(t *testing.T) {
 // model_reasoning_effort of its TOML file with the same values, the endpoint in the
 // provider's base_url, and OPENAI_API_KEY for an API key and for a subscription
 // login's token alike.
+// TestCodexWritesItsResultAtExit pins result: exit in Codex's descriptor, with the
+// usage of codex.Module's Results.
+func TestCodexWritesItsResultAtExit(t *testing.T) {
+	rt, err := codex.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, ok := rt.(runtimes.WritesResult)
+	if !ok {
+		t.Fatal("Codex is no WritesResult")
+	}
+	if results, writes := w.WritesResult(); !writes || results == nil || results != codex.Module.Results {
+		t.Errorf("WritesResult = %v %v; want codex.Module.Results and true", results, writes)
+	}
+}
+
 func TestCodexReadsItsKeyFromOpenAIAPIKey(t *testing.T) {
 	rt, err := codex.New()
 	if err != nil {

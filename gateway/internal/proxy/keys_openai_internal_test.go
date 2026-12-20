@@ -17,6 +17,13 @@ import (
 // openai/codex source at 17a0e6f63f (from source, to confirm against the provider), and
 // the x-codex-* header names are measured.
 
+// maxLine is the most of a line of an anthropic-messages stream that the proxy reads,
+// and maxFailedData of an openai-responses stream, [modelkey.MaxEventData].
+var (
+	maxLine       = modelkey.MaxEventData(modelkey.FormatAnthropicMessages)
+	maxFailedData = modelkey.MaxEventData(modelkey.FormatOpenAIResponses)
+)
+
 // responsesPath is the stream path of the openai-responses group of these tests.
 const responsesPath = "/v1/responses"
 
@@ -128,6 +135,7 @@ func TestAnOpenAIRefusalReachesTheSessionAndHoldsTheRest(t *testing.T) {
 // keeps no copy, since it never sends the request again.
 func TestAnOpenAIRequestHasNoCopy(t *testing.T) {
 	g := modelkey.New([]modelkey.Key{{Name: "model", PauseFor: time.Hour}, {Name: "model-2", PauseFor: time.Hour}}, "model", nil)
+	g.SetFormat(modelkey.FormatOpenAIResponses)
 	one := &Credential{Name: "model", Hosts: []string{keyHost}, Scheme: "bearer", Token: func() string { return fakeKeys["model"] }}
 	k := &keyGroup{g: g, format: modelkey.FormatOpenAIResponses, messages: responsesPath, log: func(string) {}}
 	r := httptest.NewRequest(http.MethodPost, "https://"+keyHost+responsesPath, strings.NewReader(`{"model":"m"}`))

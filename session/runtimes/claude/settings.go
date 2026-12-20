@@ -17,7 +17,7 @@ import (
 )
 
 // hookTimeout is the seconds a runtime gives the forwarder before cancelling it.
-const hookTimeout = 5
+const hookTimeout = runtimes.HookTimeout
 
 // SettingsInstaller is the name a descriptor gives [Settings].
 const SettingsInstaller = "claude-settings"
@@ -209,7 +209,7 @@ func settingsArgs(events []string, args []string, dir string, forwarder []string
 	if groups == nil {
 		groups = map[string]any{}
 	}
-	entry := map[string]any{"type": "command", "command": shellLine(forwarder), "timeout": hookTimeout}
+	entry := map[string]any{"type": "command", "command": runtimes.ShellLine(forwarder), "timeout": hookTimeout}
 	for _, ev := range events {
 		existing, _ := groups[ev].([]any)
 		groups[ev] = append(existing, map[string]any{"hooks": []any{entry}})
@@ -290,24 +290,6 @@ func readSettings(path string, readable func(string) (string, error)) ([]byte, f
 	}
 	b, err := hostfile.Read(abs, maxSettings, judged)
 	return b, judged.Mode().Perm(), accesskey.ShownError(err)
-}
-
-// shellLine quotes a command for a shell, since a command hook runs under sh -c.
-func shellLine(words []string) string {
-	quoted := make([]string, len(words))
-	for i, w := range words {
-		quoted[i] = shellQuote(w)
-	}
-	return strings.Join(quoted, " ")
-}
-
-func shellQuote(w string) string {
-	if w != "" && strings.IndexFunc(w, func(r rune) bool {
-		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("-_./=:@%+,", r))
-	}) < 0 {
-		return w
-	}
-	return "'" + strings.ReplaceAll(w, "'", `'\''`) + "'"
 }
 
 // names are the names of NAME=value entries.

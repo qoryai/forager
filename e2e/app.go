@@ -138,12 +138,6 @@ func appContainer(t *testing.T, o Options) {
 			r.Close(ctx, session.Outcome{State: event.StateFailed, ExitCode: -1})
 		}
 	}()
-	var before []string
-	if o.Leftovers != nil {
-		if before, err = o.Leftovers(runID); err != nil {
-			t.Fatal(err)
-		}
-	}
 	image, later := o.Registry.Push+"/"+o.Registry.Base, o.Registry.Open+"/"+o.Registry.Base
 	start := func(t *testing.T, spec session.AppSpec) (*session.AppResult, *session.AppError) {
 		t.Helper()
@@ -168,6 +162,13 @@ func appContainer(t *testing.T, o Options) {
 			t.Errorf("the start: %+v", e)
 		}
 	})
+	// Taken after a start: the first start makes the run's image container and volume, kept until Close.
+	var before []string
+	if o.Leftovers != nil {
+		if before, err = o.Leftovers(runID); err != nil {
+			t.Fatal(err)
+		}
+	}
 	t.Run("an app that listens on loopback alone does not start", func(t *testing.T) {
 		_, e := start(t, session.AppSpec{Command: []string{o.Probe, modeService}, Port: 8080, Timeout: 20 * time.Second,
 			Env: []string{serviceAddrVar + "=127.0.0.1:" + setupServicePort}})

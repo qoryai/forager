@@ -135,6 +135,49 @@
         "CLAUDE_CODE_ENTRYPOINT"
       ],
       "install_required": true,
+      "sources": [
+        "output",
+        "hooks"
+      ],
+      "install": {
+        "source": {
+          "kind": "npm",
+          "package": "@anthropic-ai/claude-code",
+          "dist_tag": "latest"
+        },
+        "platforms": [
+          {
+            "os": "linux",
+            "arch": "amd64",
+            "package": "@anthropic-ai/claude-code-linux-x64",
+            "suffix": ""
+          },
+          {
+            "os": "linux",
+            "arch": "arm64",
+            "package": "@anthropic-ai/claude-code-linux-arm64",
+            "suffix": ""
+          }
+        ],
+        "layout": {
+          "program": "package/claude"
+        }
+      },
+      "system_config": [
+        "/etc/claude-code"
+      ],
+      "protected_folders": [
+        ".claude"
+      ],
+      "env_prefixes": [
+        "CLAUDE_",
+        "ANTHROPIC_"
+      ],
+      "limits": {
+        "shell_call_max_ms": 3600000,
+        "shell_call_setting": "BASH_MAX_TIMEOUT_MS",
+        "background_calls": true
+      },
       "resume": {
         "prefix": "~/.claude/projects/",
         "path": "~/.claude/projects/{cwd_slug}/{session_id}.jsonl"
@@ -255,6 +298,54 @@
         "CODEX_VERSION"
       ],
       "install_required": false,
+      "sources": [
+        "output"
+      ],
+      "install": {
+        "source": {
+          "kind": "npm",
+          "package": "@openai/codex",
+          "dist_tag": "latest"
+        },
+        "platforms": [
+          {
+            "os": "linux",
+            "arch": "amd64",
+            "package": "@openai/codex",
+            "suffix": "-linux-x64"
+          },
+          {
+            "os": "linux",
+            "arch": "arm64",
+            "package": "@openai/codex",
+            "suffix": "-linux-arm64"
+          }
+        ],
+        "layout": {
+          "program": "bin/codex",
+          "folder": {
+            "linux/amd64": "package/vendor/x86_64-unknown-linux-musl/",
+            "linux/arm64": "package/vendor/aarch64-unknown-linux-musl/"
+          },
+          "files": [
+            "codex-resources/bwrap",
+            "codex-path/rg",
+            "bin/codex-code-mode-host"
+          ]
+        }
+      },
+      "system_config": [
+        "/etc/codex"
+      ],
+      "protected_folders": [
+        ".codex"
+      ],
+      "env_prefixes": [
+        "CODEX_"
+      ],
+      "limits": {
+        "background_calls": true
+      },
       "resume": {
         "prefix": "${CODEX_HOME}/sessions/",
         "path": "${CODEX_HOME}/sessions/*/*/*/rollout-*-{session_id}.jsonl"

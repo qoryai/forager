@@ -11,7 +11,42 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/qoryai/forager/session/runtimes"
 	"github.com/qoryai/forager/session/runtimes/codex"
+)
+
+// codexBaseline is the session's baseline of a launch of Codex, by codex.Module.
+func (t *transcript) codexBaseline() { t.baseline(codex.Module.Results) }
+
+// codexUsage is the session's usage of a launch of Codex whose thread is id, by
+// codex.Module.
+func (t *transcript) codexUsage(id string) map[string]any {
+	return t.usage(codex.Module.Results, id)
+}
+
+// The fixes of the lines of codex.Module, and its caps, as
+// runtimes/codex/results.go has them: the tests below pin each line's fix byte for
+// byte.
+const (
+	fixRolloutEntries   = "Keep at most 10000 entries in the folders of Codex's rollouts"
+	fixRolloutFolders   = "Check the folders of Codex's rollouts"
+	fixRolloutCount     = "Keep at most 256 rollouts of the launch's thread and its child agents"
+	fixRolloutBytes     = "Keep the rollouts of the launch's thread and its child agents at most 256 MiB together"
+	fixRolloutLinked    = "Keep each rollout of the launch a regular file, with no symbolic link on its path"
+	fixRolloutHardLinks = "Remove the other hard links to each rollout of the launch"
+	fixRolloutSize      = "Keep each rollout of the launch at most 64 MiB"
+	fixRolloutRead      = "Check the rollouts of the launch"
+	fixThreadOne        = "Keep one rollout of the launch's thread"
+	fixThreadShape      = "Check the rollout of the launch's thread"
+	fixThreadMissing    = "Check that Codex writes the rollout of the launch's thread"
+	fixRolloutDepth     = "Keep child agents at most 16 levels below the launch's thread"
+	fixRolloutCounts    = "Check the token counts in the rollouts of the launch"
+	fixRolloutMeta      = "Check the first line of each rollout that changed during the launch"
+	fixRolloutSwapped   = "Leave the rollouts of the launch in place once Codex exits"
+	fixRolloutBaseline  = "Check the permissions of Codex's rollouts and of their folders"
+
+	maxRollouts    = 256
+	maxRolloutHead = 64 << 10
 )
 
 // The fixture of Codex 0.167.2's rollouts: launch 1's thread and its child, and
@@ -213,7 +248,7 @@ func TestCodexUsageCases(t *testing.T) {
 				t.Errorf("no thread: usage %v, lines %q", got, s.lines)
 			}
 			if walled {
-				if got := tr.codexUsage("Not-A-UUID"); got != nil || len(s.lines) != 0 {
+				if got := tr.codexUsage("not.a-thread"); got != nil || len(s.lines) != 0 {
 					t.Errorf("an id of another shape: usage %v, lines %q", got, s.lines)
 				}
 			}
@@ -441,31 +476,6 @@ func TestCodexUsageClampsACountBelowZero(t *testing.T) {
 	checkLines(t, s, "No action needed")
 }
 
-// TestCodexUsageLinesStartWithTheFix pins each line of a launch whose result has no
-// usage: the fix and a period on the first line, at most 100 characters, the cause on
-// the second, and the numbers of the fixes those of the caps.
-func TestCodexUsageLinesStartWithTheFix(t *testing.T) {
-	fixes := []string{fixRolloutEntries, fixRolloutFolders, fixRolloutCount, fixRolloutBytes, fixRolloutLinked, fixRolloutHardLinks,
-		fixRolloutSize, fixRolloutRead, fixThreadOne, fixThreadShape, fixThreadMissing, fixRolloutDepth, fixRolloutCounts, fixRolloutMeta, fixNoTranscript}
-	for _, fix := range fixes {
-		l := noUsage(fix, "a cause")
-		first, second, ok := strings.Cut(l, "\n")
-		if !ok || len(first) > 100 || first != fix+"." || strings.Contains(second, "\n") {
-			t.Errorf("line %q; want the fix on the first line, at most 100 characters, and the cause on the second", l)
-		}
-	}
-	for _, l := range []string{clampedUsage, noTranscriptUsage} {
-		if first, _, _ := strings.Cut(l, "\n"); len(first) > 100 || strings.Count(l, "\n") != 1 {
-			t.Errorf("line %q; want two lines, the first at most 100 characters", l)
-		}
-	}
-	for fix, n := range map[string]int{fixRolloutEntries: maxFindEntries, fixRolloutCount: maxRollouts, fixRolloutBytes: maxRolloutBytes >> 20, fixRolloutSize: maxTranscript >> 20, fixRolloutDepth: codex.MaxDepth} {
-		if !strings.Contains(fix, fmt.Sprint(" ", n, " ")) {
-			t.Errorf("%q has no %d", fix, n)
-		}
-	}
-}
-
 // Ids of child agents of the tests below.
 const (
 	childA = "33333333-3333-4333-8333-333333333333"
@@ -509,7 +519,7 @@ func TestCodexUsageReadsALongSessionMeta(t *testing.T) {
 }
 
 // readCounts counts the opens of rollouts and the reads of their first bytes by
-// [rolloutHooks], by path below the prefix, with the bytes of each head read.
+// [fileHooks], by path below the prefix, with the bytes of each head read.
 type readCounts struct {
 	opens, heads map[string]int
 	headBytes    map[string][]int
@@ -519,7 +529,7 @@ type readCounts struct {
 // also gets each open with its number for that path, from 1.
 func countReads(tr *transcript, opened func(rel string, n int, f *os.File)) *readCounts {
 	c := &readCounts{opens: map[string]int{}, heads: map[string]int{}, headBytes: map[string][]int{}}
-	tr.hooks = &rolloutHooks{
+	tr.hooks = &fileHooks{
 		opened: func(rel string, f *os.File) {
 			c.opens[rel]++
 			if opened != nil {
@@ -951,7 +961,7 @@ func TestCodexUsageSkipsAFileRemovedAtItsBaseline(t *testing.T) {
 			appendTo(t, dir, rolloutAt(walledID), []byte(meta(walledID, "")+count(1)))
 			appendTo(t, dir, rolloutAt(childA), []byte(meta(childA, walledID)+count(10)))
 			removed := 0
-			tr.hooks = &rolloutHooks{beforeStat: func(rel string) {
+			tr.hooks = &fileHooks{beforeStat: func(rel string) {
 				if rel == rolloutAt(childA) {
 					if err := os.Remove(filepath.Join(dir, rel)); err != nil {
 						t.Error(err)
@@ -1045,39 +1055,48 @@ func TestCodexUsageFindsAnUnreadChildByEachSpawnRecord(t *testing.T) {
 	}
 }
 
-// TestCodexUsageLooksUpEachIDOnce pins the lookup of the files that the session could
-// not read by the ids of spawned threads, with 4000 such files and 40000 ids, each
-// twice. Only the last id matches a file, the last one listed, and the line is that
-// file's; without that id there is no line. Of two files with one id, the line is the
-// first one's, and an id that is a part of a file's id matches no file.
-func TestCodexUsageLooksUpEachIDOnce(t *testing.T) {
+// TestTheRolloutCapIsTheTranscriptCap pins the cap of the rollouts' size in
+// codex.Module's texts: it is the transcript's.
+func TestTheRolloutCapIsTheTranscriptCap(t *testing.T) {
+	if maxTranscript != runtimes.MaxFileSize {
+		t.Errorf("maxTranscript %d; runtimes.MaxFileSize %d", maxTranscript, runtimes.MaxFileSize)
+	}
+}
+
+// TestLaunchFilesByIDMatchesWholeIDs pins [launchFiles.ByID], the lookup of the files
+// that the session could not read by the ids of spawned threads, with 4000 such files
+// and 40000 ids. Only the last id matches a file, the last one listed; without that id
+// no file matches. Of two files with one id, both match, the first one first, and an
+// id that is a part of a file's id matches no file.
+func TestLaunchFilesByIDMatchesWholeIDs(t *testing.T) {
 	const files, ids = 4000, 40000
 	id := func(prefix string, n int) string { return fmt.Sprintf("%s%07x-87f8-7123-a174-ba291730eec1", prefix, n) }
 	tr, _, _ := codexUsageTranscript(t, false)
-	var unread []unreadRollout
+	f := launchFiles{tr}
+	var rels []string
 	for n := range files {
-		unread = append(unread, unreadRollout{rel: rolloutAt(id("f", n)), line: fmt.Sprint("line ", n)})
+		rels = append(rels, rolloutAt(id("f", n)))
 	}
-	var spawned []string
+	spawned := map[string]bool{}
 	for n := range ids - 1 {
-		spawned = append(spawned, id("s", n), id("s", n))
+		spawned[id("s", n)] = true
 	}
-	spawned = append(spawned, id("f", files-1))
-	if got, want := tr.unreadChild(unread, []codex.Rollout{{Spawned: spawned}}), fmt.Sprint("line ", files-1); got != want {
-		t.Errorf("the line %q; want %q", got, want)
+	if got := f.ByID(rels, spawned); len(got) != 0 {
+		t.Errorf("without the id of a file: %v; want none", got)
 	}
-	if got := tr.unreadChild(unread, []codex.Rollout{{Spawned: spawned[:len(spawned)-1]}}); got != "" {
-		t.Errorf("without the id of a file: the line %q; want none", got)
+	spawned[id("f", files-1)] = true
+	if got, want := f.ByID(rels, spawned), map[string][]int{id("f", files-1): {files - 1}}; !reflect.DeepEqual(got, want) {
+		t.Errorf("the files %v; want %v", got, want)
 	}
-	two := []unreadRollout{
-		{rel: "2026/11/18/rollout-2026-11-18T23-31-46-" + childA + ".jsonl", line: "first"},
-		{rel: "2026/11/19/rollout-2026-11-19T00-00-00-" + childA + ".jsonl", line: "second"},
+	two := []string{
+		"2026/11/18/rollout-2026-11-18T23-31-46-" + childA + ".jsonl",
+		"2026/11/19/rollout-2026-11-19T00-00-00-" + childA + ".jsonl",
 	}
-	if got := tr.unreadChild(two, []codex.Rollout{{Spawned: []string{childB, childA}}}); got != "first" {
-		t.Errorf("two files with one id: the line %q; want first", got)
+	if got, want := f.ByID(two, map[string]bool{childB: true, childA: true}), map[string][]int{childA: {0, 1}}; !reflect.DeepEqual(got, want) {
+		t.Errorf("two files with one id: %v; want %v", got, want)
 	}
-	if got := tr.unreadChild(two, []codex.Rollout{{Spawned: []string{childA[1:], childA[:len(childA)-1]}}}); got != "" {
-		t.Errorf("a part of an id: the line %q; want none", got)
+	if got := f.ByID(two, map[string]bool{childA[1:]: true, childA[:len(childA)-1]: true}); len(got) != 0 {
+		t.Errorf("a part of an id: %v; want none", got)
 	}
 }
 

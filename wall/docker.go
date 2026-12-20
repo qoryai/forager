@@ -112,6 +112,12 @@ type Docker struct {
 	// an authority of its own; nil means [DefaultCAEnv]. A program that reads another
 	// is served by naming it here.
 	CAEnv []string
+	// CATrust are the trust stores a deployment adds after those of
+	// contracts/forager/v1/trust-stores.json, [TrustStore]: for a run with an authority,
+	// the wall binds the run's certificate over each path's file in the image, when the
+	// file passes the wall's checks, and sets each variable to [BundlePath], after those
+	// of CAEnv. Prepare refuses an entry the wall cannot use.
+	CATrust []TrustStore
 	// User is the uid:gid each container of the run's runs as; empty means the uid:gid
 	// of this process, so the workspace's files keep their owner. Root is refused.
 	User string
@@ -190,12 +196,18 @@ func (d *Docker) Sets() []string {
 
 // SetsWithAuthority lists the variables of [Docker.Sets] the adapter sets only for a
 // run with an authority: the ones that point a program at the run's bundle, CAEnv, or
-// DefaultCAEnv when it is nil.
+// DefaultCAEnv when it is nil, then the variables of CATrust that are not among them.
 func (d *Docker) SetsWithAuthority() []string {
+	out := slices.Clone(DefaultCAEnv)
 	if d.CAEnv != nil {
-		return slices.Clone(d.CAEnv)
+		out = slices.Clone(d.CAEnv)
 	}
-	return slices.Clone(DefaultCAEnv)
+	for _, n := range storeVariables(d.CATrust) {
+		if !slices.Contains(out, n) {
+			out = append(out, n)
+		}
+	}
+	return out
 }
 
 // Files lists the adapter's own files on this machine: the directory of the docker
@@ -235,13 +247,15 @@ func (d *Docker) command() string {
 	return d.Command
 }
 
-// DefaultCAEnv are the variables the common programs read a bundle's path from:
-// OpenSSL and Go, git, Node, Python's requests, curl, the AWS CLI and botocore.
-var DefaultCAEnv = []string{"SSL_CERT_FILE", "GIT_SSL_CAINFO", "NODE_EXTRA_CA_CERTS", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "AWS_CA_BUNDLE"}
+// DefaultCAEnv are the variables the common programs read a bundle's path from, the
+// variables of contracts/forager/v1/trust-stores.json: OpenSSL and Go, git, Node,
+// Python's requests, curl, the AWS CLI and botocore.
+var DefaultCAEnv = storeVariables(shippedStores)
 
-// imageBundles are where an image keeps its authorities: Debian and Alpine, Red Hat,
-// OpenSUSE, and the OpenSSL default.
-var imageBundles = []string{"/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/ca-bundle.pem", "/etc/ssl/cert.pem"}
+// imageBundles are where an image keeps its authorities, the paths of
+// contracts/forager/v1/trust-stores.json: Debian and Alpine, Red Hat, OpenSUSE, and the
+// OpenSSL default.
+var imageBundles = storePaths(shippedStores)
 
 // BundleFiles are the files, in order, where a system keeps its authorities as PEM:
 // those the wall reads out of an image, which a machine without a wall keeps at the
@@ -322,6 +336,9 @@ func (d *Docker) checked(req Request) (system, string, error) {
 	}
 	if d.Helper == "" || len(d.RelayArgs) == 0 {
 		return nil, "", errors.New("wall docker: the helper binary and its relay arguments are required")
+	}
+	if err := checkStores(d.CATrust, "CATrust"); err != nil {
+		return nil, "", err
 	}
 	if err := sys.checkHelper(d.Helper); err != nil {
 		return nil, "", fmt.Errorf("wall docker: helper %s: %w", accesskey.ShownValue(d.Helper, false), accesskey.ShownError(err))
@@ -502,10 +519,12 @@ type dockerEnclosure struct {
 	created bool
 	// relayed is true once the relay listens. used is true once the run's first use of
 	// the enclosure ran, [dockerEnclosure.firstUse], and bundleMount is then the
-	// bundle's --mount, empty for a run without an authority.
+	// bundle's --mount, empty for a run without an authority, and stores the binds of
+	// the image's trust stores, [dockerEnclosure.storeBinds].
 	relayed     bool
 	used        bool
 	bundleMount string
+	stores      []storeBind
 	// setups are the setup containers started, by name ([Launch.Setup]), "" for the
 	// first: each one's working directory and the path of its environment file.
 	setups map[string]setupPlace
@@ -1369,7 +1388,9 @@ func (e *dockerEnclosure) RestartRelay(ctx context.Context, l Launch) error {
 // for an image by reference, the image held by its digest, which [Docker.Pull] fetched
 // before; when the relay starts from another image, the container of the run's image
 // that is never started, which the image's files are read out of; and with ca, the
-// bundle the enclosure trusts. It returns the bundle's mount, empty without ca.
+// bundle the enclosure trusts and the copies of the image's trust stores, which each
+// container that binds the bundle binds too, [dockerEnclosure.trustMounts]. It returns
+// the bundle's mount, empty without ca.
 func (e *dockerEnclosure) firstUse(ctx context.Context, ca []byte) (string, error) {
 	if e.used {
 		return e.bundleMount, nil
@@ -1398,6 +1419,9 @@ func (e *dockerEnclosure) firstUse(ctx context.Context, ca []byte) (string, erro
 			return "", err
 		}
 		e.bundleMount = b
+		if e.stores, err = e.storeBinds(ctx, ca); err != nil {
+			return "", err
+		}
 	}
 	e.used = true
 	return e.bundleMount, nil
@@ -1416,8 +1440,9 @@ func (e *dockerEnclosure) firstUse(ctx context.Context, ca []byte) (string, erro
 // transcript directory it creates the agent's container, makes the bind's parents in
 // it, [dockerEnclosure.copyDirs], and returns the docker start that attaches to it in
 // place of the docker run. Copies of the image's /etc/passwd and /etc/group with a line
-// for the wall's user are bound read-only, [dockerEnclosure.userMounts], and so is the
-// session's environment file at [SessionEnvPath], [dockerEnclosure.sessionEnv]. The
+// for the wall's user are bound read-only, [dockerEnclosure.userMounts], and so are the
+// session's environment file at [SessionEnvPath], [dockerEnclosure.sessionEnv], and,
+// with an authority, the copies of the image's trust stores, [dockerEnclosure.trustMounts]. The
 // session calls it once for each session. With l.Nest the agent's container starts
 // the run's Docker daemon (Request.Docker). Without it, under [sysboxRuntime], the
 // container starts through [Nest] with --no-daemon, which drops every capability and
@@ -1473,6 +1498,10 @@ func (e *dockerEnclosure) Wrap(ctx context.Context, l Launch) (Launch, error) {
 		return Launch{}, err
 	}
 	transcript, place, err := e.transcriptMount(ctx, l)
+	if err != nil {
+		return Launch{}, err
+	}
+	homeFiles, err := e.homeFileMounts(ctx, l, place)
 	if err != nil {
 		return Launch{}, err
 	}
@@ -1543,9 +1572,13 @@ func (e *dockerEnclosure) Wrap(ctx context.Context, l Launch) (Launch, error) {
 	if transcript != "" {
 		run = append(run, "--mount", transcript)
 	}
+	for _, m := range homeFiles.mounts {
+		run = append(run, "--mount", m)
+	}
 	for _, m := range users {
 		run = append(run, "--mount", m)
 	}
+	run = append(run, e.trustMounts(run)...)
 	run = append(run, e.neverPull()...)
 	command := e.withLines(lines, l.Command)
 	if l.Nest || helped {
@@ -1558,10 +1591,10 @@ func (e *dockerEnclosure) Wrap(ctx context.Context, l Launch) (Launch, error) {
 	if rm := []string{"rm", "--force", "--volumes", e.agent()}; !slices.ContainsFunc(e.made, func(c []string) bool { return slices.Equal(c, rm) }) {
 		e.made = append(e.made, rm)
 	}
-	if transcript != "" {
-		// The agent's container is created first, so the transcript bind's parents are
-		// made in it, owned by the agent's user, before the engine makes them owned by
-		// root at the start; the launch then starts it.
+	if transcript != "" || len(homeFiles.mk) > 0 {
+		// The agent's container is created first, so the parents of the transcript bind
+		// and of the home files' binds are made in it, owned by the agent's user, before
+		// the engine makes them owned by root at the start; the launch then starts it.
 		run[0] = "create"
 		create, cancel := context.WithTimeout(ctx, relayWait)
 		out, err := e.docker(create, run...)
@@ -1569,7 +1602,12 @@ func (e *dockerEnclosure) Wrap(ctx context.Context, l Launch) (Launch, error) {
 		if err != nil {
 			return Launch{}, e.unpulled(e.req.Image, out, err)
 		}
-		if err := e.copyDirs(ctx, place); err != nil {
+		if place != nil {
+			if err := e.copyDirs(ctx, place.mk, place.uid, place.gid); err != nil {
+				return Launch{}, err
+			}
+		}
+		if err := e.copyDirs(ctx, homeFiles.mk, homeFiles.uid, homeFiles.gid); err != nil {
 			return Launch{}, err
 		}
 		run = []string{"start", "--attach", "--interactive", e.agent()}
@@ -1602,7 +1640,7 @@ func (e *dockerEnclosure) Wrap(ctx context.Context, l Launch) (Launch, error) {
 // refuses a mount whose Target goes through a symbolic link in the image before anything
 // starts, [dockerEnclosure.targetLinks], as Wrap does. It starts the relay and runs the
 // run's first use of the enclosure when neither ran, and binds the copies of /etc/passwd
-// and /etc/group, as Wrap does.
+// and /etc/group and of the trust stores, as Wrap does.
 func (e *dockerEnclosure) WrapAfter(ctx context.Context, l Launch) (Launch, error) {
 	mounts, dir, err := e.mounts(l)
 	if err != nil {
@@ -1682,6 +1720,7 @@ func (e *dockerEnclosure) WrapAfter(ctx context.Context, l Launch) (Launch, erro
 		run = append(run, "--mount", m)
 	}
 	run = append(run, linesBind...)
+	run = append(run, e.trustMounts(run)...)
 	run = append(run, e.neverPull()...)
 	command := e.withLines(lines, l.Command)
 	if e.capsIgnored() {
@@ -1801,7 +1840,7 @@ func (e *dockerEnclosure) removeContainer(ctx context.Context, name string, gone
 // enclosure when no container of the run's image ran it, as Wrap does. It refuses a
 // mount whose Target goes through a symbolic link in the image before anything starts,
 // [dockerEnclosure.targetLinks], as Wrap does, and binds the copies of /etc/passwd and
-// /etc/group as Wrap does. l.Command, l.Args, l.Interactive and l.Socket are not read:
+// /etc/group and of the trust stores as Wrap does. l.Command, l.Args, l.Interactive and l.Socket are not read:
 // the setup container gets no hook socket.
 //
 // With l.Setup, a further setup's name, it starts that setup on the network
@@ -1917,6 +1956,7 @@ func (e *dockerEnclosure) StartSetup(ctx context.Context, l Launch) error {
 	// Hold reads no variable: the values with a line break are set for each command,
 	// in ExecSetup.
 	run = append(run, linesBind...)
+	run = append(run, e.trustMounts(run)...)
 	run = append(run, e.neverPull()...)
 	if e.capsIgnored() {
 		run = append(run, e.throughNest(false, "", HelperPath)...)
@@ -2040,7 +2080,7 @@ func (e *dockerEnclosure) RemoveSetup(ctx context.Context, name string) error {
 // Binds lists the adapter's own binds before an enclosure is prepared: the helper,
 // read-only, and, read-only, the pattern of the private directories that hold a run's
 // environment files, the copies of the image's /etc/passwd and /etc/group the enclosure
-// binds and, with a CA, the bundle it binds.
+// binds and, with a CA, the bundle and the copies of the trust stores it binds.
 func (d *Docker) Binds(Launch) ([]Bind, error) {
 	if d.Helper == "" {
 		return nil, errors.New("wall docker: the helper binary is required")
@@ -2055,7 +2095,8 @@ func (d *Docker) Binds(Launch) ([]Bind, error) {
 // socket's directory, writable, when the launch has a socket, the session's transcript
 // directory, writable, when the launch has one, and, read-only, the private directory
 // that contains the run's environment files, the copies of the image's /etc/passwd and
-// /etc/group and, with a CA, the bundle the enclosure binds, which it makes now.
+// /etc/group and, with a CA, the bundle and the copies of the trust stores the enclosure
+// binds, which it makes now.
 func (e *dockerEnclosure) Binds(l Launch) ([]Bind, error) {
 	out := []Bind{{Path: e.d.Helper, ReadOnly: true, Helper: true}}
 	if l.Socket != "" {
@@ -2071,7 +2112,8 @@ func (e *dockerEnclosure) Binds(l Launch) ([]Bind, error) {
 }
 
 // makeTemp makes the private directory that holds the run's environment files, the
-// copies of the image's /etc/passwd and /etc/group, and the bundle, once.
+// copies of the image's /etc/passwd and /etc/group, the bundle and the copies of the
+// trust stores, once.
 func (e *dockerEnclosure) makeTemp() error {
 	if e.temp != "" {
 		return nil
@@ -2689,14 +2731,25 @@ func (e *dockerEnclosure) agentIDs(ctx context.Context) (int, int, *Unbound, err
 		return 0, 0, &Unbound{Fix: fmt.Sprintf("Set the wall's user to uid %d, the session's, or leave it unset", session),
 			Cause: fmt.Sprintf("the agent runs as %s, and the session's transcript directory is mode 0700 and owned by uid %d", accesskey.ShownName(e.user, true), session)}, nil
 	}
+	gid, err := e.groupOf(ctx, u, g, hasGroup)
+	if err != nil {
+		return 0, 0, nil, err
+	}
+	return session, gid, nil, nil
+}
+
+// groupOf is the gid the agent runs as inside for the wall's user u, a uid, with the
+// group g when hasGroup: g by number or by name in the image's /etc/group, else u's
+// group in the image's /etc/passwd, else 0.
+func (e *dockerEnclosure) groupOf(ctx context.Context, u, g string, hasGroup bool) (int, error) {
 	if hasGroup {
 		if gid, err := strconv.Atoi(g); err == nil {
-			return session, gid, nil, nil
+			return gid, nil
 		}
 	}
 	container, err := e.filesContainer(ctx)
 	if err != nil {
-		return 0, 0, nil, err
+		return 0, err
 	}
 	file, name, field := "/etc/passwd", u, 3
 	if hasGroup {
@@ -2704,9 +2757,9 @@ func (e *dockerEnclosure) agentIDs(ctx context.Context) (int, int, *Unbound, err
 	}
 	b, over, err := e.copyOut(ctx, container, file)
 	if err != nil || over {
-		return session, 0, nil, nil
+		return 0, nil
 	}
-	return session, idField(b, name, hasGroup, field), nil, nil
+	return idField(b, name, hasGroup, field), nil
 }
 
 // idField is the number in field of the line of passwd, an /etc/passwd or /etc/group,
@@ -2735,6 +2788,11 @@ func (e *dockerEnclosure) imageHeader(ctx context.Context, p string) (*tar.Heade
 	if err != nil {
 		return nil, err
 	}
+	return e.headerIn(ctx, container, p)
+}
+
+// headerIn is [dockerEnclosure.imageHeader] read out of the container named.
+func (e *dockerEnclosure) headerIn(ctx context.Context, container, p string) (*tar.Header, error) {
 	ctx, cancel := context.WithTimeout(ctx, copyWait)
 	defer cancel()
 	argv := []string{e.command(), "cp", container + ":" + p, "-"}
@@ -2768,23 +2826,23 @@ func noSuchPath(out string) bool {
 	return strings.Contains(strings.ToLower(out), "could not find the file")
 }
 
-// copyDirs writes the directories p.mk into the agent's container, created and not
-// started, as directories of mode 0700 owned by p.uid and p.gid, the agent's user and
+// copyDirs writes the directories mk into the agent's container, created and not
+// started, as directories of mode 0700 owned by uid and gid, the agent's user and
 // group inside, with docker cp of a tar on standard input. It passes no --archive, so
 // the engine takes each owner from the tar's header: with --archive it takes the
 // container's user, root with nested Docker, where the agent runs as the wall's user.
 // Without the directories the engine makes them when it binds the transcript directory,
 // owned by root, and the runtime makes nothing beside the bind, such as Claude Code's
-// ~/.claude/session-env.
-func (e *dockerEnclosure) copyDirs(ctx context.Context, p *transcriptPlace) error {
-	if len(p.mk) == 0 {
+// ~/.claude/session-env. The directories of a [HomeFile]'s place are made the same way.
+func (e *dockerEnclosure) copyDirs(ctx context.Context, mk []string, uid, gid int) error {
+	if len(mk) == 0 {
 		return nil
 	}
 	var b bytes.Buffer
 	w := tar.NewWriter(&b)
 	now := time.Now()
-	for _, d := range p.mk {
-		h := &tar.Header{Name: strings.TrimPrefix(d, "/") + "/", Typeflag: tar.TypeDir, Mode: 0o700, Uid: p.uid, Gid: p.gid, ModTime: now}
+	for _, d := range mk {
+		h := &tar.Header{Name: strings.TrimPrefix(d, "/") + "/", Typeflag: tar.TypeDir, Mode: 0o700, Uid: uid, Gid: gid, ModTime: now}
 		if err := w.WriteHeader(h); err != nil {
 			return err
 		}
@@ -2796,7 +2854,7 @@ func (e *dockerEnclosure) copyDirs(ctx context.Context, p *transcriptPlace) erro
 	defer cancel()
 	argv := []string{e.command(), "cp", "-", e.agent() + ":/"}
 	if out, err := e.sys.input(ctx, argv, e.env, &b); err != nil {
-		return fmt.Errorf("wall docker: the directory %s beside the transcript bind: %w: %s", accesskey.ShownValue(p.mk[0], true), accesskey.ShownError(err), accesskey.ShownValue(string(bytes.TrimSpace(out)), false))
+		return fmt.Errorf("wall docker: the directory %s below the home: %w: %s", accesskey.ShownValue(mk[0], true), accesskey.ShownError(err), accesskey.ShownValue(string(bytes.TrimSpace(out)), false))
 	}
 	return nil
 }
@@ -3089,8 +3147,8 @@ func (e *dockerEnclosure) relayListens(ctx context.Context, relay string) error 
 const closeWait = 30 * time.Second
 
 // Close removes the containers and the networks, newest first, and the private
-// directory with the environment files, the copies of /etc/passwd and /etc/group, and
-// the bundle. A docker rm that fails with
+// directory with the environment files, the copies of /etc/passwd and /etc/group, the
+// bundle and the copies of the trust stores. A docker rm that fails with
 // [noSuchContainer]'s text is not an error, one whose removal is in progress waits for
 // its end, [dockerEnclosure.awaitRemoval], and a network rm that fails with
 // [goneAlready]'s text is not an error. Every other failure is: a docker rm that fails

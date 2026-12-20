@@ -375,3 +375,89 @@ func TestADescriptorSaysHowItResumesThroughTheOptionalInterface(t *testing.T) {
 		}
 	}
 }
+
+// TestADescriptorListsItsFoldersAndPrefixesThroughTheOptionalInterfaces pins
+// SystemConfigPaths, ProtectedFolders and EnvPrefixes: nil for a descriptor without
+// system_config, protected_folders and env_prefixes, the lists in the descriptor's order
+// for one with them, with or without parent, and a copy each time.
+func TestADescriptorListsItsFoldersAndPrefixesThroughTheOptionalInterfaces(t *testing.T) {
+	type lists struct{ system, protected, prefixes []string }
+	read := func(t *testing.T, doc string) lists {
+		t.Helper()
+		rt, err := runtimes.Described("other-agent.yaml", []byte(doc), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s, ok1 := rt.(runtimes.SystemConfigPaths)
+		p, ok2 := rt.(runtimes.ProtectedFolders)
+		e, ok3 := rt.(runtimes.EnvPrefixes)
+		if !ok1 || !ok2 || !ok3 {
+			t.Fatalf("a described runtime is SystemConfigPaths %v, ProtectedFolders %v, EnvPrefixes %v", ok1, ok2, ok3)
+		}
+		got := lists{s.SystemConfigPaths(), p.ProtectedFolders(), e.EnvPrefixes()}
+		if len(got.system) > 0 {
+			got.system[0], got.protected[0], got.prefixes[0] = "changed", "changed", "changed"
+			again := lists{s.SystemConfigPaths(), p.ProtectedFolders(), e.EnvPrefixes()}
+			if again.system[0] == "changed" || again.protected[0] == "changed" || again.prefixes[0] == "changed" {
+				t.Error("a change to a returned list reached the runtime")
+			}
+			return again
+		}
+		return got
+	}
+	if got := read(t, other); got.system != nil || got.protected != nil || got.prefixes != nil {
+		t.Errorf("a descriptor without the lists: %+v", got)
+	}
+	members := "system_config: [/etc/other-agent, /opt/other/etc]\nprotected_folders: [.other]\nenv_prefixes: [OTHER_, OTHER_AGENT_]\n"
+	want := lists{[]string{"/etc/other-agent", "/opt/other/etc"}, []string{".other"}, []string{"OTHER_", "OTHER_AGENT_"}}
+	for name, doc := range map[string]string{
+		"without parent": strings.Replace(other, "rules:\n", members+"rules:\n", 1),
+		"with parent":    strings.Replace(other, "rules:\n", members+"parent: {source: output, match: {kind: line}, agent_id: agent, tool_use_id: call}\nrules:\n", 1),
+	} {
+		if got := read(t, doc); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: %+v; want %+v", name, got, want)
+		}
+	}
+}
+
+// noResults is a [runtimes.Results] that reads nothing.
+type noResults struct{}
+
+func (noResults) Baseline(runtimes.Files) (runtimes.Baseline, string) { return nil, "" }
+
+func (noResults) Usage(runtimes.Files, runtimes.Baseline, string) (map[string]any, string) {
+	return nil, ""
+}
+
+// TestADescriptorWithResultExitWritesResult pins result: exit through the optional
+// interface: with it, WritesResult is true with the module's Results, also with none
+// and also with a parent; without it, false.
+func TestADescriptorWithResultExitWritesResult(t *testing.T) {
+	exit := strings.Replace(other, "rules:\n", "result: exit\nrules:\n", 1)
+	parented := strings.Replace(exit, "rules:\n", "parent: {source: output, match: {kind: line}, agent_id: agent, tool_use_id: call}\nrules:\n", 1)
+	for _, c := range []struct {
+		name, doc string
+		results   runtimes.Results
+		writes    bool
+	}{
+		{"result: exit", exit, noResults{}, true},
+		{"result: exit, no Results", exit, nil, true},
+		{"result: exit, a parent", parented, noResults{}, true},
+		{"no result", other, noResults{}, false},
+	} {
+		rt, err := runtimes.DescribedWith("other-agent.yaml", []byte(c.doc), runtimes.Module{Results: c.results})
+		if err != nil {
+			t.Fatal(err)
+		}
+		w, ok := rt.(runtimes.WritesResult)
+		if !ok {
+			t.Fatalf("%s: no WritesResult", c.name)
+		}
+		if got, writes := w.WritesResult(); writes != c.writes || got != c.results {
+			t.Errorf("%s: WritesResult = %v %v; want %v %v", c.name, got, writes, c.results, c.writes)
+		}
+	}
+	if _, err := runtimes.Described("other-agent.yaml", []byte(strings.Replace(other, "rules:\n", "result: line\nrules:\n", 1)), nil); err == nil {
+		t.Error("result: line passed the schema")
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"flag"
 	"fmt"
@@ -1438,6 +1439,53 @@ func TestDockerListsItsOwnBinds(t *testing.T) {
 		",dst=" + BundlePath + ",readonly"
 	if !slices.Contains(wrapped.Args, bundle) {
 		t.Errorf("the bundle is not bound from %s: %q", temp, wrapped.Args)
+	}
+}
+
+// TestTheBundleEndsWithTheRunsCertificate pins the order qory relies on: ca-bundle.pem
+// is the image's bundle, then the run's certificate as its last PEM block, whether or
+// not the image's bundle ends with a line break.
+func TestTheBundleEndsWithTheRunsCertificate(t *testing.T) {
+	image := []byte("image certificate 1")
+	ca := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: []byte("run certificate")})
+	imagePEM := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: image}))
+	for _, c := range []struct{ name, bundle string }{
+		{"with a line break", imagePEM},
+		{"without a line break", strings.TrimSuffix(imagePEM, "\n")},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			rec := &recorder{t: t, gateway: "172.30.0.1", uid: 1000,
+				files: map[string]string{"/etc/ssl/certs/ca-certificates.crt": c.bundle}}
+			d := &Docker{Helper: "/opt/qory/qory-linux", RelayArgs: []string{"relay"}, sys: rec}
+			e, err := d.Prepare(context.Background(), Request{RunID: runID, Image: "example.com/agent:1"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer e.Close(context.Background())
+			l := launch()
+			l.CA = ca
+			if _, err := e.Wrap(context.Background(), l); err != nil {
+				t.Fatal(err)
+			}
+			b, err := os.ReadFile(filepath.Join(e.(*dockerEnclosure).temp, "ca-bundle.pem"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.HasPrefix(b, []byte(c.bundle)) || !bytes.HasSuffix(b, ca) {
+				t.Fatalf("ca-bundle.pem is %q, want the image's %q and then the run's %q", b, c.bundle, ca)
+			}
+			var blocks [][]byte
+			for rest := b; ; {
+				var p *pem.Block
+				if p, rest = pem.Decode(rest); p == nil {
+					break
+				}
+				blocks = append(blocks, p.Bytes)
+			}
+			if want := [][]byte{image, []byte("run certificate")}; !slices.EqualFunc(blocks, want, bytes.Equal) {
+				t.Errorf("the PEM blocks of ca-bundle.pem are %q, want %q", blocks, want)
+			}
+		})
 	}
 }
 

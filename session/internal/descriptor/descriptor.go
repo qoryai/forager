@@ -26,13 +26,17 @@
 // settings to a runtime that reads them as TOML, its EgressHosts the hosts the runtime
 // needs to reach, its AgentVariables the variables the runtime sets to mark the
 // processes it starts as run by an agent, and its InstallRequired whether a session of
-// it needs the caller's installed folder. [Runtimes] renders the secrets, the model
-// section, the fixed variables, the egress hosts, the agent variables, install_required
-// and the resume's prefix and path, for every descriptor the contract ships, as
-// runtimes.json, the file a server vendors.
+// it needs the caller's installed folder. Its [Install], SystemConfig,
+// ProtectedFolders, EnvPrefixes and [Limits] are facts other programs read: where the
+// program is published, the runtime's system settings folders, its project folders,
+// its variable prefixes and its limits on shell calls. [Runtimes] renders the secrets,
+// the model section, the fixed variables, the egress hosts, the agent variables,
+// install_required, the sources, those facts and the resume's prefix and path, for
+// every descriptor the contract ships, as runtimes.json, the file a server vendors.
 package descriptor
 
 import (
+	"cmp"
 	"encoding/json"
 	jsonv2 "encoding/json/v2"
 	"errors"
@@ -84,6 +88,27 @@ type Descriptor struct {
 	// SessionSpec.RuntimeInstall. False starts it also as the caller names it, such as
 	// from the run's image.
 	InstallRequired bool `yaml:"install_required" json:"install_required,omitempty"`
+	// Install is where an installer gets the runtime's program, which [Runtimes] lists
+	// for a composer and a registry. No code of this module installs a runtime. Nil when
+	// the descriptor has none.
+	Install *Install `yaml:"install" json:"install,omitempty"`
+	// SystemConfig is the folders the runtime reads system-wide settings from, which
+	// [Runtimes] lists. Nil when the descriptor has none.
+	SystemConfig []string `yaml:"system_config" json:"system_config,omitempty"`
+	// ProtectedFolders is the names of the folders in a project that hold the
+	// runtime's settings for that project, which [Runtimes] lists. Nil when the
+	// descriptor has none.
+	ProtectedFolders []string `yaml:"protected_folders" json:"protected_folders,omitempty"`
+	// EnvPrefixes is the first characters of the variables the runtime reads its
+	// settings from, which [Runtimes] lists. Nil when the descriptor has none.
+	EnvPrefixes []string `yaml:"env_prefixes" json:"env_prefixes,omitempty"`
+	// Limits is the runtime's limits on the agent's shell calls, which [Runtimes]
+	// lists for a harness. No code of this module applies them. Nil when the
+	// descriptor has none.
+	Limits *Limits `yaml:"limits" json:"limits,omitempty"`
+	// Result is [ResultExit] for a runtime that prints no result line: the session
+	// writes the dev.qory.runtime.result of each launch at its end. Empty otherwise.
+	Result string `yaml:"result" json:"result,omitempty"`
 	// Resume is where the runtime writes the transcript of its session, and how the
 	// session starts the runtime again from it. Nil when the runtime has no resume.
 	Resume *Resume `yaml:"resume" json:"resume,omitempty"`
@@ -93,6 +118,85 @@ type Descriptor struct {
 	// descriptor has none.
 	Calls []Call `yaml:"calls" json:"calls,omitempty"`
 	Rules []Rule `yaml:"rules" json:"rules"`
+}
+
+// Install is where an installer gets a runtime's program: Source, its package; Platforms,
+// the package of each platform's build, in the descriptor's order; and Layout, where
+// the program is in that package.
+type Install struct {
+	Source    InstallSource `yaml:"source" json:"source"`
+	Platforms []Platform    `yaml:"platforms" json:"platforms"`
+	Layout    Layout        `yaml:"layout" json:"layout"`
+}
+
+// InstallSource is the publisher of a runtime, npm today, its package and the dist-tag
+// that points to its newest version.
+type InstallSource struct {
+	Kind    string `yaml:"kind" json:"kind"`
+	Package string `yaml:"package" json:"package"`
+	DistTag string `yaml:"dist_tag" json:"dist_tag"`
+}
+
+// Platform is one build of a runtime: its OS and architecture as an OCI platform names
+// them, the package that has the build, and Suffix, what follows the runtime's version
+// in the version of Package that has the build, empty when that version is the
+// runtime's.
+type Platform struct {
+	OS      string `yaml:"os" json:"os"`
+	Arch    string `yaml:"arch" json:"arch"`
+	Package string `yaml:"package" json:"package"`
+	Suffix  string `yaml:"suffix" json:"suffix"`
+}
+
+// Layout is where the program is in a platform's package: Program, its path in the
+// tarball, or in the folder when Folder is set; Folder, by platform as <os>/<arch>,
+// the folder of the tarball an installer extracts whole; and Files, the other files
+// that folder must contain.
+type Layout struct {
+	Program string            `yaml:"program" json:"program"`
+	Folder  map[string]string `yaml:"folder" json:"folder,omitempty"`
+	Files   []string          `yaml:"files" json:"files,omitempty"`
+}
+
+// Limits is a runtime's limits on the agent's shell calls: ShellCallMaxMS, the most
+// milliseconds one shell call runs, nil when the runtime has no such cap;
+// ShellCallSetting, the setting that raises the cap, empty when it has none; and
+// BackgroundCalls, whether the runtime can run a shell call in the background, which a
+// harness may still turn off, nil when the descriptor does not say.
+type Limits struct {
+	ShellCallMaxMS   *int64 `yaml:"shell_call_max_ms" json:"shell_call_max_ms,omitempty"`
+	ShellCallSetting string `yaml:"shell_call_setting" json:"shell_call_setting,omitempty"`
+	BackgroundCalls  *bool  `yaml:"background_calls" json:"background_calls,omitempty"`
+}
+
+// check returns an error for an install with a platform listed twice, or with a
+// folder whose platforms are not those of the list. The schema checks the rest.
+func (in *Install) check() error {
+	if in == nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	for _, p := range in.Platforms {
+		key := p.OS + "/" + p.Arch
+		if seen[key] {
+			return fmt.Errorf("install.platforms lists %s twice; list each platform once", key)
+		}
+		seen[key] = true
+	}
+	if in.Layout.Folder == nil {
+		return nil
+	}
+	for key := range seen {
+		if _, ok := in.Layout.Folder[key]; !ok {
+			return fmt.Errorf("install.layout.folder has no folder for %s; give one for each platform of install.platforms", key)
+		}
+	}
+	for key := range in.Layout.Folder {
+		if !seen[key] {
+			return fmt.Errorf("install.layout.folder has %s, which install.platforms does not list", key)
+		}
+	}
+	return nil
 }
 
 // Config is how the session passes settings to a runtime that reads them as TOML: Flag,
@@ -116,9 +220,13 @@ type Resume struct {
 	// HomeVar is the variable of the launch's environment that contains the runtime's
 	// home, such as CODEX_HOME; empty when Prefix and Path start with ~/ or /.
 	HomeVar string `yaml:"home_var" json:"home_var,omitempty"`
-	// PathFrom is the member of a hook's input that contains the transcript's path,
-	// such as transcript_path; empty when the session takes the path from Path alone.
+	// PathFrom is the dotted path of the member of a hook's input that contains the
+	// transcript's path, such as transcript_path; empty when the session takes the path
+	// from Path alone.
 	PathFrom string `yaml:"path_from" json:"path_from,omitempty"`
+	// SessionIDFrom is the dotted path of the member of a hook's input that contains
+	// the runtime's session id, such as sessionId; empty for session_id.
+	SessionIDFrom string `yaml:"session_id_from" json:"session_id_from,omitempty"`
 	// Path is the transcript's path while no hook input contains PathFrom: a template
 	// with {session_id} and {cwd_slug}, in which a * matches any characters other than
 	// / inside one path name. It starts with Prefix.
@@ -146,6 +254,10 @@ type Resume struct {
 // PlaceBeforeLast is the resume.place whose arguments go before the launch's last
 // argument after resume.after, the prompt, or before the first -- after resume.after.
 const PlaceBeforeLast = "before_last"
+
+// ResultExit is the descriptor's result for a runtime whose result the session writes
+// at the end of each launch.
+const ResultExit = "exit"
 
 // Tools is what the session copies from a tool's input onto the runtime's tool events.
 // Nil when the descriptor has no tools member.
@@ -349,11 +461,31 @@ type Output struct {
 }
 
 // Hooks describes the hook source: how the forwarder is installed and for which of the
-// runtime's events.
+// runtime's events. File, Format, At and Entry are set for [InstallSettingsFile] alone.
 type Hooks struct {
 	Install string   `yaml:"install" json:"install"`
 	Events  []string `yaml:"events" json:"events"`
+	// File is the runtime's hook file; nil for another installer.
+	File *HookFile `yaml:"file" json:"file,omitempty"`
+	// Format is how the hook file is written: json.
+	Format string `yaml:"format" json:"format,omitempty"`
+	// At is the dotted path of the list of hooks of one event in the file, with {event}
+	// as one name, such as hooks.{event}.
+	At string `yaml:"at" json:"at,omitempty"`
+	// Entry is the hook added to the list of each event: a JSON object whose strings
+	// {command} and {timeout} are replaced.
+	Entry map[string]any `yaml:"entry" json:"entry,omitempty"`
 }
+
+// HookFile is where the runtime reads its hook file: Home, a path that starts with ~/,
+// the runtime's home, or with ${<resume.home_var>}/.
+type HookFile struct {
+	Home string `yaml:"home" json:"home"`
+}
+
+// InstallSettingsFile is the hooks.install of the installer that adds the forwarder to
+// the runtime's hook file below its home, as hooks.file, format, at and entry say.
+const InstallSettingsFile = "settings-file"
 
 // Rule maps records of one source to one event type.
 type Rule struct {
@@ -480,7 +612,13 @@ func Parse(name string, b []byte) (*Descriptor, error) {
 	if err := d.Resume.check(); err != nil {
 		return nil, fmt.Errorf("%s: %w", shown, err)
 	}
+	if err := d.checkHookFile(); err != nil {
+		return nil, fmt.Errorf("%s: %w", shown, err)
+	}
 	if err := d.checkConfig(); err != nil {
+		return nil, fmt.Errorf("%s: %w", shown, err)
+	}
+	if err := d.Install.check(); err != nil {
 		return nil, fmt.Errorf("%s: %w", shown, err)
 	}
 	if d.Config != nil {
@@ -658,6 +796,26 @@ func (d *Descriptor) checkConfig() error {
 	return nil
 }
 
+// PathIn is the transcript's path in a hook's input, the string at PathFrom, and
+// true; false when PathFrom is empty or the input has no string there.
+func (r Resume) PathIn(input map[string]any) (string, bool) {
+	if r.PathFrom == "" {
+		return "", false
+	}
+	v, _ := lookup(input, r.PathFrom)
+	s, ok := v.(string)
+	return s, ok
+}
+
+// SessionIDIn is the runtime's session id in a hook's input, the string at
+// SessionIDFrom, or at session_id when SessionIDFrom is empty, and true; false when
+// the input has no string there.
+func (r Resume) SessionIDIn(input map[string]any) (string, bool) {
+	v, _ := lookup(input, cmp.Or(r.SessionIDFrom, "session_id"))
+	s, ok := v.(string)
+	return s, ok
+}
+
 // check checks what the schema cannot express of resume: path and subagent_path start
 // with prefix, none has a .. segment, and the only variable each has is home_var's, as
 // ${<home_var>}/ at its start, which each has when home_var is set. It also checks
@@ -701,6 +859,95 @@ func (r *Resume) check() error {
 		return fmt.Errorf("resume: set resume.after when resume.place is %s: the resume arguments go before the first -- after the value of resume.after, or else before the last argument after it", r.Place)
 	}
 	return nil
+}
+
+// checkHookFile checks what the schema cannot express of a settings-file hook source:
+// hooks.file.home starts with ${<resume.home_var>}/ when it names a variable, has no
+// empty, . or .. name, and does not end in /; and hooks.entry holds the string
+// {command} at some depth. Another hook source passes.
+func (d *Descriptor) checkHookFile() error {
+	h := d.Sources.Hooks
+	if h == nil || h.File == nil {
+		return nil
+	}
+	p := h.File.Home
+	rest, ok := strings.CutPrefix(p, "~/")
+	if !ok {
+		homeVar := ""
+		if d.Resume != nil {
+			homeVar = d.Resume.HomeVar
+		}
+		lead := "${" + homeVar + "}/"
+		if rest, ok = strings.CutPrefix(p, lead); !ok || homeVar == "" {
+			return fmt.Errorf("hooks: start file.home %s with ~/ or with ${<resume.home_var>}/: the hook file lies below the runtime's home",
+				accesskey.ShownValue(p, true))
+		}
+	}
+	for _, name := range strings.Split(rest, "/") {
+		if name == "" || name == "." || name == ".." {
+			return fmt.Errorf("hooks: remove the empty, . or .. name from file.home %s: the hook file lies below the runtime's home",
+				accesskey.ShownValue(p, true))
+		}
+	}
+	if !holds(h.Entry, hookCommand) {
+		return fmt.Errorf("hooks: put the string %s in entry: it is where the forwarder's command goes", hookCommand)
+	}
+	return nil
+}
+
+// The strings of a settings-file's hooks.entry that the installer replaces.
+const (
+	hookCommand = "{command}"
+	hookTimeout = "{timeout}"
+)
+
+// holds reports whether v holds the string s, as a value at any depth.
+func holds(v any, s string) bool {
+	switch v := v.(type) {
+	case string:
+		return v == s
+	case []any:
+		return slices.ContainsFunc(v, func(e any) bool { return holds(e, s) })
+	case map[string]any:
+		for _, e := range v {
+			if holds(e, s) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// HookEntry is a settings-file's hooks.entry for one launch: a copy in which each
+// string {command} is command and each string {timeout} is the number timeout.
+func (h *Hooks) HookEntry(command string, timeout int) any {
+	return entryWith(h.Entry, command, timeout)
+}
+
+func entryWith(v any, command string, timeout int) any {
+	switch v := v.(type) {
+	case string:
+		switch v {
+		case hookCommand:
+			return command
+		case hookTimeout:
+			return timeout
+		}
+		return v
+	case []any:
+		out := make([]any, len(v))
+		for i, e := range v {
+			out[i] = entryWith(e, command, timeout)
+		}
+		return out
+	case map[string]any:
+		out := make(map[string]any, len(v))
+		for k, e := range v {
+			out[k] = entryWith(e, command, timeout)
+		}
+		return out
+	}
+	return v
 }
 
 // checkFixed checks what the schema cannot express of the fixed variables: no name of

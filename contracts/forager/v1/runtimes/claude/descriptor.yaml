@@ -182,6 +182,31 @@ agent_variables:
 # The session starts Claude Code only from the folder of SessionSpec.RuntimeInstall,
 # and Join returns an error for a session of it without one.
 install_required: true
+# npm publishes each platform's build of Claude Code as a separate package at the
+# runtime's version, with the program at package/claude. The platform order is the
+# registry's runtime bridge's, which sets the digest of its image index.
+install:
+  source: {kind: npm, package: "@anthropic-ai/claude-code", dist_tag: latest}
+  platforms:
+    - {os: linux, arch: amd64, package: "@anthropic-ai/claude-code-linux-x64"}
+    - {os: linux, arch: arm64, package: "@anthropic-ai/claude-code-linux-arm64"}
+  layout:
+    program: package/claude
+# Claude Code reads managed settings, which apply over every other settings file, from
+# /etc/claude-code on Linux.
+system_config: [/etc/claude-code]
+# A project's settings, agents, skills and commands for Claude Code are in .claude.
+protected_folders: [.claude]
+# Claude Code reads its settings from variables that start with CLAUDE_ and ANTHROPIC_.
+env_prefixes: [CLAUDE_, ANTHROPIC_]
+# A Bash call of Claude Code stops at BASH_MAX_TIMEOUT_MS, which a composer sets to
+# 3600000, one hour. The Bash tool's run_in_background starts a command that goes on
+# running after the call returns: background_calls is what Claude Code can do, and a
+# harness may still turn it off with CLAUDE_CODE_DISABLE_BACKGROUND_TASKS.
+limits:
+  shell_call_max_ms: 3600000
+  shell_call_setting: BASH_MAX_TIMEOUT_MS
+  background_calls: true
 # Claude Code writes the transcript of its session to the file whose path each hook's
 # input contains as transcript_path: ~/.claude/projects/, the working directory with
 # every character other than an ASCII letter or digit replaced by -, then the session

@@ -45,16 +45,18 @@ func TestAWalledTranscriptIsReadBelowItsDirectory(t *testing.T) {
 	}
 }
 
-// TestAWalledTranscriptReadsNoOtherSessionID pins a session id that is not a UUID in
-// lower case: one line, and nothing read, also once a later id is one.
+// TestAWalledTranscriptReadsNoOtherSessionID pins a session id that is not 1 to 128
+// letters, digits, - or _ starting with a letter or digit: one line, and nothing read,
+// also once a later id is one.
 func TestAWalledTranscriptReadsNoOtherSessionID(t *testing.T) {
-	for _, id := range []string{"probe", "../x", strings.ToUpper(walledID), walledID + "/x", "a\nA continuation" + strings.Repeat("x", 100)} {
+	for _, id := range []string{"", "../x", "a.b", ".", "a*", "*", "a\x00b", walledID + "/x", "-x", "_x", "x\n", "a\nA continuation" + strings.Repeat("x", 100), strings.Repeat("a", 129), "caf\u00e9"} {
 		tr, s, root := newWalledTestTranscript(t)
 		appendTo(t, root, walledRel, []byte("{\"a\":1}\n"))
 		tr.started(id)
 		tr.started(walledID)
 		tr.finish()
-		if len(s.events) != 0 || len(s.lines) != 1 || !strings.Contains(s.lines[0], "is not a UUID in lower case") || strings.Contains(s.lines[0], "\n") || len(s.lines[0]) > 300 {
+		want := "Use a runtime whose session ids are 1 to 128 letters, digits, - or _, starting with a letter or digit. A continuation of this run starts the runtime without a resume: the runtime's session id "
+		if len(s.events) != 0 || len(s.lines) != 1 || !strings.HasPrefix(s.lines[0], want) || !strings.HasSuffix(s.lines[0], " has another shape, so the session reads no transcript") || strings.Contains(s.lines[0], "\n") || len(s.lines[0]) > 400 {
 			t.Errorf("%q: %d events, lines %q", id, len(s.events), s.lines)
 		}
 	}

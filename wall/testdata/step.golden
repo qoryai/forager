@@ -11,6 +11,9 @@ docker cp --follow-link qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-relay:/etc/ssl
 docker cp --follow-link qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-relay:/etc/pki/tls/certs/ca-bundle.crt -
 docker cp --follow-link qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-relay:/etc/ssl/ca-bundle.pem -
 docker cp --follow-link qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-relay:/etc/ssl/cert.pem -
+docker create --name qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-image --label dev.qory.run=0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f --network none --entrypoint /qory/qory example.com/agent:1
+docker cp qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-image:/etc -
+docker cp qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-image:/etc -
 docker cp qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-relay:/etc -
 docker cp qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-relay:/etc -
 docker cp qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-relay:/etc/passwd -
@@ -22,6 +25,7 @@ docker create --name qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-step --label dev.
 docker stop -t 5 qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-step
 docker inspect --type container --format '{{.State.Status}} {{.State.ExitCode}} {{.State.OOMKilled}}' qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-step
 docker rm --force --volumes qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-step
+docker rm --force --volumes qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-image
 docker rm --force --volumes qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-relay
 docker network rm qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-out
 docker network rm qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-in

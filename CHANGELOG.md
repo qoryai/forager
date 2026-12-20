@@ -474,6 +474,19 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Added
 
+- The run's certificate in the image's trust stores: behind `docker`, for a run with an
+  authority, the wall binds a copy of each trust store's file in the image, with the
+  run's certificate added, read-only over the file, in the agent's, After's, the setup,
+  the step and the app containers. `contracts/forager/v1/trust-stores.json` lists the stores
+  as data, a `path` or a `variable` with the encoding `pem`: the four files that
+  `wall.BundleFiles()` returns, in the same order, and the variables of
+  `wall.DefaultCAEnv`. `wall.Docker.CATrust` adds a deployment's entries, of type
+  `wall.TrustStore`; `qory` is to set it from `wall.ca_trust`. The wall leaves a store
+  as the image has it when the wall's user cannot read the file, can write it or can
+  rename a folder on the way to it, and when a mount of the container is at the file,
+  above it or below it; see the contract README, §The wall, for every rule.
+  `/qory/ca-bundle.pem` is the image's bundle, then the run's certificate, which is
+  always its last PEM block.
 - `fault` on `dev.qory.run.exited`: the harness module that wrote the fault on which
   qory closed the run, `module`, 1 to 64 characters, and `from`, `qory` or `workspace`,
   as integrations' `contracts/run/v1/outcome.schema.json` has it. The close writes it
@@ -816,6 +829,36 @@ release may change what an existing document does, and says so under Upgrading.
   sums `modelUsage` over the models; a line with no `modelUsage` has no `usage`. Fixture:
   `runtimes/claude/fixtures/background-result/`, three result lines of one launch with
   a subagent in the background.
+- The descriptor member `result: exit`, for a runtime that prints no result line: the
+  session writes the `dev.qory.runtime.result` of each launch at its end, with the
+  usage that the runtime's module reads. `runtimes.Results` is
+  `{Baseline(Files) (Baseline, string); Usage(Files, Baseline, thread string)
+  (map[string]any, string)}`, and reads the files below `resume.prefix` only through
+  `runtimes.Files`, which keeps the session's checks of links and sizes; a runtime with
+  `result: exit` implements `runtimes.WritesResult`. Added with them:
+  `runtimes.Baseline`, `runtimes.File`, `runtimes.FileState`, `runtimes.LinksError`,
+  `runtimes.StatError`, `runtimes.ErrTooManyEntries`, `runtimes.ErrLinked`,
+  `runtimes.ErrNotRegular`, `runtimes.ErrTooLarge`, `runtimes.MaxEntries`,
+  `runtimes.MaxFileSize` and `runtimes.MaxSessionID`. The Codex descriptor has
+  `result: exit`, and `codex.Module`'s `Results` reads the rollouts. Codex's result
+  and its lines stay as they were. A machine's `codex.yaml` needs `result: exit` for
+  a result: the session no longer writes one for every runtime named `codex`.
+- The hook installer `settings-file`, which any descriptor may name with no module of
+  Forager's: `hooks.file.home`, the runtime's hook file below its home, `~/` or
+  `${<resume.home_var>}/` and a path; `hooks.format: json`; `hooks.at`, the dotted path
+  of one event's list of hooks with `{event}` as one name, such as `hooks.{event}`; and
+  `hooks.entry`, the hook to add, an object whose string `{command}` becomes the
+  forwarder's command line and whose string `{timeout}` becomes 5. Behind a wall the
+  session reads the image's file at that place, adds the hook to each listed event's
+  list, keeps every other member, writes the result in the session's directory and has
+  the wall bind it read-only there. Without a wall it changes no file and writes one
+  line on the session's standard error: "Run <runtime> behind a wall to record its
+  hook events." Added with it:
+  `runtimes.SettingsFileInstaller`, `runtimes.HookTimeout`, `runtimes.ShellLine`,
+  `runtimes.HomeFile`, `runtimes.Launch.HomeFiles` and `runtimes.Launch.Lines`. The
+  schema refuses `file`, `format`, `at` and `entry` for `claude-settings`, and needs
+  them for `settings-file`. Claude Code and Codex are unchanged: Codex has no hooks
+  source, and Forager installs nothing for it.
 - A launch of Codex has a `dev.qory.runtime.result`, which the session writes right
   before `dev.qory.session.exited`, since Codex 0.167.2 prints no result line:
   `success` with `is_error` false for a session that ended `succeeded`,
@@ -1059,6 +1102,25 @@ release may change what an existing document does, and says so under Upgrading.
   `runtimes.json` lists `install_required` for every runtime, `false` when the
   descriptor has none. The Claude Code descriptor sets it; a runtime without it, such
   as Codex, still starts from the image when the caller passes no folder.
+- Runtime facts that other programs read, in a runtime descriptor and in
+  `runtimes.json`. No Forager code uses them.
+  - `install`: the runtime's npm package and dist-tag, the package of each platform's
+    build in the registry's order, and where the program is in a build. Claude Code:
+    `@anthropic-ai/claude-code-linux-x64` and `-arm64`, program `package/claude`. Codex:
+    `@openai/codex` with suffix `-linux-x64` and `-linux-arm64`, the folder
+    `package/vendor/<target>/`, program `bin/codex`.
+  - `system_config`, `protected_folders` and `env_prefixes`: `/etc/claude-code`,
+    `.claude`, `CLAUDE_` and `ANTHROPIC_` for Claude Code; `/etc/codex`, `.codex` and
+    `CODEX_` for Codex. In Go, `runtimes.SystemConfigPaths`, `runtimes.ProtectedFolders`
+    and `runtimes.EnvPrefixes` return them.
+  - `limits`: `shell_call_max_ms`, `shell_call_setting` and `background_calls`. Claude
+    Code: 3600000 under `BASH_MAX_TIMEOUT_MS`, background calls `true`. Codex: background
+    calls `true`, no cap.
+  - `sources` in `runtimes.json`: the descriptor's sources, `["output","hooks"]` for
+    Claude Code, `["output"]` for Codex.
+
+  The Codex descriptor has no `model.overrides`: Codex 0.167.2 reads no variable for its
+  model or effort value.
 - `parent_agent_id` in `dev.qory.runtime.subagent_started`: the subagent that started
   this one, when the runtime reports it. Claude Code 2.1.292 and later reports it in a
   session on pipes with `--output-format stream-json --verbose`. A descriptor sets where
@@ -1632,6 +1694,20 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Changed
 
+- Behind a wall, a runtime's session id is 1 to 128 ASCII letters, digits, `-` or `_`,
+  starting with a letter or digit, in place of a UUID in lower case: the session reads,
+  restores and reads the usage of a transcript under such an id. An id with `/`, `.`,
+  `*`, NUL or a newline, or over 128 bytes, still gets none. The fix line is now `Use a
+  runtime whose session ids are 1 to 128 letters, digits, - or _, starting with a letter
+  or digit`. An id that equals, in all but case, another session id of the run or the id
+  of a file below `resume.prefix` gets none either, with the line `Use session ids that
+  differ by more than letter case. Id "<id>" matches transcript "<path>" in all but
+  case.`: on a case-insensitive folder both map to one file. Without a wall, a
+  `resume.subagent_path` with `{session_id}` matches nothing for an id of another shape.
+  The descriptor member `resume.session_id_from`, default `session_id`, is the member of
+  a hook's input that contains the session id; it and `resume.path_from` are dotted
+  paths, so `sessionId` and `transcriptPath` pass. `runtimes.Resume` adds
+  `SessionIDFrom`, `PathIn` and `SessionIDIn`. Claude Code and Codex run as before.
 - The enum of `events/run.refused.schema.json` adds `wall_required`, `internal` and
   `credential_conflict`: the gateway writes the first two in its own
   `dev.qory.run.refused`, and a session still cannot post them on the link.
@@ -2222,8 +2298,8 @@ release may change what an existing document does, and says so under Upgrading.
   session: every model key of the session's key group is at its provider's limit, at its
   Use up to percentage, or out of use after a 401 (unauthorized) of its provider, or
   the gateway could not send a request again with the next key after a limit response
-  (a request over 8 MiB, a key whose credential does not cover the path, or an
-  openai-responses request, whose session keeps one key).` The gateway reports each
+  (a request over 8 MiB, a key whose credential does not cover the path, or a request
+  of a format whose session keeps one key).` The gateway reports each
   key's limit windows to Qory Apiary with a signed `POST
   <run.url>/<run_id>/model-keys`, and skips a key the answer has in cooldown. The
   gateway leaves out an answer's entry observed more than 300 seconds after the
@@ -2388,6 +2464,15 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Changed
 
+- Each API format whose answers the gateway reads apart is one file in
+  `gateway/internal/modelkey`: `format_anthropic.go` and `format_openai.go`. The file
+  holds the format's limit headers, stream path, stream limit event, stream line limit,
+  and whether the proxy sends a request again with another key. To add a format, add
+  one such file and one entry in `api-format.schema.json`'s enum. A format with no file,
+  such as `openai-chat`, keeps today's `Retry-After` handling. The proxy reads whether
+  it sends a request again from the key group, `modelkey.Group.Resends`. The list of
+  formats in a model key's format error comes from the schema's enum. Nothing changes
+  for `anthropic-messages` and `openai-responses`.
 - The link takes a second kind of `dev.qory.run.egress` from a session's batch: its
   forwarder's refusal of a run API request that no session sent, only with `channel:
   run_api`, `rule: wall:run-api`, `host: run-api.qory.invalid`, `port: 80`, `method:
@@ -2899,12 +2984,21 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Added
 
-- docs/wall.md, Codex's hooks file: `qory` passes a walled Codex run's hooks file
-  read-only at `/etc/codex/hooks.json`, with the owner it has on the node, and the wall
-  copies nothing. Codex 0.167.2 reads that path as managed hooks, and the agent cannot
-  change, rename or replace the file, or add a file beside it when the image has no
-  `/etc/codex`. In an image with `/etc/codex`, give it to root, with no write for the
-  group or others. The contract's wall section has the same in one sentence.
+- `wall.Launch.HomeFiles` and `wall.HomeFile`: files a runtime reads below its home,
+  which `wall.Docker` binds read-only below the home of the agent's user, the home the
+  transcript directory is bound below, or at an absolute place. Each name on the way
+  must be no symbolic link in the image, each above the place a directory, and the
+  place, when the image has it, a regular file; a place inside `/qory` or at, around or
+  inside another mount's place is refused. A folder between the home and the place
+  that the image lacks is made owned by the agent's user, as for the transcript
+  directory. `wall.HomeFileReader`, which `wall.Docker`'s enclosure is, reads the
+  image's file at that place before `Wrap`.
+- docs/wall.md, Codex's hooks file: `qory` passes a walled Codex run's system settings
+  folder, holding `hooks.json` alone, read-only at `/etc/codex`, with the owner and mode
+  it has on the node, and the wall copies nothing. Codex 0.170.0 reads that folder's
+  hooks as managed hooks, and the agent cannot change, rename or replace the file, add a
+  file beside it, or rename `/etc/codex`. The bind hides the image's `/etc/codex`. The
+  contract's wall section has the same in one sentence.
 - docs/wall.md, Nested Docker: in a session with Docker, a read-only mount protects
   nothing from the agent, which can replace it through the daemon inside its container.
   No test has tried this. The agent gets no secret and no network path from it, and the
@@ -2960,15 +3054,16 @@ release may change what an existing document does, and says so under Upgrading.
   Docker included. Behind a wall the session now reads a runtime's transcript there and sends
   it as `dev.qory.session.transcript`, and writes a paused run's transcript there before
   the agent's container starts, with no shell copy inside. It reads only
-  `<slug>/<session id>.jsonl` under a session id that is a UUID in lower case, opened
-  with no symbolic link on its path (`openat2` with `RESOLVE_BENEATH` and
-  `RESOLVE_NO_SYMLINKS` on Linux) and without waiting for a writer, and only a regular
-  file with one link of at most 64 MiB; anything else writes one line on `stderr`, and
-  so does a session whose runtime wrote no transcript. Each poll reads only the bytes
-  appended since the last one, and a line over 8 MiB stops the transcript with one
-  line. With no wall a transcript over 64 MiB stops the same way, as one behind a wall
-  does. A read with no wall also reads only a regular file and opens it without waiting
-  for a writer, so a FIFO is not read. Each line on `stderr` about a transcript or a
+  `<slug>/<session id>.jsonl` under a session id of 1 to 128 ASCII letters, digits, `-`
+  or `_`, starting with a letter or digit, opened with no symbolic link on its path
+  (`openat2` with `RESOLVE_BENEATH` and `RESOLVE_NO_SYMLINKS` on Linux) and without
+  waiting for a writer, and only a regular file with one link of at most 64 MiB;
+  anything else writes one line on `stderr`, and so does a session whose runtime wrote
+  no transcript. Each poll reads only the bytes appended since the last one, and a line
+  over 8 MiB stops the transcript with one line. With no wall a transcript over 64 MiB
+  stops the same way, as one behind a wall does. A read with no wall also reads only a
+  regular file and opens it without waiting for a writer, so a FIFO is not read. Each
+  line on `stderr` about a transcript or a
   resume starts with its fix. A session that restored a paused run's transcript sends
   the restored file, under the paused run's slug, from offset 0, with or without a
   wall, whatever its working directory, so a continuation of a continuation restores
@@ -3337,7 +3432,13 @@ release may change what an existing document does, and says so under Upgrading.
   `config.fixed`, and for an endpoint that is a setting, right after the command,
   sorted by key, before the launch's arguments. A string is a TOML basic string with
   quotes, backslashes and control characters escaped, so each pair is one line.
-- `runtimes.ArgsChecker`, `runtimes.ArgsCheck`, `runtimes.DescribedWithArgs`: the join
+- `runtimes.Module`, `runtimes.Results`, `runtimes.DescribedWith`, `claude.Module`,
+  `codex.Module`: a runtime package gives its code that a descriptor cannot contain as
+  one module, its hook installers, its check of launch arguments and its `Results`.
+  `catalog.Lookup` picks the module
+  by the runtime's name from one list, so a new runtime package adds one line there.
+  Claude Code and Codex run as before.
+- `runtimes.ArgsChecker`, `runtimes.ArgsCheck`, `runtimes.DescribedWith`: the join
   fails before the runtime starts when the launch's arguments set a setting the session
   passes through `config.flag`, as `flag k=v` or `flag=k=v`: the key, a key under it, or
   a key it is under. The error starts with the fix, contains the flag and no value of
@@ -3348,8 +3449,8 @@ release may change what an existing document does, and says so under Upgrading.
   of no table.
 - `codex.New()` and `codex.Described`: Codex by the contract's descriptor or by another
   descriptor document, with the check of Codex 0.167.2's flags. `catalog.Lookup` builds
-  Codex with it, from the contract's descriptor and from a machine's `codex.yaml`, and
-  a runtime's `runtimes.ArgsCheck` runs also for a descriptor without `config`. The
+  Codex with `codex.Module`, from the contract's descriptor and from a machine's
+  `codex.yaml`, and a runtime's `runtimes.ArgsCheck` runs also for a descriptor without `config`. The
   join also fails on `--config` and `-c` with a pair at, under or above
   `model_providers`, `profile`, `profiles`, `projects`, `responses_api_metadata`,
   `skills` or `cloud.skills`, or that sets `openai_base_url`, `chatgpt_base_url` or an
@@ -4219,13 +4320,13 @@ release may change what an existing document does, and says so under Upgrading.
   linux-x64 tarball of Node 24.22.3, check it against its SHA-256, build the image
   with it, and run the test.
 
-- `TestDockerConforms` has the case "a read-only file at /etc/codex/hooks.json stays
-  as it is": in busybox, with the file at mode `0666` on this machine, the agent reads
-  it exactly, cannot write, append to, chmod, remove, rename or replace it, cannot add a
-  file or a symbolic link in `/etc/codex`, which is root's with mode `0755`, and cannot
-  rename `/etc/codex`: `/etc` is root's with mode `0755`, so the rename fails with
-  "Permission denied". The file is the same afterwards, inside and on this machine. The
-  jobs Wall conformance and Wall conformance, containerd image store run it.
+- `TestDockerConforms` has the case "a read-only folder at /etc/codex stays as it is":
+  in busybox, with a folder at mode `0777` holding `hooks.json` at mode `0666` on this
+  machine, bound read-only at `/etc/codex` as qory binds it, the agent reads the file
+  exactly, cannot write, append to, chmod, remove, rename or replace it, cannot add a
+  file or a symbolic link in `/etc/codex`, and cannot rename or remove `/etc/codex`. The
+  folder and the file are the same afterwards, inside and on this machine. The jobs Wall
+  conformance and Wall conformance, containerd image store run it.
 - Six tests run Codex 0.167.2 behind the wall, against a stub of the Responses API,
   with the image in `QORY_WALL_CODEX_IMAGE`; each skips without it, and fails under
   `QORY_WALL_REQUIRE`:

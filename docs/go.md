@@ -1805,7 +1805,12 @@ res, err := session.Resend(ctx, session.ResendSpec{
   session that resumes checks the arguments again with the resume arguments at their
   place: in `exec --json --enable -cx=y`, `--enable` takes `-cx=y` as its value, and
   `resume <id>` right before the last argument leaves `-cx=y` alone, a pair that sets
-  `x`.
+  `x`,
+- the folders it reads system-wide settings from, the folders in a project that hold
+  its settings, and the prefixes of the variables it reads its settings from, through
+  the optional `runtimes.SystemConfigPaths`, `runtimes.ProtectedFolders` and
+  `runtimes.EnvPrefixes`, from a descriptor's `system_config`, `protected_folders` and
+  `env_prefixes`, for a composer; no Forager code reads them.
 
 `catalog.Lookup(name, dir)` resolves a name to the first of these that applies:
 
@@ -1828,14 +1833,23 @@ section, even a bare one, fails in a run with a model key.
 
 A program that needs custom code implements the interface.
 `session/runtimes/runtimetest` runs the same checks on it.
-`runtimes.DescribedWithArgs` reads a descriptor with a `runtimes.ArgsCheck`, a check of
-flags that only that runtime has, which runs after the check of `config.flag`.
+`runtimes.DescribedWith(name, document, module)` reads a descriptor with a
+`runtimes.Module`, the code of a runtime that a descriptor cannot contain: its hook
+installers, its `runtimes.ArgsCheck`, a check of flags that only that runtime has,
+which runs after the check of `config.flag`, and its `runtimes.Results`, the usage of a
+launch of a runtime whose descriptor has `result: exit`. `Results` reads the files below
+`resume.prefix` only through the `runtimes.Files` the session passes, which keeps the
+session's checks of links and sizes. A runtime with `result: exit` implements
+`runtimes.WritesResult`. `claude.Module` and `codex.Module` are today's modules; Codex's
+`Results` reads its rollouts. `catalog.Lookup` picks the module by the runtime's name from one list,
+and a descriptor of any runtime may name the installers of every module. A new runtime
+package adds its module to that list.
 
 Two packages add to the contract's runtimes what a descriptor cannot contain:
 
 - `codex.New()` is Codex 0.167.2 by the contract's descriptor, and
   `codex.Described(name, document, installers)` is Codex by another descriptor
-  document; `catalog.Lookup` uses it for the name `codex`. Each comes with the check of
+  document; `catalog.Lookup` builds Codex with `codex.Module`. Each comes with the check of
   Codex's flags, also for a descriptor without `config`. The join fails on `--config`
   and `-c` with a pair that sets one of the session's settings, a setting at, under or above `model_providers`,
   `profile`, `profiles`, `projects`, `responses_api_metadata`, `skills` or

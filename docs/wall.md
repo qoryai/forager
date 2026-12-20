@@ -617,7 +617,9 @@ up in its parent, so two binds of one root are allowed.
   this machine. Inside a read-only mount's place, the runtime starts without a resume,
   and the session writes one line on `stderr`. The session reads only the file of
   `resume.path`, such as `<slug>/<session id>.jsonl`, or the one file its `*` pattern
-  matches, under a session id that is a UUID in lower case: a regular file with one
+  matches, under a session id of 1 to 128 letters, digits, `-` or `_` that starts with
+  a letter or digit and matches no other of the run or below `resume.prefix` in all
+  but case: a regular file with one
   link and at most 64 MiB, with no symbolic link on its path. For a planted link, FIFO, hard link or larger
   file it reads nothing and writes one line on `stderr`. `~` is `HOME` of the launch,
   else of the image, else the home of the wall's user in the image's `/etc/passwd`, or
@@ -640,7 +642,8 @@ up in its parent, so two binds of one root are allowed.
 - **The wall's extra binds.** For `wall.Docker` they are the helper, read-only, the hook
   socket's directory, writable, the session's transcript directory, writable, and,
   read-only, the private directory that contains the
-  run's environment files and, with a CA, the `ca-bundle.pem` the enclosure binds. A
+  run's environment files and, with a CA, the `ca-bundle.pem` and the copies of the
+  trust stores the enclosure binds. A
   wall, and its enclosure, lists them through `wall.Binder`. The session lists the
   wall's in the registry when the run starts, the directories it makes later as their
   patterns, `wall.TempDirs()` and the pattern of the runs' socket directories, and the
@@ -993,36 +996,103 @@ is `/qory/runtime/claude/bin/claude` inside. Claude Code's descriptor sets
   which Sysbox in shiftfs mode adds. And it exits 125 when the program lies below
   `/qory/runtime/<runtime>` and no mount lies there.
 
+### A runtime's hook file below its home
+
+A runtime whose descriptor names the hook installer `settings-file` reads its hooks from
+a JSON file below its home, `hooks.file.home` (the contract's README, The descriptor).
+Behind a wall the session reads the image's file at that place, adds the forwarder for
+each event the descriptor lists, and writes the result in the session's directory. The
+wall binds that file read-only at the place, in place of the image's file, so the
+agent cannot write it. An agent that can write the folder around the file can rename
+that folder and put a file of its making there; it gains nothing by it, since it can
+write records to the hook socket anyway. The home is the one the transcript directory is bound below:
+the launch's `HOME`, else the image's, else the home of the wall's user in the image's
+`/etc/passwd`; or the value of `resume.home_var` for a path that starts with it.
+
+The wall refuses the launch when a name on the way to the place is a symbolic link in
+the image, when a name above it is no folder, when the image has something other than a
+regular file there, when the place lies in `/qory`, and when it is, contains or lies in
+another mount's place. A folder between the home and the place that the image does not
+have is made, owned by the agent's user, mode `0700`.
+
+Without a wall, Forager changes no file of your home, and the session writes one line
+on its standard error: "Run <runtime> behind a wall to record its hook events."
+
 ### Codex's hooks file
 
-`qory` passes a walled Codex run's hooks file as a read-only mount in
-`SessionSpec.Mounts`, with `Target: /etc/codex/hooks.json`. The wall binds the file as
-it is on the node: it copies nothing, and the file has the owner and mode it has on the
-node. The read-only bind is enough for two reasons:
+`qory` passes a walled Codex run's system settings folder as a read-only mount in
+`SessionSpec.Mounts`, with `Target: /etc/codex`. The folder holds `hooks.json` alone.
+The wall binds the folder as it is on the node. It copies nothing, and the folder and
+its file keep the owner and mode they have on the node.
 
-- Codex 0.167.2 reads `hooks.json` in `/etc/codex`, its system configuration folder,
-  as managed hooks because of that path, and runs them with no check against a stored
-  hash. Codex does not check the file's owner. In the source of Codex 0.167.2 this is
-  `hook_metadata_for_config_layer_source` and `hook_trusted_hash` in
-  `codex-rs/hooks/src/engine/discovery.rs`.
-- The agent cannot change the file. The bind is read-only, so a write, an append and a
-  `chmod` fail. The file is a mount point, so a remove, a rename and a replace with
-  another file fail. In an image with no `/etc/codex`, the engine makes `/etc/codex` as
-  root's with mode `0755`, so the agent, which is not root and has no capability,
-  cannot add a file or a link beside `hooks.json`. The
-  [image rename check](#no-bind-from-a-place-an-agent-can-change) fails the session
-  when the agent can rename names in `/etc`. With `/etc` root's at mode `0755`, a
-  rename of `/etc/codex` by the agent fails with `Permission denied`.
+- Codex 0.170.0 reads `hooks.json` and `config.toml` in `/etc/codex`, and runs that
+  folder's hooks as managed hooks, with no check against a stored hash
+  (`codex-rs/config/src/loader/mod.rs`, `SYSTEM_CONFIG_TOML_FILE_UNIX`;
+  `codex-rs/hooks/src/engine/discovery.rs`, `hook_trust_status`).
+- The agent cannot change the folder. The bind is read-only, so a write, a new file, a
+  link, a remove and a rename inside it fail. The folder is a mount point, so a remove
+  or a rename of `/etc/codex` fails.
+- The bind hides the image's own `/etc/codex`, with any `config.toml` in it.
+- A symbolic link at `/etc/codex`, or on the way to it, stops the launch before the
+  agent's container starts (`targetLinks` in `wall/docker.go`).
 
-If your image has `/etc/codex`, give it to root with no write for the group or others.
-The rename check does not read that folder, the parent of the mount, and an agent that
-can write it can add files beside `hooks.json`, such as `/etc/codex/config.toml`.
+The conformance case "a read-only folder at /etc/codex stays as it is" checks this
+against Docker. Under nested Docker, the filter on the inner daemon's socket refuses a
+container that binds the folder or a folder above it ([Nested Docker](#nested-docker)).
 
-The case "a read-only file at /etc/codex/hooks.json stays as it is" of the
-[conformance suite](../e2e/docker_test.go) checks this against Docker, with the file
-at mode `0666` on the node, so the read-only bind alone stops a write. Under nested
-Docker the filter on the inner daemon's socket refuses a container that binds the file
-or the folder above it ([Nested Docker](#nested-docker)).
+### The run's authority in the image's trust stores
+
+A program that reads its authorities from a fixed file, such as a build tool that reads
+the system's store, trusts the run's certificate too. For a run with an authority, the
+wall adds the certificate to the image's trust stores:
+
+1. It reads the stores from
+   [`trust-stores.json`](../contracts/forager/v1/trust-stores.json), then from
+   `wall.Docker.CATrust`. `qory` is to set `CATrust` from `wall.ca_trust`, beside
+   `wall.ca_env`.
+2. For each store's path, it follows the image's symbolic links to the file at their
+   end, such as `/etc/ssl/cert.pem` to `/etc/ssl/certs/ca-certificates.crt` on Alpine.
+3. It writes a copy of the file with the run's certificate after it, mode `0644`, in the
+   run's private directory, and binds the copy read-only over the file. It never binds
+   the node's `/etc/ssl` files.
+
+The agent's container, the build join's among them, After's, the setup containers, the
+step container and the app container bind the copies. The app container binds no store
+at or inside `/workspace`. A store's variable, such as `SSL_CERT_FILE`, points
+at `/qory/ca-bundle.pem`. `/qory/ca-bundle.pem` is the image's bundle, then the run's
+certificate, which is always its last PEM block.
+
+To add a store, add an entry: `{encoding: pem, path: /opt/tool/certs.pem}` for a file,
+or `{encoding: pem, variable: TOOL_CA_FILE}` for a variable. `pem` is the only encoding:
+a JVM's `cacerts` is not a store yet. The wall reads the headers and the files out of a
+container of the run's image that never starts.
+
+The wall refuses an entry of `CATrust` with:
+
+- an encoding the wall does not write; `pem` is the only one;
+- both a `path` and a `variable`, or neither;
+- a path that is not absolute and clean, lies in `/qory`, or holds a comma, a quote or
+  a line break;
+- a variable whose name is not letters, digits and `_`.
+
+The run then fails to start with an error that gives the fix first and counts the
+entries of `CATrust` from 1, such as `wall docker: give trust store 2 of CATrust a path
+or a variable, not both`.
+
+The wall leaves a store as the image has it, with no error, when:
+
+- the path leads to no regular file, or through more than 40 symbolic links;
+- the file lies in `/qory`, `/run/qory`, `/proc`, `/sys` or `/dev`, or is
+  `/etc/passwd`, `/etc/group`, `/etc/hosts`, `/etc/resolv.conf` or `/etc/hostname`;
+- the file's place holds a comma, a quote or a line break;
+- the file is over 16 MiB;
+- the wall's user cannot read the file;
+- the wall's user can write the file, or can rename a folder on the way to it, which
+  would move the bind;
+- a mount of the container is at the file, above it or below it.
+
+A container that an inner Docker daemon starts gets no copy; the daemons read
+`/qory/ca-bundle.pem` through their environment.
 
 ### The measure of the enclosure
 
@@ -1474,7 +1544,8 @@ What to know:
   credential lists the image's registry host: `registry-1.docker.io` for a Docker Hub
   name. An image the app pulls later gets none.
 - The app reaches its daemon directly, with no filter: the container holds no place of
-  the machine but the helper, the bundle and the copies of `/etc/passwd` and `/etc/group`.
+  the machine but the helper, the bundle and the copies of `/etc/passwd`, `/etc/group`
+  and the trust stores.
 - A step container has `qory-app` in `NO_PROXY` and `no_proxy` while the app runs.
 - `StartApp` is refused while a setup container runs. While the app runs, `Join`, a
   setup without `Unprivileged` and `SwitchImage` are refused: call `RemoveApp` first.

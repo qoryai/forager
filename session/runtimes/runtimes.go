@@ -62,6 +62,13 @@ type Launch struct {
 	// whose values reach the program's environment, such as the env object of Claude
 	// Code's --settings, sorted; the session reports a forge token's or a model key's.
 	LeftOut []string
+	// HomeFiles are the files below the runtime's home that a walled launch gets in
+	// place of the image's: the session has each written from the image's file and
+	// bound read-only inside. Empty without a wall.
+	HomeFiles []HomeFile
+	// Lines are for the person who runs the session: the session writes each on the
+	// session's standard error once it starts.
+	Lines []string
 }
 
 // Attach is what Prepare is given.
@@ -289,6 +296,35 @@ type InstallRequired interface {
 	InstallRequired() bool
 }
 
+// SystemConfigPaths is implemented by a runtime that can list the folders it reads
+// system-wide settings from, a descriptor's system_config. It is optional and checked by
+// type assertion, so [Runtime] keeps its methods. No code of Forager reads them.
+type SystemConfigPaths interface {
+	// SystemConfigPaths is the folders, absolute paths, a copy; nil when the runtime
+	// lists none.
+	SystemConfigPaths() []string
+}
+
+// ProtectedFolders is implemented by a runtime that can list the folders in a project
+// that hold its settings for that project, a descriptor's protected_folders. It is
+// optional and checked by type assertion, so [Runtime] keeps its methods. No code of
+// Forager reads them.
+type ProtectedFolders interface {
+	// ProtectedFolders is the folders' names, such as .claude, a copy; nil when the
+	// runtime lists none.
+	ProtectedFolders() []string
+}
+
+// EnvPrefixes is implemented by a runtime that can list the first characters of the
+// variables it reads its settings from, a descriptor's env_prefixes. It is optional and
+// checked by type assertion, so [Runtime] keeps its methods. No code of Forager reads
+// them.
+type EnvPrefixes interface {
+	// EnvPrefixes is the prefixes, such as CLAUDE_, a copy; nil when the runtime lists
+	// none.
+	EnvPrefixes() []string
+}
+
 // Parents is implemented by a runtime that reports which tool call started a subagent.
 // It is optional and checked by type assertion, so [Runtime] keeps its methods: the
 // session sets no parent_agent_id for a runtime without it.
@@ -371,25 +407,48 @@ func (bare) Stop() Stop { return Stop{} }
 // Headless is false: nothing is known of the arguments.
 func (bare) Headless([]string) bool { return false }
 
-// Described is the runtime a descriptor describes. name names the document in messages
-// and says by its extension whether it is YAML or JSON; the document is checked against
-// the contract's schema. installers are the ones the descriptor may name; one it names
-// that is not among them is an error.
-func Described(name string, document []byte, installers map[string]Installer) (Runtime, error) {
-	return DescribedWithArgs(name, document, installers, nil)
+// Module is what a runtime package gives Forager beside its descriptor: the code a
+// descriptor cannot contain. Name is the runtime it is for; the catalog picks a
+// module by it. Installers are the hook installers a descriptor may name, Args is the
+// check of launch arguments that [ArgsChecker] runs after the check of config.flag,
+// and Results reads the usage of a launch of a runtime with result: exit. Each part
+// may be empty.
+type Module struct {
+	Name       string
+	Installers map[string]Installer
+	Args       ArgsCheck
+	Results    Results
 }
 
-// DescribedWithArgs is [Described] with check, a refusal of launch arguments that
-// override a setting the session passes through flags only this runtime has, which
-// CheckArgs runs after the check of the descriptor's config.flag; nil for none.
-func DescribedWithArgs(name string, document []byte, installers map[string]Installer, check ArgsCheck) (Runtime, error) {
+// Described is the runtime a descriptor describes. name names the document in messages
+// and says by its extension whether it is YAML or JSON; the document is checked against
+// the contract's schema. installers are the ones the descriptor may name beside
+// [SettingsFileInstaller], which every descriptor may name; one it names that is
+// neither is an error.
+func Described(name string, document []byte, installers map[string]Installer) (Runtime, error) {
+	return DescribedWith(name, document, Module{Installers: installers})
+}
+
+// DescribedWith is [Described] with the parts of m: the descriptor may name one of
+// m.Installers, m.Args refuses launch arguments that override a setting the session
+// passes through flags only this runtime has, and m.Results reads the usage of a launch
+// when the descriptor has result: exit. m.Name is not checked against the descriptor's
+// runtime.
+func DescribedWith(name string, document []byte, m Module) (Runtime, error) {
 	d, err := descriptor.Parse(name, document)
 	if err != nil {
 		return nil, err
 	}
-	r := &described{d: d, check: check}
+	r := &described{d: d, check: m.Args, results: m.Results}
 	if h := d.Sources.Hooks; h != nil {
-		r.install = installers[h.Install]
+		r.install = m.Installers[h.Install]
+		if h.Install == SettingsFileInstaller {
+			homeVar := ""
+			if d.Resume != nil {
+				homeVar = d.Resume.HomeVar
+			}
+			r.install = settingsFile(d.Runtime, h, homeVar)
+		}
 		if r.install == nil {
 			return nil, fmt.Errorf("%s: hook installer %q is not one Forager implements", accesskey.ShownValue(name, false), h.Install)
 		}
@@ -417,6 +476,7 @@ type described struct {
 	stop     Stop
 	headless []string
 	check    ArgsCheck
+	results  Results
 }
 
 // Name is the descriptor's runtime.
@@ -528,8 +588,23 @@ func (r *described) Secrets() Declarations {
 	return out
 }
 
+// WritesResult reports whether the descriptor has result: exit, with the module's
+// Results.
+func (r *described) WritesResult() (Results, bool) {
+	return r.results, r.d.Result == descriptor.ResultExit
+}
+
 // InstallRequired is the descriptor's install_required.
 func (r *described) InstallRequired() bool { return r.d.InstallRequired }
+
+// SystemConfigPaths is the descriptor's system_config, a copy.
+func (r *described) SystemConfigPaths() []string { return slices.Clone(r.d.SystemConfig) }
+
+// ProtectedFolders is the descriptor's protected_folders, a copy.
+func (r *described) ProtectedFolders() []string { return slices.Clone(r.d.ProtectedFolders) }
+
+// EnvPrefixes is the descriptor's env_prefixes, a copy.
+func (r *described) EnvPrefixes() []string { return slices.Clone(r.d.EnvPrefixes) }
 
 // Resume is the descriptor's resume, a copy, and true; the zero Resume and false when
 // it has none.

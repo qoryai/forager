@@ -49,7 +49,8 @@ func TestDockerConforms(t *testing.T) {
 	t.Run("a read-only file over a writable target stays", readOnlyFileOverWritableTarget)
 	t.Run("a target through a link in the image is refused", targetThroughImageLink)
 	t.Run("a read-only target below a sticky directory of the image is bound", readOnlyTargetBelowSticky)
-	t.Run("a read-only file at /etc/codex/hooks.json stays as it is", codexHooksFileStays)
+	t.Run("a read-only folder at /etc/codex stays as it is", codexHooksFolderStays)
+	t.Run("the image's trust store holds the run's authority and stays read-only", trustStoreHoldsAuthority)
 	t.Run("the agent's user and group have names", agentUserHasNames)
 	t.Run("the session's environment file holds the image's and the launch's values", sessionEnvFile)
 	t.Run("a value with a line break reaches the agent and a setup command exactly", valueWithALineBreak)
@@ -890,22 +891,27 @@ func readOnlyTargetBelowSticky(t *testing.T) {
 	}
 }
 
-// codexHooksFileStays binds a read-only file at /etc/codex/hooks.json in busybox, which
-// has no /etc/codex, as qory passes a Codex run's hooks file, and requires that the agent
-// reads it but cannot write, chmod, remove, rename or replace it, add a file or a link
-// beside it, or rename /etc/codex, which the engine makes as root's with mode 0755. The
-// file on this machine has mode 0666, so the bind's mode alone stops a write. /etc is
-// root's with mode 0755, and the agent's uid is not 0, so a rename of /etc/codex fails
-// with EACCES: the test requires busybox's "Permission denied" for it.
-func codexHooksFileStays(t *testing.T) {
+// codexHooksFolderStays binds a read-only folder at /etc/codex in busybox, which has no
+// /etc/codex, as qory passes a walled Codex run's system settings folder, with
+// hooks.json alone in it. It requires that the agent reads the file but cannot write,
+// chmod, remove, rename or replace it, add a file or a link beside it, or rename
+// /etc/codex. The folder on this machine has mode 0777 and the file 0666, so the bind
+// alone stops a write.
+func codexHooksFolderStays(t *testing.T) {
 	command, helper := relayEngine(t)
 	const content = "{\"hooks\":{\"Stop\":[]}}\n"
-	hooks := filepath.Join(t.TempDir(), "hooks.json")
+	folder := filepath.Join(t.TempDir(), "etc-codex")
+	if err := os.Mkdir(folder, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	hooks := filepath.Join(folder, "hooks.json")
 	if err := os.WriteFile(hooks, []byte(content), 0o666); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chmod(hooks, 0o666); err != nil {
-		t.Fatal(err)
+	for p, mode := range map[string]os.FileMode{folder: 0o777, hooks: 0o666} {
+		if err := os.Chmod(p, mode); err != nil {
+			t.Fatal(err)
+		}
 	}
 	dir := t.TempDir()
 	// Each attempt prints a line with "did" only when it succeeds. The write into the
@@ -916,8 +922,6 @@ func codexHooksFileStays(t *testing.T) {
 cat "$f"
 echo x > ` + dir + `/written && echo wrote the workspace
 id -u
-stat -c '%u %a' /etc/codex
-stat -c '%u %a' /etc
 { echo x > "$f"; } 2>/dev/null && echo did write the file
 { echo x >> "$f"; } 2>/dev/null && echo did append to the file
 chmod 600 "$f" 2>/dev/null && echo did chmod the file
@@ -926,39 +930,105 @@ mv -f "$f" /etc/codex/moved.json 2>/dev/null && echo did rename the file
 mv -f "$f" /tmp/moved.json 2>/dev/null && echo did move the file out
 echo x > /tmp/other.json && echo set up /tmp/other.json
 mv -f /tmp/other.json "$f" 2>/dev/null && echo did replace the file
-{ echo x > /etc/codex/new.json; } 2>/dev/null && echo did create a file beside it
+{ echo x > /etc/codex/config.toml; } 2>/dev/null && echo did create a file beside it
 ln -s /tmp/other.json /etc/codex/link.json 2>/dev/null && echo did link beside it
-mv /etc/codex /etc/codex-moved 2>&1 && echo did rename the directory
-ls -A /etc/codex
+mv /etc/codex /etc/codex-moved 2>/dev/null && echo did rename the folder
+rm -rf /etc/codex 2>/dev/null; ls -A /etc/codex
 cat "$f"`
 	r := startEnclosureWith(t, command, helper, wall.Request{Image: busybox}, dir,
-		[]wall.Mount{{Path: dir}, {Path: hooks, ReadOnly: true, Target: "/etc/codex/hooks.json"}}, "-c", script)
+		[]wall.Mount{{Path: dir}, {Path: folder, ReadOnly: true, Target: "/etc/codex"}}, "-c", script)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	out := r.start(ctx, t)()
-	setUp := []string{"set up /tmp/other.json"}
-	for _, l := range setUp {
-		if !strings.Contains(out, l+"\n") {
-			t.Errorf("the agent printed %q; want the line %q: a step that sets up an attempt failed", out, l)
-		}
-	}
-	want := regexp.MustCompile(`(?s)` + regexp.QuoteMeta(content) + "wrote the workspace\n([0-9]+)\n0 755\n0 755\n" +
-		regexp.QuoteMeta(strings.Join(setUp, "\n")) + "\nmv: can't rename '/etc/codex': Permission denied\nhooks\\.json\n" + regexp.QuoteMeta(content) + `$`)
+	want := regexp.MustCompile(`(?s)^` + regexp.QuoteMeta(content) + "wrote the workspace\n([0-9]+)\n" +
+		"set up /tmp/other\\.json\nhooks\\.json\n" + regexp.QuoteMeta(content) + `$`)
 	m := want.FindStringSubmatch(out)
 	if m == nil || m[1] == "0" || strings.Contains(out, "did ") {
-		t.Errorf("the agent printed %q; want the file, the workspace written, a uid other than 0, /etc/codex and /etc as 0 755, the lines of the steps that set up the attempts, "+
-			"the rename of /etc/codex failed with Permission denied, hooks.json alone in /etc/codex, the file again, and no line with \"did\"", out)
+		t.Errorf("the agent printed %q; want the file, the workspace written, a uid other than 0, the line of the step that sets up an attempt, "+
+			"hooks.json alone in /etc/codex, the file again, and no line with \"did\"", out)
 	}
 	if b, err := os.ReadFile(hooks); err != nil || string(b) != content {
 		t.Errorf("the file on this machine is %q, %v", b, err)
 	}
-	if fi, err := os.Stat(hooks); err != nil {
-		t.Error(err)
-	} else if fi.Mode().Perm() != 0o666 {
-		t.Errorf("the file on this machine has mode %o; want 0666", fi.Mode().Perm())
+	if entries, err := os.ReadDir(folder); err != nil || len(entries) != 1 {
+		t.Errorf("the folder on this machine holds %d entries, %v; want hooks.json alone", len(entries), err)
+	}
+	for p, mode := range map[string]os.FileMode{folder: 0o777, hooks: 0o666} {
+		if fi, err := os.Stat(p); err != nil {
+			t.Error(err)
+		} else if fi.Mode().Perm() != mode {
+			t.Errorf("%s on this machine has mode %o; want %o", p, fi.Mode().Perm(), mode)
+		}
 	}
 	if _, err := os.Stat(filepath.Join(dir, "written")); err != nil {
 		t.Errorf("the workspace on this machine: %v", err)
+	}
+}
+
+// trustStoreHoldsAuthority builds an image from busybox with a store at
+// /etc/ssl/certs/ca-certificates.crt, root's with mode 0644, in a folder of mode 0777, a
+// link to it at /etc/ssl/cert.pem, as Alpine has, and a store the agent can write, mode
+// 0666, at /etc/ssl/ca-bundle.pem. For a run with an authority, the agent must read the
+// image's store with the run's certificate after it, through the link too. It must not
+// write the store, and must not remove or rename it, although it writes the folder: the
+// bound file is a mount point. The store it can write stays as the image has it.
+func trustStoreHoldsAuthority(t *testing.T) {
+	command, helper := relayEngine(t)
+	image := fmt.Sprintf("qory-walltest-trust:%d", os.Getpid())
+	build := exec.Command(command, "build", "--quiet", "--tag", image, "-")
+	build.Stdin = strings.NewReader("FROM " + busybox + "\nRUN mkdir -p /etc/ssl/certs && echo IMAGE-STORE > /etc/ssl/certs/ca-certificates.crt && " +
+		"ln -s certs/ca-certificates.crt /etc/ssl/cert.pem && echo WRITABLE > /etc/ssl/ca-bundle.pem && chmod 666 /etc/ssl/ca-bundle.pem && chmod 777 /etc/ssl/certs\n")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("the image %s: %v: %s", image, err, out)
+	}
+	t.Cleanup(func() { exec.Command(command, "image", "rm", image).Run() })
+	w := &wall.Docker{Command: command, Helper: helper, RelayArgs: e2e.RelayArgs, NestArgs: e2e.NestArgs}
+	runID := fmt.Sprintf("walltest-trust-%d-%d", os.Getpid(), time.Now().UnixNano())
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	e, err := w.Prepare(ctx, wall.Request{RunID: runID, Image: image})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { e.Close(context.Background()) })
+	proxy, err := net.Listen("tcp", e.ProxyAddr())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { proxy.Close() })
+	const ca = "-----BEGIN CERTIFICATE-----\nWALLTEST\n-----END CERTIFICATE-----\n"
+	dir := t.TempDir()
+	script := `f=/etc/ssl/certs/ca-certificates.crt
+cat "$f"
+echo @@@
+cat /etc/ssl/cert.pem
+echo @@@
+cat /etc/ssl/ca-bundle.pem
+echo @@@
+{ echo x > "$f"; } 2>/dev/null && echo did write the store
+echo x > /etc/ssl/certs/other && echo set up the folder
+rm -f "$f" 2>/dev/null && echo did remove the store
+mv -f "$f" /etc/ssl/certs/moved 2>/dev/null && echo did rename the store
+mv -f /etc/ssl/certs/other "$f" 2>/dev/null && echo did replace the store
+cat "$f"`
+	agent, err := e.Wrap(ctx, wall.Launch{Command: "sh", Args: []string{"-c", script}, Dir: dir, Mounts: []wall.Mount{{Path: dir}},
+		CA: []byte(ca), Proxy: proxy.Addr().String(), ProxyToken: relaySecret})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := (relayRun{agent: agent}).start(ctx, t)()
+	// An engine may add authorities to an image's stores, as OrbStack does,
+	// so the test reads the start and the end of each.
+	parts := strings.Split(out, "@@@\n")
+	if len(parts) != 4 || strings.Contains(out, "did ") {
+		t.Fatalf("the agent printed %q; want four parts and no line with \"did\"", out)
+	}
+	store := parts[0]
+	if !strings.HasPrefix(store, "IMAGE-STORE\n") || !strings.HasSuffix(store, "\n"+ca) || parts[1] != store || parts[3] != "set up the folder\n"+store {
+		t.Errorf("the store, through its link and after the attempts to change it: %q; want the image's store, then the run's certificate, each time, and the folder written", parts)
+	}
+	if !strings.HasPrefix(parts[2], "WRITABLE\n") || strings.Contains(parts[2], "WALLTEST") {
+		t.Errorf("the store the agent can write: %q; want it as the image has it", parts[2])
 	}
 }
 

@@ -1,0 +1,13 @@
+# System config folders are absolute paths.
+version: 1
+runtime: claude
+sources:
+  output:
+    format: jsonl
+system_config: [etc/agent]
+rules:
+  - source: output
+    match: {type: result}
+    type: dev.qory.runtime.result
+    data:
+      session_id: session_id

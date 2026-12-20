@@ -1,0 +1,13 @@
+# A variable at the start of file.home is resume.home_var, and this descriptor has none.
+version: 1
+runtime: agent
+sources:
+  hooks:
+    install: settings-file
+    events: [Stop]
+    file: {home: "${AGENT_HOME}/hooks.json"}
+    format: json
+    at: hooks.{event}
+    entry: {command: "{command}"}
+rules:
+  - {source: hooks, match: {hook_event_name: Stop}, type: dev.qory.runtime.ended, data: {reason: reason}}

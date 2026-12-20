@@ -1,0 +1,23 @@
+# A runtime that reads its hooks from a JSON file below the home its variable names.
+# The settings-file installer adds the forwarder to that file for each listed event.
+version: 1
+runtime: agent
+sources:
+  hooks:
+    install: settings-file
+    events: [SessionStart, Stop]
+    file: {home: "${AGENT_HOME}/hooks.json"}
+    format: json
+    at: hooks.{event}
+    entry: {type: command, command: "{command}", timeout: "{timeout}"}
+resume:
+  home_var: AGENT_HOME
+  path: ${AGENT_HOME}/sessions/{session_id}.jsonl
+  prefix: ${AGENT_HOME}/sessions/
+  args: ["--resume", "{session_id}"]
+rules:
+  - source: hooks
+    match: {hook_event_name: Stop}
+    type: dev.qory.runtime.ended
+    data:
+      reason: reason

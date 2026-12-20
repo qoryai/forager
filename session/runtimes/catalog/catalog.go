@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"path/filepath"
 	"regexp"
 
@@ -16,9 +17,18 @@ import (
 	"github.com/qoryai/forager/session/runtimes/codex"
 )
 
-// Installers are the hook installers a descriptor may name, by the names it names them.
+// modules are the runtimes Forager has code for. A new runtime package adds its module
+// here.
+var modules = []runtimes.Module{claude.Module, codex.Module}
+
+// Installers are the hook installers a descriptor may name, by the names it names them:
+// those of every module, so a descriptor of any runtime may name one.
 func Installers() map[string]runtimes.Installer {
-	return map[string]runtimes.Installer{claude.SettingsInstaller: claude.Settings}
+	all := map[string]runtimes.Installer{}
+	for _, m := range modules {
+		maps.Copy(all, m.Installers)
+	}
+	return all
 }
 
 // maxDescriptor is the largest descriptor, in bytes, Lookup reads from dir: 1 MiB.
@@ -54,13 +64,14 @@ func Lookup(runtime, dir string) (runtimes.Runtime, error) {
 }
 
 func described(path, runtime string, b []byte) (runtimes.Runtime, error) {
-	describe := runtimes.Described
-	if runtime == codex.Name {
-		// Codex's flags that change the session's settings are refused by code of the
-		// codex package, which a descriptor cannot contain.
-		describe = codex.Described
+	var m runtimes.Module
+	for _, mod := range modules {
+		if mod.Name == runtime {
+			m = mod
+		}
 	}
-	rt, err := describe(path, b, Installers())
+	m.Installers = Installers()
+	rt, err := runtimes.DescribedWith(path, b, m)
 	if err != nil {
 		return nil, err
 	}

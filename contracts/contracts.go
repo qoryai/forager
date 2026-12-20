@@ -30,9 +30,10 @@ const Version = "v1"
 const Revision = 1
 
 // runtimes.json lists the secrets, the model sections, the fixed variables, the egress
-// hosts, the agent variables, install_required and the transcript paths of the
-// descriptors under forager/v1/runtimes, for a server to vendor; it is written from
-// them and never by hand.
+// hosts, the agent variables, install_required, the sources, the install, the system
+// settings folders, the protected folders, the variable prefixes, the limits and the
+// transcript paths of the descriptors under forager/v1/runtimes, for a server to
+// vendor; it is written from them and never by hand.
 //go:generate go run ../session/internal/descriptor/runtimesjson forager/v1/runtimes.json
 
 //go:embed all:forager
@@ -202,3 +203,8 @@ func ModelKeyNames() []string { return slices.Clone(denied().ModelKeys) }
 // with *** wherever they appear, and that mask.Shapes reads. key-shapes.schema.json is
 // its schema.
 const KeyShapesFile = "key-shapes.json"
+
+// TrustStoresFile is the file of the trust stores under forager/v1: the places a
+// program reads the authorities it trusts from, each with its encoding, a file of the
+// image or a variable, which wall.Docker reads and its CATrust extends.
+const TrustStoresFile = "trust-stores.json"

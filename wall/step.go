@@ -90,7 +90,7 @@ func (e *dockerEnclosure) step() string { return e.base + "-step" }
 // [dockerEnclosure.stepEngine], and a mount whose Target goes through a symbolic link in
 // the image, [dockerEnclosure.targetLinks], as Wrap does. It starts the relay and runs
 // the run's first use of the enclosure when neither ran, and binds the copies of
-// /etc/passwd and /etc/group, as Wrap does, and returns docker start --attach of the
+// /etc/passwd and /etc/group and of the trust stores, as Wrap does, and returns docker start --attach of the
 // container.
 func (e *dockerEnclosure) WrapStep(ctx context.Context, l Launch) (Launch, error) {
 	if err := e.stepEngine(ctx); err != nil {
@@ -163,6 +163,7 @@ func (e *dockerEnclosure) WrapStep(ctx context.Context, l Launch) (Launch, error
 	for _, m := range users {
 		create = append(create, "--mount", m)
 	}
+	create = append(create, e.trustMounts(create)...)
 	create = append(create, e.neverPull()...)
 	create = append(create, "--entrypoint", l.Command, e.req.Image)
 	create = append(create, l.Args...)

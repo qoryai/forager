@@ -40,12 +40,13 @@ func (g *Group) OnUnauthorized(f func([]Unauthorized)) {
 // of use until its renewal ends, [Group.Renewed] or [Group.Revoked]; another
 // key leaves the group at once. A key already out, or whose renewal is pending, keeps
 // its state and the time of its first 401. A name of no key of the group changes
-// nothing. For a format whose requests the proxy does not send again ([Resends]), a 401
-// before any pass makes the 401 the cause of the next pass, as [Group.PassRejected]
-// does: a [Group.Pass] between the two, a request that found no key usable, keeps it.
+// nothing. For a format whose requests the proxy does not send again
+// ([Group.Resends]), a 401 before any pass makes the 401 the cause of the next pass, as
+// [Group.PassRejected] does: a [Group.Pass] between the two, a request that found no
+// key usable, keeps it.
 func (g *Group) Reject(name string, renews bool) {
 	g.change(name, func(i int) bool {
-		if !g.passed && !Resends(g.format) {
+		if !g.passed && !g.resends {
 			g.rejected = true
 		}
 		if g.out[i] || !g.unauth[i].IsZero() {
@@ -164,7 +165,8 @@ func (g *Group) change(name string, f func(i int) bool) {
 // PassRejected is [Group.Pass] for a 401 of the provider that the proxy passed to the
 // session: the stop's reason may then be model_key_switch ([Group.Stop]). A group that
 // passed a limit refusal before keeps it as the cause. [Group.Reject] sets the cause
-// first for openai-responses, so a pass that comes between the two keeps it.
+// first for a format whose requests the proxy does not send again, so a pass that
+// comes between the two keeps it.
 func (g *Group) PassRejected() {
 	if g == nil {
 		return

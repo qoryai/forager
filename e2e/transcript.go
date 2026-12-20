@@ -15,8 +15,8 @@ import (
 )
 
 // transcriptID is the session id the probe sends in its SessionStart hook when
-// PROBE_TRANSCRIPT is set: a UUID in lower case, the shape the session reads a walled
-// transcript under.
+// PROBE_TRANSCRIPT is set: a UUID in lower case, as Claude Code writes, of the shape
+// the session reads a walled transcript under.
 const transcriptID = "5d0c6a51-3b2e-4f7a-9c1d-8e6f4a2b0c37"
 
 // transcriptMaxBytes is the largest walled transcript the session reads, 64 MiB.

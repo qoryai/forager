@@ -37,8 +37,8 @@ func (e *dockerEnclosure) app() string { return e.base + "-app" }
 // container is of the run's image, which must have Docker: under the run's runtime, as
 // the enclosure's root with no new privileges and an init, the daemon's store a volume
 // of the run's, on the inside network alone with the alias [AppAlias], with the helper,
-// with l.CA the bundle, and the copies of /etc/passwd and /etc/group; no other place of
-// this machine. Its environment, through a file, is l.Env, then the relay's proxy
+// with l.CA the bundle and the copies of the trust stores, [dockerEnclosure.appTrustMounts],
+// and the copies of /etc/passwd and /etc/group; no other place of this machine. Its environment, through a file, is l.Env, then the relay's proxy
 // variables with no password and, with l.CA, the variables that point at the bundle; a
 // value with a line break goes through a second file, which the helper sets before
 // l.Command, [dockerEnclosure.envFiles]. Its entrypoint is the helper with NestArgs: nest starts the daemon, pulls each of pull
@@ -103,6 +103,7 @@ func (e *dockerEnclosure) CreateApp(ctx context.Context, l Launch, pull []string
 		create = append(create, "--mount", m)
 	}
 	create = append(create, linesBind...)
+	create = append(create, e.appTrustMounts(create)...)
 	create = append(create, e.neverPull()...)
 	create = append(create, "--entrypoint", HelperPath, e.req.Image)
 	create = append(create, e.d.NestArgs...)

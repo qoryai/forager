@@ -437,7 +437,9 @@ const beyondLinkSchema = "-beyond-schema-"
 // names, with a fault without its module or its from, with a from other than qory and
 // workspace, or with a module empty or of 65 characters, a run.refused with a code
 // outside the list and
-// no status, a descriptor with an expression, a descriptor rule that maps a member of
+// no status, a descriptor with an expression, a descriptor whose claude-settings hook
+// source has a file, whose settings-file one has no entry, whose at has no {event} or
+// whose file.home is absolute, a descriptor rule that maps a member of
 // session, or whose sum sets summary, has no over or fields or an over that is no
 // dotted path, a descriptor whose model section has a format outside the list, a place
 // of two kinds or of none, an empty list of values, no formats, a member it does not
@@ -447,6 +449,8 @@ const beyondLinkSchema = "-beyond-schema-"
 // a descriptor that declares a secret read from LD_PRELOAD, a descriptor whose
 // egress_hosts are empty, list a host twice or list a wildcard or an IP literal, a
 // descriptor whose agent_variables list a name twice, a name with a - or 33 names, a
+// descriptor whose install layout lists files without a folder, whose limits name a
+// shell call setting without its cap, or whose system_config is a relative path, a
 // link run request without wall, whose run id is not lower-case or whose narrowing
 // holds a member it does not define, that has passes, a member only a join request has,
 // whose image has no reference, or whose start image is a reference or comes without

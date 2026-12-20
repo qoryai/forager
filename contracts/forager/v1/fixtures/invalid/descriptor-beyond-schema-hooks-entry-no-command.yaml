@@ -1,0 +1,13 @@
+# The entry holds {command}, where the forwarder's command goes.
+version: 1
+runtime: agent
+sources:
+  hooks:
+    install: settings-file
+    events: [Stop]
+    file: {home: ~/.agent/hooks.json}
+    format: json
+    at: hooks.{event}
+    entry: {command: run-it, timeout: "{timeout}"}
+rules:
+  - {source: hooks, match: {hook_event_name: Stop}, type: dev.qory.runtime.ended, data: {reason: reason}}
