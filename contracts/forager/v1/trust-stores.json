@@ -1,0 +1,12 @@
+[
+  {"encoding": "pem", "path": "/etc/ssl/certs/ca-certificates.crt"},
+  {"encoding": "pem", "path": "/etc/pki/tls/certs/ca-bundle.crt"},
+  {"encoding": "pem", "path": "/etc/ssl/ca-bundle.pem"},
+  {"encoding": "pem", "path": "/etc/ssl/cert.pem"},
+  {"encoding": "pem", "variable": "SSL_CERT_FILE"},
+  {"encoding": "pem", "variable": "GIT_SSL_CAINFO"},
+  {"encoding": "pem", "variable": "NODE_EXTRA_CA_CERTS"},
+  {"encoding": "pem", "variable": "REQUESTS_CA_BUNDLE"},
+  {"encoding": "pem", "variable": "CURL_CA_BUNDLE"},
+  {"encoding": "pem", "variable": "AWS_CA_BUNDLE"}
+]

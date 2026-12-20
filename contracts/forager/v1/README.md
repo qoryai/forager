@@ -2131,7 +2131,8 @@ when the run has an authority, a variable that points at the CA bundle is set to
 bundle's path, even one of `model.keys`. Without a wall these are the names the caller
 gives in `OpenSpec.CAEnv`, or `wall.DefaultCAEnv` when it is nil; `qory` is to set it
 from `wall.ca_env`. Behind a wall they are the names in `CAEnv` of `wall.Docker`, or
-`wall.DefaultCAEnv` when it is nil, each set to `/qory/ca-bundle.pem`. No check compares
+`wall.DefaultCAEnv` when it is nil, then the variables of its `CATrust` (§The wall, The
+run's authority in the image's trust stores), each set to `/qory/ca-bundle.pem`. No check compares
 these names with `model.keys`, and a walled run does not unset them. Claude Code also
 applies the `env` object of a settings file. The session copies the `env` of the
 `--settings` file into the run's `settings.json` without these names: in every run the
@@ -8235,6 +8236,48 @@ is added and its name. The wall adds no line for a wall's user given by name or 
 alone, for a file that is a symbolic link or lies in an `/etc` that is one, for a file
 over 16 MiB, or where a mount of the launch shows something at the file's place.
 
+**The run's authority in the image's trust stores.** Behind `docker`, a run with an
+authority also gets the run's certificate in the image's trust stores, so a program
+that reads its authorities from a fixed file, and from no variable, trusts the proxy.
+`trust-stores.json` lists the stores in order, each an object with `encoding` and either
+`path`, a file of the image, or `variable`, which the wall sets to `/qory/ca-bundle.pem`.
+It holds the four files `/etc/ssl/certs/ca-certificates.crt`,
+`/etc/pki/tls/certs/ca-bundle.crt`, `/etc/ssl/ca-bundle.pem` and `/etc/ssl/cert.pem`, and
+the six variables of `wall.DefaultCAEnv`. `CATrust` of `wall.Docker` adds a
+deployment's entries after them; `qory` is to set it from `wall.ca_trust`. `Prepare`
+refuses an entry of `CATrust` with:
+
+- an encoding the wall does not write; `pem` is the only one;
+- both a `path` and a `variable`, or neither;
+- a path that is not absolute and clean, lies in `/qory`, or holds a comma, a quote or
+  a line break;
+- a variable whose name is not letters, digits and `_`.
+
+Its error gives the fix first and counts the entries of `CATrust` from 1, such as
+`wall docker: give trust store 2 of CATrust a path or a variable, not both`.
+
+For each path, the wall follows the image's symbolic links to the file at their end,
+writes a copy of that file with the run's certificate after it, mode `0644`, in the
+run's private directory, and binds the copy read-only over the file. Two paths that lead
+to one file get one bind. The agent's container, the build join's among them, After's,
+the setup containers, the step container and the app container bind the copies; the app
+container binds none at or inside `/workspace`. The wall reads the headers and the files
+out of a container of the run's image that never starts. The wall leaves a store as the
+image has it, with no error, when:
+
+- the path leads to no regular file, or through more than 40 symbolic links;
+- the file lies in `/qory`, `/run/qory`, `/proc`, `/sys` or `/dev`, or is
+  `/etc/passwd`, `/etc/group`, `/etc/hosts`, `/etc/resolv.conf` or `/etc/hostname`;
+- the file's place holds a comma, a quote or a line break;
+- the file is over 16 MiB;
+- the wall's user cannot read the file;
+- the wall's user can write the file, or can rename a folder on the way to it;
+- a mount of the container is at the file, above it or below it.
+
+A program that reads the variables finds the run's certificate in
+`/qory/ca-bundle.pem` either way. A container that an inner Docker daemon starts gets
+no copy.
+
 **Setup.** `(*session.Run).Setup` runs a walled run's setup commands in the setup
 container, a separate container of the run's image on the enclosure's internal network,
 where its name is `qory-setup`. It runs once per run, before the first join and outside
@@ -8633,7 +8676,7 @@ root, with `no-new-privileges`, an init and a Docker daemon of its own, as the a
 container of a session with `SessionSpec.Docker` does, but with no filter: the app reaches
 the daemon's socket, in the wall's user's group with mode 0660, directly. It is on the
 inside network alone, by the name `qory-app`, with the helper, the bundle and the copies
-of `/etc/passwd` and `/etc/group`, and no other place of the machine. Its environment is
+of `/etc/passwd`, `/etc/group` and the trust stores, and no other place of the machine. Its environment is
 the relay's proxy variables with no password, the bundle's variables, the run's
 placeholders and `AppSpec.Env`: values from `Run.SetupEnv`, not credentials, refused as
 `SetupSpec.Env` is. A start runs in this order:

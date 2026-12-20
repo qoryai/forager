@@ -640,7 +640,8 @@ up in its parent, so two binds of one root are allowed.
 - **The wall's extra binds.** For `wall.Docker` they are the helper, read-only, the hook
   socket's directory, writable, the session's transcript directory, writable, and,
   read-only, the private directory that contains the
-  run's environment files and, with a CA, the `ca-bundle.pem` the enclosure binds. A
+  run's environment files and, with a CA, the `ca-bundle.pem` and the copies of the
+  trust stores the enclosure binds. A
   wall, and its enclosure, lists them through `wall.Binder`. The session lists the
   wall's in the registry when the run starts, the directories it makes later as their
   patterns, `wall.TempDirs()` and the pattern of the runs' socket directories, and the
@@ -1023,6 +1024,59 @@ The case "a read-only file at /etc/codex/hooks.json stays as it is" of the
 at mode `0666` on the node, so the read-only bind alone stops a write. Under nested
 Docker the filter on the inner daemon's socket refuses a container that binds the file
 or the folder above it ([Nested Docker](#nested-docker)).
+
+### The run's authority in the image's trust stores
+
+A program that reads its authorities from a fixed file, such as a build tool that reads
+the system's store, trusts the run's certificate too. For a run with an authority, the
+wall adds the certificate to the image's trust stores:
+
+1. It reads the stores from
+   [`trust-stores.json`](../contracts/forager/v1/trust-stores.json), then from
+   `wall.Docker.CATrust`. `qory` is to set `CATrust` from `wall.ca_trust`, beside
+   `wall.ca_env`.
+2. For each store's path, it follows the image's symbolic links to the file at their
+   end, such as `/etc/ssl/cert.pem` to `/etc/ssl/certs/ca-certificates.crt` on Alpine.
+3. It writes a copy of the file with the run's certificate after it, mode `0644`, in the
+   run's private directory, and binds the copy read-only over the file. It never binds
+   the node's `/etc/ssl` files.
+
+The agent's container, the build join's among them, After's, the setup containers, the
+step container and the app container bind the copies. The app container binds no store
+at or inside `/workspace`. A store's variable, such as `SSL_CERT_FILE`, points
+at `/qory/ca-bundle.pem`.
+
+To add a store, add an entry: `{encoding: pem, path: /opt/tool/certs.pem}` for a file,
+or `{encoding: pem, variable: TOOL_CA_FILE}` for a variable. `pem` is the only encoding:
+a JVM's `cacerts` is not a store yet. The wall reads the headers and the files out of a
+container of the run's image that never starts.
+
+The wall refuses an entry of `CATrust` with:
+
+- an encoding the wall does not write; `pem` is the only one;
+- both a `path` and a `variable`, or neither;
+- a path that is not absolute and clean, lies in `/qory`, or holds a comma, a quote or
+  a line break;
+- a variable whose name is not letters, digits and `_`.
+
+The run then fails to start with an error that gives the fix first and counts the
+entries of `CATrust` from 1, such as `wall docker: give trust store 2 of CATrust a path
+or a variable, not both`.
+
+The wall leaves a store as the image has it, with no error, when:
+
+- the path leads to no regular file, or through more than 40 symbolic links;
+- the file lies in `/qory`, `/run/qory`, `/proc`, `/sys` or `/dev`, or is
+  `/etc/passwd`, `/etc/group`, `/etc/hosts`, `/etc/resolv.conf` or `/etc/hostname`;
+- the file's place holds a comma, a quote or a line break;
+- the file is over 16 MiB;
+- the wall's user cannot read the file;
+- the wall's user can write the file, or can rename a folder on the way to it, which
+  would move the bind;
+- a mount of the container is at the file, above it or below it.
+
+A container that an inner Docker daemon starts gets no copy; the daemons read
+`/qory/ca-bundle.pem` through their environment.
 
 ### The measure of the enclosure
 
@@ -1474,7 +1528,8 @@ What to know:
   credential lists the image's registry host: `registry-1.docker.io` for a Docker Hub
   name. An image the app pulls later gets none.
 - The app reaches its daemon directly, with no filter: the container holds no place of
-  the machine but the helper, the bundle and the copies of `/etc/passwd` and `/etc/group`.
+  the machine but the helper, the bundle and the copies of `/etc/passwd`, `/etc/group`
+  and the trust stores.
 - A step container has `qory-app` in `NO_PROXY` and `no_proxy` while the app runs.
 - `StartApp` is refused while a setup container runs. While the app runs, `Join`, a
   setup without `Unprivileged` and `SwitchImage` are refused: call `RemoveApp` first.

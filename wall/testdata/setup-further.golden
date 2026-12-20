@@ -12,6 +12,7 @@ docker rm --force --volumes qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-setup-veri
 docker rm --force --volumes qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-relay-verify-3
 docker network rm qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-in-verify-3
 docker rm --force --volumes qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-setup
+docker rm --force --volumes qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-image
 docker rm --force --volumes qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-relay
 docker network rm qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-out
 docker network rm qory-0191f2a4-3c5e-7b8d-9e0f-1a2b3c4d5e6f-in
