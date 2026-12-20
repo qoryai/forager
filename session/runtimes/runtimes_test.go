@@ -375,3 +375,47 @@ func TestADescriptorSaysHowItResumesThroughTheOptionalInterface(t *testing.T) {
 		}
 	}
 }
+
+// TestADescriptorListsItsFoldersAndPrefixesThroughTheOptionalInterfaces pins
+// SystemConfigPaths, ProtectedFolders and EnvPrefixes: nil for a descriptor without
+// system_config, protected_folders and env_prefixes, the lists in the descriptor's order
+// for one with them, with or without parent, and a copy each time.
+func TestADescriptorListsItsFoldersAndPrefixesThroughTheOptionalInterfaces(t *testing.T) {
+	type lists struct{ system, protected, prefixes []string }
+	read := func(t *testing.T, doc string) lists {
+		t.Helper()
+		rt, err := runtimes.Described("other-agent.yaml", []byte(doc), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s, ok1 := rt.(runtimes.SystemConfigPaths)
+		p, ok2 := rt.(runtimes.ProtectedFolders)
+		e, ok3 := rt.(runtimes.EnvPrefixes)
+		if !ok1 || !ok2 || !ok3 {
+			t.Fatalf("a described runtime is SystemConfigPaths %v, ProtectedFolders %v, EnvPrefixes %v", ok1, ok2, ok3)
+		}
+		got := lists{s.SystemConfigPaths(), p.ProtectedFolders(), e.EnvPrefixes()}
+		if len(got.system) > 0 {
+			got.system[0], got.protected[0], got.prefixes[0] = "changed", "changed", "changed"
+			again := lists{s.SystemConfigPaths(), p.ProtectedFolders(), e.EnvPrefixes()}
+			if again.system[0] == "changed" || again.protected[0] == "changed" || again.prefixes[0] == "changed" {
+				t.Error("a change to a returned list reached the runtime")
+			}
+			return again
+		}
+		return got
+	}
+	if got := read(t, other); got.system != nil || got.protected != nil || got.prefixes != nil {
+		t.Errorf("a descriptor without the lists: %+v", got)
+	}
+	members := "system_config: [/etc/other-agent, /opt/other/etc]\nprotected_folders: [.other]\nenv_prefixes: [OTHER_, OTHER_AGENT_]\n"
+	want := lists{[]string{"/etc/other-agent", "/opt/other/etc"}, []string{".other"}, []string{"OTHER_", "OTHER_AGENT_"}}
+	for name, doc := range map[string]string{
+		"without parent": strings.Replace(other, "rules:\n", members+"rules:\n", 1),
+		"with parent":    strings.Replace(other, "rules:\n", members+"parent: {source: output, match: {kind: line}, agent_id: agent, tool_use_id: call}\nrules:\n", 1),
+	} {
+		if got := read(t, doc); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: %+v; want %+v", name, got, want)
+		}
+	}
+}

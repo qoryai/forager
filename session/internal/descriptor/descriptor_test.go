@@ -894,7 +894,8 @@ func TestRuntimesJSONShape(t *testing.T) {
 		t.Fatalf("%d runtimes for %d descriptors", len(runtimes), len(dirs))
 	}
 	for i, r := range runtimes {
-		rt := members("runtime", r, []string{"name", "title", "reserves", "denies", "credential_files", "declares", "one_of", "fixed", "egress_hosts", "agent_variables", "install_required"}, "model", "config", "resume")
+		rt := members("runtime", r, []string{"name", "title", "reserves", "denies", "credential_files", "declares", "one_of", "fixed", "egress_hosts", "agent_variables", "install_required", "sources", "system_config", "protected_folders", "env_prefixes"}, "model", "config", "install", "limits", "resume")
+		facts(t, rt)
 		if rs, ok := rt["resume"]; ok {
 			resume := members("resume", rs, []string{"prefix", "path"})
 			prefix, _ := resume["prefix"].(string)
@@ -1473,6 +1474,181 @@ func TestARuleSetsAFieldInOneOfItsMembers(t *testing.T) {
 		}
 		if err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%q: %v; want %q", c.rule, err, c.want)
+		}
+	}
+}
+
+// builtInFacts is, by runtime, the sources, install, system_config, protected_folders,
+// env_prefixes and limits that runtimes.json lists for each built-in descriptor, as
+// JSON.
+var builtInFacts = map[string]string{
+	"claude": `{
+		"sources": ["output", "hooks"],
+		"install": {
+			"source": {"kind": "npm", "package": "@anthropic-ai/claude-code", "dist_tag": "latest"},
+			"platforms": [
+				{"os": "linux", "arch": "amd64", "package": "@anthropic-ai/claude-code-linux-x64", "suffix": ""},
+				{"os": "linux", "arch": "arm64", "package": "@anthropic-ai/claude-code-linux-arm64", "suffix": ""}
+			],
+			"layout": {"program": "package/claude"}
+		},
+		"system_config": ["/etc/claude-code"],
+		"protected_folders": [".claude"],
+		"env_prefixes": ["CLAUDE_", "ANTHROPIC_"],
+		"limits": {"shell_call_max_ms": 3600000, "shell_call_setting": "BASH_MAX_TIMEOUT_MS", "background_calls": true}
+	}`,
+	"codex": `{
+		"sources": ["output"],
+		"install": {
+			"source": {"kind": "npm", "package": "@openai/codex", "dist_tag": "latest"},
+			"platforms": [
+				{"os": "linux", "arch": "amd64", "package": "@openai/codex", "suffix": "-linux-x64"},
+				{"os": "linux", "arch": "arm64", "package": "@openai/codex", "suffix": "-linux-arm64"}
+			],
+			"layout": {
+				"folder": {
+					"linux/amd64": "package/vendor/x86_64-unknown-linux-musl/",
+					"linux/arm64": "package/vendor/aarch64-unknown-linux-musl/"
+				},
+				"program": "bin/codex",
+				"files": ["codex-resources/bwrap", "codex-path/rg", "bin/codex-code-mode-host"]
+			}
+		},
+		"system_config": ["/etc/codex"],
+		"protected_folders": [".codex"],
+		"env_prefixes": ["CODEX_"],
+		"limits": {"background_calls": true}
+	}`,
+}
+
+// facts checks the runtime rt of runtimes.json against [builtInFacts]: the platform
+// order is the registry's runtime bridge's, which sets the digest of its image index.
+func facts(t *testing.T, rt map[string]any) {
+	t.Helper()
+	name, _ := rt["name"].(string)
+	doc, ok := builtInFacts[name]
+	if !ok {
+		t.Errorf("runtime %s has no facts in the test; add them", name)
+		return
+	}
+	var want map[string]any
+	if err := json.Unmarshal([]byte(doc), &want); err != nil {
+		t.Fatal(err)
+	}
+	for k, w := range want {
+		if got := rt[k]; !reflect.DeepEqual(got, w) {
+			t.Errorf("the %s runtime's %s is %v; want %v", name, k, got, w)
+		}
+	}
+}
+
+// TestRuntimeFactsAreListed pins that a descriptor's install, system_config,
+// protected_folders, env_prefixes and limits decode, that runtimes.json lists the
+// sources, output before hooks, and the three lists for every runtime, [] when the
+// descriptor has none, and install and limits only when it has them, and what the
+// schema and Parse refuse.
+func TestRuntimeFactsAreListed(t *testing.T) {
+	const head = "version: 1\nruntime: amp\ntitle: Amp\nsources: {output: {format: jsonl}}\n" +
+		"rules: [{source: output, match: {type: end}, type: dev.qory.runtime.ended, data: {reason: why}}]\n"
+	const install = "install:\n" +
+		"  source: {kind: npm, package: '@amp/cli', dist_tag: latest}\n" +
+		"  platforms:\n" +
+		"    - {os: linux, arch: arm64, package: '@amp/cli', suffix: -linux-arm64}\n" +
+		"    - {os: linux, arch: amd64, package: '@amp/cli', suffix: -linux-x64}\n" +
+		"  layout:\n" +
+		"    folder: {linux/arm64: package/arm64/, linux/amd64: package/x64/}\n" +
+		"    program: bin/amp\n" +
+		"    files: [lib/helper]\n"
+	const rest = "system_config: [/etc/amp]\nprotected_folders: [.amp]\nenv_prefixes: [AMP_]\n" +
+		"limits: {shell_call_max_ms: 600000, shell_call_setting: AMP_SHELL_MS, background_calls: false}\n"
+	listed := func(doc string) map[string]json.RawMessage {
+		t.Helper()
+		rendered, err := descriptor.Runtimes(fstest.MapFS{"runtimes/amp/descriptor.yaml": {Data: []byte(doc)}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var file struct {
+			Runtimes []map[string]json.RawMessage `json:"runtimes"`
+		}
+		if err := json.Unmarshal(rendered, &file); err != nil || len(file.Runtimes) != 1 {
+			t.Fatalf("runtimes.json: %v\n%s", err, rendered)
+		}
+		out := map[string]json.RawMessage{}
+		for k, v := range file.Runtimes[0] {
+			var compact bytes.Buffer
+			if err := json.Compact(&compact, v); err != nil {
+				t.Fatal(err)
+			}
+			out[k] = compact.Bytes()
+		}
+		return out
+	}
+	none := listed(head)
+	for k, want := range map[string]string{"sources": `["output"]`, "system_config": `[]`, "protected_folders": `[]`, "env_prefixes": `[]`} {
+		if got := string(none[k]); got != want {
+			t.Errorf("%s of a descriptor with none = %s; want %s", k, got, want)
+		}
+	}
+	for _, k := range []string{"install", "limits"} {
+		if v, ok := none[k]; ok {
+			t.Errorf("%s of a descriptor with none = %s; want it absent", k, v)
+		}
+	}
+	all := listed(head + install + rest)
+	for k, want := range map[string]string{
+		"install": `{"source":{"kind":"npm","package":"@amp/cli","dist_tag":"latest"},` +
+			`"platforms":[{"os":"linux","arch":"arm64","package":"@amp/cli","suffix":"-linux-arm64"},` +
+			`{"os":"linux","arch":"amd64","package":"@amp/cli","suffix":"-linux-x64"}],` +
+			`"layout":{"program":"bin/amp","folder":{"linux/amd64":"package/x64/","linux/arm64":"package/arm64/"},"files":["lib/helper"]}}`,
+		"system_config":     `["/etc/amp"]`,
+		"protected_folders": `[".amp"]`,
+		"env_prefixes":      `["AMP_"]`,
+		"limits":            `{"shell_call_max_ms":600000,"shell_call_setting":"AMP_SHELL_MS","background_calls":false}`,
+	} {
+		if got := string(all[k]); got != want {
+			t.Errorf("%s = %s; want %s", k, got, want)
+		}
+	}
+	d, err := descriptor.Parse("amp.yaml", []byte(head+install+rest))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Install == nil || len(d.Install.Platforms) != 2 || d.Install.Platforms[0].Arch != "arm64" || d.Install.Layout.Program != "bin/amp" {
+		t.Errorf("Install = %+v", d.Install)
+	}
+	if d.Limits == nil || d.Limits.ShellCallMaxMS == nil || *d.Limits.ShellCallMaxMS != 600000 || d.Limits.BackgroundCalls == nil || *d.Limits.BackgroundCalls {
+		t.Errorf("Limits = %+v", d.Limits)
+	}
+	program := "install:\n  source: {kind: npm, package: amp, dist_tag: latest}\n  platforms: [{os: linux, arch: amd64, package: amp-linux-x64}]\n  layout: {program: package/amp}\n"
+	if _, err := descriptor.Parse("amp.yaml", []byte(head+program+"limits: {background_calls: true}\n")); err != nil {
+		t.Errorf("an install with a program alone and limits with background_calls alone: %v", err)
+	}
+	for name, doc := range map[string]string{
+		"a kind other than npm":           strings.Replace(program, "kind: npm", "kind: pip", 1),
+		"a package in upper case":         strings.Replace(program, "package: amp,", "package: Amp,", 1),
+		"no platforms":                    strings.Replace(program, "[{os: linux, arch: amd64, package: amp-linux-x64}]", "[]", 1),
+		"a suffix without its dash":       strings.Replace(program, "package: amp-linux-x64}", "package: amp, suffix: linux-x64}", 1),
+		"no layout":                       strings.Replace(program, "  layout: {program: package/amp}\n", "", 1),
+		"an absolute program":             strings.Replace(program, "program: package/amp", "program: /package/amp", 1),
+		"a program with ..":               strings.Replace(program, "program: package/amp", "program: package/../amp", 1),
+		"files without a folder":          strings.Replace(program, "program: package/amp}", "program: package/amp, files: [lib/x]}", 1),
+		"a folder without its slash":      strings.Replace(program, "program: package/amp}", "program: amp, folder: {linux/amd64: package}}", 1),
+		"a folder for another arch":       strings.Replace(program, "program: package/amp}", "program: amp, folder: {linux/arm64: package/}}", 1),
+		"a platform twice":                strings.Replace(program, "[{os: linux, arch: amd64, package: amp-linux-x64}]", "[{os: linux, arch: amd64, package: a}, {os: linux, arch: amd64, package: b}]", 1),
+		"a relative system_config":        "system_config: [etc/amp]\n",
+		"an empty system_config":          "system_config: []\n",
+		"a protected folder with a /":     "protected_folders: [.amp/x]\n",
+		"a protected folder ..":           "protected_folders: ['..']\n",
+		"a prefix with a -":               "env_prefixes: [AMP-]\n",
+		"a prefix twice":                  "env_prefixes: [AMP_, AMP_]\n",
+		"empty limits":                    "limits: {}\n",
+		"a setting without its cap":       "limits: {shell_call_setting: AMP_SHELL_MS}\n",
+		"a cap of 0":                      "limits: {shell_call_max_ms: 0}\n",
+		"a cap that is no integer":        "limits: {shell_call_max_ms: 1.5}\n",
+		"a member limits does not define": "limits: {tool_call_max_ms: 1}\n",
+	} {
+		if _, err := descriptor.Parse("amp.yaml", []byte(head+doc)); err == nil {
+			t.Errorf("%s: passed; want a failure", name)
 		}
 	}
 }

@@ -1059,6 +1059,25 @@ release may change what an existing document does, and says so under Upgrading.
   `runtimes.json` lists `install_required` for every runtime, `false` when the
   descriptor has none. The Claude Code descriptor sets it; a runtime without it, such
   as Codex, still starts from the image when the caller passes no folder.
+- Runtime facts that other programs read, in a runtime descriptor and in
+  `runtimes.json`. No Forager code uses them.
+  - `install`: the runtime's npm package and dist-tag, the package of each platform's
+    build in the registry's order, and where the program is in a build. Claude Code:
+    `@anthropic-ai/claude-code-linux-x64` and `-arm64`, program `package/claude`. Codex:
+    `@openai/codex` with suffix `-linux-x64` and `-linux-arm64`, the folder
+    `package/vendor/<target>/`, program `bin/codex`.
+  - `system_config`, `protected_folders` and `env_prefixes`: `/etc/claude-code`,
+    `.claude`, `CLAUDE_` and `ANTHROPIC_` for Claude Code; `/etc/codex`, `.codex` and
+    `CODEX_` for Codex. In Go, `runtimes.SystemConfigPaths`, `runtimes.ProtectedFolders`
+    and `runtimes.EnvPrefixes` return them.
+  - `limits`: `shell_call_max_ms`, `shell_call_setting` and `background_calls`. Claude
+    Code: 3600000 under `BASH_MAX_TIMEOUT_MS`, background calls `true`. Codex: background
+    calls `true`, no cap.
+  - `sources` in `runtimes.json`: the descriptor's sources, `["output","hooks"]` for
+    Claude Code, `["output"]` for Codex.
+
+  The Codex descriptor has no `model.overrides`: Codex 0.167.2 reads no variable for its
+  model or effort value.
 - `parent_agent_id` in `dev.qory.runtime.subagent_started`: the subagent that started
   this one, when the runtime reports it. Claude Code 2.1.292 and later reports it in a
   session on pipes with `--output-format stream-json --verbose`. A descriptor sets where

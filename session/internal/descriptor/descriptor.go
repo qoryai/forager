@@ -26,10 +26,13 @@
 // settings to a runtime that reads them as TOML, its EgressHosts the hosts the runtime
 // needs to reach, its AgentVariables the variables the runtime sets to mark the
 // processes it starts as run by an agent, and its InstallRequired whether a session of
-// it needs the caller's installed folder. [Runtimes] renders the secrets, the model
-// section, the fixed variables, the egress hosts, the agent variables, install_required
-// and the resume's prefix and path, for every descriptor the contract ships, as
-// runtimes.json, the file a server vendors.
+// it needs the caller's installed folder. Its [Install], SystemConfig,
+// ProtectedFolders, EnvPrefixes and [Limits] are facts other programs read: where the
+// program is published, the runtime's system settings folders, its project folders,
+// its variable prefixes and its limits on shell calls. [Runtimes] renders the secrets,
+// the model section, the fixed variables, the egress hosts, the agent variables,
+// install_required, the sources, those facts and the resume's prefix and path, for
+// every descriptor the contract ships, as runtimes.json, the file a server vendors.
 package descriptor
 
 import (
@@ -84,6 +87,24 @@ type Descriptor struct {
 	// SessionSpec.RuntimeInstall. False starts it also as the caller names it, such as
 	// from the run's image.
 	InstallRequired bool `yaml:"install_required" json:"install_required,omitempty"`
+	// Install is where an installer gets the runtime's program, which [Runtimes] lists
+	// for a composer and a registry. No code of this module installs a runtime. Nil when
+	// the descriptor has none.
+	Install *Install `yaml:"install" json:"install,omitempty"`
+	// SystemConfig is the folders the runtime reads system-wide settings from, which
+	// [Runtimes] lists. Nil when the descriptor has none.
+	SystemConfig []string `yaml:"system_config" json:"system_config,omitempty"`
+	// ProtectedFolders is the names of the folders in a project that hold the
+	// runtime's settings for that project, which [Runtimes] lists. Nil when the
+	// descriptor has none.
+	ProtectedFolders []string `yaml:"protected_folders" json:"protected_folders,omitempty"`
+	// EnvPrefixes is the first characters of the variables the runtime reads its
+	// settings from, which [Runtimes] lists. Nil when the descriptor has none.
+	EnvPrefixes []string `yaml:"env_prefixes" json:"env_prefixes,omitempty"`
+	// Limits is the runtime's limits on the agent's shell calls, which [Runtimes]
+	// lists for a harness. No code of this module applies them. Nil when the
+	// descriptor has none.
+	Limits *Limits `yaml:"limits" json:"limits,omitempty"`
 	// Resume is where the runtime writes the transcript of its session, and how the
 	// session starts the runtime again from it. Nil when the runtime has no resume.
 	Resume *Resume `yaml:"resume" json:"resume,omitempty"`
@@ -93,6 +114,85 @@ type Descriptor struct {
 	// descriptor has none.
 	Calls []Call `yaml:"calls" json:"calls,omitempty"`
 	Rules []Rule `yaml:"rules" json:"rules"`
+}
+
+// Install is where an installer gets a runtime's program: Source, its package; Platforms,
+// the package of each platform's build, in the descriptor's order; and Layout, where
+// the program is in that package.
+type Install struct {
+	Source    InstallSource `yaml:"source" json:"source"`
+	Platforms []Platform    `yaml:"platforms" json:"platforms"`
+	Layout    Layout        `yaml:"layout" json:"layout"`
+}
+
+// InstallSource is the publisher of a runtime, npm today, its package and the dist-tag
+// that points to its newest version.
+type InstallSource struct {
+	Kind    string `yaml:"kind" json:"kind"`
+	Package string `yaml:"package" json:"package"`
+	DistTag string `yaml:"dist_tag" json:"dist_tag"`
+}
+
+// Platform is one build of a runtime: its OS and architecture as an OCI platform names
+// them, the package that has the build, and Suffix, what follows the runtime's version
+// in the version of Package that has the build, empty when that version is the
+// runtime's.
+type Platform struct {
+	OS      string `yaml:"os" json:"os"`
+	Arch    string `yaml:"arch" json:"arch"`
+	Package string `yaml:"package" json:"package"`
+	Suffix  string `yaml:"suffix" json:"suffix"`
+}
+
+// Layout is where the program is in a platform's package: Program, its path in the
+// tarball, or in the folder when Folder is set; Folder, by platform as <os>/<arch>,
+// the folder of the tarball an installer extracts whole; and Files, the other files
+// that folder must contain.
+type Layout struct {
+	Program string            `yaml:"program" json:"program"`
+	Folder  map[string]string `yaml:"folder" json:"folder,omitempty"`
+	Files   []string          `yaml:"files" json:"files,omitempty"`
+}
+
+// Limits is a runtime's limits on the agent's shell calls: ShellCallMaxMS, the most
+// milliseconds one shell call runs, nil when the runtime has no such cap;
+// ShellCallSetting, the setting that raises the cap, empty when it has none; and
+// BackgroundCalls, whether the agent can start a shell call that goes on running after
+// the call returns, nil when the descriptor does not say.
+type Limits struct {
+	ShellCallMaxMS   *int64 `yaml:"shell_call_max_ms" json:"shell_call_max_ms,omitempty"`
+	ShellCallSetting string `yaml:"shell_call_setting" json:"shell_call_setting,omitempty"`
+	BackgroundCalls  *bool  `yaml:"background_calls" json:"background_calls,omitempty"`
+}
+
+// check returns an error for an install with a platform listed twice, or with a
+// folder whose platforms are not those of the list. The schema checks the rest.
+func (in *Install) check() error {
+	if in == nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	for _, p := range in.Platforms {
+		key := p.OS + "/" + p.Arch
+		if seen[key] {
+			return fmt.Errorf("install.platforms lists %s twice; list each platform once", key)
+		}
+		seen[key] = true
+	}
+	if in.Layout.Folder == nil {
+		return nil
+	}
+	for key := range seen {
+		if _, ok := in.Layout.Folder[key]; !ok {
+			return fmt.Errorf("install.layout.folder has no folder for %s; give one for each platform of install.platforms", key)
+		}
+	}
+	for key := range in.Layout.Folder {
+		if !seen[key] {
+			return fmt.Errorf("install.layout.folder has %s, which install.platforms does not list", key)
+		}
+	}
+	return nil
 }
 
 // Config is how the session passes settings to a runtime that reads them as TOML: Flag,
@@ -481,6 +581,9 @@ func Parse(name string, b []byte) (*Descriptor, error) {
 		return nil, fmt.Errorf("%s: %w", shown, err)
 	}
 	if err := d.checkConfig(); err != nil {
+		return nil, fmt.Errorf("%s: %w", shown, err)
+	}
+	if err := d.Install.check(); err != nil {
 		return nil, fmt.Errorf("%s: %w", shown, err)
 	}
 	if d.Config != nil {

@@ -298,6 +298,96 @@
       "description": "True when the session starts the runtime only from a folder the caller installed it in, SessionSpec.RuntimeInstall: Join returns an error for a session of the runtime without one. Absent or false, a session may also start the runtime as the caller names it, such as from the run's image, with no installed folder. runtimes.json lists it for every descriptor the contract ships.",
       "type": "boolean"
     },
+    "install": {
+      "description": "Where an installer gets the runtime's program, for a composer and a registry to read from runtimes.json: source, the package and the dist-tag of its newest version; platforms, the package of each platform's build, in the order written, which sets the order of an image index's manifests and so its digest; and layout, where the program is in that package. No code of Forager installs a runtime.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source", "platforms", "layout"],
+      "properties": {
+        "source": {
+          "description": "kind, the publisher, npm today; package, the runtime's package, such as @openai/codex; dist_tag, the dist-tag of package that points to the newest version, such as latest.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "package", "dist_tag"],
+          "properties": {
+            "kind": {"enum": ["npm"]},
+            "package": {"$ref": "#/$defs/package"},
+            "dist_tag": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"}
+          }
+        },
+        "platforms": {
+          "description": "Each platform's build, 1 to 16, each os and arch once: os and arch as an OCI platform names them, such as linux and amd64; package, the package with the build; suffix, optional, what follows the runtime's version in the version of package that has the build, such as -linux-x64 for @openai/codex 0.170.0-linux-x64. Without suffix, that version is the runtime's version.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["os", "arch", "package"],
+            "properties": {
+              "os": {"type": "string", "pattern": "^[a-z][a-z0-9]{0,31}$"},
+              "arch": {"type": "string", "pattern": "^[a-z][a-z0-9]{0,31}$"},
+              "package": {"$ref": "#/$defs/package"},
+              "suffix": {"type": "string", "pattern": "^-[0-9A-Za-z.-]{1,63}$"}
+            }
+          }
+        },
+        "layout": {
+          "description": "Where the program is in a platform's package: program, its path in the package's tarball, such as package/claude, or in the folder when folder is set, such as bin/codex; folder, optional, by platform as <os>/<arch>, the folder of the tarball an installer extracts whole, ending in /, such as package/vendor/x86_64-unknown-linux-musl/, one for each platform; files, optional with folder, the other files the folder must contain, such as codex-path/rg.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["program"],
+          "dependentRequired": {"files": ["folder"]},
+          "properties": {
+            "program": {"$ref": "#/$defs/package_path"},
+            "folder": {
+              "type": "object",
+              "minProperties": 1,
+              "maxProperties": 16,
+              "propertyNames": {"pattern": "^[a-z][a-z0-9]{0,31}/[a-z][a-z0-9]{0,31}$"},
+              "additionalProperties": {"type": "string", "maxLength": 1024, "pattern": "^([A-Za-z0-9_@+-][A-Za-z0-9._@+-]*/)+$"}
+            },
+            "files": {"type": "array", "minItems": 1, "maxItems": 32, "uniqueItems": true, "items": {"$ref": "#/$defs/package_path"}}
+          }
+        }
+      }
+    },
+    "system_config": {
+      "description": "The folders the runtime reads system-wide settings from, which apply over a user's settings, such as /etc/claude-code: 1 to 16 absolute paths, each once. runtimes.json lists them for every descriptor the contract ships, [] when it has none, for a composer to refuse an image that has one. No code of Forager reads them.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 16,
+      "uniqueItems": true,
+      "items": {"type": "string", "maxLength": 1024, "pattern": "^(/[A-Za-z0-9_@+-][A-Za-z0-9._@+-]*)+$"}
+    },
+    "protected_folders": {
+      "description": "The names of the folders in a project that hold the runtime's settings for that project, such as .claude: 1 to 16 names, each once. runtimes.json lists them for every descriptor the contract ships, [] when it has none, for a composer to refuse a change to such a folder. No code of Forager reads them.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 16,
+      "uniqueItems": true,
+      "items": {"type": "string", "pattern": "^\\.?[A-Za-z0-9_@+-][A-Za-z0-9._@+-]{0,254}$"}
+    },
+    "env_prefixes": {
+      "description": "The first characters of the variables the runtime reads its settings from, such as CLAUDE_: 1 to 16 prefixes, each once. runtimes.json lists them for every descriptor the contract ships, [] when it has none, for a composer to keep an image's values of such variables from the runtime. No code of Forager reads them.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 16,
+      "uniqueItems": true,
+      "items": {"$ref": "#/$defs/name"}
+    },
+    "limits": {
+      "description": "The runtime's limits on the agent's shell calls, for a harness to plan its commands by: shell_call_max_ms, the most milliseconds one shell call runs before the runtime stops it, where the runtime has such a cap; shell_call_setting, optional with shell_call_max_ms, the setting that raises the cap, which a composer sets to shell_call_max_ms, such as BASH_MAX_TIMEOUT_MS; background_calls, true when the agent can start a shell call that goes on running after the call returns. runtimes.json lists it for every descriptor that has one. No code of Forager applies them.",
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "dependentRequired": {"shell_call_setting": ["shell_call_max_ms"]},
+      "properties": {
+        "shell_call_max_ms": {"type": "integer", "minimum": 1},
+        "shell_call_setting": {"$ref": "#/$defs/setting"},
+        "background_calls": {"type": "boolean"}
+      }
+    },
     "resume": {
       "description": "Where the runtime writes the transcript of its session, and how the session starts the runtime again from it. The session reads the transcript as the runtime appends to it and writes it as dev.qory.session.transcript. In a run with resume in its run configuration, it writes the paused run's transcript at the run configuration's resume.path before the runtime starts, and adds args after the argument after, or before the last argument with place, or at the end. Absent, the runtime has no resume: the session writes no dev.qory.session.transcript, and a continuation starts the runtime without a resume.",
       "type": "object",
@@ -578,6 +668,8 @@
       "allOf": [{"$ref": "#/$defs/name"}, {"not": {"enum": ["HOME", "LD_PRELOAD", "NODE_OPTIONS", "BASH_ENV"]}}]
     },
     "name": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$"},
+    "package": {"type": "string", "maxLength": 214, "pattern": "^(@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*$"},
+    "package_path": {"type": "string", "maxLength": 1024, "pattern": "^[A-Za-z0-9_@+-][A-Za-z0-9._@+-]*(/[A-Za-z0-9_@+-][A-Za-z0-9._@+-]*)*$"},
     "exact_host": {"type": "string", "maxLength": 253,
       "pattern": "^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$"}
   }

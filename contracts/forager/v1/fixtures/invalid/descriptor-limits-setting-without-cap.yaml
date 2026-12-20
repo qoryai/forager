@@ -1,0 +1,13 @@
+# Limits name a shell call setting only with its cap.
+version: 1
+runtime: claude
+sources:
+  output:
+    format: jsonl
+limits: {shell_call_setting: AGENT_SHELL_TIMEOUT_MS}
+rules:
+  - source: output
+    match: {type: result}
+    type: dev.qory.runtime.result
+    data:
+      session_id: session_id

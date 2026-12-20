@@ -7140,7 +7140,9 @@ refuses a descriptor whose keys break one of these rules when it reads it:
 `overrides`, optional, lists 1 to 64 distinct variables that would override the model id
 or effort value a composer writes. Behind a wall the session treats each as a name of
 `denies`, and also leaves out the harness's computed value of it (§Variables); without a
-wall `overrides` changes nothing. Every object of the section is closed. The session
+wall `overrides` changes nothing. The Codex descriptor has no `overrides`: Codex 0.167.2
+reads no variable for its model id or effort value, only `--model`, `--config`,
+`--profile` and its `config.toml` files. Every object of the section is closed. The session
 uses `keys`, `overrides` and `endpoint` of the section, and the gateway uses none of it.
 In a run with a default model provider credential, the session sets the endpoint's
 variable to the default model provider credential's endpoint. Without one, behind a
@@ -7286,6 +7288,64 @@ SessionSpec.RuntimeInstall for a session of the runtime claude: the session star
 runtime only from the folder it was installed in`. Absent or `false`, a session of the
 runtime may pass no folder and starts the command as the caller names it, such as from
 the run's image. `runtimes.json` lists it for every runtime.
+
+**Install**, optional: `install`, where an installer gets the runtime's program. No
+Forager code installs a runtime; a composer and a registry read it from
+`runtimes.json`.
+
+- `source` is `kind`, the publisher, `npm` today, `package`, the runtime's package, and
+  `dist_tag`, the dist-tag of that package that points to the newest version.
+- `platforms` lists 1 to 16 builds, each `os` and `arch` once, as an OCI platform names
+  them, with `package`, the package that has the build, and optional `suffix`, what
+  follows the runtime's version in the version of `package` that has the build. The
+  order is kept as written: it sets the order of an image index's manifests, and so its
+  digest.
+- `layout` is where the program is in a build's tarball: `program`, its path in the
+  tarball, or in the folder when `folder` is set; `folder`, optional, by platform as
+  `<os>/<arch>`, the folder of the tarball an installer extracts whole, ending in `/`,
+  one for each platform; and `files`, optional with `folder`, the other files that the
+  folder must contain. Each path is relative, and no name in it starts with `.`.
+
+The Claude Code descriptor has `@anthropic-ai/claude-code` with dist-tag `latest`, the
+builds `@anthropic-ai/claude-code-linux-x64` for `linux/amd64` and
+`@anthropic-ai/claude-code-linux-arm64` for `linux/arm64`, and the program
+`package/claude`. The Codex descriptor has `@openai/codex` with dist-tag `latest`, the
+builds `@openai/codex` with suffix `-linux-x64` for `linux/amd64` and `-linux-arm64` for
+`linux/arm64`, the folders `package/vendor/x86_64-unknown-linux-musl/` and
+`package/vendor/aarch64-unknown-linux-musl/`, the program `bin/codex`, and the files
+`codex-resources/bwrap`, `codex-path/rg` and `bin/codex-code-mode-host`. Both list the
+platforms in the order of the registry's runtime bridge.
+
+**System config, protected folders and variable prefixes**, each optional, each 1 to 16
+entries, each once. No Forager code reads them; a composer reads them from
+`runtimes.json`, and from the runtime's `SystemConfigPaths`, `ProtectedFolders` and
+`EnvPrefixes` in Go.
+
+- `system_config` lists the absolute paths of the folders the runtime reads system-wide
+  settings from, which apply over a user's settings: `/etc/claude-code` for Claude Code,
+  `/etc/codex` for Codex.
+- `protected_folders` lists the names of the folders in a project that hold the
+  runtime's settings for that project: `.claude` for Claude Code, `.codex` for Codex.
+- `env_prefixes` lists the first characters of the variables the runtime reads its
+  settings from, each a variable name: `CLAUDE_` and `ANTHROPIC_` for Claude Code,
+  `CODEX_` for Codex.
+
+**Limits**, optional: `limits`, the runtime's limits on the agent's shell calls, for a
+harness to plan its commands by, with at least one member. No Forager code applies
+them.
+
+- `shell_call_max_ms`, an integer of at least 1, is the most milliseconds one shell call
+  runs before the runtime stops it. A runtime with no such cap leaves it out.
+- `shell_call_setting`, optional with `shell_call_max_ms`, is the setting that raises
+  the cap, which a composer sets to `shell_call_max_ms`.
+- `background_calls`, a boolean, is `true` when the agent can start a shell call that
+  goes on running after the call returns.
+
+The Claude Code descriptor has `shell_call_max_ms` 3600000, one hour, under
+`BASH_MAX_TIMEOUT_MS`, and `background_calls` `true`, for the Bash tool's
+`run_in_background`. The Codex descriptor has `background_calls` `true` alone: Codex
+0.167.2 has no cap on a shell call, and its `exec_command` keeps a command running after
+the call returns.
 
 **Resume**, optional: where the runtime writes the transcript of its session, and how
 the session starts the runtime again from it. `path_from`, optional, is the member of a
@@ -7445,7 +7505,9 @@ in name order: `version`, 1, and `runtimes`, each with its `name`, `title`, `res
 `denies`, `credential_files`, `fixed`, the descriptor's fixed variables by name,
 `egress_hosts`, the hosts the runtime needs to reach, `agent_variables`, the variables
 the runtime sets to mark the processes it starts as run by an agent, `install_required`,
-`true` or `false`, `declares` with `id`, `title`, `name`, `hosts`, `auth` (`scheme`, and
+`true` or `false`, `sources`, the descriptor's sources, `output` before `hooks`,
+`system_config`, `protected_folders` and `env_prefixes`, `install` and `limits` in the
+descriptor's shape, when it has them, `declares` with `id`, `title`, `name`, `hosts`, `auth` (`scheme`, and
 `header` for the `header` scheme, `username` for the `basic` scheme and `oauth` when it
 is set), `paths` when the declaration has some, `one_of` with `id`, `required` and `of`,
 and `model`, the descriptor's model section in the same shape, `keys` with each key's
@@ -7459,7 +7521,9 @@ transcript's path against, when it has one. A `prefix` that starts with
 `${<home_var>}/` stands for any absolute path with no `.` or `..` name in that place: the
 transcript's path is absolute, below the variable's value in the run that sent it. Every list is
 present, empty when the descriptor has none, and so is `fixed`, an empty object;
-`model`, `config` and `resume` are absent when the descriptor has none, and so are `agent`, `keys` and `overrides` in a `model` that has none of them. `runtimes` is
+`model`, `config`, `install`, `limits` and `resume` are absent when the descriptor has
+none, and so are `agent`, `keys` and `overrides` in a `model` that has none of them. A
+platform's `suffix` is `""` when it has none. `runtimes` is
 a list of objects that a reader finds by `name`. A reader ignores a member of a runtime
 that it does not define, unless the runtime's `must_understand` lists it (§Versions,
 Members a reader does not define). `go generate ./contracts`

@@ -1,0 +1,17 @@
+# An install layout names files only with a folder.
+version: 1
+runtime: claude
+sources:
+  output:
+    format: jsonl
+install:
+  source: {kind: npm, package: "@example/agent", dist_tag: latest}
+  platforms:
+    - {os: linux, arch: amd64, package: "@example/agent-linux-x64"}
+  layout: {program: package/agent, files: [lib/helper]}
+rules:
+  - source: output
+    match: {type: result}
+    type: dev.qory.runtime.result
+    data:
+      session_id: session_id

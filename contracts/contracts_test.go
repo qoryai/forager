@@ -447,6 +447,8 @@ const beyondLinkSchema = "-beyond-schema-"
 // a descriptor that declares a secret read from LD_PRELOAD, a descriptor whose
 // egress_hosts are empty, list a host twice or list a wildcard or an IP literal, a
 // descriptor whose agent_variables list a name twice, a name with a - or 33 names, a
+// descriptor whose install layout lists files without a folder, whose limits name a
+// shell call setting without its cap, or whose system_config is a relative path, a
 // link run request without wall, whose run id is not lower-case or whose narrowing
 // holds a member it does not define, that has passes, a member only a join request has,
 // whose image has no reference, or whose start image is a reference or comes without

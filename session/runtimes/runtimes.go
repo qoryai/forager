@@ -289,6 +289,35 @@ type InstallRequired interface {
 	InstallRequired() bool
 }
 
+// SystemConfigPaths is implemented by a runtime that can list the folders it reads
+// system-wide settings from, a descriptor's system_config. It is optional and checked by
+// type assertion, so [Runtime] keeps its methods. No code of Forager reads them.
+type SystemConfigPaths interface {
+	// SystemConfigPaths is the folders, absolute paths, a copy; nil when the runtime
+	// lists none.
+	SystemConfigPaths() []string
+}
+
+// ProtectedFolders is implemented by a runtime that can list the folders in a project
+// that hold its settings for that project, a descriptor's protected_folders. It is
+// optional and checked by type assertion, so [Runtime] keeps its methods. No code of
+// Forager reads them.
+type ProtectedFolders interface {
+	// ProtectedFolders is the folders' names, such as .claude, a copy; nil when the
+	// runtime lists none.
+	ProtectedFolders() []string
+}
+
+// EnvPrefixes is implemented by a runtime that can list the first characters of the
+// variables it reads its settings from, a descriptor's env_prefixes. It is optional and
+// checked by type assertion, so [Runtime] keeps its methods. No code of Forager reads
+// them.
+type EnvPrefixes interface {
+	// EnvPrefixes is the prefixes, such as CLAUDE_, a copy; nil when the runtime lists
+	// none.
+	EnvPrefixes() []string
+}
+
 // Parents is implemented by a runtime that reports which tool call started a subagent.
 // It is optional and checked by type assertion, so [Runtime] keeps its methods: the
 // session sets no parent_agent_id for a runtime without it.
@@ -530,6 +559,15 @@ func (r *described) Secrets() Declarations {
 
 // InstallRequired is the descriptor's install_required.
 func (r *described) InstallRequired() bool { return r.d.InstallRequired }
+
+// SystemConfigPaths is the descriptor's system_config, a copy.
+func (r *described) SystemConfigPaths() []string { return slices.Clone(r.d.SystemConfig) }
+
+// ProtectedFolders is the descriptor's protected_folders, a copy.
+func (r *described) ProtectedFolders() []string { return slices.Clone(r.d.ProtectedFolders) }
+
+// EnvPrefixes is the descriptor's env_prefixes, a copy.
+func (r *described) EnvPrefixes() []string { return slices.Clone(r.d.EnvPrefixes) }
 
 // Resume is the descriptor's resume, a copy, and true; the zero Resume and false when
 // it has none.
