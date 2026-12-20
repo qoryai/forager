@@ -273,9 +273,9 @@ and the log lines of each step.
 - `dev.qory.run.step_started` has `step`, the step's number in the run from 1, `name`,
   a readable name such as `fetch github.com/example-org/app`, and `kind`: `fetch`,
   `compose`, `image`, `setup`, `join`, `build_join`, `wall`, `build`, `push`,
-  `machine`, `copy`, `merge`, `commit`, `after`, `container` or `app`. It has `started_at`,
-  the step's start in RFC 3339 and UTC, only when the step started before the event was
-  written (`(*session.Run).StartStepAt`). The run's first step may start before the
+  `machine`, `copy`, `merge`, `commit`, `after`, `container`, `app` or `host`. It has
+  `started_at`, the step's start in RFC 3339 and UTC, only when the step started before
+  the event was written (`(*session.Run).StartStepAt`). The run's first step may start before the
   run opened; any other step starts at or after the end of the step before it and the
   run's open.
 - `dev.qory.run.step_exited` has the same `step`, `state` (`succeeded`, `failed` or
@@ -288,8 +288,8 @@ and the log lines of each step.
 The steps come after `dev.qory.run.started`, numbered in the order they start, one at
 a time, apart from a join during a `copy` step:
 
-- The caller writes the `fetch`, `compose`, `build`, `push`, `machine`, `copy`, `merge`
-  and `commit` steps of its host work with `(*session.Run).StartStep`, before the first
+- The caller writes the `fetch`, `compose`, `build`, `push`, `machine`, `copy`, `merge`,
+  `commit` and `host` steps of its host work with `(*session.Run).StartStep`, before the first
   join, between joins, or after the last join and before the close, and the `image` step
   of an image by reference with `(*session.Run).FetchImage`. `push` is host work that
   sends the run's commits. `machine` is the start of the machine the run runs on: the
@@ -309,7 +309,8 @@ a time, apart from a join during a `copy` step:
   the merge (two parents) or leave it open. It is a `commit` step either way. After each
   session the order is `commit`, then `merge`, then `push`. When the step fails with a
   merge left open, it also undoes that merge. No `merge` or `push` step follows a failed
-  `commit` step.
+  `commit` step. `host` is other host work of the caller's that none of these kinds
+  names; its name says what it does.
 - A run that builds its image writes one `build_join` step around its build join: from
   before the build join's request until the build session has exited. Its
   `dev.qory.run.step_exited` ends the build join at the gateway, and only then may the

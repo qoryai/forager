@@ -207,6 +207,9 @@ release may change what an existing document does, and says so under Upgrading.
 - Update a separate gateway before a run sends a `commit` step: an older gateway answers
   that batch with `400` and ends the run `failed` with `batch_refused`. Then copy the
   updated `contracts/forager/v1/events/run.step_started.schema.json`.
+- Update a separate gateway before a run sends a `host` step: an older gateway answers
+  that batch with `400` and ends the run `failed` with `batch_refused`. Then copy the
+  updated `contracts/forager/v1/events/run.step_started.schema.json`.
 - Update a separate gateway before a run sends `started_at` on
   `dev.qory.run.step_started`: an older gateway answers that batch with `400` and ends
   the run `failed` with `batch_refused`. Then copy the updated
@@ -1234,6 +1237,11 @@ release may change what an existing document does, and says so under Upgrading.
   proxy opens during it. `fixtures/link/link-batch-commit-step.json` is a batch with a
   `commit`, a `merge` and a `push` step after a `dev.qory.session.exited`, before the
   `dev.qory.run.exited`. The contract stays at revision 1.
+- `host`, a kind of `dev.qory.run.step_started`, `event.StepHost`: other host work of
+  the caller's, outside every session, that none of the other kinds names; its name says
+  what it does. `(*session.Run).StartStep` accepts it as it accepts `fetch`.
+  `fixtures/link/link-batch-host-step.json` is a batch with a `host` step right after
+  `dev.qory.run.started`. The contract stays at revision 1.
 - `started_at` in `dev.qory.run.step_started`, optional: the step's start, RFC 3339 in
   UTC with milliseconds, for a step that started before its event was written, such as
   the start of the machine. `(*session.Run).StartStepAt(kind, name, at)` writes it, and
