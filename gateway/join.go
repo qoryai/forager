@@ -261,10 +261,10 @@ func (g *Gateway) joinSession(s *side, w http.ResponseWriter, r *http.Request, r
 		// After the replay and the join while another is open: neither moves the
 		// group's active key. The key the join gets becomes active only once its record
 		// is written and the run is still live. A refused join records the key a
-		// request would get, [modelkey.Group.Active], which keeps an openai-responses
-		// key in cooldown. A group no session used yet starts at the key the join
-		// names, or at the key [modelkey.Group.JoinChoiceAt] picks when that key is in
-		// cooldown or out.
+		// request would get, [modelkey.Group.Active], which keeps in cooldown the key of
+		// a format whose session keeps one key. A group no session used yet starts at the
+		// key the join names, or at the key [modelkey.Group.JoinChoiceAt] picks when that
+		// key is in cooldown or out.
 		group := lr.keyGroupOf(model)
 		used := lr.usedKeys(group)
 		switch {
