@@ -3323,8 +3323,9 @@ which qory closed the run, the same `fault` as in integrations'
 - `from`: where the module comes from. `qory`: the Qory harness, from its git source or
   from the base stack that the target's `qory.yaml` extends; the `core` module, and a
   module that qory cannot place. `workspace`: a module that the checkout or the
-  workspace adds, such as the path module `./harness`. Qory Apiary uses it to tell a
-  defect in Qory from a defect in the workspace.
+  workspace adds, such as the path module `./harness`, or a module from a git source
+  that the workspace sets. Qory Apiary uses it to tell a defect in Qory from a defect
+  in the workspace.
 
 The close writes `fault` from `(*session.Run).CloseWithFault`, and refuses a fault the
 schema refuses. The gateway never writes it.
