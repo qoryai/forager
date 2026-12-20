@@ -223,3 +223,66 @@ func TestACloseWithOutputsReachesTheControl(t *testing.T) {
 	})
 	check("the control", ctl.lines(t))
 }
+
+// TestACloseWithAFaultReachesTheControl pins a session's dev.qory.run.exited failed
+// with harness_invalid, its fault and a must_understand that lists /fault, after a
+// session: the link accepts the batch, and the run's dev.qory.run.exited, in the
+// gateway's record and at the control, has the fault and the must_understand
+// unchanged. A fault the schema refuses, with a from other than qory and workspace or
+// with no module, is refused, and the run ends failed, batch_refused.
+func TestACloseWithAFaultReachesTheControl(t *testing.T) {
+	ctl := newControl(t)
+	h := start(t, gateway.Config{Server: ctl.server()})
+	afterSession := func() string {
+		t.Helper()
+		a := h.open(server.LinkRunRequest{})
+		if d := h.post(started(a.RunID, nil), applied(a.RunID, a.Applied)); !d.Accepted() {
+			t.Fatalf("the first batch: %+v", d)
+		}
+		n := h.joined(a.RunID)
+		if d := h.post(sessionStarted(a.RunID, n), sessionExited(a.RunID, n)); !d.Accepted() {
+			t.Fatalf("the session's batch: %+v", d)
+		}
+		return a.RunID
+	}
+	for _, fault := range []map[string]any{
+		{"module": "core", "from": "target"},
+		{"from": "qory"},
+	} {
+		runID := afterSession()
+		d := h.post(exitedWith(runID, map[string]any{"state": event.StateFailed, "exit_code": 1, "reason": "harness_invalid", "fault": fault}))
+		if d.Status != http.StatusBadRequest || d.End != "batch_refused" {
+			t.Errorf("fault %v: %+v; want 400 batch_refused", fault, d)
+		}
+	}
+	runID := afterSession()
+	if d := h.post(exitedWith(runID, map[string]any{"state": event.StateFailed, "exit_code": 1, "reason": "harness_invalid",
+		"fault": map[string]any{"module": "core", "from": "qory"}, "must_understand": []string{"/fault"}})); !d.Accepted() {
+		t.Fatalf("the close's batch: %+v", d)
+	}
+	check := func(where string, rec []recorded) {
+		t.Helper()
+		var exits []map[string]any
+		for _, l := range rec {
+			if l.Type == event.RunExited && l.Subject == runID {
+				exits = append(exits, l.Data)
+			}
+		}
+		if len(exits) != 1 || exits[0]["reason"] != "harness_invalid" || fmt.Sprint(exits[0]["fault"]) != "map[from:qory module:core]" ||
+			fmt.Sprint(exits[0]["must_understand"]) != "[/fault]" {
+			t.Errorf("%s: run.exited %v; want one with the fault and must_understand", where, exits)
+		}
+	}
+	rec := h.record(runID)
+	validEvents(t, rec)
+	check("the gateway's record", rec)
+	eventually(t, "the run.exited at the control", func() bool {
+		for _, l := range ctl.lines(t) {
+			if l.Type == event.RunExited && l.Subject == runID {
+				return true
+			}
+		}
+		return false
+	})
+	check("the control", ctl.lines(t))
+}

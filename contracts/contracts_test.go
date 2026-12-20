@@ -308,7 +308,8 @@ func namedSchema(s map[string]*jsonschema.Schema, f string) string {
 // each of those two stops, a batch of two session.transcript chunks, a batch of a
 // session.resume of each state, restored, not_restored and not_asked, a batch of a
 // run.exited with a member that its schema does not define, a batch of a run.exited
-// with outputs_invalid and its outputs, and refusals from the gateway, two internal
+// with outputs_invalid and its outputs, a batch of a run.exited with a fault and a
+// must_understand that lists /fault, and refusals from the gateway, two internal
 // ones among them, one whose message spans lines, three 410s with the state and the
 // reason of the run's end, one with its outputs too, and from apiary.
 func TestLinkFixturesValidate(t *testing.T) {
@@ -433,7 +434,9 @@ const beyondLinkSchema = "-beyond-schema-"
 // with gateway_lost and a state other than failed, with quiet and no quiet_seconds or
 // with quiet_seconds and another reason, with outputs and another reason, with outputs
 // empty, with a name twice, with a name that is no artifact type's name or with 33
-// names, a run.refused with a code outside the list and
+// names, with a fault without its module or its from, with a from other than qory and
+// workspace, or with a module empty or of 65 characters, a run.refused with a code
+// outside the list and
 // no status, a descriptor with an expression, a descriptor rule that maps a member of
 // session, or whose sum sets summary, has no over or fields or an over that is no
 // dotted path, a descriptor whose model section has a format outside the list, a place

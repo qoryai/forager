@@ -2515,9 +2515,13 @@ with one of its end codes, listed in `$defs/end_codes` of integrations'
 accepts such a code only `failed`; otherwise it ends the run `failed` with
 `batch_refused`. Close a run that failed qory's check of its outputs, `failed` with
 `outputs_invalid`, through `(*session.Run).CloseWithOutputs(ctx, out, names)`: it
-closes the run as `Close` does and writes the names in `outputs`. `Close` refuses an
-outcome the contract refuses, and a close while a `Join` runs. `session.Closed` is what
-the run came to:
+closes the run as `Close` does and writes the names in `outputs`. Close a run on a
+fault of the harness through `(*session.Run).CloseWithFault(ctx, out, fault)`: it
+closes the run as `Close` does and writes `fault`, `session.Fault{Module, From}`, the
+module that wrote the fault and where it comes from, `qory` or `workspace`. It refuses
+a `Module` of no character or of more than 64 and any other `From`, and writes
+nothing. `Close` refuses an outcome the contract refuses, and a close while a `Join`
+runs. `session.Closed` is what the run came to:
 
 - `RunID` and `Dir`, the run directory with the record.
 - `State`, `Reason` and `ExitCode`, those of the run's `dev.qory.run.exited`.

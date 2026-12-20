@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/qoryai/forager/accesskey"
 	"github.com/qoryai/forager/event"
@@ -756,6 +757,27 @@ type Outcome struct {
 	State    string
 	Reason   string
 	ExitCode int
+}
+
+// Fault is the harness module that wrote the fault on which qory closes a run, which
+// [Run.CloseWithFault] writes as dev.qory.run.exited's fault: Module, the module's
+// name, 1 to 64 characters, such as core; and From, where the module comes from, qory
+// for the Qory harness or workspace for a module the checkout or the workspace adds.
+type Fault struct {
+	Module string
+	From   string
+}
+
+// checkFault refuses a fault the close cannot write: a Module of no character or of
+// more than 64, or a From other than qory and workspace.
+func checkFault(f Fault) error {
+	switch n := utf8.RuneCountInString(f.Module); {
+	case n == 0 || n > 64:
+		return fmt.Errorf("the fault's module %q is not 1 to 64 characters", f.Module)
+	case f.From != "qory" && f.From != "workspace":
+		return fmt.Errorf("the fault's from %q is neither qory nor workspace", f.From)
+	}
+	return nil
 }
 
 // checkOutcome refuses an outcome the close cannot write: a state outside the four, an
