@@ -201,7 +201,8 @@ protected_folders: [.claude]
 env_prefixes: [CLAUDE_, ANTHROPIC_]
 # A Bash call of Claude Code stops at BASH_MAX_TIMEOUT_MS, which a composer sets to
 # 3600000, one hour. The Bash tool's run_in_background starts a command that goes on
-# running after the call returns.
+# running after the call returns: background_calls is what Claude Code can do, and a
+# harness may still turn it off with CLAUDE_CODE_DISABLE_BACKGROUND_TASKS.
 limits:
   shell_call_max_ms: 3600000
   shell_call_setting: BASH_MAX_TIMEOUT_MS

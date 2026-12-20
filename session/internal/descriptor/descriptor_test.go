@@ -1623,6 +1623,10 @@ func TestRuntimeFactsAreListed(t *testing.T) {
 	if _, err := descriptor.Parse("amp.yaml", []byte(head+program+"limits: {background_calls: true}\n")); err != nil {
 		t.Errorf("an install with a program alone and limits with background_calls alone: %v", err)
 	}
+	extra := strings.Replace(program, "program: package/amp}", "program: amp, folder: {linux/amd64: package/, linux/arm64: package/}}", 1)
+	if _, err := descriptor.Parse("amp.yaml", []byte(head+extra)); err == nil || !strings.Contains(err.Error(), "linux/arm64, which install.platforms does not list") {
+		t.Errorf("a folder of a platform not listed: %v; want the error that names it", err)
+	}
 	for name, doc := range map[string]string{
 		"a kind other than npm":           strings.Replace(program, "kind: npm", "kind: pip", 1),
 		"a package in upper case":         strings.Replace(program, "package: amp,", "package: Amp,", 1),

@@ -377,7 +377,7 @@
       "items": {"$ref": "#/$defs/name"}
     },
     "limits": {
-      "description": "The runtime's limits on the agent's shell calls, for a harness to plan its commands by: shell_call_max_ms, the most milliseconds one shell call runs before the runtime stops it, where the runtime has such a cap; shell_call_setting, optional with shell_call_max_ms, the setting that raises the cap, which a composer sets to shell_call_max_ms, such as BASH_MAX_TIMEOUT_MS; background_calls, true when the agent can start a shell call that goes on running after the call returns. runtimes.json lists it for every descriptor that has one. No code of Forager applies them.",
+      "description": "The runtime's limits on the agent's shell calls, for a harness to plan its commands by: shell_call_max_ms, the most milliseconds one shell call runs before the runtime stops it, where the runtime has such a cap; shell_call_setting, optional with shell_call_max_ms, the setting that raises the cap, which a composer sets to shell_call_max_ms, such as BASH_MAX_TIMEOUT_MS; background_calls, true when the runtime can run a shell call in the background, one that goes on running after the call returns; this is what the runtime can do, and a harness may still turn it off in its settings, such as with CLAUDE_CODE_DISABLE_BACKGROUND_TASKS. runtimes.json lists it for every descriptor that has one. No code of Forager applies them.",
       "type": "object",
       "additionalProperties": false,
       "minProperties": 1,

@@ -157,8 +157,8 @@ type Layout struct {
 // Limits is a runtime's limits on the agent's shell calls: ShellCallMaxMS, the most
 // milliseconds one shell call runs, nil when the runtime has no such cap;
 // ShellCallSetting, the setting that raises the cap, empty when it has none; and
-// BackgroundCalls, whether the agent can start a shell call that goes on running after
-// the call returns, nil when the descriptor does not say.
+// BackgroundCalls, whether the runtime can run a shell call in the background, which a
+// harness may still turn off, nil when the descriptor does not say.
 type Limits struct {
 	ShellCallMaxMS   *int64 `yaml:"shell_call_max_ms" json:"shell_call_max_ms,omitempty"`
 	ShellCallSetting string `yaml:"shell_call_setting" json:"shell_call_setting,omitempty"`

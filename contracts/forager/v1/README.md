@@ -7338,8 +7338,10 @@ them.
   runs before the runtime stops it. A runtime with no such cap leaves it out.
 - `shell_call_setting`, optional with `shell_call_max_ms`, is the setting that raises
   the cap, which a composer sets to `shell_call_max_ms`.
-- `background_calls`, a boolean, is `true` when the agent can start a shell call that
-  goes on running after the call returns.
+- `background_calls`, a boolean, is `true` when the runtime can run a shell call in the
+  background, one that goes on running after the call returns. It is what the runtime
+  can do: a harness may still turn it off in its settings, such as with
+  `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS` for Claude Code.
 
 The Claude Code descriptor has `shell_call_max_ms` 3600000, one hour, under
 `BASH_MAX_TIMEOUT_MS`, and `background_calls` `true`, for the Bash tool's
@@ -7507,7 +7509,7 @@ in name order: `version`, 1, and `runtimes`, each with its `name`, `title`, `res
 the runtime sets to mark the processes it starts as run by an agent, `install_required`,
 `true` or `false`, `sources`, the descriptor's sources, `output` before `hooks`,
 `system_config`, `protected_folders` and `env_prefixes`, `install` and `limits` in the
-descriptor's shape, when it has them, `declares` with `id`, `title`, `name`, `hosts`, `auth` (`scheme`, and
+descriptor's shape, each of these two when the descriptor has it, `declares` with `id`, `title`, `name`, `hosts`, `auth` (`scheme`, and
 `header` for the `header` scheme, `username` for the `basic` scheme and `oauth` when it
 is set), `paths` when the declaration has some, `one_of` with `id`, `required` and `of`,
 and `model`, the descriptor's model section in the same shape, `keys` with each key's
