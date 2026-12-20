@@ -1055,16 +1055,20 @@ func TestCodexUsageFindsAnUnreadChildByEachSpawnRecord(t *testing.T) {
 	}
 }
 
-// TestCodexUsageLooksUpEachIDOnce pins the lookup of the files that the session could
-// not read by the ids of spawned threads, with 4000 such files and 40000 ids
-// ([launchFiles.ByID]). Only the last id matches a file, the last one listed;
-// without that id no file matches. Of two files with one id, both match, the first
-// one first, and an id that is a part of a file's id matches no file.
-func TestCodexUsageLooksUpEachIDOnce(t *testing.T) {
-	// The cap of the rollouts' size in codex.Module's texts is the transcript's.
+// TestTheRolloutCapIsTheTranscriptCap pins the cap of the rollouts' size in
+// codex.Module's texts: it is the transcript's.
+func TestTheRolloutCapIsTheTranscriptCap(t *testing.T) {
 	if maxTranscript != runtimes.MaxFileSize {
-		t.Fatalf("maxTranscript %d; runtimes.MaxFileSize %d", maxTranscript, runtimes.MaxFileSize)
+		t.Errorf("maxTranscript %d; runtimes.MaxFileSize %d", maxTranscript, runtimes.MaxFileSize)
 	}
+}
+
+// TestLaunchFilesByIDMatchesWholeIDs pins [launchFiles.ByID], the lookup of the files
+// that the session could not read by the ids of spawned threads, with 4000 such files
+// and 40000 ids. Only the last id matches a file, the last one listed; without that id
+// no file matches. Of two files with one id, both match, the first one first, and an
+// id that is a part of a file's id matches no file.
+func TestLaunchFilesByIDMatchesWholeIDs(t *testing.T) {
 	const files, ids = 4000, 40000
 	id := func(prefix string, n int) string { return fmt.Sprintf("%s%07x-87f8-7123-a174-ba291730eec1", prefix, n) }
 	tr, _, _ := codexUsageTranscript(t, false)

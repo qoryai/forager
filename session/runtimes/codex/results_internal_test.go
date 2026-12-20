@@ -59,19 +59,24 @@ func (namedFiles) ByID(rels []string, ids map[string]bool) map[string][]int {
 
 // TestUnreadChildTakesTheFirstSpawnedID pins the line of the files the session could
 // not read: that of the first file of the first id, in the order of the spawns, that
-// has a file. An id that has no file, an empty id and one longer than 128 bytes match
-// none; with no such id there is no line.
+// has a file. An id spawned again keeps the place of its first spawn. An id that has
+// no file, an empty id and one longer than 128 bytes match none; with no such id there
+// is no line.
 func TestUnreadChildTakesTheFirstSpawnedID(t *testing.T) {
-	const childA, childB = "33333333-3333-4333-8333-333333333333", "44444444-4444-4444-8444-444444444444"
+	const childA, childB, childC = "33333333-3333-4333-8333-333333333333", "44444444-4444-4444-8444-444444444444", "55555555-5555-4555-8555-555555555555"
 	long := strings.Repeat("a", runtimes.MaxSessionID+1)
 	unread := []unreadRollout{
 		{rel: "2026/11/18/rollout-x-" + childA + ".jsonl", line: "first"},
 		{rel: "2026/11/19/rollout-y-" + childA + ".jsonl", line: "second"},
 		{rel: "2026/11/19/rollout-z-" + long + ".jsonl", line: "long"},
+		{rel: "2026/11/20/rollout-w-" + childC + ".jsonl", line: "third"},
 	}
 	f := namedFiles{}
 	if got := unreadChild(f, unread, []Rollout{{Spawned: []string{"", long, childB}}, {Spawned: []string{childA}}}); got != "first" {
 		t.Errorf("the line %q; want first", got)
+	}
+	if got := unreadChild(f, unread, []Rollout{{Spawned: []string{childC, childA}}, {Spawned: []string{childA, childC}}}); got != "third" {
+		t.Errorf("an id spawned again: the line %q; want third", got)
 	}
 	if got := unreadChild(f, unread, []Rollout{{Spawned: []string{"", long, childB}}}); got != "" {
 		t.Errorf("no id with a file: the line %q; want none", got)

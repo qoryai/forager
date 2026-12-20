@@ -952,6 +952,13 @@ cat "$f"`
 	if entries, err := os.ReadDir(folder); err != nil || len(entries) != 1 {
 		t.Errorf("the folder on this machine holds %d entries, %v; want hooks.json alone", len(entries), err)
 	}
+	for p, mode := range map[string]os.FileMode{folder: 0o777, hooks: 0o666} {
+		if fi, err := os.Stat(p); err != nil {
+			t.Error(err)
+		} else if fi.Mode().Perm() != mode {
+			t.Errorf("%s on this machine has mode %o; want %o", p, fi.Mode().Perm(), mode)
+		}
+	}
 	if _, err := os.Stat(filepath.Join(dir, "written")); err != nil {
 		t.Errorf("the workspace on this machine: %v", err)
 	}
