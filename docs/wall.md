@@ -640,7 +640,8 @@ up in its parent, so two binds of one root are allowed.
 - **The wall's extra binds.** For `wall.Docker` they are the helper, read-only, the hook
   socket's directory, writable, the session's transcript directory, writable, and,
   read-only, the private directory that contains the
-  run's environment files and, with a CA, the `ca-bundle.pem` the enclosure binds. A
+  run's environment files and, with a CA, the `ca-bundle.pem` and the copies of the
+  trust stores the enclosure binds. A
   wall, and its enclosure, lists them through `wall.Binder`. The session lists the
   wall's in the registry when the run starts, the directories it makes later as their
   patterns, `wall.TempDirs()` and the pattern of the runs' socket directories, and the

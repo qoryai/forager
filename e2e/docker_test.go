@@ -1012,7 +1012,7 @@ cat "$f"`
 		t.Fatal(err)
 	}
 	out := (relayRun{agent: agent}).start(ctx, t)()
-	// An engine may add authorities of its own to an image's stores, as OrbStack does,
+	// An engine may add authorities to an image's stores, as OrbStack does,
 	// so the test reads the start and the end of each.
 	parts := strings.Split(out, "@@@\n")
 	if len(parts) != 4 || strings.Contains(out, "did ") {

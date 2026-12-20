@@ -27,7 +27,7 @@ import (
 // Path is a file of the run's image, such as /etc/ssl/certs/ca-certificates.crt. For a
 // run with an authority, the Docker wall binds a copy of that file with the run's
 // certificate added, read-only, over the file, when the file passes the checks of
-// [dockerEnclosure.storeFile]. Variable is a variable that the wall sets to [BundlePath]
+// [storeFile]. Variable is a variable that the wall sets to [BundlePath]
 // for a run with an authority, such as SSL_CERT_FILE.
 type TrustStore struct {
 	Encoding string `json:"encoding"`
@@ -114,10 +114,10 @@ const maxLinks = 40
 // storeBinds writes a copy of each trust store's file in the run's private directory,
 // mode 0644, and returns their binds, for a run with the authority ca: the paths of
 // trust-stores.json and then of CATrust, in order. A copy is the image's file, then ca.
-// The place of each is the file the path leads to in the image, [dockerEnclosure.storeFile];
-// a path that leads to no place gets no bind. Two paths that lead to one file get one
-// bind. A file over [fileLimit] gets none, since a part of it would drop the image's
-// authorities. Each copy is named by its entry's number, never by a path of the image.
+// The place of each is the file the path leads to in the image, [storeFile]; a path that
+// leads to no place gets no bind. Two paths that lead to one file get one bind. A file
+// that is over [fileLimit] when it is read gets none, as storeFile decides from its
+// header. Each copy is named by its entry's number, never by a path of the image.
 // An error is a read of the image that failed, or a copy that was not written.
 func (e *dockerEnclosure) storeBinds(ctx context.Context, ca []byte) ([]storeBind, error) {
 	ids, err := e.newRenamer(ctx, Launch{})
@@ -186,7 +186,9 @@ func (e *dockerEnclosure) storeBinds(ctx context.Context, ca []byte) ([]storeBin
 //     at most [maxLinks] of them. The place is the file at the end, so no name on the way
 //     to it is a symbolic link.
 //   - The place lies outside /qory, /proc, /sys and /dev, and is not /etc/passwd or
-//     /etc/group, over which the wall binds copies of its own.
+//     /etc/group, over which the wall binds copies with a line for the wall's user.
+//   - The file is at most [fileLimit] bytes: a copy of part of it would drop the image's
+//     authorities.
 //   - The wall's user cannot write the file ([renamer.writes]).
 //   - The wall's user cannot rename a folder on the way to the file, which would move
 //     the bind ([renamer.renames]). The file's folder is not checked for its entry of the
@@ -228,10 +230,14 @@ func storeFile(p string, ids *renamer, head func(string) (*tar.Header, error)) (
 			rest, last = append(strings.Split(h.Linkname, "/"), rest...), nil
 			continue
 		}
+		// A name below a file is not read: the image has nothing there.
+		if len(rest) > 0 && h.Typeflag != tar.TypeDir {
+			return "", nil
+		}
 		at, last = next, h
 	}
 	switch {
-	case last == nil || last.Typeflag != tar.TypeReg:
+	case last == nil || last.Typeflag != tar.TypeReg, last.Size > fileLimit:
 		return "", nil
 	case under(qoryDir, at), under("/proc", at), under("/sys", at), under("/dev", at), at == passwdFile, at == groupFile:
 		return "", nil

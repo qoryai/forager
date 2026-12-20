@@ -113,6 +113,9 @@ func TestStoreFile(t *testing.T) {
 		{"a loop of links", "/etc/ssl/a", func(m map[string]*tar.Header) { m["/etc/ssl/a"], m["/etc/ssl/b"] = tarLink("b"), tarLink("a") }, known, ""},
 		{"a folder", "/etc/ssl/certs", nil, known, ""},
 		{"a file under a file", "/etc/ssl/certs/ca-certificates.crt/x", nil, known, ""},
+		{"a file over the limit", "/etc/ssl/certs/ca-certificates.crt", func(m map[string]*tar.Header) {
+			m["/etc/ssl/certs/ca-certificates.crt"] = &tar.Header{Typeflag: tar.TypeReg, Mode: 0o644, Size: fileLimit + 1}
+		}, known, ""},
 		{"a link into /qory", "/etc/ssl/cert.pem", func(m map[string]*tar.Header) {
 			m["/etc/ssl/cert.pem"], m["/qory"], m["/qory/ca-bundle.pem"] = tarLink("/qory/ca-bundle.pem"), tarDir(0, 0o755), tarFile(0, 0, 0o644)
 		}, known, ""},
@@ -139,7 +142,12 @@ func TestStoreFile(t *testing.T) {
 			if c.edit != nil {
 				c.edit(m)
 			}
-			head := func(q string) (*tar.Header, error) { return m[q], nil }
+			head := func(q string) (*tar.Header, error) {
+				if strings.HasPrefix(q, "/etc/ssl/certs/ca-certificates.crt/") {
+					t.Errorf("read %s, below a file", q)
+				}
+				return m[q], nil
+			}
 			place, err := storeFile(c.p, c.ids, head)
 			if err != nil || place != c.place {
 				t.Errorf("storeFile(%s) = %q, %v; want %q", c.p, place, err, c.place)
@@ -181,11 +189,11 @@ func storeImage(rec *recorder) {
 	}
 }
 
-// TestStoreBindsInEachContainer requires that the agent's, After's, the setup and the
-// step container each bind the copy of the image's store read-only at the store's
-// file: one bind for the store and the link to it, none for the store the agent can
-// write, none for a run without an authority, and none in a container with a mount
-// over the store's folder. The copy is the image's file, then the run's certificate.
+// TestStoreBindsInEachContainer requires that the agent's, the setup and the step
+// container each bind the copy of the image's store read-only at the store's file: one
+// bind for the store and the link to it, none for the store the agent can write, and
+// none for a run without an authority. After's container, with a mount over the store's
+// folder, binds none. The copy is the image's file, then the run's certificate.
 func TestStoreBindsInEachContainer(t *testing.T) {
 	const bind = ",dst=/etc/ssl/certs/ca-certificates.crt,readonly"
 	ctx := context.Background()
@@ -220,16 +228,15 @@ func TestStoreBindsInEachContainer(t *testing.T) {
 	}
 	after := l
 	after.Command, after.Args = "/opt/qory/qory-linux", []string{"exec", "--after-only"}
+	after.Mounts = []Mount{{Path: "/work"}, {Path: "/certs", ReadOnly: true, Target: "/etc/ssl"}}
 	wrapped, err := e.WrapAfter(ctx, after)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if run := words(wrapped.Args); !strings.Contains(run, bind) {
-		t.Errorf("After's container:\n%s", run)
+	if run := words(wrapped.Args); !strings.Contains(run, "dst=/etc/ssl,readonly") || strings.Contains(run, bind) {
+		t.Errorf("After's container, with a mount at /etc/ssl, has the store's bind:\n%s", run)
 	}
-	setup := l
-	setup.Mounts = []Mount{{Path: "/work"}, {Path: "/certs", ReadOnly: true, Target: "/etc/ssl"}}
-	if err := e.StartSetup(ctx, setup); err != nil {
+	if err := e.StartSetup(ctx, l); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.WrapStep(ctx, Launch{Command: "/bin/sh", Dir: "/work", CA: l.CA, Proxy: l.Proxy, ProxyToken: "t", Mounts: []Mount{{Path: "/work"}}}); err != nil {
@@ -240,8 +247,8 @@ func TestStoreBindsInEachContainer(t *testing.T) {
 		switch {
 		case strings.HasPrefix(line, "docker run --detach --name qory-"+runID+"-setup "):
 			seen++
-			if !strings.Contains(line, "dst=/etc/ssl,readonly") || strings.Contains(line, bind) {
-				t.Errorf("the setup container, with a mount at /etc/ssl, has the store's bind:\n%s", line)
+			if !strings.Contains(line, bind) {
+				t.Errorf("the setup container:\n%s", line)
 			}
 		case strings.HasPrefix(line, "docker create --name qory-"+runID+"-step "):
 			seen++
