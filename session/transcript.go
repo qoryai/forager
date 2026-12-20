@@ -739,7 +739,7 @@ const maxFindEntries = runtimes.MaxEntries
 
 // errTooManyEntries is the error of a search that listed more than [maxFindEntries]
 // entries.
-var errTooManyEntries = fmt.Errorf("the search listed more than %d entries", maxFindEntries)
+var errTooManyEntries = runtimes.ErrTooManyEntries
 
 // findMatches returns the paths below start, relative to start, whose names match p,
 // at most two, in the order the directories list them. start is a path below base,

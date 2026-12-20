@@ -11,6 +11,7 @@ import (
 
 	"github.com/qoryai/forager/session/runtimes"
 	"github.com/qoryai/forager/session/runtimes/catalog"
+	"github.com/qoryai/forager/session/runtimes/codex"
 	"github.com/qoryai/forager/session/runtimes/runtimetest"
 )
 
@@ -185,6 +186,14 @@ func TestLookupChecksCodexFlags(t *testing.T) {
 		}
 		if err := c.CheckArgs([]string{"exec", "--json", "Fix the test"}); err != nil {
 			t.Errorf("codex from %q with plain arguments: %v", from, err)
+		}
+		// The contract's descriptor has result: exit; the machine's has none.
+		w, ok := rt.(runtimes.WritesResult)
+		if !ok {
+			t.Fatalf("codex from %q is no WritesResult", from)
+		}
+		if results, writes := w.WritesResult(); results != codex.Module.Results || writes != (from == "") {
+			t.Errorf("codex from %q: WritesResult = %v %v", from, results, writes)
 		}
 	}
 }

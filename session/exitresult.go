@@ -109,8 +109,6 @@ func (f launchFiles) Search() ([]string, map[string]runtimes.FileState, error) {
 	}
 	s, err := f.t.searchStates(f.t.resumePattern(""), limit)
 	switch {
-	case errors.Is(err, errTooManyEntries):
-		return nil, nil, runtimes.ErrTooManyEntries
 	case err != nil:
 		return nil, nil, err
 	case s.statErr != nil:
