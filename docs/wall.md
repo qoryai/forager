@@ -1000,7 +1000,9 @@ a JSON file below its home, `hooks.file.home` (the contract's README, The descri
 Behind a wall the session reads the image's file at that place, adds the forwarder for
 each event the descriptor lists, and writes the result in the session's directory. The
 wall binds that file read-only at the place, in place of the image's file, so the
-agent cannot change it. The home is the one the transcript directory is bound below:
+agent cannot write it. An agent that can write the folder around the file can rename
+that folder and put a file of its making there; it gains nothing by it, since it can
+write records to the hook socket anyway. The home is the one the transcript directory is bound below:
 the launch's `HOME`, else the image's, else the home of the wall's user in the image's
 `/etc/passwd`; or the value of `resume.home_var` for a path that starts with it.
 

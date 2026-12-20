@@ -65,7 +65,7 @@ func settingsFile(name string, h *descriptor.Hooks, homeVar string) Installer {
 			doc := map[string]any{}
 			if len(bytes.TrimSpace(base)) > 0 {
 				if err := json.Unmarshal(base, &doc); err != nil || doc == nil {
-					return fmt.Errorf("Make %s in the image a JSON object. Forager adds %s's hooks to it, and it is no JSON object",
+					return fmt.Errorf("Make %s in the image a JSON object. Forager adds %s's hooks to it, and it is no JSON object.",
 						accesskey.ShownValue(h.File.Home, true), accesskey.ShownName(name, false))
 				}
 			}

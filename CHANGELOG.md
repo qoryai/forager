@@ -2933,12 +2933,12 @@ release may change what an existing document does, and says so under Upgrading.
   that the image lacks is made owned by the agent's user, as for the transcript
   directory. `wall.HomeFileReader`, which `wall.Docker`'s enclosure is, reads the
   image's file at that place before `Wrap`.
-- docs/wall.md, Codex's hooks file: `qory` passes a walled Codex run's hooks file
-  read-only at `/etc/codex/hooks.json`, with the owner it has on the node, and the wall
-  copies nothing. Codex 0.167.2 reads that path as managed hooks, and the agent cannot
-  change, rename or replace the file, or add a file beside it when the image has no
-  `/etc/codex`. In an image with `/etc/codex`, give it to root, with no write for the
-  group or others. The contract's wall section has the same in one sentence.
+- docs/wall.md, Codex's hooks file: `qory` passes a walled Codex run's system settings
+  folder, holding `hooks.json` alone, read-only at `/etc/codex`, with the owner and mode
+  it has on the node, and the wall copies nothing. Codex 0.170.0 reads that folder's
+  hooks as managed hooks, and the agent cannot change, rename or replace the file, add a
+  file beside it, or rename `/etc/codex`. The bind hides the image's `/etc/codex`. The
+  contract's wall section has the same in one sentence.
 - docs/wall.md, Nested Docker: in a session with Docker, a read-only mount protects
   nothing from the agent, which can replace it through the daemon inside its container.
   No test has tried this. The agent gets no secret and no network path from it, and the
@@ -3109,9 +3109,6 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Changed
 
-- docs/wall.md, Codex's hooks file: `qory` binds a walled Codex run's system settings
-  folder, holding `hooks.json` alone, read-only at `/etc/codex`. The bind hides the
-  image's `/etc/codex`, so the advice to give that folder to root is gone.
 - `wall.Docker` writes a step's `Launch.Env` into the step's environment file after the
   proxy and bundle variables, as for the setup container. Before, `Launch.Env` came
   first.
@@ -4262,13 +4259,13 @@ release may change what an existing document does, and says so under Upgrading.
   linux-x64 tarball of Node 24.22.3, check it against its SHA-256, build the image
   with it, and run the test.
 
-- `TestDockerConforms` has the case "a read-only file at /etc/codex/hooks.json stays
-  as it is": in busybox, with the file at mode `0666` on this machine, the agent reads
-  it exactly, cannot write, append to, chmod, remove, rename or replace it, cannot add a
-  file or a symbolic link in `/etc/codex`, which is root's with mode `0755`, and cannot
-  rename `/etc/codex`: `/etc` is root's with mode `0755`, so the rename fails with
-  "Permission denied". The file is the same afterwards, inside and on this machine. The
-  jobs Wall conformance and Wall conformance, containerd image store run it.
+- `TestDockerConforms` has the case "a read-only folder at /etc/codex stays as it is":
+  in busybox, with a folder at mode `0777` holding `hooks.json` at mode `0666` on this
+  machine, bound read-only at `/etc/codex` as qory binds it, the agent reads the file
+  exactly, cannot write, append to, chmod, remove, rename or replace it, cannot add a
+  file or a symbolic link in `/etc/codex`, and cannot rename or remove `/etc/codex`. The
+  folder and the file are the same afterwards, inside and on this machine. The jobs Wall
+  conformance and Wall conformance, containerd image store run it.
 - Six tests run Codex 0.167.2 behind the wall, against a stub of the Responses API,
   with the image in `QORY_WALL_CODEX_IMAGE`; each skips without it, and fails under
   `QORY_WALL_REQUIRE`:
@@ -4349,11 +4346,6 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Changed
 
-- `TestDockerConforms` has the case "a read-only folder at /etc/codex stays as it is"
-  in place of "a read-only file at /etc/codex/hooks.json stays as it is": a folder of
-  mode `0777` holding `hooks.json` at mode `0666`, bound read-only at `/etc/codex` as
-  qory binds it. The agent reads the file and cannot write, remove, rename or replace
-  it, add a file or a link beside it, or rename or remove `/etc/codex`.
 - CI's nested Docker job installs Sysbox 0.7.2 in place of 0.7.1. It still turns off
   Docker's time namespaces (nestybox/sysbox#1011).
 - `TestDockerClaudeCodeThroughTheWall` no longer sets

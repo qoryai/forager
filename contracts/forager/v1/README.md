@@ -6967,7 +6967,7 @@ another way needs an installer in Forager before a descriptor can select it.
 `claude-settings` adds a group per event under `hooks` in the JSON settings the launch
 passes with its first `--settings`, leaving the groups already there; a launch that
 passes `--settings` more than once is handled as §Sequence step 6 says.
-`settings-file` needs no installer of a runtime's own: it adds a hook per event to the
+`settings-file` needs no installer in a runtime's module: it adds a hook per event to the
 runtime's JSON hook file below its home, as four more members of `hooks` say. `file`
 is `{home: <path>}`, `~/` or `${<resume.home_var>}/` and a path with no `.` or `..`
 name, such as `~/.agent/hooks.json`. `format` is `json`. `at` is the dotted path of one

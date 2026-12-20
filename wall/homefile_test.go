@@ -117,3 +117,31 @@ func TestAHomeFilePlaceTheWallCannotBindIsRefused(t *testing.T) {
 		})
 	}
 }
+
+// TestAHomeFileAtAnAbsolutePlaceIsBoundThere pins a home file below the value of a home
+// variable, which the session makes absolute: it is bound read-only at that place, and
+// one whose place lies inside a mount, such as a home the caller binds writable, is
+// refused, since the bind would make its mount point in the caller's folder.
+func TestAHomeFileAtAnAbsolutePlaceIsBoundThere(t *testing.T) {
+	rec := &recorder{t: t, gateway: "172.30.0.1", uid: 1000, user: `"1000"`, files: map[string]string{},
+		dirs: map[string]bool{"/srv": true, "/srv/agent": true}}
+	e := homeEnclosure(t, rec)
+	l := homeLaunch()
+	l.HomeFiles[0].Under = "/srv/agent/hooks.json"
+	wrapped, err := e.Wrap(context.Background(), l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "--mount type=bind,src=" + homeFilePath + ",dst=/srv/agent/hooks.json,readonly "; !strings.Contains(words(wrapped.Args), want) {
+		t.Errorf("the launch is %q; want %s", words(wrapped.Args), want)
+	}
+
+	rec = &recorder{t: t, gateway: "172.30.0.1", uid: 1000, user: `"1000"`, files: map[string]string{}}
+	e = homeEnclosure(t, rec)
+	l = homeLaunch()
+	l.HomeFiles[0].Under = "/srv/agent/hooks.json"
+	l.Mounts = append(l.Mounts, Mount{Path: "/home/dev/agent-home", Target: "/srv/agent"})
+	if _, err := e.Wrap(context.Background(), l); err == nil || !strings.Contains(err.Error(), `show no mount at, around or inside "/srv/agent/hooks.json"`) {
+		t.Errorf("a home file inside a mount: %v", err)
+	}
+}
