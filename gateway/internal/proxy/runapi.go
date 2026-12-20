@@ -534,14 +534,24 @@ func (a *RunAPI) send(ctx context.Context, method string, t runAPITarget, sessio
 }
 
 // again waits [runAPIRetryGap] and takes a token of the gateway's bucket for one more
-// send of a GET, and reports whether to send it: false when that send would start
-// less than one more gap before retryUntil, or the wait or the token failed. A POST is
-// never sent again: Qory Apiary may have taken it before the proxy's 502 or 504.
+// send of a GET, and reports whether to send it. When the gateway's limits have no
+// room for the token, it waits another gap and tries again. It returns false when a
+// send would start less than one more gap before retryUntil, on the run's clock, or
+// when ctx ends. A POST is never sent again: Qory Apiary may have taken it before the
+// proxy's 502 or 504.
 func (a *RunAPI) again(ctx context.Context, retryUntil time.Time) bool {
-	if time.Now().Add(2 * runAPIRetryGap).After(retryUntil) {
-		return false
+	for {
+		if a.now().Add(2*runAPIRetryGap).After(retryUntil) || !a.Limits.sleep(ctx, runAPIRetryGap) {
+			return false
+		}
+		err := a.take(ctx)
+		switch {
+		case err == nil:
+			return ctx.Err() == nil
+		case !errors.Is(err, errRunAPIBusy) && !errors.Is(err, errRunAPIWaiting):
+			return false
+		}
 	}
-	return a.Limits.sleep(ctx, runAPIRetryGap) && a.take(ctx) == nil && ctx.Err() == nil
 }
 
 // wait is how long t's request has from the moment the route admits it: the read of a
@@ -722,7 +732,7 @@ func (p *Proxy) serveRunAPI(w http.ResponseWriter, r *http.Request, a *RunAPI) {
 	}
 	wait := a.wait(t)
 	deadline := time.Now().Add(wait)
-	retryUntil := time.Now().Add(min(wait, a.postWaitOf()))
+	retryUntil := a.now().Add(min(wait, a.postWaitOf()))
 	ctx, cancel := context.WithDeadline(r.Context(), deadline)
 	defer cancel()
 	defer context.AfterFunc(p.stopped, cancel)()

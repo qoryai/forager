@@ -1056,13 +1056,15 @@ func TestNothingOutlivesARequest(t *testing.T) {
 }
 
 // TestAGETWaitsWhileQoryApiaryIsUnavailable pins the route's tries while Qory Apiary is
-// unavailable (server.ErrRunAPIUnavailable): a GET is sent again until it gets an
-// answer, within the request's time; one that stays unavailable gets 503 unavailable,
-// never answer_unverified; a POST is sent once; an unverified answer is not sent again.
+// unavailable (server.ErrRunAPIUnavailable), on a clock that each wait moves on: a GET
+// is sent again each second until it gets an answer. A send starts only while at least
+// one second is left before the 60 seconds end, at 0 to 59 s, so a GET that stays
+// unavailable is sent 60 times and gets 503 unavailable, never answer_unverified; a
+// file's GET, whose request has 10 minutes, too. A POST is sent once, and an unverified
+// answer is not sent again. A GET whose next send finds the gateway's bucket empty, and
+// the run's one place in its queue taken, waits for the bucket within the same 60
+// seconds.
 func TestAGETWaitsWhileQoryApiaryIsUnavailable(t *testing.T) {
-	fast := func() *RunAPILimits {
-		return &RunAPILimits{sleep: func(ctx context.Context, _ time.Duration) bool { return ctx.Err() == nil }}
-	}
 	failing := func(n int64, err error) func(context.Context, string, string, []byte, bool) (*server.RunAPIAnswer, error) {
 		var tries atomic.Int64
 		return func(context.Context, string, string, []byte, bool) (*server.RunAPIAnswer, error) {
@@ -1074,26 +1076,46 @@ func TestAGETWaitsWhileQoryApiaryIsUnavailable(t *testing.T) {
 	}
 	for _, c := range []struct {
 		what         string
-		a            *RunAPI
-		send         func(context.Context, string, string, []byte, bool) (*server.RunAPIAnswer, error)
+		failures     int64
+		err          error
+		drain        bool
 		method, path string
 		status       int
 		code         string
 		sent         int32
-		// atLeast makes sent the fewest sends, for a test on the wall clock.
-		atLeast bool
 	}{
-		{"a GET back within the wait", &RunAPI{Limits: fast()}, failing(3, server.ErrRunAPIUnavailable), http.MethodGet, "/work-item", http.StatusOK, "", 4, false},
-		{"a file back within the wait", &RunAPI{Limits: fast()}, failing(3, server.ErrRunAPIUnavailable), http.MethodGet, "/artifacts/v/files/f", http.StatusOK, "", 4, false},
-		// Tries at 0, 1 and 2 seconds of the 4: a try starts only with two gaps left.
-		{"a GET that stays unavailable", &RunAPI{postWait: 4 * time.Second}, failing(100, server.ErrRunAPIUnavailable), http.MethodGet, "/work-item", http.StatusServiceUnavailable, "unavailable", 2, true},
-		{"a POST", &RunAPI{Limits: fast()}, failing(100, server.ErrRunAPIUnavailable), http.MethodPost, "/verdict", http.StatusServiceUnavailable, "unavailable", 1, false},
-		{"an unverified GET", &RunAPI{Limits: fast()}, failing(100, server.ErrRunAPIUnverified), http.MethodGet, "/work-item", http.StatusBadGateway, "answer_unverified", 1, false},
+		{"a GET back within the wait", 3, server.ErrRunAPIUnavailable, false, http.MethodGet, "/work-item", http.StatusOK, "", 4},
+		{"a file back within the wait", 3, server.ErrRunAPIUnavailable, false, http.MethodGet, "/artifacts/v/files/f", http.StatusOK, "", 4},
+		{"a GET that stays unavailable", 1000, server.ErrRunAPIUnavailable, false, http.MethodGet, "/work-item", http.StatusServiceUnavailable, "unavailable", 60},
+		{"a file that stays unavailable", 1000, server.ErrRunAPIUnavailable, false, http.MethodGet, "/artifacts/v/files/f", http.StatusServiceUnavailable, "unavailable", 60},
+		{"a GET behind a full bucket", 1, server.ErrRunAPIUnavailable, true, http.MethodGet, "/work-item", http.StatusOK, "", 2},
+		{"a POST", 1000, server.ErrRunAPIUnavailable, false, http.MethodPost, "/verdict", http.StatusServiceUnavailable, "unavailable", 1},
+		{"an unverified GET", 1000, server.ErrRunAPIUnverified, false, http.MethodGet, "/work-item", http.StatusBadGateway, "answer_unverified", 1},
 	} {
-		r := startRoute(t, c.a, c.send)
+		f := newFakeTime()
+		limits := &RunAPILimits{now: f.now, sleep: func(ctx context.Context, d time.Duration) bool {
+			f.advance(d)
+			return ctx.Err() == nil
+		}}
+		a := &RunAPI{now: f.now, Limits: limits}
+		send := failing(c.failures, c.err)
+		if c.drain {
+			// Other runs drained the gateway's bucket, 10 seconds of tokens, and another
+			// request of this run holds the run's place in its queue.
+			fail := send
+			send = func(ctx context.Context, method, path string, body []byte, file bool) (*server.RunAPIAnswer, error) {
+				limits.mu.Lock()
+				limits.tokens = -200
+				limits.mu.Unlock()
+				a.mu.Lock()
+				a.waiting = true
+				a.mu.Unlock()
+				return fail(ctx, method, path, body, file)
+			}
+		}
+		r := startRoute(t, a, send)
 		status, code, _ := r.status(t, c.method, c.path)
-		sent := r.sent.Load()
-		if status != c.status || code != c.code || sent < c.sent || !c.atLeast && sent != c.sent {
+		if sent := r.sent.Load(); status != c.status || code != c.code || sent != c.sent {
 			t.Errorf("%s: %d %q after %d sends, want %d %q after %d", c.what, status, code, sent, c.status, c.code, c.sent)
 		}
 	}
