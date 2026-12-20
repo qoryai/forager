@@ -3099,7 +3099,7 @@ differ only in letter case map to one file. So the session also reads nothing un
 that equals, in all but case, another session id that a walled session of the run took,
 or the id of a file below `resume.prefix` that `resume.path` matches, and writes one
 line: `Use session ids that differ by more than letter case. Id "<id>" matches transcript
-"<path>" in all but case`, with at most the path's first 256 bytes. It checks on every
+"<path>" in all but case.`, with at most the path's first 256 bytes. It checks on every
 host, by listing the directories whose name has `{session_id}`, at most 10000 entries;
 a search that lists more, or fails, reads nothing too, with one line. A file that does not exist yet is read
 once it exists; one that still does not exist when the runtime exits writes `Check that

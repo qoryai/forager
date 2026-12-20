@@ -53,7 +53,7 @@ func TestASessionIDMemberIsRead(t *testing.T) {
 // the id of a transcript file below resume.prefix, or another walled session's id of
 // the run: one line, and nothing sent. The same id twice is no clash.
 func TestACaseOnlyClashStopsTheTranscript(t *testing.T) {
-	const want = `Use session ids that differ by more than letter case. Id "Thread-A" matches transcript "~/.claude/projects/-workspace/thread-a.jsonl" in all but case`
+	const want = `Use session ids that differ by more than letter case. Id "Thread-A" matches transcript "~/.claude/projects/-workspace/thread-a.jsonl" in all but case.`
 	t.Run("a file", func(t *testing.T) {
 		tr, s, root := newWalledTestTranscript(t)
 		appendTo(t, root, "-workspace/thread-a.jsonl", []byte("{\"other\":1}\n"))

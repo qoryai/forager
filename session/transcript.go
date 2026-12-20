@@ -262,7 +262,7 @@ func (t *transcript) clashes(id, below string) bool {
 	if other == "" {
 		return false
 	}
-	t.line(fmt.Sprintf("%s. Id %q matches transcript %q in all but case", caseClashFix, accesskey.ShownName(id, false), shownClash(other)))
+	t.line(fmt.Sprintf("%s. Id %q matches transcript %q in all but case.", caseClashFix, accesskey.ShownName(id, false), shownClash(other)))
 	return true
 }
 

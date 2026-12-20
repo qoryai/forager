@@ -1695,7 +1695,7 @@ release may change what an existing document does, and says so under Upgrading.
   or digit`. An id that equals, in all but case, another session id of the run or the id
   of a file below `resume.prefix` gets none either, with the line `Use session ids that
   differ by more than letter case. Id "<id>" matches transcript "<path>" in all but
-  case`: on a case-insensitive folder both map to one file. Without a wall, a
+  case.`: on a case-insensitive folder both map to one file. Without a wall, a
   `resume.subagent_path` with `{session_id}` matches nothing for an id of another shape.
   The descriptor member `resume.session_id_from`, default `session_id`, is the member of
   a hook's input that contains the session id; it and `resume.path_from` are dotted
