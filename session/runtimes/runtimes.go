@@ -371,25 +371,42 @@ func (bare) Stop() Stop { return Stop{} }
 // Headless is false: nothing is known of the arguments.
 func (bare) Headless([]string) bool { return false }
 
+// Module is what a runtime package gives Forager beside its descriptor: the code a
+// descriptor cannot contain. Name is the runtime it is for; the catalog picks a
+// module by it. Installers are the hook installers a descriptor may name, Args is the
+// check of launch arguments that [ArgsChecker] runs after the check of config.flag,
+// and Results reads what a program reports after it ends. Each part may be empty.
+type Module struct {
+	Name       string
+	Installers map[string]Installer
+	Args       ArgsCheck
+	Results    Results
+}
+
+// Results reads what a program reports after it ends. No module has one yet, and
+// Forager calls none.
+type Results any
+
 // Described is the runtime a descriptor describes. name names the document in messages
 // and says by its extension whether it is YAML or JSON; the document is checked against
 // the contract's schema. installers are the ones the descriptor may name; one it names
 // that is not among them is an error.
 func Described(name string, document []byte, installers map[string]Installer) (Runtime, error) {
-	return DescribedWithArgs(name, document, installers, nil)
+	return DescribedWith(name, document, Module{Installers: installers})
 }
 
-// DescribedWithArgs is [Described] with check, a refusal of launch arguments that
-// override a setting the session passes through flags only this runtime has, which
-// CheckArgs runs after the check of the descriptor's config.flag; nil for none.
-func DescribedWithArgs(name string, document []byte, installers map[string]Installer, check ArgsCheck) (Runtime, error) {
+// DescribedWith is [Described] with the parts of m: the descriptor may name one of
+// m.Installers, and m.Args refuses launch arguments that override a setting the session
+// passes through flags only this runtime has. m.Name is not checked against the
+// descriptor's runtime.
+func DescribedWith(name string, document []byte, m Module) (Runtime, error) {
 	d, err := descriptor.Parse(name, document)
 	if err != nil {
 		return nil, err
 	}
-	r := &described{d: d, check: check}
+	r := &described{d: d, check: m.Args}
 	if h := d.Sources.Hooks; h != nil {
-		r.install = installers[h.Install]
+		r.install = m.Installers[h.Install]
 		if r.install == nil {
 			return nil, fmt.Errorf("%s: hook installer %q is not one Forager implements", accesskey.ShownValue(name, false), h.Install)
 		}

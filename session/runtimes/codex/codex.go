@@ -30,12 +30,18 @@ func New() (runtimes.Runtime, error) {
 	return Described(descriptorPath, b, nil)
 }
 
+// Module is the code of Codex that a descriptor cannot contain: the check of the
+// launch's arguments.
+var Module = runtimes.Module{Name: Name, Args: checkArgs}
+
 // Described is Codex by the descriptor document, name being where it was read, with
 // the check of the launch's arguments for the flags of Codex 0.167.2 below. A caller
 // that resolves the name codex, the contract's descriptor or a machine's codex.yaml,
 // builds Codex with it, so every launch of Codex gets the check.
 func Described(name string, document []byte, installers map[string]runtimes.Installer) (runtimes.Runtime, error) {
-	return runtimes.DescribedWithArgs(name, document, installers, checkArgs)
+	m := Module
+	m.Installers = installers
+	return runtimes.DescribedWith(name, document, m)
 }
 
 // The flags of Codex 0.167.2 that change a setting the session passes, other than

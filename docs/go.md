@@ -1826,14 +1826,19 @@ section, even a bare one, fails in a run with a model key.
 
 A program that needs custom code implements the interface.
 `session/runtimes/runtimetest` runs the same checks on it.
-`runtimes.DescribedWithArgs` reads a descriptor with a `runtimes.ArgsCheck`, a check of
-flags that only that runtime has, which runs after the check of `config.flag`.
+`runtimes.DescribedWith(name, document, module)` reads a descriptor with a
+`runtimes.Module`, the code of a runtime that a descriptor cannot contain: its hook
+installers and its `runtimes.ArgsCheck`, a check of flags that only that runtime has,
+which runs after the check of `config.flag`. `claude.Module` and `codex.Module` are
+today's modules. `catalog.Lookup` picks the module by the runtime's name from one list,
+and a descriptor of any runtime may name the installers of every module. A new runtime
+package adds its module to that list.
 
 Two packages add to the contract's runtimes what a descriptor cannot contain:
 
 - `codex.New()` is Codex 0.167.2 by the contract's descriptor, and
   `codex.Described(name, document, installers)` is Codex by another descriptor
-  document; `catalog.Lookup` uses it for the name `codex`. Each comes with the check of
+  document; `catalog.Lookup` builds Codex with `codex.Module`. Each comes with the check of
   Codex's flags, also for a descriptor without `config`. The join fails on `--config`
   and `-c` with a pair that sets one of the session's settings, a setting at, under or above `model_providers`,
   `profile`, `profiles`, `projects`, `responses_api_metadata`, `skills` or

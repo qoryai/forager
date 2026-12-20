@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -147,10 +148,13 @@ func TestClaudeSaysWhereItsModelGoes(t *testing.T) {
 
 // TestLookupChecksCodexFlags pins that Codex from Lookup, the contract's descriptor and
 // a machine's codex.yaml alike, refuses the launch arguments that the codex package
-// refuses: a caller that resolves runtimes by name, as qory does, gets the check.
+// refuses: a caller that resolves runtimes by name, as qory does, gets the check. Both
+// keep the descriptor's resume beside the check.
 func TestLookupChecksCodexFlags(t *testing.T) {
 	dir := t.TempDir()
-	doc := "version: 1\nruntime: codex\nsources:\n  output: {format: jsonl}\nrules:\n  - {source: output, match: {type: end}, type: dev.qory.runtime.ended, data: {reason: why}}\n"
+	doc := "version: 1\nruntime: codex\nsources:\n  output: {format: jsonl}\n" +
+		"resume:\n  home_var: CODEX_HOME\n  path: ${CODEX_HOME}/sessions/*/*/*/rollout-*-{session_id}.jsonl\n  prefix: ${CODEX_HOME}/sessions/\n  args: [resume, \"{session_id}\"]\n  after: exec\n  place: before_last\n" +
+		"rules:\n  - {source: output, match: {type: end}, type: dev.qory.runtime.ended, data: {reason: why}}\n"
 	if err := os.WriteFile(filepath.Join(dir, "codex.yaml"), []byte(doc), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -163,6 +167,13 @@ func TestLookupChecksCodexFlags(t *testing.T) {
 		if !ok {
 			t.Fatalf("codex from %q checks no arguments", from)
 		}
+		r, ok := rt.(runtimes.Resumes)
+		if !ok {
+			t.Fatalf("codex from %q has no resume", from)
+		}
+		if res, ok := r.Resume(); !ok || !slices.Equal(res.Args, []string{"resume", "{session_id}"}) {
+			t.Errorf("codex from %q resumes with %+v %v", from, res, ok)
+		}
 		for _, args := range [][]string{
 			{"exec", "--json", "--remote", "ws://remote.example", "Fix the test"},
 			{"exec", "--json", "-c", "model_providers.x.base_url=https://elsewhere.example", "Fix the test"},
@@ -174,6 +185,21 @@ func TestLookupChecksCodexFlags(t *testing.T) {
 		}
 		if err := c.CheckArgs([]string{"exec", "--json", "Fix the test"}); err != nil {
 			t.Errorf("codex from %q with plain arguments: %v", from, err)
+		}
+	}
+}
+
+// TestADescriptorOfAnyRuntimeMayNameEachInstaller pins that the installers a
+// descriptor may name are those of every module, not only of the runtime's module.
+func TestADescriptorOfAnyRuntimeMayNameEachInstaller(t *testing.T) {
+	dir := t.TempDir()
+	for _, runtime := range []string{"codex", "other-agent"} {
+		doc := "version: 1\nruntime: " + runtime + "\nsources:\n  hooks: {install: claude-settings, events: [Stop]}\nrules:\n  - {source: hooks, match: {hook_event_name: Stop}, type: dev.qory.runtime.ended, data: {reason: why}}\n"
+		if err := os.WriteFile(filepath.Join(dir, runtime+".yaml"), []byte(doc), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if rt, err := catalog.Lookup(runtime, dir); err != nil || rt.Name() != runtime {
+			t.Errorf("%s naming claude-settings: %v", runtime, err)
 		}
 	}
 }

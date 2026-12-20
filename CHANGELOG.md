@@ -3332,7 +3332,12 @@ release may change what an existing document does, and says so under Upgrading.
   `config.fixed`, and for an endpoint that is a setting, right after the command,
   sorted by key, before the launch's arguments. A string is a TOML basic string with
   quotes, backslashes and control characters escaped, so each pair is one line.
-- `runtimes.ArgsChecker`, `runtimes.ArgsCheck`, `runtimes.DescribedWithArgs`: the join
+- `runtimes.Module`, `runtimes.DescribedWith`, `claude.Module`, `codex.Module`: a
+  runtime package gives its code that a descriptor cannot contain as one module, its
+  hook installers and its check of launch arguments. `catalog.Lookup` picks the module
+  by the runtime's name from one list, so a new runtime package adds one line there.
+  Claude Code and Codex run as before.
+- `runtimes.ArgsChecker`, `runtimes.ArgsCheck`, `runtimes.DescribedWith`: the join
   fails before the runtime starts when the launch's arguments set a setting the session
   passes through `config.flag`, as `flag k=v` or `flag=k=v`: the key, a key under it, or
   a key it is under. The error starts with the fix, contains the flag and no value of
