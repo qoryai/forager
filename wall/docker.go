@@ -1476,6 +1476,10 @@ func (e *dockerEnclosure) Wrap(ctx context.Context, l Launch) (Launch, error) {
 	if err != nil {
 		return Launch{}, err
 	}
+	homeFiles, err := e.homeFileMounts(ctx, l, place)
+	if err != nil {
+		return Launch{}, err
+	}
 	users, err := e.userMounts(ctx, "agent", l, l.Nest)
 	if err != nil {
 		return Launch{}, err
@@ -1543,6 +1547,9 @@ func (e *dockerEnclosure) Wrap(ctx context.Context, l Launch) (Launch, error) {
 	if transcript != "" {
 		run = append(run, "--mount", transcript)
 	}
+	for _, m := range homeFiles.mounts {
+		run = append(run, "--mount", m)
+	}
 	for _, m := range users {
 		run = append(run, "--mount", m)
 	}
@@ -1558,10 +1565,10 @@ func (e *dockerEnclosure) Wrap(ctx context.Context, l Launch) (Launch, error) {
 	if rm := []string{"rm", "--force", "--volumes", e.agent()}; !slices.ContainsFunc(e.made, func(c []string) bool { return slices.Equal(c, rm) }) {
 		e.made = append(e.made, rm)
 	}
-	if transcript != "" {
-		// The agent's container is created first, so the transcript bind's parents are
-		// made in it, owned by the agent's user, before the engine makes them owned by
-		// root at the start; the launch then starts it.
+	if transcript != "" || len(homeFiles.mk) > 0 {
+		// The agent's container is created first, so the parents of the transcript bind
+		// and of the home files' binds are made in it, owned by the agent's user, before
+		// the engine makes them owned by root at the start; the launch then starts it.
 		run[0] = "create"
 		create, cancel := context.WithTimeout(ctx, relayWait)
 		out, err := e.docker(create, run...)
@@ -1569,7 +1576,12 @@ func (e *dockerEnclosure) Wrap(ctx context.Context, l Launch) (Launch, error) {
 		if err != nil {
 			return Launch{}, e.unpulled(e.req.Image, out, err)
 		}
-		if err := e.copyDirs(ctx, place); err != nil {
+		if place != nil {
+			if err := e.copyDirs(ctx, place.mk, place.uid, place.gid); err != nil {
+				return Launch{}, err
+			}
+		}
+		if err := e.copyDirs(ctx, homeFiles.mk, homeFiles.uid, homeFiles.gid); err != nil {
 			return Launch{}, err
 		}
 		run = []string{"start", "--attach", "--interactive", e.agent()}
@@ -2689,14 +2701,25 @@ func (e *dockerEnclosure) agentIDs(ctx context.Context) (int, int, *Unbound, err
 		return 0, 0, &Unbound{Fix: fmt.Sprintf("Set the wall's user to uid %d, the session's, or leave it unset", session),
 			Cause: fmt.Sprintf("the agent runs as %s, and the session's transcript directory is mode 0700 and owned by uid %d", accesskey.ShownName(e.user, true), session)}, nil
 	}
+	gid, err := e.groupOf(ctx, u, g, hasGroup)
+	if err != nil {
+		return 0, 0, nil, err
+	}
+	return session, gid, nil, nil
+}
+
+// groupOf is the gid the agent runs as inside for the wall's user u, a uid, with the
+// group g when hasGroup: g by number or by name in the image's /etc/group, else u's
+// group in the image's /etc/passwd, else 0.
+func (e *dockerEnclosure) groupOf(ctx context.Context, u, g string, hasGroup bool) (int, error) {
 	if hasGroup {
 		if gid, err := strconv.Atoi(g); err == nil {
-			return session, gid, nil, nil
+			return gid, nil
 		}
 	}
 	container, err := e.filesContainer(ctx)
 	if err != nil {
-		return 0, 0, nil, err
+		return 0, err
 	}
 	file, name, field := "/etc/passwd", u, 3
 	if hasGroup {
@@ -2704,9 +2727,9 @@ func (e *dockerEnclosure) agentIDs(ctx context.Context) (int, int, *Unbound, err
 	}
 	b, over, err := e.copyOut(ctx, container, file)
 	if err != nil || over {
-		return session, 0, nil, nil
+		return 0, nil
 	}
-	return session, idField(b, name, hasGroup, field), nil, nil
+	return idField(b, name, hasGroup, field), nil
 }
 
 // idField is the number in field of the line of passwd, an /etc/passwd or /etc/group,
@@ -2768,23 +2791,23 @@ func noSuchPath(out string) bool {
 	return strings.Contains(strings.ToLower(out), "could not find the file")
 }
 
-// copyDirs writes the directories p.mk into the agent's container, created and not
-// started, as directories of mode 0700 owned by p.uid and p.gid, the agent's user and
+// copyDirs writes the directories mk into the agent's container, created and not
+// started, as directories of mode 0700 owned by uid and gid, the agent's user and
 // group inside, with docker cp of a tar on standard input. It passes no --archive, so
 // the engine takes each owner from the tar's header: with --archive it takes the
 // container's user, root with nested Docker, where the agent runs as the wall's user.
 // Without the directories the engine makes them when it binds the transcript directory,
 // owned by root, and the runtime makes nothing beside the bind, such as Claude Code's
-// ~/.claude/session-env.
-func (e *dockerEnclosure) copyDirs(ctx context.Context, p *transcriptPlace) error {
-	if len(p.mk) == 0 {
+// ~/.claude/session-env. The directories of a [HomeFile]'s place are made the same way.
+func (e *dockerEnclosure) copyDirs(ctx context.Context, mk []string, uid, gid int) error {
+	if len(mk) == 0 {
 		return nil
 	}
 	var b bytes.Buffer
 	w := tar.NewWriter(&b)
 	now := time.Now()
-	for _, d := range p.mk {
-		h := &tar.Header{Name: strings.TrimPrefix(d, "/") + "/", Typeflag: tar.TypeDir, Mode: 0o700, Uid: p.uid, Gid: p.gid, ModTime: now}
+	for _, d := range mk {
+		h := &tar.Header{Name: strings.TrimPrefix(d, "/") + "/", Typeflag: tar.TypeDir, Mode: 0o700, Uid: uid, Gid: gid, ModTime: now}
 		if err := w.WriteHeader(h); err != nil {
 			return err
 		}
@@ -2796,7 +2819,7 @@ func (e *dockerEnclosure) copyDirs(ctx context.Context, p *transcriptPlace) erro
 	defer cancel()
 	argv := []string{e.command(), "cp", "-", e.agent() + ":/"}
 	if out, err := e.sys.input(ctx, argv, e.env, &b); err != nil {
-		return fmt.Errorf("wall docker: the directory %s beside the transcript bind: %w: %s", accesskey.ShownValue(p.mk[0], true), accesskey.ShownError(err), accesskey.ShownValue(string(bytes.TrimSpace(out)), false))
+		return fmt.Errorf("wall docker: the directory %s below the home: %w: %s", accesskey.ShownValue(mk[0], true), accesskey.ShownError(err), accesskey.ShownValue(string(bytes.TrimSpace(out)), false))
 	}
 	return nil
 }
