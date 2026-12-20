@@ -2765,6 +2765,11 @@ func (e *dockerEnclosure) imageHeader(ctx context.Context, p string) (*tar.Heade
 	if err != nil {
 		return nil, err
 	}
+	return e.headerIn(ctx, container, p)
+}
+
+// headerIn is [dockerEnclosure.imageHeader] read out of the container named.
+func (e *dockerEnclosure) headerIn(ctx context.Context, container, p string) (*tar.Header, error) {
 	ctx, cancel := context.WithTimeout(ctx, copyWait)
 	defer cancel()
 	argv := []string{e.command(), "cp", container + ":" + p, "-"}

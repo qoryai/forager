@@ -1038,30 +1038,45 @@ wall adds the certificate to the image's trust stores:
 2. For each store's path, it follows the image's symbolic links to the file at their
    end, such as `/etc/ssl/cert.pem` to `/etc/ssl/certs/ca-certificates.crt` on Alpine.
 3. It writes a copy of the file with the run's certificate after it, mode `0644`, in the
-   run's private directory, and binds the copy read-only over the file. It never binds a
-   file of the node.
+   run's private directory, and binds the copy read-only over the file. It never binds
+   the node's own store files.
 
 The agent's container, the build join's among them, After's, the setup containers, the
 step container and the app container bind the copies. The app container binds no store
 at or inside `/workspace`. A store's variable, such as `SSL_CERT_FILE`, points
-at `/qory/ca-bundle.pem`, as before.
+at `/qory/ca-bundle.pem`.
 
 To add a store, add an entry: `{encoding: pem, path: /opt/tool/certs.pem}` for a file,
 or `{encoding: pem, variable: TOOL_CA_FILE}` for a variable. `pem` is the only encoding:
-a JVM's `cacerts` is not a store yet.
+a JVM's `cacerts` is not a store yet. The wall reads the headers and the files out of a
+container of the run's image that never starts.
+
+The wall refuses an entry of `CATrust` with:
+
+- an encoding the wall does not write; `pem` is the only one;
+- both a `path` and a `variable`, or neither;
+- a path that is not absolute and clean, lies in `/qory`, or holds a comma, a quote or
+  a line break;
+- a variable whose name is not letters, digits and `_`.
+
+The run then fails to start with an error that gives the fix first and counts the
+entries of `CATrust` from 1, such as `wall docker: give trust store 2 of CATrust a path
+or a variable, not both`.
 
 The wall leaves a store as the image has it, with no error, when:
 
 - the path leads to no regular file, or through more than 40 symbolic links;
-- the file lies in `/qory`, `/proc`, `/sys` or `/dev`, or is `/etc/passwd` or
-  `/etc/group`;
+- the file lies in `/qory`, `/run/qory`, `/proc`, `/sys` or `/dev`, or is
+  `/etc/passwd`, `/etc/group`, `/etc/hosts`, `/etc/resolv.conf` or `/etc/hostname`;
+- the file's place holds a comma, a quote or a line break;
 - the file is over 16 MiB;
+- the wall's user cannot read the file;
 - the wall's user can write the file, or can rename a folder on the way to it, which
   would move the bind;
 - a mount of the container is at the file, above it or below it.
 
 A container that an inner Docker daemon starts gets no copy; the daemons read
-`/qory/ca-bundle.pem` through their environment, as before.
+`/qory/ca-bundle.pem` through their environment.
 
 ### The measure of the enclosure
 

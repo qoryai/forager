@@ -964,17 +964,18 @@ cat "$f"`
 }
 
 // trustStoreHoldsAuthority builds an image from busybox with a store at
-// /etc/ssl/certs/ca-certificates.crt, root's with mode 0644, a link to it at
-// /etc/ssl/cert.pem, as Alpine has, and a store the agent can write, mode 0666, at
-// /etc/ssl/ca-bundle.pem. For a run with an authority, the agent must read the image's
-// store with the run's certificate after it, through the link too, and must not write
-// or remove it or rename its folder; the store it can write stays as the image has it.
+// /etc/ssl/certs/ca-certificates.crt, root's with mode 0644, in a folder of mode 0777, a
+// link to it at /etc/ssl/cert.pem, as Alpine has, and a store the agent can write, mode
+// 0666, at /etc/ssl/ca-bundle.pem. For a run with an authority, the agent must read the
+// image's store with the run's certificate after it, through the link too. It must not
+// write the store, and must not remove or rename it, although it writes the folder: the
+// bound file is a mount point. The store it can write stays as the image has it.
 func trustStoreHoldsAuthority(t *testing.T) {
 	command, helper := relayEngine(t)
 	image := fmt.Sprintf("qory-walltest-trust:%d", os.Getpid())
 	build := exec.Command(command, "build", "--quiet", "--tag", image, "-")
 	build.Stdin = strings.NewReader("FROM " + busybox + "\nRUN mkdir -p /etc/ssl/certs && echo IMAGE-STORE > /etc/ssl/certs/ca-certificates.crt && " +
-		"ln -s certs/ca-certificates.crt /etc/ssl/cert.pem && echo WRITABLE > /etc/ssl/ca-bundle.pem && chmod 666 /etc/ssl/ca-bundle.pem\n")
+		"ln -s certs/ca-certificates.crt /etc/ssl/cert.pem && echo WRITABLE > /etc/ssl/ca-bundle.pem && chmod 666 /etc/ssl/ca-bundle.pem && chmod 777 /etc/ssl/certs\n")
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("the image %s: %v: %s", image, err, out)
 	}
@@ -1003,8 +1004,10 @@ echo @@@
 cat /etc/ssl/ca-bundle.pem
 echo @@@
 { echo x > "$f"; } 2>/dev/null && echo did write the store
+echo x > /etc/ssl/certs/other && echo set up the folder
 rm -f "$f" 2>/dev/null && echo did remove the store
-mv /etc/ssl/certs /etc/ssl/moved 2>/dev/null && echo did rename its folder
+mv -f "$f" /etc/ssl/certs/moved 2>/dev/null && echo did rename the store
+mv -f /etc/ssl/certs/other "$f" 2>/dev/null && echo did replace the store
 cat "$f"`
 	agent, err := e.Wrap(ctx, wall.Launch{Command: "sh", Args: []string{"-c", script}, Dir: dir, Mounts: []wall.Mount{{Path: dir}},
 		CA: []byte(ca), Proxy: proxy.Addr().String(), ProxyToken: relaySecret})
@@ -1019,8 +1022,8 @@ cat "$f"`
 		t.Fatalf("the agent printed %q; want four parts and no line with \"did\"", out)
 	}
 	store := parts[0]
-	if !strings.HasPrefix(store, "IMAGE-STORE\n") || !strings.HasSuffix(store, "\n"+ca) || parts[1] != store || parts[3] != store {
-		t.Errorf("the store, through its link and after the attempts to change it: %q; want the image's store, then the run's certificate, each time", parts)
+	if !strings.HasPrefix(store, "IMAGE-STORE\n") || !strings.HasSuffix(store, "\n"+ca) || parts[1] != store || parts[3] != "set up the folder\n"+store {
+		t.Errorf("the store, through its link and after the attempts to change it: %q; want the image's store, then the run's certificate, each time, and the folder written", parts)
 	}
 	if !strings.HasPrefix(parts[2], "WRITABLE\n") || strings.Contains(parts[2], "WALLTEST") {
 		t.Errorf("the store the agent can write: %q; want it as the image has it", parts[2])

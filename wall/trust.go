@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -21,14 +22,14 @@ import (
 
 // TrustStore is one place a program reads the authorities it trusts from: an entry of
 // contracts/forager/v1/trust-stores.json, or of [Docker.CATrust]. Encoding is how the
-// place holds the authorities: pem, the only encoding today. An entry has Path or
-// Variable, never both.
+// place holds the authorities, one the wall writes ([encoders]): pem, the only one
+// today. An entry has Path or Variable, never both.
 //
 // Path is a file of the run's image, such as /etc/ssl/certs/ca-certificates.crt. For a
 // run with an authority, the Docker wall binds a copy of that file with the run's
-// certificate added, read-only, over the file, when the file passes the checks of
-// [storeFile]. Variable is a variable that the wall sets to [BundlePath]
-// for a run with an authority, such as SSL_CERT_FILE.
+// certificate added in the entry's encoding, read-only, over the file, when the file
+// passes the checks of [storeFile]. Variable, of a pem entry, is a variable that the
+// wall sets to [BundlePath] for a run with an authority, such as SSL_CERT_FILE.
 type TrustStore struct {
 	Encoding string `json:"encoding"`
 	Path     string `json:"path,omitempty"`
@@ -54,11 +55,26 @@ var shippedStores = func() []TrustStore {
 	return list
 }()
 
+// encoders are the encodings the wall writes a store's copy in, by name: each returns
+// the copy, from the image's file and the run's certificate as PEM. A next encoding,
+// such as pkcs12 for a JVM's cacerts, is one more entry here and its entries in the
+// data.
+var encoders = map[string]func(store, ca []byte) []byte{
+	// pem is the image's file, then the run's certificate on a line of its own.
+	"pem": func(store, ca []byte) []byte {
+		out := slices.Clone(store)
+		if len(out) > 0 && !bytes.HasSuffix(out, []byte("\n")) {
+			out = append(out, '\n')
+		}
+		return append(out, ca...)
+	},
+}
+
 // varNameShape is the shape of a variable's name.
 var varNameShape = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // checkStores refuses a list of trust stores with an entry that the wall cannot use:
-// an encoding other than pem, both a path and a variable or neither, a path that is not
+// an encoding with no encoder of [encoders], both a path and a variable or neither, a path that is not
 // absolute and clean, lies in /qory or holds a comma, a quote or a line break, which a
 // bind's place cannot hold, or a variable with no variable's name. from names the list
 // in the error, and the error counts its entries from 1.
@@ -66,8 +82,8 @@ func checkStores(list []TrustStore, from string) error {
 	for i, s := range list {
 		n := i + 1
 		switch {
-		case s.Encoding != "pem":
-			return fmt.Errorf("wall docker: set the encoding of trust store %d of %s to pem: %s is not an encoding the wall writes", n, from, accesskey.ShownValue(s.Encoding, true))
+		case encoders[s.Encoding] == nil:
+			return fmt.Errorf("wall docker: set the encoding of trust store %d of %s to one the wall writes, %s: %s is not one", n, from, strings.Join(slices.Sorted(maps.Keys(encoders)), ", "), accesskey.ShownValue(s.Encoding, true))
 		case (s.Path == "") == (s.Variable == ""):
 			return fmt.Errorf("wall docker: give trust store %d of %s a path or a variable, not both", n, from)
 		case s.Path != "" && (!path.IsAbs(s.Path) || path.Clean(s.Path) != s.Path || under(qoryDir, s.Path) || strings.ContainsAny(s.Path, ",\"\r\n")):
@@ -79,22 +95,24 @@ func checkStores(list []TrustStore, from string) error {
 	return nil
 }
 
-// storePaths are the paths of the entries of list, in order.
+// storePaths are the paths of the pem entries of list, in order: the files that hold
+// authorities as PEM.
 func storePaths(list []TrustStore) []string {
 	var out []string
 	for _, s := range list {
-		if s.Path != "" {
+		if s.Path != "" && s.Encoding == "pem" {
 			out = append(out, s.Path)
 		}
 	}
 	return out
 }
 
-// storeVariables are the variables of the entries of list, in order.
+// storeVariables are the variables of the pem entries of list, in order: those that
+// point at [BundlePath], a PEM file.
 func storeVariables(list []TrustStore) []string {
 	var out []string
 	for _, s := range list {
-		if s.Variable != "" {
+		if s.Variable != "" && s.Encoding == "pem" {
 			out = append(out, s.Variable)
 		}
 	}
@@ -112,41 +130,48 @@ type storeBind struct {
 const maxLinks = 40
 
 // storeBinds writes a copy of each trust store's file in the run's private directory,
-// mode 0644, and returns their binds, for a run with the authority ca: the paths of
-// trust-stores.json and then of CATrust, in order. A copy is the image's file, then ca.
-// The place of each is the file the path leads to in the image, [storeFile]; a path that
-// leads to no place gets no bind. Two paths that lead to one file get one bind. A file
-// that is over [fileLimit] when it is read gets none, as storeFile decides from its
-// header. Each copy is named by its entry's number, never by a path of the image.
-// An error is a read of the image that failed, or a copy that was not written.
+// mode 0644, and returns their binds, for a run with the authority ca: the path entries
+// of trust-stores.json and then of CATrust, in order. A copy is the image's file with ca
+// added by the entry's encoder ([encoders]). The place of each is the file the path
+// leads to in the image, [storeFile]; a path that leads to no place gets no bind. Two
+// paths that lead to one file get one bind. A file that is over [fileLimit] when it is
+// read gets none, as storeFile decides from its header. The headers and the files are
+// read out of the container of the run's image that is never started, so they are the
+// image's and none that the engine puts in a container that runs. Each copy is named
+// trust-store-<n>, n the entry's number in trust-stores.json and then CATrust, never by
+// a path of the image. An error is a read of the image that failed, or a copy that was
+// not written.
 func (e *dockerEnclosure) storeBinds(ctx context.Context, ca []byte) ([]storeBind, error) {
 	ids, err := e.newRenamer(ctx, Launch{})
 	if err != nil {
 		return nil, err
 	}
+	if err := e.createImage(ctx); err != nil {
+		return nil, err
+	}
+	container := e.image()
 	heads := map[string]*tar.Header{}
 	head := func(q string) (*tar.Header, error) {
 		if h, ok := heads[q]; ok {
 			return h, nil
 		}
-		h, err := e.imageHeader(ctx, q)
+		h, err := e.headerIn(ctx, container, q)
 		if err == nil {
 			heads[q] = h
 		}
 		return h, err
 	}
 	var out []storeBind
-	for i, p := range storePaths(slices.Concat(shippedStores, e.d.CATrust)) {
-		place, err := storeFile(p, ids, head)
+	for i, s := range slices.Concat(shippedStores, e.d.CATrust) {
+		if s.Path == "" {
+			continue
+		}
+		place, err := storeFile(s.Path, ids, head)
 		if err != nil {
 			return nil, err
 		}
 		if place == "" || slices.ContainsFunc(out, func(b storeBind) bool { return b.place == place }) {
 			continue
-		}
-		container, err := e.filesContainer(ctx)
-		if err != nil {
-			return nil, err
 		}
 		b, over, err := e.copyOut(ctx, container, place)
 		if err != nil {
@@ -155,14 +180,11 @@ func (e *dockerEnclosure) storeBinds(ctx context.Context, ca []byte) ([]storeBin
 		if over {
 			continue
 		}
-		if len(b) > 0 && !bytes.HasSuffix(b, []byte("\n")) {
-			b = append(b, '\n')
-		}
 		if err := e.makeTemp(); err != nil {
 			return nil, err
 		}
-		file := filepath.Join(e.temp, "trust-store-"+strconv.Itoa(i+1)+".pem")
-		if err := os.WriteFile(file, append(b, ca...), 0o644); err != nil {
+		file := filepath.Join(e.temp, "trust-store-"+strconv.Itoa(i+1))
+		if err := os.WriteFile(file, encoders[s.Encoding](b, ca), 0o644); err != nil {
 			return nil, accesskey.ShownError(err)
 		}
 		m, err := mount(file, place, true)
@@ -185,10 +207,16 @@ func (e *dockerEnclosure) storeBinds(ctx context.Context, ca []byte) ([]storeBin
 //     symbolic link on the way is followed inside the image, as the engine follows it,
 //     at most [maxLinks] of them. The place is the file at the end, so no name on the way
 //     to it is a symbolic link.
-//   - The place lies outside /qory, /proc, /sys and /dev, and is not /etc/passwd or
-//     /etc/group, over which the wall binds copies with a line for the wall's user.
+//   - The place lies outside /qory, /run/qory, /proc, /sys and /dev, where the wall,
+//     the helper and the kernel keep files. It is none of [notStores]: /etc/passwd and
+//     /etc/group, over which the wall binds copies with a line for the wall's user, and
+//     the files the engine binds in each container that runs, /etc/hosts,
+//     /etc/resolv.conf and /etc/hostname.
+//   - The place holds no comma, quote or line break, which a bind's place cannot hold.
 //   - The file is at most [fileLimit] bytes: a copy of part of it would drop the image's
 //     authorities.
+//   - The wall's user can read the file ([renamer.reads]), so the copy shows nothing the
+//     image keeps from that user.
 //   - The wall's user cannot write the file ([renamer.writes]).
 //   - The wall's user cannot rename a folder on the way to the file, which would move
 //     the bind ([renamer.renames]). The file's folder is not checked for its entry of the
@@ -239,9 +267,11 @@ func storeFile(p string, ids *renamer, head func(string) (*tar.Header, error)) (
 	switch {
 	case last == nil || last.Typeflag != tar.TypeReg, last.Size > fileLimit:
 		return "", nil
-	case under(qoryDir, at), under("/proc", at), under("/sys", at), under("/dev", at), at == passwdFile, at == groupFile:
+	case under(qoryDir, at), under(helperRun, at), under("/proc", at), under("/sys", at), under("/dev", at), slices.Contains(notStores, at):
 		return "", nil
-	case ids.writes(last):
+	case strings.ContainsAny(at, ",\"\r\n"):
+		return "", nil
+	case !ids.reads(last), ids.writes(last):
 		return "", nil
 	}
 	var names []string
@@ -264,6 +294,15 @@ func storeFile(p string, ids *renamer, head func(string) (*tar.Header, error)) (
 	}
 	return at, nil
 }
+
+// helperRun is where the helper keeps its files in a container: nest's docker
+// configuration, the daemon's socket and the app container's hold.
+const helperRun = "/run/qory"
+
+// notStores are the files of an image that are never a trust store's place: /etc/passwd
+// and /etc/group, which the wall binds, and the files the engine binds in a container
+// that runs.
+var notStores = []string{passwdFile, groupFile, "/etc/hosts", "/etc/resolv.conf", "/etc/hostname"}
 
 // trustMounts are the --mount flags of the run's store binds for a container whose
 // docker command so far is args: each bind of [dockerEnclosure.storeBinds] whose place
@@ -297,6 +336,14 @@ func mountPlace(value string) string {
 		}
 	}
 	return ""
+}
+
+// reads reports whether the agent can read the file of the image whose tar header is h:
+// through the read bit of the others, or of its group when that is the agent's group.
+// The owner's bit is not read: a file the agent owns is one it writes ([renamer.writes]).
+// With ids not known, only the others' read bit counts.
+func (a *renamer) reads(h *tar.Header) bool {
+	return h.Mode&0o004 != 0 || (a.uid >= 0 && h.Gid == a.gid && h.Mode&0o040 != 0)
 }
 
 // writes reports whether the agent can write the file of the image whose tar header is

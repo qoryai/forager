@@ -482,9 +482,9 @@ release may change what an existing document does, and says so under Upgrading.
   `wall.BundleFiles()` returns, in the same order, and the variables of
   `wall.DefaultCAEnv`. `wall.Docker.CATrust` adds a deployment's entries, of type
   `wall.TrustStore`; `qory` is to set it from `wall.ca_trust`. The wall leaves a store
-  as the image has it when the wall's user can write the file or rename a folder on the
-  way to it, and when a mount of the container covers its place; see the contract
-  README, §The wall.
+  as the image has it when the wall's user cannot read the file, can write it or can
+  rename a folder on the way to it, and when a mount of the container is at the file,
+  above it or below it; see the contract README, §The wall, for every rule.
 - `fault` on `dev.qory.run.exited`: the harness module that wrote the fault on which
   qory closed the run, `module`, 1 to 64 characters, and `from`, `qory` or `workspace`,
   as integrations' `contracts/run/v1/outcome.schema.json` has it. The close writes it

@@ -28,7 +28,7 @@ func TestCATrustChecked(t *testing.T) {
 		store TrustStore
 		want  string
 	}{
-		{TrustStore{Encoding: "pkcs12", Path: "/etc/java/cacerts"}, "set the encoding of trust store 1 of CATrust to pem"},
+		{TrustStore{Encoding: "pkcs12", Path: "/etc/java/cacerts"}, "set the encoding of trust store 1 of CATrust to one the wall writes, pem: "},
 		{TrustStore{Encoding: "pem"}, "a path or a variable, not both"},
 		{TrustStore{Encoding: "pem", Path: "/etc/a.pem", Variable: "A"}, "a path or a variable, not both"},
 		{TrustStore{Encoding: "pem", Path: "etc/a.pem"}, "an absolute, clean path outside /qory"},
@@ -52,6 +52,24 @@ func TestCATrustChecked(t *testing.T) {
 			t.Errorf("%+v: %v, want an error with %q", c.store, err, c.want)
 		case c.want != "" && len(rec.lines) > 0:
 			t.Errorf("%+v: commands ran before the refusal: %q", c.store, rec.lines)
+		}
+	}
+}
+
+// TestOnlyPemListed requires that BundleFiles, DefaultCAEnv and the variables set to
+// the bundle come from pem entries alone, and that the pem encoder writes the image's
+// file, a line break when it ends without one, and the run's certificate.
+func TestOnlyPemListed(t *testing.T) {
+	list := []TrustStore{{Encoding: "pkcs12", Path: "/etc/java/cacerts"}, {Encoding: "pkcs12", Variable: "JAVA_CA"}, {Encoding: "pem", Path: "/a.pem"}, {Encoding: "pem", Variable: "A"}}
+	if got := storePaths(list); !slices.Equal(got, []string{"/a.pem"}) {
+		t.Errorf("storePaths = %q", got)
+	}
+	if got := storeVariables(list); !slices.Equal(got, []string{"A"}) {
+		t.Errorf("storeVariables = %q", got)
+	}
+	for in, want := range map[string]string{"": "CA\n", "A": "A\nCA\n", "A\n": "A\nCA\n"} {
+		if got := string(encoders["pem"]([]byte(in), []byte("CA\n"))); got != want {
+			t.Errorf("pem of %q = %q, want %q", in, got, want)
 		}
 	}
 }
@@ -113,6 +131,19 @@ func TestStoreFile(t *testing.T) {
 		{"a loop of links", "/etc/ssl/a", func(m map[string]*tar.Header) { m["/etc/ssl/a"], m["/etc/ssl/b"] = tarLink("b"), tarLink("a") }, known, ""},
 		{"a folder", "/etc/ssl/certs", nil, known, ""},
 		{"a file under a file", "/etc/ssl/certs/ca-certificates.crt/x", nil, known, ""},
+		{"a link to /etc/hosts, which the engine binds", "/etc/ssl/cert.pem", func(m map[string]*tar.Header) {
+			m["/etc/ssl/cert.pem"], m["/etc/hosts"] = tarLink("/etc/hosts"), tarFile(0, 0, 0o644)
+		}, known, ""},
+		{"a file in /run/qory", "/run/qory/app/start", func(m map[string]*tar.Header) {
+			m["/run"], m["/run/qory"], m["/run/qory/app"], m["/run/qory/app/start"] = tarDir(0, 0o755), tarDir(0, 0o755), tarDir(0, 0o755), tarFile(0, 0, 0o644)
+		}, known, ""},
+		{"a link to a place with a comma", "/etc/ssl/cert.pem", func(m map[string]*tar.Header) {
+			m["/etc/ssl/cert.pem"], m["/etc/ssl/a,b.pem"] = tarLink("a,b.pem"), tarFile(0, 0, 0o644)
+		}, known, ""},
+		{"a file the agent cannot read", "/etc/ssl/certs/ca-certificates.crt", func(m map[string]*tar.Header) { m["/etc/ssl/certs/ca-certificates.crt"] = tarFile(0, 0, 0o600) }, known, ""},
+		{"a file the agent's group reads", "/etc/ssl/certs/ca-certificates.crt", func(m map[string]*tar.Header) { m["/etc/ssl/certs/ca-certificates.crt"] = tarFile(0, 1000, 0o640) }, known, "/etc/ssl/certs/ca-certificates.crt"},
+		{"a file another group reads", "/etc/ssl/certs/ca-certificates.crt", func(m map[string]*tar.Header) { m["/etc/ssl/certs/ca-certificates.crt"] = tarFile(0, 50, 0o640) }, known, ""},
+		{"ids not known, a file the group reads", "/etc/ssl/certs/ca-certificates.crt", func(m map[string]*tar.Header) { m["/etc/ssl/certs/ca-certificates.crt"] = tarFile(0, 1000, 0o640) }, &renamer{uid: -1, gid: -1}, ""},
 		{"a file over the limit", "/etc/ssl/certs/ca-certificates.crt", func(m map[string]*tar.Header) {
 			m["/etc/ssl/certs/ca-certificates.crt"] = &tar.Header{Typeflag: tar.TypeReg, Mode: 0o644, Size: fileLimit + 1}
 		}, known, ""},
@@ -189,11 +220,11 @@ func storeImage(rec *recorder) {
 	}
 }
 
-// TestStoreBindsInEachContainer requires that the agent's, the setup and the step
-// container each bind the copy of the image's store read-only at the store's file: one
-// bind for the store and the link to it, none for the store the agent can write, and
-// none for a run without an authority. After's container, with a mount over the store's
-// folder, binds none. The copy is the image's file, then the run's certificate.
+// TestStoreBindsInEachContainer requires that the agent's, After's, the setup and the
+// step container each bind the copy of the image's store read-only at the store's file:
+// one bind for the store and the link to it, none for the store the agent can write, and
+// none for a run without an authority. After's container with a mount over the store's
+// folder binds none. The copy is the image's file, then the run's certificate.
 func TestStoreBindsInEachContainer(t *testing.T) {
 	const bind = ",dst=/etc/ssl/certs/ca-certificates.crt,readonly"
 	ctx := context.Background()
@@ -220,7 +251,7 @@ func TestStoreBindsInEachContainer(t *testing.T) {
 		t.Fatalf("the store binds: %+v", e.stores)
 	}
 	src := strings.TrimPrefix(strings.Split(e.stores[0].mount, ",")[1], "src=")
-	if b, err := os.ReadFile(src); err != nil || string(b) != "IMAGE CERTIFICATES\nRUN CA\n" || filepath.Base(src) != "trust-store-1.pem" {
+	if b, err := os.ReadFile(src); err != nil || string(b) != "IMAGE CERTIFICATES\nRUN CA\n" || filepath.Base(src) != "trust-store-1" {
 		t.Errorf("the copy %s: %q, %v", src, b, err)
 	}
 	if info, err := os.Stat(src); err != nil || info.Mode().Perm() != 0o644 {
@@ -228,8 +259,15 @@ func TestStoreBindsInEachContainer(t *testing.T) {
 	}
 	after := l
 	after.Command, after.Args = "/opt/qory/qory-linux", []string{"exec", "--after-only"}
-	after.Mounts = []Mount{{Path: "/work"}, {Path: "/certs", ReadOnly: true, Target: "/etc/ssl"}}
 	wrapped, err := e.WrapAfter(ctx, after)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if run := words(wrapped.Args); !strings.Contains(run, bind) {
+		t.Errorf("After's container:\n%s", run)
+	}
+	after.Mounts = []Mount{{Path: "/work"}, {Path: "/certs", ReadOnly: true, Target: "/etc/ssl"}}
+	wrapped, err = e.WrapAfter(ctx, after)
 	if err != nil {
 		t.Fatal(err)
 	}
