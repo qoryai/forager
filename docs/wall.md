@@ -617,7 +617,9 @@ up in its parent, so two binds of one root are allowed.
   this machine. Inside a read-only mount's place, the runtime starts without a resume,
   and the session writes one line on `stderr`. The session reads only the file of
   `resume.path`, such as `<slug>/<session id>.jsonl`, or the one file its `*` pattern
-  matches, under a session id that is a UUID in lower case: a regular file with one
+  matches, under a session id of 1 to 128 letters, digits, `-` or `_` that starts with
+  a letter or digit and matches no other of the run or below `resume.prefix` in all
+  but case: a regular file with one
   link and at most 64 MiB, with no symbolic link on its path. For a planted link, FIFO, hard link or larger
   file it reads nothing and writes one line on `stderr`. `~` is `HOME` of the launch,
   else of the image, else the home of the wall's user in the image's `/etc/passwd`, or

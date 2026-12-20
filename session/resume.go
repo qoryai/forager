@@ -49,8 +49,9 @@ const resumeWait = 10 * time.Minute
 // directory, which the wall binds at resume.prefix inside, or the writable mount whose
 // place contains an absolute resume.prefix. The session writes the bytes there, at the run
 // configuration's resume.path below resume.prefix, before the agent's container starts
-// ([writeBeneath]). A resume.session_id that is not a UUID in lower case is a failed resume, and
-// so is a walled session with no transcript directory, root's dir empty, with root's
+// ([writeBeneath]). A resume.session_id not of [sessionIDShape], or that matches
+// another in all but case ([caseClash], [Run.claimID]), is a failed resume, and so is
+// a walled session with no transcript directory, root's dir empty, with root's
 // unbound as the fix and the cause when it has one. With a wall or without one, a
 // resume.path that does not match the descriptor's resume.path with resume.session_id,
 // {cwd_slug} any slug, is a failed resume. A resume.prefix that starts with ~/ is

@@ -178,8 +178,9 @@ runtime appends them, each masked as a `dev.qory.run.log` chunk is, in chunks of
 reads the file once more to its end before the session's `dev.qory.session.exited`.
 Behind a wall the wall binds the session's transcript directory, `transcripts/<n>/` in
 the run directory, at `resume.prefix` inside, and the session reads the file there: only
-the file of `resume.path`, such as `<slug>/<session id>.jsonl`, under a session id that
-is a UUID in lower case, and only a regular file with one link and at most 64 MiB, with
+the file of `resume.path`, such as `<slug>/<session id>.jsonl`, under a session id of 1
+to 128 letters, digits, `-` or `_` that starts with a letter or digit and matches no
+other of the run or below `resume.prefix` in all but case, and only a regular file with one link and at most 64 MiB, with
 no symbolic link on its path. For anything else it sends nothing and writes one line on
 `stderr` that starts with the fix and then shows the cause. When the run answer has
 `resume`, the run's first session whose runtime has `resume` reads the paused run's
