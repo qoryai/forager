@@ -273,11 +273,11 @@ and the log lines of each step.
 - `dev.qory.run.step_started` has `step`, the step's number in the run from 1, `name`,
   a readable name such as `fetch github.com/example-org/app`, and `kind`: `fetch`,
   `compose`, `image`, `setup`, `join`, `build_join`, `wall`, `build`, `push`,
-  `machine`, `copy`, `merge`, `commit`, `after`, `container` or `app`. It has `started_at`,
-  the step's start in RFC 3339 and UTC, only when the step started before the event was
-  written (`(*session.Run).StartStepAt`). The run's first step may start before the
-  run opened; any other step starts at or after the end of the step before it and the
-  run's open.
+  `machine`, `copy`, `merge`, `commit`, `after`, `container`, `app` or `host`. It has
+  `started_at`, the step's start in RFC 3339 and UTC, only when the step started before
+  the event was written (`(*session.Run).StartStepAt`). The run's first step may start
+  before the run opened; any other step starts at or after the end of the step before it
+  and the run's open.
 - `dev.qory.run.step_exited` has the same `step`, `state` (`succeeded`, `failed` or
   `cancelled`), `exit_code`, -1 when no process exit status exists, and `duration_ms`,
   from `started_at`, or from the time of `dev.qory.run.step_started` without it, to the
@@ -288,28 +288,29 @@ and the log lines of each step.
 The steps come after `dev.qory.run.started`, numbered in the order they start, one at
 a time, apart from a join during a `copy` step:
 
-- The caller writes the `fetch`, `compose`, `build`, `push`, `machine`, `copy`, `merge`
-  and `commit` steps of its host work with `(*session.Run).StartStep`, before the first
-  join, between joins, or after the last join and before the close, and the `image` step
-  of an image by reference with `(*session.Run).FetchImage`. `push` is host work that
-  sends the run's commits. `machine` is the start of the machine the run runs on: the
-  caller writes its lines from a file the machine wrote, and can give its start and end
-  with `(*session.Run).StartStepAt` and `(*session.Step).ExitAt`. `copy` is host work that
-  copies the session's work out of the wall. `merge` is host work that brings the change
-  up to date with its base: for a repository, a merge of the base into the change's
-  branch. A `merge` step that stops on a conflict and leaves it for a session to resolve
-  ends with `exit_code` `0`. `commit` is host work, outside every session, that records
-  what a session left in the workspace and checks it. For a repository, it commits the
-  files the session left uncommitted, and qory checks that commit. A `commit` step with
-  nothing to record ends with `exit_code` `0`. A commit that cannot be made fails as
-  other host steps do. A check that refuses the work also fails the step, and the run
-  ends, and its `dev.qory.run.exited` has the check's `reason`. A fault that the harness
-  reported in the session also fails the `commit` step, before anything is recorded.
-  After a session that resolves a base conflict, the `commit` step's commit can close
-  the merge (two parents) or leave it open. It is a `commit` step either way. After each
-  session the order is `commit`, then `merge`, then `push`. When the step fails with a
-  merge left open, it also undoes that merge. No `merge` or `push` step follows a failed
-  `commit` step.
+- The caller writes the `fetch`, `compose`, `build`, `push`, `machine`, `copy`, `merge`,
+  `commit` and `host` steps of its host work with `(*session.Run).StartStep`, before the
+  first join, between joins, or after the last join and before the close, and the
+  `image` step of an image by reference with `(*session.Run).FetchImage`. `push` is host
+  work that sends the run's commits. `machine` is the start of the machine the run runs
+  on: the caller writes its lines from a file the machine wrote, and can give its start
+  and end with `(*session.Run).StartStepAt` and `(*session.Step).ExitAt`. `copy` is host
+  work that copies the session's work out of the wall. `merge` is host work that brings
+  the change up to date with its base: for a repository, a merge of the base into the
+  change's branch. A `merge` step that stops on a conflict and leaves it for a session
+  to resolve ends with `exit_code` `0`. `commit` is host work, outside every session,
+  that records what a session left in the workspace and checks it. For a repository, it
+  commits the files the session left uncommitted, and qory checks that commit. A
+  `commit` step with nothing to record ends with `exit_code` `0`. A commit that cannot
+  be made fails as other host steps do. A check that refuses the work also fails the
+  step, and the run ends, and its `dev.qory.run.exited` has the check's `reason`. A
+  fault that the harness reported in the session also fails the `commit` step, before
+  anything is recorded. After a session that resolves a base conflict, the `commit`
+  step's commit can close the merge (two parents) or leave it open. It is a `commit`
+  step either way. After each session the order is `commit`, then `merge`, then `push`.
+  When the step fails with a merge left open, it also undoes that merge. No `merge` or
+  `push` step follows a failed `commit` step. `host` is other host work of the caller's,
+  outside every session, that no other kind covers; the step's name describes the work.
 - A run that builds its image writes one `build_join` step around its build join: from
   before the build join's request until the build session has exited. Its
   `dev.qory.run.step_exited` ends the build join at the gateway, and only then may the
