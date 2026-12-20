@@ -1019,6 +1019,46 @@ func TestRuntimesJSONShape(t *testing.T) {
 	}
 }
 
+// TestResumeMembersAreDottedPaths pins resume.session_id_from and resume.path_from: each
+// a dotted path, so sessionId and transcriptPath pass and session-id does not, read from
+// a hook's input by PathIn and SessionIDIn, session_id when session_id_from is absent.
+func TestResumeMembersAreDottedPaths(t *testing.T) {
+	const head = "version: 1\nruntime: amp\nsources: {output: {format: jsonl}}\n" +
+		"rules: [{source: output, match: {type: end}, type: dev.qory.runtime.ended, data: {reason: why}}]\n"
+	resume := func(members string) string {
+		return head + "resume:\n" + members + "  path: ~/.amp/s/{session_id}.jsonl\n  prefix: ~/.amp/s/\n  args: [--resume, '{session_id}']\n"
+	}
+	d, err := descriptor.Parse("amp.yaml", []byte(resume("  session_id_from: sessionId\n  path_from: hook.transcriptPath\n")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := map[string]any{"sessionId": "Thread_7Kx", "session_id": "other", "hook": map[string]any{"transcriptPath": "/h/.amp/s/Thread_7Kx.jsonl"}}
+	if id, ok := d.Resume.SessionIDIn(input); !ok || id != "Thread_7Kx" {
+		t.Errorf("SessionIDIn = %q, %v; want Thread_7Kx", id, ok)
+	}
+	if p, ok := d.Resume.PathIn(input); !ok || p != "/h/.amp/s/Thread_7Kx.jsonl" {
+		t.Errorf("PathIn = %q, %v", p, ok)
+	}
+	if id, ok := d.Resume.SessionIDIn(map[string]any{"sessionId": 7}); ok {
+		t.Errorf("a number as the id = %q; want none", id)
+	}
+	d, err = descriptor.Parse("amp.yaml", []byte(resume("")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id, ok := d.Resume.SessionIDIn(input); !ok || id != "other" {
+		t.Errorf("SessionIDIn without session_id_from = %q, %v; want other", id, ok)
+	}
+	if p, ok := d.Resume.PathIn(input); ok {
+		t.Errorf("PathIn without path_from = %q; want none", p)
+	}
+	for _, members := range []string{"  session_id_from: session-id\n", "  path_from: transcript/path\n", "  session_id_from: ''\n"} {
+		if _, err := descriptor.Parse("amp.yaml", []byte(resume(members))); err == nil {
+			t.Errorf("%q: no error", members)
+		}
+	}
+}
+
 // TestResumeDecodes pins that a descriptor's resume decodes with its members, path_from
 // and after optional, that the built-in Claude Code descriptor has the contract's, and
 // what Parse returns an error for beyond the schema: a path that does not start with the

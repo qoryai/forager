@@ -56,10 +56,11 @@ const transcriptPoll = time.Second
 // resume.Prefix inside, or the path on this machine of the writable mount whose place
 // holds an absolute resume.Prefix, with under the names from root down to
 // resume.Prefix; home is empty. The file's path is resume.Path below resume.Prefix
-// alone, whatever a hook input contains, the session id a UUID in lower case
-// ([walledSessionID]), and the file is read as [readBeneath] reads it. A session id of
-// another shape, or a file the session does not read, writes one line, and nothing more
-// is sent. Its methods may be called from any goroutine.
+// alone, whatever a hook input contains, the session id of [sessionIDShape] and no
+// other id of the run or of a transcript there in all but case ([transcript.clashes]),
+// and the file is read as [readBeneath] reads it. A session id of another shape or
+// that matches another in all but case, or a file the session does not read, writes
+// one line, and nothing more is sent. Its methods may be called from any goroutine.
 type transcript struct {
 	resume runtimes.Resume
 	home   string
@@ -74,6 +75,10 @@ type transcript struct {
 	// one dev.qory.run.log line of the session on stderr.
 	send func(data map[string]any)
 	line func(string)
+	// claim, behind a wall, records a session id the transcript's path has, with that
+	// path, and returns the path of the run's transcript whose id equals it in all but
+	// case ([Run.claimID]); nil in tests that build a transcript alone.
+	claim func(id, shown string) string
 
 	mu sync.Mutex
 	// sessionID is the runtime's session id; rel is the file's path relative to home,
@@ -98,14 +103,15 @@ type transcript struct {
 	sent    int64
 	seen    bool
 	ended   bool
-	// bases is the state of each rollout of Codex before the launch, by its path below
-	// resume.prefix, nil before [transcript.codexBaseline]; baseFailed is the line of a
-	// baseline whose search failed, empty otherwise.
-	bases      map[string]rolloutState
+	// bases is the module's baseline of a runtime with result: exit, nil before
+	// [transcript.baseline]; baseFailed is the line of a baseline that failed, empty
+	// otherwise.
+	bases      runtimes.Baseline
 	baseFailed string
-	// hooks, when not nil, gets each open of a rollout and each read of a rollout's
-	// first bytes; a test counts them or changes the file there. Nil outside tests.
-	hooks *rolloutHooks
+	// hooks, when not nil, gets each open of a file of [launchFiles], each read of its
+	// first bytes and each fstatat of a search; a test counts them or changes the file
+	// there. Nil outside tests.
+	hooks *fileHooks
 	// progress, when not nil, is called on each read that finds the file grown, and on
 	// each read that finds another transcript of the session grown ([transcript.watch]).
 	// It is set before start. sizes is the size of each file the last watch found, nil
@@ -115,7 +121,7 @@ type transcript struct {
 	// it is set before start.
 	progress        func()
 	sizes           map[string]int64
-	subagentsBefore map[string]rolloutState
+	subagentsBefore map[string]runtimes.FileState
 	// quiet, when not nil, reports whether half of the inactivity limit passed with no
 	// progress; it is set with progress. uncapped is true once a watch listed more than
 	// [maxFindEntries] entries, and watchWrote once a watch wrote its line; only the
@@ -180,7 +186,7 @@ func noResume(fix, cause string) string {
 func (t *transcript) restore(id, rel string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if len(id) > maxSessionID || (t.root != "" && !walledSessionID.MatchString(id)) {
+	if len(id) > maxSessionID || (t.root != "" && !safeSessionID(id)) {
 		return
 	}
 	t.sessionID, t.restored, t.fromHook = id, true, true
@@ -200,28 +206,64 @@ func (t *transcript) sameRestored(p string) {
 	t.line(fmt.Sprintf("Check that the runtime resumes from %s. The session reads the restored transcript there, and %s of the hook input is %q", t.shownPath(), t.resume.PathFrom, accesskey.ShownValue(p[:min(len(p), 256)], false)))
 }
 
-// walledID takes id as the session id of a walled runtime, once: a UUID in lower case
-// sets the path, resume.path with id and the slug, below the transcript directory, or
-// its pattern when resume.path has a *; another id writes one line, and nothing is
-// sent. Call it with mu locked.
+// walledID takes id as the session id of a walled runtime, once: an id of
+// [sessionIDShape] that matches no other in all but case ([transcript.clashes]) sets
+// the path, resume.path with id and the slug, below the transcript directory, or its
+// pattern when resume.path has a *; another id writes one line, and nothing is sent.
+// Call it with mu locked.
 func (t *transcript) walledID(id string) {
 	if t.sessionID != "" || t.ended {
 		return
 	}
-	if !walledSessionID.MatchString(id) {
+	if !safeSessionID(id) {
 		t.ended = true
 		// The agent chooses the id: the line has at most its first 64 bytes, quoted, so
 		// no newline in it starts another line.
-		t.line(noResume("Use a runtime whose session ids are UUIDs in lower case", fmt.Sprintf("the runtime's session id %q is not a UUID in lower case, so the session reads no transcript", accesskey.ShownName(id[:min(len(id), 64)], false))))
+		t.line(noResume(fmt.Sprintf("Use a runtime whose session ids are 1 to %d letters, digits, - or _, starting with a letter or digit", maxSessionID), fmt.Sprintf("the runtime's session id %q has another shape, so the session reads no transcript", accesskey.ShownName(id[:min(len(id), 64)], false))))
+		return
+	}
+	below := strings.TrimPrefix(t.resume.Path, t.resume.Prefix)
+	if t.clashes(id, below) {
+		t.ended = true
 		return
 	}
 	t.sessionID = id
-	below := strings.TrimPrefix(t.resume.Path, t.resume.Prefix)
 	if strings.Contains(below, "*") {
 		t.pattern = newPathPattern(below, id, t.slug, false)
 		return
 	}
 	t.setPath(t.prefix() + strings.NewReplacer("{session_id}", id, "{cwd_slug}", t.slug).Replace(below))
+}
+
+// clashes reports whether id, a session id of [sessionIDShape], equals in all but case
+// another session id of the run ([Run.claimID]) or the id of a file below
+// resume.prefix that below, resume.path under the prefix, matches ([caseClash]), and
+// then writes one line. A search that fails writes one line too, and also reports
+// true: the session cannot tell. Call it with mu locked.
+func (t *transcript) clashes(id, below string) bool {
+	other := ""
+	if t.claim != nil {
+		other = t.claim(id, t.resume.Prefix+newPathPattern(below, id, t.slug, false).shown)
+	}
+	if other == "" {
+		rel, err := caseClash(t.root, t.under, below, id, t.slug, false)
+		shown := t.resume.Prefix + foldedPattern(below, id, t.slug, false).shown
+		switch {
+		case errors.Is(err, errTooManyEntries):
+			t.line(tooManyEntries(t.resume.Prefix, shown))
+			return true
+		case err != nil:
+			t.line(noResume("Make the runtime's transcript directories readable to the session", fmt.Sprintf("the search for %s in all but case failed, so the session reads no transcript: %s", shown, accesskey.ShownError(err).Error())))
+			return true
+		case rel != "":
+			other = t.resume.Prefix + rel
+		}
+	}
+	if other == "" {
+		return false
+	}
+	t.line(fmt.Sprintf("%s. Id %q matches transcript %q in all but case", caseClashFix, accesskey.ShownName(id, false), shownClash(other)))
+	return true
 }
 
 // cwdSlug is dir with every character other than an ASCII letter or digit replaced by
@@ -243,24 +285,23 @@ func (t *transcript) record(rec runtimes.Record) {
 	if rec.Source != runtimes.SourceHooks {
 		return
 	}
-	from := t.resume.PathFrom
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if p, ok := rec.Record[from].(string); ok && from != "" && t.restored {
+	if p, ok := t.resume.PathIn(rec.Record); ok && t.restored {
 		t.sameRestored(p)
 		return
 	}
 	if t.root != "" {
-		if id, ok := rec.Record["session_id"].(string); ok {
+		if id, ok := t.resume.SessionIDIn(rec.Record); ok {
 			t.walledID(id)
 		}
 		return
 	}
-	if id, ok := rec.Record["session_id"].(string); ok && t.sessionID == "" && len(id) <= maxSessionID {
+	if id, ok := t.resume.SessionIDIn(rec.Record); ok && t.sessionID == "" && len(id) <= maxSessionID {
 		t.sessionID = id
 	}
-	p, ok := rec.Record[from].(string)
-	if !ok || from == "" || t.fromHook {
+	p, ok := t.resume.PathIn(rec.Record)
+	if !ok || t.fromHook {
 		return
 	}
 	t.fromHook = true
@@ -315,7 +356,7 @@ func (t *transcript) setPath(rel string) bool {
 
 // maxSessionID is the longest session id dev.qory.session.transcript's session_id
 // contains.
-const maxSessionID = 128
+const maxSessionID = runtimes.MaxSessionID
 
 // maxTranscriptPath is the longest path relative to the home that
 // dev.qory.session.transcript's path, ~/ or / and this path, can contain.
@@ -473,7 +514,7 @@ func (t *transcript) find() {
 	switch {
 	case errors.Is(err, errTooManyEntries):
 		t.ended = true
-		t.line(noResume(fmt.Sprintf("Keep at most %d entries in the directories below %s that the transcript's pattern reaches", maxFindEntries, t.resume.Prefix), fmt.Sprintf("the search for %s listed more, so the session reads no transcript", shown)))
+		t.line(tooManyEntries(t.resume.Prefix, shown))
 		return
 	case err != nil, len(found) == 0:
 		return
@@ -495,6 +536,18 @@ func (t *transcript) find() {
 	if !t.setPath(rel) {
 		t.line(noResume(fmt.Sprintf("Keep the transcript's path below %s at most %d bytes", t.resume.Prefix, maxTranscriptPath), fmt.Sprintf("the path of the file that matches %s is longer", shown)))
 	}
+}
+
+// tooManyEntries is the line of a search for shown, a path below prefix as a line
+// shows it, that listed more than [maxFindEntries] entries.
+func tooManyEntries(prefix, shown string) string {
+	return noResume(tooManyEntriesFix(prefix), fmt.Sprintf("the search for %s listed more, so the session reads no transcript", shown))
+}
+
+// tooManyEntriesFix is the fix of a search below prefix that listed more than
+// [maxFindEntries] entries.
+func tooManyEntriesFix(prefix string) string {
+	return fmt.Sprintf("Keep at most %d entries in the directories below %s that the transcript's pattern reaches", maxFindEntries, prefix)
 }
 
 // sendablePath reports whether p, a transcript's path as dev.qory.session.transcript
@@ -609,7 +662,9 @@ func (r *Run) newSessionTranscript(s *sessionResume, n int, walled bool, root tr
 		if root.dir == "" {
 			return nil
 		}
-		return newWalledTranscript(rs, root.dir, root.under, dir, mask, send, line)
+		t := newWalledTranscript(rs, root.dir, root.under, dir, mask, send, line)
+		t.claim = r.claimID
+		return t
 	}
 	if u := s.unset; u != nil {
 		line(noResume(u.Fix, u.Cause))
@@ -624,6 +679,31 @@ func (r *Run) newSessionTranscript(s *sessionResume, n int, walled bool, root tr
 		return nil
 	}
 	return newTranscript(rs, home, dir, mask, send, line)
+}
+
+// claimedID is a session id that a walled session of the run put in a transcript's
+// path, and that path as a line shows it.
+type claimedID struct{ id, shown string }
+
+// claimID records id, a session id of [sessionIDShape] that a walled session puts in
+// the transcript's path shown, and returns the path of the run's transcript whose id
+// equals id in all but case, empty for none. On a case-insensitive folder both ids
+// name one file. The first path of an id stays.
+func (r *Run) claimID(id, shown string) string {
+	r.idsMu.Lock()
+	defer r.idsMu.Unlock()
+	key := strings.ToLower(id)
+	if c, ok := r.walledIDs[key]; ok {
+		if c.id != id {
+			return c.shown
+		}
+		return ""
+	}
+	if r.walledIDs == nil {
+		r.walledIDs = map[string]claimedID{}
+	}
+	r.walledIDs[key] = claimedID{id, shown}
+	return ""
 }
 
 // launchHome is the runtime's home without a wall: the last HOME of env, the launch's
@@ -663,6 +743,19 @@ const slugPattern = `[A-Za-z0-9-]{1,255}`
 // included; a value with a / in it matches no name. A name whose expression does not
 // compile, which only text that is no UTF-8 causes, matches nothing.
 func newPathPattern(tmpl, id, slug string, anySlug bool) *pathPattern {
+	return pathPatternOf(tmpl, id, slug, anySlug, false)
+}
+
+// foldedPattern is [newPathPattern] whose names with {session_id} match regardless of
+// case and are never literal, so that a search lists their directory: on a
+// case-insensitive folder an open of id's name would open a file whose name differs
+// only in case.
+func foldedPattern(tmpl, id, slug string, anySlug bool) *pathPattern {
+	return pathPatternOf(tmpl, id, slug, anySlug, true)
+}
+
+// pathPatternOf is [newPathPattern], or [foldedPattern] with fold.
+func pathPatternOf(tmpl, id, slug string, anySlug, fold bool) *pathPattern {
 	shownSlug := slug
 	if anySlug {
 		shownSlug = "{cwd_slug}"
@@ -670,8 +763,12 @@ func newPathPattern(tmpl, id, slug string, anySlug bool) *pathPattern {
 	p := &pathPattern{shown: strings.NewReplacer("{session_id}", id, "{cwd_slug}", shownSlug).Replace(tmpl)}
 	for name := range strings.SplitSeq(tmpl, "/") {
 		var b strings.Builder
+		folded := fold && strings.Contains(name, "{session_id}")
+		if folded {
+			b.WriteString("(?i)")
+		}
 		b.WriteString("^")
-		literal := !strings.Contains(name, "*") && !(anySlug && strings.Contains(name, "{cwd_slug}"))
+		literal := !folded && !strings.Contains(name, "*") && !(anySlug && strings.Contains(name, "{cwd_slug}"))
 		value := strings.NewReplacer("{session_id}", id, "{cwd_slug}", slug).Replace(name)
 		for name != "" {
 			switch {
@@ -734,11 +831,11 @@ const findBatch = 256
 // transcript with one line. A search for the transcript without a wall lists every
 // entry. The inactivity limit's watch lists at most this many until one watch lists
 // more ([transcript.watch]).
-const maxFindEntries = 10000
+const maxFindEntries = runtimes.MaxEntries
 
 // errTooManyEntries is the error of a search that listed more than [maxFindEntries]
 // entries.
-var errTooManyEntries = fmt.Errorf("the search listed more than %d entries", maxFindEntries)
+var errTooManyEntries = runtimes.ErrTooManyEntries
 
 // findMatches returns the paths below start, relative to start, whose names match p,
 // at most two, in the order the directories list them. start is a path below base,
@@ -854,11 +951,11 @@ type search struct {
 	limit   int
 	// stop is how many paths end the search, 2 when it is 0.
 	stop int
-	// states, when not nil, gets the [rolloutState] of each path found, by fstatat
+	// states, when not nil, gets the [runtimes.FileState] of each path found, by fstatat
 	// without following a symbolic link; a path whose fstatat fails has none, and
 	// statErr gets the first such error other than ENOENT, the error of a file removed
 	// between the listing of its directory and the fstatat.
-	states  map[string]rolloutState
+	states  map[string]runtimes.FileState
 	statErr error
 	// beforeStat, when not nil, gets each path found just before its fstatat; a test
 	// removes the file there. Nil outside tests.

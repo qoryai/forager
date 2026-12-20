@@ -225,7 +225,7 @@ func TestAWalledRunRestoresTheTranscriptInItsDirectory(t *testing.T) {
 }
 
 // TestAWalledResumeOfAnotherShapeFails pins a walled run whose run answer's resume has a
-// session id that is not a UUID in lower case: the runtime starts without the resume
+// session id with a .: the runtime starts without the resume
 // arguments, with the line of a failed resume, and no restored file is written in the
 // transcript directory.
 func TestAWalledResumeOfAnotherShapeFails(t *testing.T) {
@@ -233,7 +233,7 @@ func TestAWalledResumeOfAnotherShapeFails(t *testing.T) {
 	sp, g, home := resumerSpec(t, "ok\n")
 	g.OnRun(func(req server.LinkRunRequest) linktest.Reply {
 		a := linktest.RunAnswer(req)
-		a["resume"] = map[string]any{"run_id": "0192f0c1-7d4e-7a2b-8c3d-4e5f6a7b8c9d", "session_id": "s-1", "path": "~/.resumer/" + cwdSlugOf(sp.Dir) + "/s-1.jsonl"}
+		a["resume"] = map[string]any{"run_id": "0192f0c1-7d4e-7a2b-8c3d-4e5f6a7b8c9d", "session_id": "s.1", "path": "~/.resumer/" + cwdSlugOf(sp.Dir) + "/s.1.jsonl"}
 		return linktest.Reply{Status: 200, Body: a}
 	})
 	sp.Wall, sp.Image, sp.Mounts = &transcriptWall{home: home}, "example.com/agent:1", []wall.Mount{{Path: sp.Dir}}
@@ -242,11 +242,11 @@ func TestAWalledResumeOfAnotherShapeFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := runLogText(t, events(t, res))
-	want := "This run starts without its earlier conversation, which could not be restored.\nCheck resume.session_id in the run configuration: its session id s-1 is not a UUID in lower case\n"
+	want := "This run starts without its earlier conversation, which could not be restored.\nCheck resume.session_id in the run configuration: its session id s.1 is not 1 to 128 letters, digits, - or _, starting with a letter or digit\n"
 	if !strings.Contains(out, want) || !strings.Contains(out, "args: \n") {
 		t.Errorf("the runtime's output %q; want %q", out, want)
 	}
-	if _, err := os.Stat(filepath.Join(res.Dir, "transcripts", "1", cwdSlugOf(sp.Dir), "s-1.jsonl")); err == nil {
+	if _, err := os.Stat(filepath.Join(res.Dir, "transcripts", "1", cwdSlugOf(sp.Dir), "s.1.jsonl")); err == nil {
 		t.Error("the restored file was written")
 	}
 }
@@ -746,6 +746,39 @@ func TestAWalledAbsolutePrefixIsReadInItsWritableMount(t *testing.T) {
 	}
 	if got, want := sentTranscript(t, evs, prefix+"0b5f4c1e-2d3a-4b6c-8d7e-9f0a1b2c3d4e.jsonl"), "ok\n{\"line\":1}\n{\"line\":2}\n"; got != want {
 		t.Errorf("the transcript %q; want %q", got, want)
+	}
+}
+
+// TestAWalledResumeOverTheEntryCapIsNotRestored pins a walled resume whose search for
+// a transcript of the session id in all but case lists more than 10000 entries below
+// resume.prefix: the runtime starts without the resume arguments, with the line of a
+// failed resume whose fix is the entry cap's.
+func TestAWalledResumeOverTheEntryCapIsNotRestored(t *testing.T) {
+	t.Setenv("QORY_TEST_HOST_ONLY", "1")
+	home := t.TempDir()
+	prefix := homeInside + "/sessions/"
+	sessions := filepath.Join(home, "sessions")
+	sp := absoluteResumerSpec(t, prefix, sessions)
+	if err := os.Mkdir(sessions, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 10001 {
+		if err := os.WriteFile(filepath.Join(sessions, fmt.Sprintf("e%05d", i)), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sp.Wall, sp.Image = &openWall{}, "example.com/agent:1"
+	sp.Mounts = []wall.Mount{{Path: sp.Dir}, {Path: home, Target: homeInside}}
+	res, err := run(context.Background(), sp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := runLogText(t, events(t, res))
+	want := "This run starts without its earlier conversation, which could not be restored.\n" +
+		"Keep at most 10000 entries in the directories below " + prefix + " that the transcript's pattern reaches: " +
+		"the search below " + prefix + " for transcripts of the session id 0b5f4c1e-2d3a-4b6c-8d7e-9f0a1b2c3d4e in all but case listed more\n"
+	if !strings.Contains(out, want) || !strings.Contains(out, "args: \n") || strings.Contains(out, "restored: ok") {
+		t.Errorf("the runtime's output %q; want %q", out, want)
 	}
 }
 

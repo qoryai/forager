@@ -2393,7 +2393,7 @@ The runtime's, produced by a descriptor from what the runtime reports:
 | `dev.qory.runtime.text` | the runtime printed a text or thinking block, of the main conversation or of a subagent, on its standard output | `session_id`, `text`, `kind`, `role`, `agent_id`, `agent_type`, `message_id`, `truncated` |
 | `dev.qory.runtime.notification` | the runtime notified its user: waiting for a permission, idle | `session_id`, `kind`, `message`, `title` |
 | `dev.qory.runtime.ended` | the runtime closed its session | `session_id`, `reason` |
-| `dev.qory.runtime.result` | a non-interactive session printed its result, or a launch of Codex ended | `session_id`, `outcome`, `is_error`, `turns`, `duration_ms`, `cost_usd`, `result`, `usage` |
+| `dev.qory.runtime.result` | a non-interactive session printed its result, or a launch of a runtime with `result: exit`, such as Codex, ended | `session_id`, `outcome`, `is_error`, `turns`, `duration_ms`, `cost_usd`, `result`, `usage` |
 
 **Work in the background.** A runtime that starts a command or a subagent in the
 background reports it where it reports everything else: the start is a tool call,
@@ -2449,12 +2449,14 @@ total too. The line's `usage` counts neither the subagents nor the lines before,
 `turns` counts the turns since the line before. A line with no `modelUsage` gives no
 `usage`.
 
-**Codex's result.** Codex 0.167.2 prints no result line, so the session writes one
-`dev.qory.runtime.result` at the end of each launch of Codex, right before
-`dev.qory.session.exited`, with `session_id`, the launch's thread id from its
-`dev.qory.runtime.started`, and no `line`, `turns`, `duration_ms`, `cost_usd` or
+**Codex's result.** A runtime whose descriptor has `result: exit` prints no result
+line, so the session writes one `dev.qory.runtime.result` at the end of each launch,
+right before `dev.qory.session.exited`, with `session_id`, the launch's session id from
+its `dev.qory.runtime.started`, and no `line`, `turns`, `duration_ms`, `cost_usd` or
 `result`. A launch with no `dev.qory.runtime.started` gets none, and a run closed from
-outside gets none.
+outside gets none. The runtime's module in Forager reads `usage`; with no module that
+reads it, the result has no `usage`. Codex 0.167.2 is such a runtime, and the rest of
+this section is about Codex: its session id is the launch's thread id.
 
 | The launch | `outcome` | `is_error` |
 |---|---|---|
@@ -3079,16 +3081,27 @@ prefix, whose missing parents the engine makes owned by root. The session reads 
 in the directory, the part of `resume.path` below `resume.prefix`, such as
 `<slug>/<session id>.jsonl` for Claude Code, with `<slug>` from the working directory
 inside, or the one file a pattern matches, and ignores `resume.path_from`. It takes the session id from the first hook input
-or `dev.qory.runtime.started` with `session_id`, and reads only under an id that is a
-UUID in lower case, such as `5d0c6a51-3b2e-4f7a-9c1d-8e6f4a2b0c37`. It opens the file
+with the member `resume.session_id_from`, `session_id` by default, or
+`dev.qory.runtime.started` with `session_id`, and reads only under an id of 1 to 128
+ASCII letters, digits, `-` or `_` that starts with a letter or digit,
+`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`, such as `5d0c6a51-3b2e-4f7a-9c1d-8e6f4a2b0c37` or
+`Thread_7Kx`: no `/`, `.`, `*`, NUL or newline. It opens the file
 with no symbolic link among its names and without waiting for a writer, and reads it
 only when it is a regular file with one link and at most 67108864 bytes (64 MiB). A
 session id of another shape, or any other file, sends nothing of it and writes one
-line: `Use a runtime whose session ids are UUIDs in lower case. A continuation of this
-run starts the runtime without a resume: the runtime's session id "<id>" is not a UUID
-in lower case, so the session reads no transcript`, with at most the id's first 64 bytes,
-quoted, or `<fix>. A continuation of this run starts the runtime without a resume: the
-session reads no transcript at <path>: <cause>`. A file that does not exist yet is read
+line: `Use a runtime whose session ids are 1 to 128 letters, digits, - or _, starting
+with a letter or digit. A continuation of this run starts the runtime without a resume:
+the runtime's session id "<id>" has another shape, so the session reads no transcript`,
+with at most the id's first 64 bytes, quoted, or `<fix>. A continuation of this run
+starts the runtime without a resume: the session reads no transcript at <path>:
+<cause>`. On a case-insensitive folder, such as macOS APFS by default, two ids that
+differ only in letter case map to one file. So the session also reads nothing under an id
+that equals, in all but case, another session id that a walled session of the run took,
+or the id of a file below `resume.prefix` that `resume.path` matches, and writes one
+line: `Use session ids that differ by more than letter case. Id "<id>" matches transcript
+"<path>" in all but case`, with at most the path's first 256 bytes. It checks on every
+host, by listing the directories whose name has `{session_id}`, at most 10000 entries;
+a search that lists more, or fails, reads nothing too, with one line. A file that does not exist yet is read
 once it exists; one that still does not exist when the runtime exits writes `Check that
 the runtime writes its transcript at <path>. A continuation of this run starts the
 runtime without a resume: the file does not exist, so the session sent no transcript`.
@@ -6598,7 +6611,10 @@ keeps `startup`. A hook input whose `resume.path_from` is the path of a file oth
 `<session id>.jsonl`, under any slug, writes one line, `Check that the runtime resumes
 from <path>. The session reads the restored transcript there, and <path_from> of the
 hook input is "<path>"`, and the session goes on reading the restored file. A
-`resume.session_id` that is not a UUID in lower case, or a `resume.path` other than
+`resume.session_id` that is not 1 to 128 letters, digits, `-` or `_` starting with a
+letter or digit, or that equals in all but case another session id of the run or the
+id of a file below `resume.prefix`, with the fix `Use session ids that differ by more
+than letter case`, or a `resume.path` other than
 `resume.prefix`, a slug, `/`, `resume.session_id` and `.jsonl`, is a failed resume, and
 so is a walled session whose transcript directory the wall does not bind, or whose
 absolute `resume.prefix` lies inside a read-only mount (§The events, A session's
@@ -6636,8 +6652,8 @@ start. `state` is one of three:
 
 In a run with `resume`, a session after the one that tried writes no
 `dev.qory.session.resume`. For example, `{"session": 1, "state": "not_restored", "fix":
-"Check resume.session_id in the run configuration", "cause": "its session id S-1 is not
-a UUID in lower case"}`.
+"Check resume.session_id in the run configuration", "cause": "its session id s.1 is not
+1 to 128 letters, digits, - or _, starting with a letter or digit"}`.
 
 `resume.runs`, optional, lists the paused runs this run continues, oldest first, through
 each run's continuation: a run that ended `paused` queued a continuation, which may end
@@ -6965,7 +6981,23 @@ descriptor selects an installer and never contains one, so a program that takes 
 another way needs an installer in Forager before a descriptor can select it.
 `claude-settings` adds a group per event under `hooks` in the JSON settings the launch
 passes with its first `--settings`, leaving the groups already there; a launch that
-passes `--settings` more than once is handled as §Sequence step 6 says. The forwarder
+passes `--settings` more than once is handled as §Sequence step 6 says.
+`settings-file` needs no installer in a runtime's module: it adds a hook per event to the
+runtime's JSON hook file below its home, as four more members of `hooks` say. `file`
+is `{home: <path>}`, `~/` or `${<resume.home_var>}/` and a path with no `.` or `..`
+name, such as `~/.agent/hooks.json`. `format` is `json`. `at` is the dotted path of one
+event's list of hooks, with `{event}` as one name, such as `hooks.{event}`; an object on
+the way that is missing or no object becomes `{}`, and a list that is missing or no
+list becomes `[]`. `entry` is the hook added to each listed event's list, an object in
+which the string `{command}` becomes the forwarder's command line and the string
+`{timeout}` the number 5; it must hold `{command}`. Behind a wall the session reads the
+image's file at that place, keeps every member of it, adds the entries, writes the
+result in the session's directory, and the wall binds it read-only at the place
+(docs/wall.md, A runtime's hook file below its home). An image's file that is no JSON
+object fails the launch. Without a wall the session changes no file and writes one
+line on its standard error: "Run <runtime> behind a wall to record its hook events."
+Only `settings-file` takes `file`,
+`format`, `at` and `entry`, and it needs all four. The forwarder
 writes the JSON it reads on its standard input to the local socket, as one record. A
 forwarder exits 0 and prints nothing, which every hook interface reads as no decision,
 so an installed hook observes and never changes what the runtime does.
@@ -7350,10 +7382,18 @@ The Claude Code descriptor has `shell_call_max_ms` 3600000, one hour, under
 0.167.2 has no cap on a shell call, and its `exec_command` keeps a command running after
 the call returns.
 
+**Result**, optional: `result: exit` for a runtime that prints no result line, such as
+Codex. The session writes the `dev.qory.runtime.result` of each launch at its end, with
+the outcome from the session's end and the usage that the runtime's module reads (§The
+events, Codex's result). Absent, the session writes no result: the runtime's rules map
+its result line, if it prints one.
+
 **Resume**, optional: where the runtime writes the transcript of its session, and how
 the session starts the runtime again from it. `path_from`, optional, is the member of a
 hook's input that contains the transcript's path, `transcript_path` for Claude Code;
-absent, the session takes the path from `path` alone. `path` is the path while no hook
+absent, the session takes the path from `path` alone. `session_id_from`, optional, is
+the member of a hook's input that contains the runtime's session id, `session_id` when
+absent. Each is a dotted path, such as `transcriptPath` or `sessionId`. `path` is the path while no hook
 input contains it, a template with `{session_id}` and `{cwd_slug}`:
 `~/.claude/projects/{cwd_slug}/{session_id}.jsonl`. A `*` in `path` matches any
 characters other than `/` inside one path name, for a runtime that puts a date in the
@@ -7371,7 +7411,8 @@ start with exactly `${<home_var>}/`; without it, they start with `~/` or `/`.
 for the rollouts of its child agents, `${CODEX_HOME}/sessions/*/*/*/rollout-*.jsonl`.
 A session with `SessionSpec.Inactivity` and no wall counts the growth of each file it
 matches as progress, beside the main transcript. With `{session_id}`, `{cwd_slug}`
-matches any slug, as after a resume. Without `{session_id}`, other sessions' files may
+matches any slug, as after a resume, and a session id that is not 1 to 128 letters,
+digits, `-` or `_` starting with a letter or digit matches no file. Without `{session_id}`, other sessions' files may
 match too: a file created before the runtime's start does not count, and one that
 another session creates after the start counts too. Behind a wall, every file of the
 session's transcript directory counts, at most 8 directories down, with or without
@@ -8037,11 +8078,12 @@ up in its parent, so two binds of one root are allowed:
   through another bind, and its path on the machine is, contains and lies inside no
   other place's: `mount_mode_conflict` for the other mode, otherwise
   `mount_target_conflict`. So the agent cannot change a read-only file through a
-  writable directory of the machine. A walled Codex run's hooks file is such a mount,
-  read-only at `/etc/codex/hooks.json`, which Codex 0.167.2 reads as managed hooks
-  because of that path; the file has the owner it has on the machine, and in an image
-  with no `/etc/codex` the agent cannot change, rename or replace the file, add a file
-  beside it, or rename `/etc/codex` (docs/wall.md, Codex's hooks file).
+  writable directory of the machine. A walled Codex run's system settings folder is
+  such a mount, read-only at `/etc/codex` and holding `hooks.json` alone, which Codex
+  0.170.0 reads as managed hooks because of that path; the folder and its file have
+  the owner and mode they have on the machine, and the agent cannot change, rename or
+  replace the file, add a file beside it, or rename `/etc/codex` (docs/wall.md, Codex's
+  hooks file).
   Inside, places are nested by their places inside, when one of them has a target: a
   read-only place may lie one name inside a writable one, such as a read-only
   `/var/lib/agent-home/hooks.json` in a writable `/var/lib/agent-home`, or deeper when

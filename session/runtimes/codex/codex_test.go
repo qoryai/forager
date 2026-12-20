@@ -50,6 +50,22 @@ func TestCodexIsARuntime(t *testing.T) {
 // model_reasoning_effort of its TOML file with the same values, the endpoint in the
 // provider's base_url, and OPENAI_API_KEY for an API key and for a subscription
 // login's token alike.
+// TestCodexWritesItsResultAtExit pins result: exit in Codex's descriptor, with the
+// usage of codex.Module's Results.
+func TestCodexWritesItsResultAtExit(t *testing.T) {
+	rt, err := codex.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, ok := rt.(runtimes.WritesResult)
+	if !ok {
+		t.Fatal("Codex is no WritesResult")
+	}
+	if results, writes := w.WritesResult(); !writes || results == nil || results != codex.Module.Results {
+		t.Errorf("WritesResult = %v %v; want codex.Module.Results and true", results, writes)
+	}
+}
+
 func TestCodexReadsItsKeyFromOpenAIAPIKey(t *testing.T) {
 	rt, err := codex.New()
 	if err != nil {

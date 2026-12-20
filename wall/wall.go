@@ -252,6 +252,9 @@ type Launch struct {
 	// Transcript is the session's transcript directory, which the enclosure binds
 	// writable; the zero value binds none.
 	Transcript Transcript
+	// HomeFiles are files a runtime reads below its home, which the enclosure binds
+	// read-only, each in place of the image's file at its place inside.
+	HomeFiles []HomeFile
 	// Runtime is the folder a runtime was installed in, which the enclosure binds
 	// read-only; the zero value binds none.
 	Runtime RuntimeFolder
@@ -326,6 +329,31 @@ type Transcript struct {
 	// Nest is the launch's Nest, which decides the agent's home inside: with it, the
 	// home of the enclosure's root. CheckTranscript reads it; Wrap reads Launch.Nest.
 	Nest bool
+}
+
+// HomeFile is a file of this machine that a runtime reads below its home. The
+// enclosure binds it read-only at Under below the home of the agent's user inside, the
+// home a [Transcript] is bound below, or at Under when it is absolute, in place of the
+// image's file there.
+type HomeFile struct {
+	// Path is the file on this machine, absolute and clean.
+	Path string
+	// Under is its place inside, clean, with no .. name: relative to the home of the
+	// agent's user, such as .agent/hooks.json, or absolute.
+	Under string
+	// Nest is the launch's Nest, which decides the agent's home inside, as for a
+	// Transcript. ReadHomeFile reads it; Wrap reads Launch.Nest.
+	Nest bool
+}
+
+// HomeFileReader is an enclosure that reads, before [Enclosure.Wrap], the image's file
+// at the place inside where it binds a [HomeFile], so the session can write the file
+// from it. A launch with HomeFiles needs such an enclosure.
+type HomeFileReader interface {
+	// ReadHomeFile returns the content of the image's file at the place of f for a launch
+	// with the environment env, nil when the image has nothing there. An error is a place
+	// the enclosure does not bind f at, or a read that failed.
+	ReadHomeFile(ctx context.Context, env []string, f HomeFile) ([]byte, error)
 }
 
 // TranscriptChecker is an enclosure that works out, before [Enclosure.Wrap], whether

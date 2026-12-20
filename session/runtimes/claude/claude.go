@@ -18,11 +18,15 @@ const Name = "claude"
 // descriptorPath is the descriptor in the contract.
 const descriptorPath = "runtimes/claude/descriptor.yaml"
 
+// Module is the code of Claude Code that a descriptor cannot contain: the
+// claude-settings installer.
+var Module = runtimes.Module{Name: Name, Installers: map[string]runtimes.Installer{SettingsInstaller: Settings}}
+
 // New is Claude Code by the contract's descriptor.
 func New() (runtimes.Runtime, error) {
 	b, err := fs.ReadFile(contracts.FS, descriptorPath)
 	if err != nil {
 		return nil, err
 	}
-	return runtimes.Described(descriptorPath, b, map[string]runtimes.Installer{SettingsInstaller: Settings})
+	return runtimes.DescribedWith(descriptorPath, b, Module)
 }

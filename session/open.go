@@ -108,6 +108,11 @@ type Run struct {
 	// stops is the stop in the gateway's answer to a batch, for the session whose
 	// runtime runs.
 	stops batchStop
+	// walledIDs is each session id that a walled session of the run put in a
+	// transcript's path, by the id in lower case, under idsMu: a transcript takes ids
+	// on the goroutine that reads the run socket, while the join holds the joining lock.
+	idsMu     sync.Mutex
+	walledIDs map[string]claimedID
 	// resumeTried is true once a session whose runtime has resume tried to resume the
 	// runtime session of the run answer's resume: no later session tries again.
 	resumeTried bool
