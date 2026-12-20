@@ -15,15 +15,6 @@ const FormatOpenAIResponses = "openai-responses"
 
 func init() { formats[FormatOpenAIResponses] = openaiResponses{} }
 
-// quotaCodes are the error codes of an OpenAI key's refusal at a quota or a spend cap,
-// in a 429's body and in a stream's response.failed event, as Codex reads them
-// (codex-api/src/api_bridge.rs, codex-api/src/sse/responses_error.rs at 17a0e6f63f):
-// their window is spend_limit, as for [SpendLimitCode].
-var quotaCodes = map[string]bool{
-	QuotaCode: true, "credit_balance_exhausted": true, "organization_spend_limit_exceeded": true,
-	"project_spend_limit_exceeded": true, "organization_usage_limit_exceeded": true,
-}
-
 // rateLimitCodes are the error codes of an OpenAI rate limit in a stream's
 // response.failed event, as Codex reads them.
 var rateLimitCodes = map[string]bool{"rate_limit_exceeded": true, "slow_down": true}

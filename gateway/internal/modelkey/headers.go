@@ -44,6 +44,15 @@ const SpendLimitCode = "enforced_spend_limit_reached"
 // quota.
 const QuotaCode = "insufficient_quota"
 
+// quotaCodes are the error codes of an OpenAI key's refusal at a quota or a spend cap,
+// in a 429's body and in a stream's response.failed event, as Codex reads them
+// (codex-api/src/api_bridge.rs, codex-api/src/sse/responses_error.rs at 17a0e6f63f):
+// their window is spend_limit, as for [SpendLimitCode].
+var quotaCodes = map[string]bool{
+	QuotaCode: true, "credit_balance_exhausted": true, "organization_spend_limit_exceeded": true,
+	"project_spend_limit_exceeded": true, "organization_usage_limit_exceeded": true,
+}
+
 // SpendLimit reports whether an error code is a spend cap's or a quota's, whose window
 // is spend_limit: [SpendLimitCode] or an OpenAI quota code.
 func SpendLimit(code string) bool { return code == SpendLimitCode || quotaCodes[code] }

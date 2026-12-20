@@ -801,11 +801,11 @@ func (lr *linkRun) decide(ctx, steps context.Context, d decision, authority func
 }
 
 // setKeyGroups makes the run's key groups of groups: each group's proxy sets its active
-// key, sends a refused request again with its next key, for a format other than
-// openai-responses, whose active key changes only at a join, and the reporter shares
-// each key's state with Qory Apiary. The default model provider credential's
-// group starts on the default model provider credential, every other group on its first
-// key. The reporter runs under ctx, the run's.
+// key and sends a refused request again with its next key, except for a format whose
+// session keeps one key, whose active key changes only at a join; the reporter shares
+// each key's state with Qory Apiary. The default model provider credential's group
+// starts on the default model provider credential, every other group on its first key.
+// The reporter runs under ctx, the run's.
 func (lr *linkRun) setKeyGroups(ctx context.Context, groups []run.KeyGroup) {
 	g, r, runID := lr.g, lr.r, lr.id
 	held := r.Held()

@@ -861,7 +861,7 @@ func (d Definition) checkModelKey() error {
 }
 
 // apiFormats is the enum of api-format.schema.json as a list, such as "anthropic-messages,
-// openai-responses or gemini".
+// openai-responses, openai-chat or gemini".
 func apiFormats() (string, error) {
 	doc, err := contracts.Document("api-format.schema.json")
 	if err != nil {

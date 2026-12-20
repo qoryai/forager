@@ -2217,8 +2217,8 @@ release may change what an existing document does, and says so under Upgrading.
   session: every model key of the session's key group is at its provider's limit, at its
   Use up to percentage, or out of use after a 401 (unauthorized) of its provider, or
   the gateway could not send a request again with the next key after a limit response
-  (a request over 8 MiB, a key whose credential does not cover the path, or an
-  openai-responses request, whose session keeps one key).` The gateway reports each
+  (a request over 8 MiB, a key whose credential does not cover the path, or a request
+  of a format whose session keeps one key).` The gateway reports each
   key's limit windows to Qory Apiary with a signed `POST
   <run.url>/<run_id>/model-keys`, and skips a key the answer has in cooldown. The
   gateway leaves out an answer's entry observed more than 300 seconds after the
