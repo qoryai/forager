@@ -1059,7 +1059,8 @@ wall adds the certificate to the image's trust stores:
 The agent's container, the build join's among them, After's, the setup containers, the
 step container and the app container bind the copies. The app container binds no store
 at or inside `/workspace`. A store's variable, such as `SSL_CERT_FILE`, points
-at `/qory/ca-bundle.pem`.
+at `/qory/ca-bundle.pem`. `/qory/ca-bundle.pem` is the image's bundle, then the run's
+certificate, which is always its last PEM block.
 
 To add a store, add an entry: `{encoding: pem, path: /opt/tool/certs.pem}` for a file,
 or `{encoding: pem, variable: TOOL_CA_FILE}` for a variable. `pem` is the only encoding:

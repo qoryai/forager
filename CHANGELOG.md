@@ -485,6 +485,8 @@ release may change what an existing document does, and says so under Upgrading.
   as the image has it when the wall's user cannot read the file, can write it or can
   rename a folder on the way to it, and when a mount of the container is at the file,
   above it or below it; see the contract README, §The wall, for every rule.
+  `/qory/ca-bundle.pem` is the image's bundle, then the run's certificate, which is
+  always its last PEM block.
 - `fault` on `dev.qory.run.exited`: the harness module that wrote the fault on which
   qory closed the run, `module`, 1 to 64 characters, and `from`, `qory` or `workspace`,
   as integrations' `contracts/run/v1/outcome.schema.json` has it. The close writes it

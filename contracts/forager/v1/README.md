@@ -8318,8 +8318,9 @@ image has it, with no error, when:
 - a mount of the container is at the file, above it or below it.
 
 A program that reads the variables finds the run's certificate in
-`/qory/ca-bundle.pem` either way. A container that an inner Docker daemon starts gets
-no copy.
+`/qory/ca-bundle.pem` either way. `/qory/ca-bundle.pem` is the image's bundle, then the
+run's certificate, which is always its last PEM block. A container that an inner Docker
+daemon starts gets no copy.
 
 **Setup.** `(*session.Run).Setup` runs a walled run's setup commands in the setup
 container, a separate container of the run's image on the enclosure's internal network,
