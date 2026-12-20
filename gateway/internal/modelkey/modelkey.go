@@ -80,6 +80,8 @@ type Group struct {
 	now  func() time.Time
 	// format is the API format of the keys, [Group.SetFormat]; empty for none set.
 	format string
+	// resends is the format's [format.resends], [Group.Resends]; true for none set.
+	resends bool
 	// made is the clock's time when the group was made, after the claim.
 	made time.Time
 
@@ -132,7 +134,7 @@ func New(keys []Key, start string, now func() time.Time) *Group {
 	if now == nil {
 		now = time.Now
 	}
-	g := &Group{keys: slices.Clone(keys), now: now, made: now(), windows: make([][]*Window, len(keys)), claim: make([]time.Time, len(keys)), out: make([]bool, len(keys)), unauth: make([]time.Time, len(keys))}
+	g := &Group{keys: slices.Clone(keys), now: now, resends: true, made: now(), windows: make([][]*Window, len(keys)), claim: make([]time.Time, len(keys)), out: make([]bool, len(keys)), unauth: make([]time.Time, len(keys))}
 	for i, k := range keys {
 		g.claim[i] = k.CooldownUntil
 	}
@@ -141,14 +143,23 @@ func New(keys []Key, start string, now func() time.Time) *Group {
 }
 
 // SetFormat sets the API format of the group's keys, before the group's first use. The
-// limit headers of the format are read: x-codex-* and x-ratelimit-* for openai-responses
-// alone. For a format whose requests the proxy does not send again ([Resends]), the
-// active key changes only at [Group.JoinKey]: while it is in cooldown, [Group.Pick]
-// reports false, so a session goes on with one key or with none.
+// limit headers of the format are read, [format.headers]. For a format whose requests
+// the proxy does not send again ([Group.Resends]), the active key changes only at
+// [Group.JoinKey]: while it is in cooldown, [Group.Pick] reports false, so a session
+// goes on with one key or with none.
 func (g *Group) SetFormat(format string) {
 	g.mu.Lock()
 	g.format = format
+	g.resends = formatOf(format).resends()
 	g.mu.Unlock()
+}
+
+// Resends reports whether the proxy sends a request of the group again with another key
+// after a limit refusal: the format's ([Group.SetFormat], [Resends]), true for none set.
+func (g *Group) Resends() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.resends
 }
 
 // OnChange sets f, called with no lock held after each change of a window's status,
@@ -210,13 +221,13 @@ func (g *Group) Active() string {
 // cooldown, out ([Group.Out]) or unauthorized ([Group.Reject]). When the active key
 // is in cooldown or out, the first key of [Group.next] becomes active first; when no
 // key is left, the active key stays, and the proxy sets no key. For a format whose
-// requests the proxy does not send again ([Resends]), the active key stays while it
-// is in cooldown or out, and Pick reports false: only [Group.JoinKey] makes another
+// requests the proxy does not send again ([Group.Resends]), the active key stays while
+// it is in cooldown or out, and Pick reports false: only [Group.JoinKey] makes another
 // key active.
 func (g *Group) Pick() (string, bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	return g.pick(Resends(g.format))
+	return g.pick(g.resends)
 }
 
 // JoinKey is the key a session starts with, at its join: the active key, or, when it is
@@ -402,8 +413,8 @@ func (g *Group) switched() (string, bool) { return g.Pick() }
 
 // Pass records that the proxy passed a limit refusal to the session: no key of the
 // group is left, the refused body had no copy, or the group's format is one whose
-// requests the proxy does not send again ([Resends]). The proxy also calls it for a
-// request that found no key usable: when no key is in cooldown and a renewal is
+// requests the proxy does not send again ([Group.Resends]). The proxy also calls it for
+// a request that found no key usable: when no key is in cooldown and a renewal is
 // pending at that first pass, a 401 is its cause, as after [Group.PassRejected]. A nil
 // group records nothing.
 func (g *Group) Pass() {

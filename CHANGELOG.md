@@ -2383,6 +2383,15 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Changed
 
+- Each API format whose answers the gateway reads apart is one file in
+  `gateway/internal/modelkey`: `format_anthropic.go` and `format_openai.go`. The file
+  holds the format's limit headers, stream path, stream limit event, stream line limit,
+  and whether the proxy sends a request again with another key. To add a format, add
+  one such file and one entry in `api-format.schema.json`'s enum. A format with no file,
+  such as `openai-chat`, keeps today's `Retry-After` handling. The proxy reads whether
+  it sends a request again from the key group, `modelkey.Group.Resends`. The list of
+  formats in a model key's format error comes from the schema's enum. Nothing changes
+  for `anthropic-messages` and `openai-responses`.
 - The link takes a second kind of `dev.qory.run.egress` from a session's batch: its
   forwarder's refusal of a run API request that no session sent, only with `channel:
   run_api`, `rule: wall:run-api`, `host: run-api.qory.invalid`, `port: 80`, `method:

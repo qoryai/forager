@@ -825,7 +825,11 @@ func (d Definition) checkModelKey() error {
 		return err
 	}
 	if err := schema.Validate(d.Format); err != nil {
-		return fmt.Errorf("credential %s: set format to anthropic-messages, openai-responses, openai-chat or gemini: %s is no API format Forager knows", name, accesskey.ShownValue(d.Format, true))
+		formats, err := apiFormats()
+		if err != nil {
+			return err
+		}
+		return fmt.Errorf("credential %s: set format to %s: %s is no API format Forager knows", name, formats, accesskey.ShownValue(d.Format, true))
 	}
 	if _, ok := policy.EndpointHost(d.Endpoint); !ok {
 		return fmt.Errorf("credential %s: set endpoint to an https URL with a host and no user, query or fragment: Forager reads no host from it", name)
@@ -854,6 +858,28 @@ func (d Definition) checkModelKey() error {
 		}
 	}
 	return nil
+}
+
+// apiFormats is the enum of api-format.schema.json as a list, such as "anthropic-messages,
+// openai-responses or gemini".
+func apiFormats() (string, error) {
+	doc, err := contracts.Document("api-format.schema.json")
+	if err != nil {
+		return "", err
+	}
+	m, _ := doc.(map[string]any)
+	enum, _ := m["enum"].([]any)
+	var ids []string
+	for _, v := range enum {
+		if id, ok := v.(string); ok {
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) == 0 {
+		return "", errors.New("api-format.schema.json has no enum of API formats")
+	}
+	last := len(ids) - 1
+	return strings.Join(ids[:last], ", ") + " or " + ids[last], nil
 }
 
 // Check refuses a definition that cannot be one, before any run selects it.

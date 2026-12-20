@@ -26,8 +26,8 @@ const maxErrorBody = 64 << 10
 type keyGroup struct {
 	g *modelkey.Group
 	// format is the API format of the group's keys; empty counts as a format whose
-	// requests the proxy sends again ([modelkey.Resends]) and whose stream it does not
-	// read.
+	// stream the proxy does not read. Whether the proxy sends a request again is the
+	// group's, [modelkey.Group.Resends].
 	format string
 	// messages is the clean path of the request of the model API under the endpoint
 	// whose streamed answers the proxy reads for a limit event, [modelkey.StreamPath],
@@ -52,11 +52,11 @@ type keySet []*keyGroup
 // group, which share one placeholder, the proxy sets the group's active key on each
 // request with the placeholder, while the key the gateway set ([Proxy.SetModelKey]) is
 // of that group. After a limit refusal it sends a request again with the group's next
-// key, for a format other than openai-responses ([modelkey.Resends]). A group's format
-// is its keys' API format, and its stream the clean path of the model API's request
-// whose streamed answers the proxy reads: the proxy reads the streamed 200 of a POST to
-// it with the placeholder for a limit event ([modelkey.StreamLimit]), and no other
-// answer. log gets one line of each limit response: its status, its header names, its
+// key, for a format whose requests it sends again ([modelkey.Group.Resends]). A group's
+// format is its keys' API format, and its stream the clean path of the model API's
+// request whose streamed answers the proxy reads: the proxy reads the streamed 200 of a
+// POST to it with the placeholder for a limit event ([modelkey.StreamLimit]), and no
+// other answer. log gets one line of each limit response: its status, its header names, its
 // error type and code, never a value. The gateway calls it once, after [New] and
 // before the run's first connection.
 func (p *Proxy) SetKeyGroups(groups []KeyGroup, log func(string)) {
@@ -296,8 +296,9 @@ func (rs *resend) drop() {
 // proxy requests the value again as for any credential. The refusal or the 401 reaches
 // the caller when no key is usable, with no copy, when the next key's credential does
 // not cover the request ([resend.cred]), or for a format whose requests the proxy does
-// not send again ([modelkey.Resends]), whose first refusal or 401 goes to the caller;
-// the group is then stopped ([modelkey.Group.Pass], [modelkey.Group.PassRejected]).
+// not send again ([modelkey.Group.Resends]), whose first refusal or 401 goes to the
+// caller; the group is then stopped ([modelkey.Group.Pass],
+// [modelkey.Group.PassRejected]).
 func (rs *resend) roundTrip(rt http.RoundTripper, out *http.Request) (*http.Response, error) {
 	g := rs.k.g
 	for tries := 0; ; tries++ {
@@ -316,7 +317,7 @@ func (rs *resend) roundTrip(rt http.RoundTripper, out *http.Request) (*http.Resp
 			return resp, nil
 		}
 		head, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBody))
-		resends := modelkey.Resends(rs.k.format)
+		resends := g.Resends()
 		var next string
 		var ok bool
 		if unauthorized {
@@ -410,22 +411,11 @@ func eventStream(h http.Header) bool {
 	return err == nil && t == "text/event-stream"
 }
 
-// maxLine is the most of one line, and of one event's data, of a stream the proxy reads
-// for an error event; a longer line is passed on unread, as every byte is, and its event
-// is not read. An openai-responses stream has [maxFailedData] in its place.
-const maxLine = 4096
-
-// maxFailedData is the limit of a response.failed event's data, and of each of its
-// lines: the event can repeat the request's instructions and tools, which pass 4096
-// bytes. Its data line can come before its event field, or have none, so the limit
-// holds for every line and every event's data of an openai-responses stream.
-const maxFailedData = 1 << 20
-
 // streamWatch passes a streamed answer on as it came, and reads each event of it, by
 // the lines of server-sent events: a limit event of the format ([modelkey.StreamLimit])
 // puts the key it went with into cooldown, and the next key becomes active. For a
-// format whose requests the proxy does not send again ([modelkey.Resends]), the key
-// stays active and the group is stopped too ([modelkey.Group.Pass]): the runtime's
+// format whose requests the proxy does not send again ([modelkey.Group.Resends]), the
+// key stays active and the group is stopped too ([modelkey.Group.Pass]): the runtime's
 // next request, a retry among them, gets the proxy's 429.
 type streamWatch struct {
 	io.ReadCloser
@@ -436,7 +426,7 @@ type streamWatch struct {
 	line   []byte
 	long   bool
 	// event is the event field of the event so far, and data its data lines, joined by
-	// a newline; over is true when a line or the data passed [maxLine].
+	// a newline; over is true when a line or the data passed [streamWatch.limit].
 	event string
 	data  []byte
 	over  bool
@@ -496,14 +486,10 @@ func (s *streamWatch) read(line string) {
 	}
 }
 
-// limit is the most of a line and of an event's data: [maxFailedData] for an
-// openai-responses stream, else [maxLine].
-func (s *streamWatch) limit() int {
-	if s.format == modelkey.FormatOpenAIResponses {
-		return maxFailedData
-	}
-	return maxLine
-}
+// limit is the most of a line and of an event's data of the stream's format,
+// [modelkey.MaxEventData]: a longer line is passed on unread, as every byte is, and its
+// event is not read.
+func (s *streamWatch) limit() int { return modelkey.MaxEventData(s.format) }
 
 // dispatch reads the event that ended: a limit event cools the key, once per stream.
 func (s *streamWatch) dispatch() {
@@ -517,7 +503,7 @@ func (s *streamWatch) dispatch() {
 	s.once.Do(func() {
 		s.rs.k.log(s.rs.k.g.Shown(accesskey.ShownName(s.rs.name, true), http.StatusOK, s.header, kind, code))
 		s.rs.k.g.Streamed(s.rs.name, s.header, code)
-		if !modelkey.Resends(s.format) {
+		if !s.rs.k.g.Resends() {
 			s.rs.k.g.Pass()
 		}
 	})
@@ -525,7 +511,7 @@ func (s *streamWatch) dispatch() {
 
 // withResend attaches a [resend] to the context of a request c is set on, a key of the
 // key group k, and copies the request's body when the group's format is one whose
-// requests the proxy sends again ([modelkey.Resends]). creds are the host's
+// requests the proxy sends again ([modelkey.Group.Resends]). creds are the host's
 // credentials, clean is the request's clean path, and scan is true for a POST to the
 // model API's stream path.
 func (p *Proxy) withResend(ctx context.Context, r *http.Request, k *keyGroup, c *Credential, creds []*Credential, clean string, scan bool) context.Context {
@@ -535,7 +521,7 @@ func (p *Proxy) withResend(ctx context.Context, r *http.Request, k *keyGroup, c 
 			rs.creds = append(rs.creds, h)
 		}
 	}
-	if modelkey.Resends(k.format) {
+	if k.g.Resends() {
 		rs.copyBody(r)
 	}
 	rs.pending, _ = ctx.Value(pendingKey{}).(*pending)

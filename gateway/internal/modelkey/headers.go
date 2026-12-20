@@ -44,43 +44,19 @@ const SpendLimitCode = "enforced_spend_limit_reached"
 // quota.
 const QuotaCode = "insufficient_quota"
 
-// quotaCodes are the error codes of an OpenAI key's refusal at a quota or a spend cap,
-// in a 429's body and in a stream's response.failed event, as Codex reads them
-// (codex-api/src/api_bridge.rs, codex-api/src/sse/responses_error.rs at 17a0e6f63f):
-// their window is spend_limit, as for [SpendLimitCode].
-var quotaCodes = map[string]bool{
-	QuotaCode: true, "credit_balance_exhausted": true, "organization_spend_limit_exceeded": true,
-	"project_spend_limit_exceeded": true, "organization_usage_limit_exceeded": true,
-}
-
-// rateLimitCodes are the error codes of an OpenAI rate limit in a stream's
-// response.failed event, as Codex reads them.
-var rateLimitCodes = map[string]bool{"rate_limit_exceeded": true, "slow_down": true}
-
 // SpendLimit reports whether an error code is a spend cap's or a quota's, whose window
 // is spend_limit: [SpendLimitCode] or an OpenAI quota code.
 func SpendLimit(code string) bool { return code == SpendLimitCode || quotaCodes[code] }
-
-// The API formats whose answers the gateway reads apart, api-format.schema.json.
-const (
-	FormatAnthropicMessages = "anthropic-messages"
-	FormatOpenAIResponses   = "openai-responses"
-)
 
 // RateLimitError is the error type of a provider's limit refusal, in a 429's body and
 // in a stream's error event.
 const RateLimitError = "rate_limit_error"
 
 // unifiedPrefix is the prefix of a subscription's limit headers, apiPrefix of an API
-// key's. codexPrefix is the prefix of a ChatGPT subscription's two windows, primary and
-// secondary, and codexReached the header that marks a refusal at a window's limit;
-// openaiPrefix is the prefix of an OpenAI API key's limit headers.
+// key's: the gateway reads them for every format.
 const (
 	unifiedPrefix = "anthropic-ratelimit-unified-"
 	apiPrefix     = "anthropic-ratelimit-"
-	codexPrefix   = "x-codex-"
-	codexReached  = "x-codex-rate-limit-reached-type"
-	openaiPrefix  = "x-ratelimit-"
 )
 
 // unifiedWindows are the infixes of the subscription's headers and their windows.
@@ -88,18 +64,6 @@ var unifiedWindows = map[string]string{"5h": "five_hour", "7d": "seven_day", "ov
 
 // apiWindows are the header families of an API key and their windows.
 var apiWindows = map[string]string{"requests": "requests", "tokens": "tokens", "input-tokens": "input_tokens", "output-tokens": "output_tokens"}
-
-// codexSlots are the two windows of a ChatGPT subscription's x-codex-* headers, in the
-// order the gateway reads them.
-var codexSlots = []string{"primary", "secondary"}
-
-// codexWindows are the -window-minutes of a subscription's x-codex-* window and their
-// windows. A window of 0 minutes is none; any other value is a window the gateway does
-// not read.
-var codexWindows = map[int64]string{300: "five_hour", 10080: "seven_day"}
-
-// openaiWindows are the header families of an OpenAI API key and their windows.
-var openaiWindows = map[string]string{"requests": "requests", "tokens": "tokens"}
 
 // windowName is the form of a window, the schema's pattern, and of an error's type and
 // code.
@@ -163,55 +127,100 @@ func (r *read) window(w string) *seen {
 	return s
 }
 
-// readHeaders reads the limit headers of an answer that arrived at now, in the order
-// of their names, for a key of the format: the x-codex-* and x-ratelimit-* headers for
-// openai-responses alone. A header whose value has no form is left out.
+// readHeaders reads the limit headers of an answer that arrived at now, for a key of
+// the format: the headers of [format.headers]. A header whose value has no form is left
+// out.
 func readHeaders(h http.Header, now time.Time, format string) read {
-	openai := format == FormatOpenAIResponses
-	var r read
+	return formatOf(format).headers(h, now)
+}
+
+// headerNames are the names of h in lower case, sorted.
+func headerNames(h http.Header) []string {
 	names := make([]string, 0, len(h))
 	for name := range h {
 		names = append(names, strings.ToLower(name))
 	}
 	slices.Sort(names)
-	get := func(lower string) string { return strings.TrimSpace(h.Get(lower)) }
+	return names
+}
+
+// headerValue is the value of the header name in h, with no space around it.
+func headerValue(h http.Header, name string) string { return strings.TrimSpace(h.Get(name)) }
+
+// family is one header family of a key's limit headers, such as
+// anthropic-ratelimit-requests-*, and its window.
+type family struct {
+	window           string
+	limit, remaining float64
+	hasLimit, hasRem bool
+	reset            time.Time
+}
+
+// count sets the family's limit or remaining from value, a decimal number. Another
+// field, or a value of no such form, changes nothing.
+func (f *family) count(field, value string) {
+	v, ok := finite(value)
+	if !ok {
+		return
+	}
+	switch field {
+	case "limit":
+		f.limit, f.hasLimit = v, true
+	case "remaining":
+		f.remaining, f.hasRem = v, true
+	}
+}
+
+// families are a key's header families, by their prefix and name, in the order of
+// their first header.
+type families struct {
+	by    map[string]*family
+	order []string
+}
+
+// of is the family key, added with window when there is none: the window then joins r.
+func (fs *families) of(r *read, key, window string) *family {
+	f := fs.by[key]
+	if f == nil {
+		if fs.by == nil {
+			fs.by = map[string]*family{}
+		}
+		f = &family{window: window}
+		fs.by[key] = f
+		fs.order = append(fs.order, key)
+		r.window(window)
+	}
+	return f
+}
+
+// close sets the window of each family in r: its reset, whether it is exhausted, and
+// its use.
+func (fs *families) close(r *read) {
+	for _, key := range fs.order {
+		f := fs.by[key]
+		s := r.window(f.window)
+		s.resetsAt = f.reset
+		s.exhausted = f.hasRem && f.remaining <= 0
+		if f.hasLimit && f.hasRem && f.limit > 0 {
+			s.utilization, s.has = percent(1-f.remaining/f.limit), true
+		}
+	}
+}
+
+// readShared reads the limit headers of an answer that arrived at now that the gateway
+// reads for every format, in the order of their names: Retry-After and the
+// anthropic-ratelimit-* headers.
+func readShared(h http.Header, now time.Time) read {
+	var r read
 	claim := ""
-	if c := get(unifiedPrefix + "representative-claim"); claimWindows[c] {
+	if c := headerValue(h, unifiedPrefix+"representative-claim"); claimWindows[c] {
 		claim = c
 	} else if c != "" {
 		r.unknown = append(r.unknown, unifiedPrefix+"representative-claim")
 	}
-	type family struct {
-		window           string
-		limit, remaining float64
-		hasLimit, hasRem bool
-		reset            time.Time
-	}
-	// families are an API key's header families, by their prefix and name, and order
-	// the keys in the order of their first header.
-	families := map[string]*family{}
-	var order []string
-	familyOf := func(key, window string) *family {
-		f := families[key]
-		if f == nil {
-			f = &family{window: window}
-			families[key] = f
-			order = append(order, key)
-			r.window(window)
-		}
-		return f
-	}
-	// slot is one window of a ChatGPT subscription's x-codex-* headers.
-	type slot struct {
-		minutes           float64
-		used, after       float64
-		hasMinutes        bool
-		hasUsed, hasAfter bool
-		resetAt           time.Time
-	}
-	slots := map[string]*slot{}
-	for _, name := range names {
-		value := get(name)
+	var fs families
+	for _, name := range headerNames(h) {
+		value := headerValue(h, name)
 		switch {
 		case name == "retry-after":
 			if d, ok := retryAfter(value, now); ok {
@@ -268,116 +277,17 @@ func readHeaders(h http.Header, now time.Time, format string) read {
 				r.unknown = append(r.unknown, name)
 				continue
 			}
-			f := familyOf(apiPrefix+fam, apiWindows[fam])
-			switch field {
-			case "limit":
-				if v, ok := finite(value); ok {
-					f.limit, f.hasLimit = v, true
-				}
-			case "remaining":
-				if v, ok := finite(value); ok {
-					f.remaining, f.hasRem = v, true
-				}
-			case "reset":
+			f := fs.of(&r, apiPrefix+fam, apiWindows[fam])
+			if field == "reset" {
 				if t, err := time.Parse(time.RFC3339, value); err == nil {
 					f.reset = capped(t, now, maxReset)
 				}
-			}
-		case openai && strings.HasPrefix(name, openaiPrefix):
-			// x-ratelimit-{limit,remaining,reset}-{requests,tokens}, the field first.
-			field, fam, _ := strings.Cut(strings.TrimPrefix(name, openaiPrefix), "-")
-			w, ok := openaiWindows[fam]
-			if !ok || (field != "limit" && field != "remaining" && field != "reset") {
-				r.unknown = append(r.unknown, name)
-				continue
-			}
-			f := familyOf(openaiPrefix+fam, w)
-			switch field {
-			case "limit":
-				if v, ok := finite(value); ok {
-					f.limit, f.hasLimit = v, true
-				}
-			case "remaining":
-				if v, ok := finite(value); ok {
-					f.remaining, f.hasRem = v, true
-				}
-			case "reset":
-				// A duration, such as 6m0s or 20ms.
-				if d, err := time.ParseDuration(value); err == nil && d >= 0 {
-					f.reset = now.Add(min(d, maxReset))
-				}
-			}
-		case openai && strings.HasPrefix(name, codexPrefix):
-			rest := strings.TrimPrefix(name, codexPrefix)
-			at, field, _ := strings.Cut(rest, "-")
-			if !slices.Contains(codexSlots, at) {
-				continue
-			}
-			sl := slots[at]
-			if sl == nil {
-				sl = &slot{}
-				slots[at] = sl
-			}
-			// Another field, such as -over-secondary-limit-percent, has no window.
-			switch field {
-			case "window-minutes":
-				sl.minutes, sl.hasMinutes = finite(value)
-			case "used-percent":
-				sl.used, sl.hasUsed = finite(value)
-			case "reset-at":
-				// A reset that is not after the answer counts as none.
-				if t := capped(epoch(value), now, maxReset); t.After(now) {
-					sl.resetAt = t
-				}
-			case "reset-after-seconds":
-				if v, ok := finite(value); ok && v >= 0 {
-					sl.after, sl.hasAfter = v, true
-				}
+			} else {
+				f.count(field, value)
 			}
 		}
 	}
-	reached := openai && get(codexReached) != ""
-	for _, at := range codexSlots {
-		sl := slots[at]
-		if sl == nil {
-			continue
-		}
-		w, ok := "", false
-		if sl.hasMinutes && sl.minutes == math.Trunc(sl.minutes) {
-			w, ok = codexWindows[int64(sl.minutes)]
-		}
-		if !ok {
-			if !sl.hasMinutes || sl.minutes != 0 {
-				r.unknown = append(r.unknown, codexPrefix+at+"-window-minutes")
-			}
-			continue
-		}
-		s := r.window(w)
-		if sl.hasUsed {
-			s.utilization, s.has = percent(sl.used/100), true
-		}
-		switch {
-		case !sl.resetAt.IsZero():
-			s.resetsAt = sl.resetAt
-		case sl.hasAfter:
-			s.resetsAt = now.Add(time.Duration(min(sl.after, maxReset.Seconds()) * float64(time.Second)))
-		}
-		s.exhausted = sl.hasUsed && sl.used >= 100
-		// The header has no window in it: it marks the windows the answer shows at
-		// their limit.
-		if reached && s.exhausted {
-			s.status = StatusRejected
-		}
-	}
-	for _, key := range order {
-		f := families[key]
-		s := r.window(f.window)
-		s.resetsAt = f.reset
-		s.exhausted = f.hasRem && f.remaining <= 0
-		if f.hasLimit && f.hasRem && f.limit > 0 {
-			s.utilization, s.has = percent(1-f.remaining/f.limit), true
-		}
-	}
+	fs.close(&r)
 	return r
 }
 
@@ -475,28 +385,67 @@ func ErrorOf(body []byte) (kind, code string) {
 	return kind, code
 }
 
-// Resends reports whether the proxy sends a request of the format again with another
-// key after a limit refusal: false for openai-responses, whose runtime sends reasoning
-// encrypted for one account, so a session keeps one key; true for any other format.
-func Resends(format string) bool { return format != FormatOpenAIResponses }
+// format is what the gateway and the proxy read apart in the answers of one API format.
+// Each format whose answers they read apart has one file, format_<name>.go, which adds
+// it to [formats]; a next format is one such file and one entry in
+// api-format.schema.json's enum.
+type format interface {
+	// headers reads the limit headers of an answer that arrived at now.
+	headers(h http.Header, now time.Time) read
+	// streamPath is the clean path of the model API's request at endpoint whose streamed
+	// answers the proxy reads for a limit event, empty for none.
+	streamPath(endpoint string) string
+	// streamLimit reports whether one event of a streamed answer, its event field and its
+	// data, is a limit refusal, and returns its error type and code.
+	streamLimit(event string, data []byte) (kind, code string, ok bool)
+	// maxEventData is the most of one line, and of one event's data, of a streamed
+	// answer that the proxy reads.
+	maxEventData() int
+	// resends reports whether the proxy sends a request again with another key after a
+	// limit refusal.
+	resends() bool
+}
 
-// StreamPath is the clean path of the request of a model API of the format at endpoint
-// whose streamed answers the proxy reads for a limit event: for anthropic-messages, the
-// endpoint's path, then /v1/messages, such as /anthropic/v1/messages for
-// https://api.deepseek.com/anthropic; for openai-responses, the endpoint's path, then
-// /responses, such as /backend-api/codex/responses for
-// https://chatgpt.com/backend-api/codex. Empty for another format, whose stream the
-// proxy does not read, and for an endpoint that does not parse.
-func StreamPath(format, endpoint string) string {
-	var tail string
-	switch format {
-	case FormatAnthropicMessages:
-		tail = "/v1/messages"
-	case FormatOpenAIResponses:
-		tail = "/responses"
-	default:
-		return ""
+// formats are the formats whose answers the gateway reads apart, by their id in
+// api-format.schema.json.
+var formats = map[string]format{}
+
+// formatOf is the format of id, [otherFormat] for an id with no file.
+func formatOf(id string) format {
+	if f, ok := formats[id]; ok {
+		return f
 	}
+	return otherFormat{}
+}
+
+// defaultEventData is the most of one line, and of one event's data, of a streamed
+// answer that the proxy reads, for a format with no other limit.
+const defaultEventData = 4096
+
+// otherFormat is the format of an API format with no file, such as openai-chat, and of
+// none: the gateway reads Retry-After and the anthropic-ratelimit-* headers of its
+// answers, the proxy reads none of its streams and sends its requests again.
+type otherFormat struct{}
+
+// headers reads the headers every format reads, [readShared].
+func (otherFormat) headers(h http.Header, now time.Time) read { return readShared(h, now) }
+
+// streamPath is empty: the proxy reads no stream of the format.
+func (otherFormat) streamPath(string) string { return "" }
+
+// streamLimit reports no limit event.
+func (otherFormat) streamLimit(string, []byte) (kind, code string, ok bool) { return "", "", false }
+
+// maxEventData is [defaultEventData].
+func (otherFormat) maxEventData() int { return defaultEventData }
+
+// resends is true.
+func (otherFormat) resends() bool { return true }
+
+// streamPathAt is the clean path of endpoint's path, then tail, such as
+// /anthropic/v1/messages for https://api.deepseek.com/anthropic and /v1/messages.
+// Empty for an endpoint that does not parse.
+func streamPathAt(endpoint, tail string) string {
 	u, err := url.Parse(endpoint)
 	if err != nil {
 		return ""
@@ -508,40 +457,26 @@ func StreamPath(format, endpoint string) string {
 	return clean
 }
 
+// Resends reports whether the proxy sends a request of the format again with another
+// key after a limit refusal, [format.resends]: true for a format with no file.
+func Resends(format string) bool { return formatOf(format).resends() }
+
+// StreamPath is the clean path of the request of a model API of the format at endpoint
+// whose streamed answers the proxy reads for a limit event, [format.streamPath]. Empty
+// for a format with no file, whose stream the proxy does not read, and for an endpoint
+// that does not parse.
+func StreamPath(format, endpoint string) string { return formatOf(format).streamPath(endpoint) }
+
 // StreamLimit reports whether one event of a streamed answer of a model API of the
 // format, its event field and its data, is a limit refusal, and returns the error type
-// and code the gateway reads of it:
-//   - anthropic-messages: an event whose event field is error and whose data is an error
-//     of the type rate_limit_error; the code is empty, so the refusal rejects the
-//     window key, as before openai-responses had a stream check.
-//   - openai-responses: an event whose data has the type response.failed, with an event
-//     field of response.failed or none, and whose response's error has a rate limit's
-//     code, rate_limit_exceeded or slow_down, or a quota's ([SpendLimit]); the type is
-//     empty.
+// and code the gateway reads of it, [format.streamLimit]. No event of a format with no
+// file is one.
 func StreamLimit(format, event string, data []byte) (kind, code string, ok bool) {
-	switch format {
-	case FormatAnthropicMessages:
-		if kind, _ := ErrorOf(data); event == "error" && kind == RateLimitError {
-			return kind, "", true
-		}
-	case FormatOpenAIResponses:
-		if event != "" && event != "response.failed" {
-			return "", "", false
-		}
-		var doc struct {
-			Type     string `json:"type"`
-			Response struct {
-				Error struct {
-					Code json.RawMessage `json:"code"`
-				} `json:"error"`
-			} `json:"response"`
-		}
-		if json.Unmarshal(data, &doc) != nil || doc.Type != "response.failed" || json.Unmarshal(doc.Response.Error.Code, &code) != nil {
-			return "", "", false
-		}
-		if rateLimitCodes[code] || quotaCodes[code] {
-			return "", code, true
-		}
-	}
-	return "", "", false
+	return formatOf(format).streamLimit(event, data)
 }
+
+// MaxEventData is the most of one line, and of one event's data, of a streamed answer
+// of a model API of the format that the proxy reads for a limit event,
+// [format.maxEventData]: 4096 bytes for a format with no file. The proxy passes a longer
+// line on unread, and does not read its event.
+func MaxEventData(format string) int { return formatOf(format).maxEventData() }
