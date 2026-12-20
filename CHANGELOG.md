@@ -2582,6 +2582,28 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Fixed
 
+- A separate gateway in `Close` closes each new connection to its one address before
+  the TLS handshake, as when nothing listens. A session's forwarder then holds the
+  agent's connection and dials again within its 120-second hold, so a CONNECT the agent
+  sends while the gateway restarts is served by the gateway that starts next. Before,
+  the gateway answered the binding and then closed the connection unanswered: the
+  forwarder counted the dial as a success, and the agent read an end of stream. A link
+  request on a new connection during `Close` now fails at the dial, as it does once the
+  one address has closed, in place of a `503` with no body.
+
+- A run API GET through the gateway's route waits while Qory Apiary restarts. When a
+  proxy in front of Qory Apiary returns a `502`, `503` or `504` with no signature header,
+  the gateway sends the GET again each second, within the first 60 seconds of the
+  request, a file's GET included. If Qory Apiary does not come back in that time, the
+  caller gets `503` `unavailable`. A POST gets the same `503` and is not sent again,
+  since Qory Apiary may have taken it. Before, the caller got `502` `answer_unverified` at
+  once, with the text to check the clock, the access key and the pin. Every other answer
+  that does not verify is still `answer_unverified`, also on a later try: an unsigned
+  `401` or `200`, and a `502`, `503` or `504` whose signature does not verify. The Go
+  client returns the added `server.ErrRunAPIUnavailable` for these three statuses with
+  no signature header, from `RunAPI`, `HostCall` and `ResumeTranscript`; a host call and
+  a transcript give the same answers as before.
+
 - A run the gateway refuses at its open after the server accepted its registration or
   attach now ends at the server too: the gateway writes a `dev.qory.run.refused` in the
   run's record and posts it, with the code and names of its answer on the link,

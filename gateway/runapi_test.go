@@ -485,6 +485,25 @@ func TestAnUnsigned401NamesTheClockFirst(t *testing.T) {
 	}
 }
 
+// TestARunAPIGETWaitsForARestartingQoryApiary pins what a proxy's unsigned 502 in front
+// of a restarting Qory Apiary does to a GET of the route: the gateway sends the GET again
+// a second later, and the caller gets the signed answer once Qory Apiary is back.
+func TestARunAPIGETWaitsForARestartingQoryApiary(t *testing.T) {
+	o := openRunAPIRun(t)
+	var tries atomic.Int32
+	o.f.answers(func(w http.ResponseWriter, r *http.Request, _ []byte) {
+		if tries.Add(1) <= 2 {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		o.f.sign(w, r, http.StatusOK, []byte(`{"version":1}`))
+	})
+	resp, b, _ := o.send(line(http.MethodGet, o.url("/work-item")), nil)
+	if resp.StatusCode != http.StatusOK || string(b) != `{"version":1}` || tries.Load() != 3 {
+		t.Errorf("%d %s after %d tries, want 200 after 3", resp.StatusCode, b, tries.Load())
+	}
+}
+
 // fileAnswer answers with content under the signature of digest, sent with a
 // Content-Length as Qory Apiary sends a file.
 func (f *fakeRunAPI) fileAnswer(content []byte, digest string) func(w http.ResponseWriter, r *http.Request, _ []byte) {

@@ -521,7 +521,7 @@ func TestACancelledRequestSignsNothing(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	target := runAPITarget{path: "/artifacts", post: true, artifacts: true}
-	if _, sent, err := r.a.send(ctx, http.MethodPost, target, 0, make([]byte, largeBody)); sent || !errors.Is(err, context.Canceled) {
+	if _, sent, err := r.a.send(ctx, http.MethodPost, target, 0, make([]byte, largeBody), time.Time{}); sent || !errors.Is(err, context.Canceled) {
 		t.Errorf("sent %v, %v", sent, err)
 	}
 	if got := r.sent.Load(); got != 0 {
@@ -1052,6 +1052,72 @@ func TestNothingOutlivesARequest(t *testing.T) {
 			t.Errorf("%s: no status", c.what)
 		}
 		free(c.what)
+	}
+}
+
+// TestAGETWaitsWhileQoryApiaryIsUnavailable pins the route's tries while Qory Apiary is
+// unavailable (server.ErrRunAPIUnavailable), on a clock that each wait moves on: a GET
+// is sent again each second until it gets an answer. A send starts only while at least
+// one second is left before the 60 seconds end, at 0 to 59 s, so a GET that stays
+// unavailable is sent 60 times and gets 503 unavailable, never answer_unverified; a
+// file's GET, whose request has 10 minutes, too. A POST is sent once, and an unverified
+// answer is not sent again. A GET whose next send finds the gateway's bucket empty, and
+// the run's one place in its queue taken, waits for the bucket within the same 60
+// seconds.
+func TestAGETWaitsWhileQoryApiaryIsUnavailable(t *testing.T) {
+	failing := func(n int64, err error) func(context.Context, string, string, []byte, bool) (*server.RunAPIAnswer, error) {
+		var tries atomic.Int64
+		return func(context.Context, string, string, []byte, bool) (*server.RunAPIAnswer, error) {
+			if tries.Add(1) <= n {
+				return nil, err
+			}
+			return &server.RunAPIAnswer{Status: http.StatusOK, Header: http.Header{}}, nil
+		}
+	}
+	for _, c := range []struct {
+		what         string
+		failures     int64
+		err          error
+		drain        bool
+		method, path string
+		status       int
+		code         string
+		sent         int32
+	}{
+		{"a GET back within the wait", 3, server.ErrRunAPIUnavailable, false, http.MethodGet, "/work-item", http.StatusOK, "", 4},
+		{"a file back within the wait", 3, server.ErrRunAPIUnavailable, false, http.MethodGet, "/artifacts/v/files/f", http.StatusOK, "", 4},
+		{"a GET that stays unavailable", 1000, server.ErrRunAPIUnavailable, false, http.MethodGet, "/work-item", http.StatusServiceUnavailable, "unavailable", 60},
+		{"a file that stays unavailable", 1000, server.ErrRunAPIUnavailable, false, http.MethodGet, "/artifacts/v/files/f", http.StatusServiceUnavailable, "unavailable", 60},
+		{"a GET behind a full bucket", 1, server.ErrRunAPIUnavailable, true, http.MethodGet, "/work-item", http.StatusOK, "", 2},
+		{"a POST", 1000, server.ErrRunAPIUnavailable, false, http.MethodPost, "/verdict", http.StatusServiceUnavailable, "unavailable", 1},
+		{"an unverified GET", 1000, server.ErrRunAPIUnverified, false, http.MethodGet, "/work-item", http.StatusBadGateway, "answer_unverified", 1},
+	} {
+		f := newFakeTime()
+		limits := &RunAPILimits{now: f.now, sleep: func(ctx context.Context, d time.Duration) bool {
+			f.advance(d)
+			return ctx.Err() == nil
+		}}
+		a := &RunAPI{now: f.now, Limits: limits}
+		send := failing(c.failures, c.err)
+		if c.drain {
+			// Other runs drained the gateway's bucket, 10 seconds of tokens, and another
+			// request of this run holds the run's place in its queue.
+			fail := send
+			send = func(ctx context.Context, method, path string, body []byte, file bool) (*server.RunAPIAnswer, error) {
+				limits.mu.Lock()
+				limits.tokens = -200
+				limits.mu.Unlock()
+				a.mu.Lock()
+				a.waiting = true
+				a.mu.Unlock()
+				return fail(ctx, method, path, body, file)
+			}
+		}
+		r := startRoute(t, a, send)
+		status, code, _ := r.status(t, c.method, c.path)
+		if sent := r.sent.Load(); status != c.status || code != c.code || sent != c.sent {
+			t.Errorf("%s: %d %q after %d sends, want %d %q after %d", c.what, status, code, sent, c.status, c.code, c.sent)
+		}
 	}
 }
 

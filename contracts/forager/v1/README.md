@@ -5008,9 +5008,11 @@ refusal or no answer, leaves nothing of the run at the gateway: the run request 
 comes again, with the same run key, asks for the attach again.
 
 **A restart.** A separate gateway's `Close` keeps its runs for the gateway that starts
-again on the same directory. From the start of `Close`, every request of a run, every
-request that waits for a reopen and every connection to a run's proxy or stack proxy
-gets a `503` with no body or is closed. A run that is opening stops at any step before
+again on the same directory. From the start of `Close`, the one address closes each new
+connection before its TLS handshake, as when nothing listens, so a session's forwarder
+holds the agent's connection and dials the gateway that starts next. A request of a run,
+a request that waits for a reopen and a connection to a run's proxy or stack proxy on a
+connection bound before `Close` started gets a `503` with no body or is closed. A run that is opening stops at any step before
 its run answer, and its run request gets a `503` (Tries as a run opens); a reopen stops
 the same way, a failure that may pass, and the run keeps its record. At the same time
 every live run is suspended, all in parallel: the gateway lets go of the run's proxy,
@@ -6230,8 +6232,10 @@ address, such as a connection refused or reset, a TLS handshake cut short or a b
 that fails, the forwarder keeps the connection it took open, writes nothing to it, and
 dials again for up to 120 seconds, waiting 250 ms after the first failed dial and twice
 as long after each one after it, up to 2 seconds; after them it closes the connection.
-When a dial after the first succeeds, the forwarder first checks the agent's
-connection: if the agent closed it, or it reset, during the hold, the forwarder closes
+A gateway in `Close` closes each new connection before its TLS handshake, so a
+connection the agent opens while the gateway restarts waits in this hold for the
+gateway that starts next (A restart, above). When a dial after the first succeeds,
+the forwarder first checks the agent's connection: if the agent closed it, or it reset, during the hold, the forwarder closes
 both connections and sends nothing, so a plain request or a `POST` to the run API on a
 closed connection never runs. On each connection it sends the run key only once the
 binding passed. Without a wall, on
@@ -6489,6 +6493,15 @@ gateway's. No header of the caller's crosses: not `Authorization`,
 The gateway reads a POST's body whole first, since Ed25519 signs the whole message, and
 sends a POST once: it sends none again after a failure.
 
+**While Qory Apiary restarts.** A proxy in front of Qory Apiary may return a `502`,
+`503` or `504` with no signature header while Qory Apiary restarts. The gateway sends a
+GET again a second after such an answer, within the first 60 seconds of the request, a
+file's GET included, and passes the first answer that verifies. A GET whose last try
+got such an answer, and a POST, get `503` `unavailable`. A try that gets any other
+answer that does not verify, an unsigned `401` or `200` say, ends the GET with `502`
+`answer_unverified`, and so does a `502`, `503` or `504` whose signature does not
+verify.
+
 **What the caller gets.** An answer that verifies under the gateway's pin passes with its
 status, its body, and only these headers: `Content-Type`, `Content-Length`,
 `Content-Disposition`, `X-Content-Type-Options`, `Content-Security-Policy` and
@@ -6503,9 +6516,9 @@ with the fix.
 | `404` | `not_found` | the request is outside the five, `GET /resume/transcript` among them, which the session reads over the gateway's link (The transcript of a paused run, below), and `POST /next-session`, `POST /pushed-commits`, `GET /findings` and `POST /findings`, the link's host calls |
 | `413` | `payload_too_large` | a POST's body is over its limit; nothing is sent |
 | `429` | `rate_limited` | a limit below, or a body or answer over 1 MiB while the gateway's 512 MiB are full; with `Retry-After: 1` |
-| `502` | `answer_unverified` | the answer fails verification under the pin, an unsigned `401` among them; its body does not reach the caller |
+| `502` | `answer_unverified` | the answer fails verification under the pin, an unsigned `401` among them, but not a `502`, `503` or `504` with no signature header; its body does not reach the caller |
 | `502` | `answer_too_large` | the answer is over the bound the gateway reads, 16 MiB for a `200` other than a file and 64 KiB for any status other than `200` and `401`; a `401` over 64 KiB is `answer_unverified`. The gateway verifies nothing, and the body does not reach the caller |
-| `503` | `unavailable` | the gateway did not reach Qory Apiary, the caller cut a POST's body, or the request ran out of time |
+| `503` | `unavailable` | the gateway did not reach Qory Apiary, the answer was a `502`, `503` or `504` with no signature header (While Qory Apiary restarts, above), the caller cut a POST's body, or the request ran out of time |
 
 **A file.** A `200` of `GET /artifacts/<version_id>/files/<filename>` streams, chunked, with
 no `Content-Length`. Qory Apiary signs the digest of the file's bytes, so the gateway

@@ -134,6 +134,41 @@ func TestRunAPIChecksTheAnswer(t *testing.T) {
 	}
 }
 
+// TestRunAPITellsAnUnavailableQoryApiary pins that a 502, 503 or 504 with no signature,
+// which a proxy in front of Qory Apiary sends while it restarts, is ErrRunAPIUnavailable
+// and not ErrRunAPIUnverified, for a GET, a file and a host call; and that one with a
+// signature that fails verification is ErrRunAPIUnverified.
+func TestRunAPITellsAnUnavailableQoryApiary(t *testing.T) {
+	for _, status := range []int{http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout} {
+		h := func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(status)
+			w.Write([]byte("<html>bad gateway</html>"))
+		}
+		c, _, runURL := runAPIClient(t, generate(t), h)
+		a, err := c.RunAPI(context.Background(), runURL, runAPIRun, http.MethodGet, "/work-item", 0, nil, false)
+		if !errors.Is(err, server.ErrRunAPIUnavailable) || errors.Is(err, server.ErrRunAPIUnverified) || a != nil {
+			t.Errorf("%d: %+v, %v", status, a, err)
+		}
+		if _, err := c.RunAPI(context.Background(), runURL, runAPIRun, http.MethodGet, "/artifacts/v/files/f", 0, nil, true); !errors.Is(err, server.ErrRunAPIUnavailable) {
+			t.Errorf("%d, a file: %v", status, err)
+		}
+		if _, err := c.HostCall(context.Background(), runURL, runAPIRun, http.MethodGet, "/findings", nil, server.MaxRefusal, nil); !errors.Is(err, server.ErrRunAPIUnavailable) {
+			t.Errorf("%d, a host call: %v", status, err)
+		}
+		// With a signature that fails verification, under a wrong clock, key or pin, the
+		// answer is unverified.
+		other := generate(t)
+		signed := func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set(server.HeaderSignature, other.SignAnswer(accesskey.Answer{Status: status, RequestSignature: r.Header.Get(server.HeaderSignature)}))
+			w.WriteHeader(status)
+		}
+		c, _, runURL = runAPIClient(t, generate(t), signed)
+		if _, err := c.RunAPI(context.Background(), runURL, runAPIRun, http.MethodGet, "/work-item", 0, nil, false); !errors.Is(err, server.ErrRunAPIUnverified) {
+			t.Errorf("%d under another key: %v", status, err)
+		}
+	}
+}
+
 // TestRunAPITellsAnAnswerOverTheBound pins that an answer over the bound the gateway reads
 // is ErrRunAPITooLarge and no answer: the gateway verifies nothing, so the error differs
 // from a failed verification.
