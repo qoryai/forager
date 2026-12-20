@@ -21,7 +21,7 @@ func writeHomeFiles(ctx context.Context, enclosure wall.Enclosure, env []string,
 	}
 	reader, ok := enclosure.(wall.HomeFileReader)
 	if !ok {
-		return nil, errors.New("Use a wall whose enclosure is a wall.HomeFileReader for this runtime.\nThe wall binds the runtime's hook file below its home.")
+		return nil, errors.New("Use a wall that reads the image's files for this runtime.\nThe session adds its hooks to the image's hook file below the runtime's home.")
 	}
 	var out []wall.HomeFile
 	for _, f := range files {

@@ -90,7 +90,7 @@ func TestAnUnwalledJoinLeavesTheRuntimesHookFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := runLogText(t, events(t, res))
-	want := "Run agent behind a wall to record its hook events: without a wall, Forager leaves ~/.agent/hooks.json as it is.\n"
+	want := "Run agent behind a wall to record its hook events.\n"
 	if !strings.Contains(out, want) || !strings.Contains(out, "started\n") {
 		t.Errorf("the session's output %q; want %q and the runtime's line", out, want)
 	}

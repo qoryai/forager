@@ -50,8 +50,7 @@ func settingsFile(name string, h *descriptor.Hooks, homeVar string) Installer {
 		launch := a.Launch
 		if !a.Walled {
 			launch.Lines = append(append([]string(nil), launch.Lines...),
-				fmt.Sprintf("Run %s behind a wall to record its hook events: without a wall, Forager leaves %s as it is.",
-					accesskey.ShownName(name, false), accesskey.ShownValue(h.File.Home, false)))
+				fmt.Sprintf("Run %s behind a wall to record its hook events.", accesskey.ShownName(name, false)))
 			return launch, nil
 		}
 		f := HomeFile{Path: filepath.Join(a.SessionDir, homeHookFile)}
@@ -65,8 +64,7 @@ func settingsFile(name string, h *descriptor.Hooks, homeVar string) Installer {
 			doc := map[string]any{}
 			if len(bytes.TrimSpace(base)) > 0 {
 				if err := json.Unmarshal(base, &doc); err != nil || doc == nil {
-					return fmt.Errorf("Make %s in the image a JSON object. Forager adds %s's hooks to it, and it is no JSON object.",
-						accesskey.ShownValue(h.File.Home, true), accesskey.ShownName(name, false))
+					return fmt.Errorf("Make %s in the image a JSON object.", accesskey.ShownValue(h.File.Home, true))
 				}
 			}
 			for _, ev := range events {

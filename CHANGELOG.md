@@ -840,7 +840,7 @@ release may change what an existing document does, and says so under Upgrading.
   list, keeps every other member, writes the result in the session's directory and has
   the wall bind it read-only there. Without a wall it changes no file and writes one
   line on the session's standard error: "Run <runtime> behind a wall to record its
-  hook events: without a wall, Forager leaves <file> as it is." Added with it:
+  hook events." Added with it:
   `runtimes.SettingsFileInstaller`, `runtimes.HookTimeout`, `runtimes.ShellLine`,
   `runtimes.HomeFile`, `runtimes.Launch.HomeFiles` and `runtimes.Launch.Lines`. The
   schema refuses `file`, `format`, `at` and `entry` for `claude-settings`, and needs
@@ -3008,15 +3008,16 @@ release may change what an existing document does, and says so under Upgrading.
   Docker included. Behind a wall the session now reads a runtime's transcript there and sends
   it as `dev.qory.session.transcript`, and writes a paused run's transcript there before
   the agent's container starts, with no shell copy inside. It reads only
-  `<slug>/<session id>.jsonl` under a session id that is a UUID in lower case, opened
-  with no symbolic link on its path (`openat2` with `RESOLVE_BENEATH` and
-  `RESOLVE_NO_SYMLINKS` on Linux) and without waiting for a writer, and only a regular
-  file with one link of at most 64 MiB; anything else writes one line on `stderr`, and
-  so does a session whose runtime wrote no transcript. Each poll reads only the bytes
-  appended since the last one, and a line over 8 MiB stops the transcript with one
-  line. With no wall a transcript over 64 MiB stops the same way, as one behind a wall
-  does. A read with no wall also reads only a regular file and opens it without waiting
-  for a writer, so a FIFO is not read. Each line on `stderr` about a transcript or a
+  `<slug>/<session id>.jsonl` under a session id of 1 to 128 ASCII letters, digits, `-`
+  or `_`, starting with a letter or digit, opened with no symbolic link on its path
+  (`openat2` with `RESOLVE_BENEATH` and `RESOLVE_NO_SYMLINKS` on Linux) and without
+  waiting for a writer, and only a regular file with one link of at most 64 MiB;
+  anything else writes one line on `stderr`, and so does a session whose runtime wrote
+  no transcript. Each poll reads only the bytes appended since the last one, and a line
+  over 8 MiB stops the transcript with one line. With no wall a transcript over 64 MiB
+  stops the same way, as one behind a wall does. A read with no wall also reads only a
+  regular file and opens it without waiting for a writer, so a FIFO is not read. Each
+  line on `stderr` about a transcript or a
   resume starts with its fix. A session that restored a paused run's transcript sends
   the restored file, under the paused run's slug, from offset 0, with or without a
   wall, whatever its working directory, so a continuation of a continuation restores

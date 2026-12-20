@@ -145,7 +145,7 @@ func (e *dockerEnclosure) homeFileMounts(ctx context.Context, l Launch, transcri
 		}
 		for _, d := range dsts {
 			if under(d, p.dst) || under(p.dst, d) {
-				return out, fmt.Errorf("wall docker: show no mount at, around or inside %s: the wall binds a runtime's file there, and it overlaps %s",
+				return out, fmt.Errorf("wall docker: remove the mount at, around or inside %s: the wall binds a runtime's file there, and it overlaps %s",
 					accesskey.ShownValue(p.dst, true), accesskey.ShownValue(d, true))
 			}
 		}

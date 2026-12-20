@@ -6994,8 +6994,8 @@ image's file at that place, keeps every member of it, adds the entries, writes t
 result in the session's directory, and the wall binds it read-only at the place
 (docs/wall.md, A runtime's hook file below its home). An image's file that is no JSON
 object fails the launch. Without a wall the session changes no file and writes one
-line on its standard error: "Run <runtime> behind a wall to record its hook events:
-without a wall, Forager leaves <file> as it is." Only `settings-file` takes `file`,
+line on its standard error: "Run <runtime> behind a wall to record its hook events."
+Only `settings-file` takes `file`,
 `format`, `at` and `entry`, and it needs all four. The forwarder
 writes the JSON it reads on its standard input to the local socket, as one record. A
 forwarder exits 0 and prints nothing, which every hook interface reads as no decision,

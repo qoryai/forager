@@ -541,7 +541,13 @@ func (t *transcript) find() {
 // tooManyEntries is the line of a search for shown, a path below prefix as a line
 // shows it, that listed more than [maxFindEntries] entries.
 func tooManyEntries(prefix, shown string) string {
-	return noResume(fmt.Sprintf("Keep at most %d entries in the directories below %s that the transcript's pattern reaches", maxFindEntries, prefix), fmt.Sprintf("the search for %s listed more, so the session reads no transcript", shown))
+	return noResume(tooManyEntriesFix(prefix), fmt.Sprintf("the search for %s listed more, so the session reads no transcript", shown))
+}
+
+// tooManyEntriesFix is the fix of a search below prefix that listed more than
+// [maxFindEntries] entries.
+func tooManyEntriesFix(prefix string) string {
+	return fmt.Sprintf("Keep at most %d entries in the directories below %s that the transcript's pattern reaches", maxFindEntries, prefix)
 }
 
 // sendablePath reports whether p, a transcript's path as dev.qory.session.transcript

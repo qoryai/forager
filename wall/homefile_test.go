@@ -101,7 +101,7 @@ func TestAHomeFilePlaceTheWallCannotBindIsRefused(t *testing.T) {
 		"a folder at the place": {"/home/agent", map[string]tar.Header{"/home/agent/.agent/hooks.json": {Name: "hooks.json", Typeflag: tar.TypeDir}},
 			`make "/home/agent/.agent/hooks.json" a regular file in the image`},
 		"inside /qory":   {"/qory/home", nil, "set the runtime's home to a directory outside /qory"},
-		"inside a mount": {"/work", nil, `show no mount at, around or inside "/work/.agent/hooks.json"`},
+		"inside a mount": {"/work", nil, `remove the mount at, around or inside "/work/.agent/hooks.json"`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			rec := &recorder{t: t, gateway: "172.30.0.1", uid: 1000, user: `"1000"`, files: map[string]string{},
@@ -141,7 +141,7 @@ func TestAHomeFileAtAnAbsolutePlaceIsBoundThere(t *testing.T) {
 	l = homeLaunch()
 	l.HomeFiles[0].Under = "/srv/agent/hooks.json"
 	l.Mounts = append(l.Mounts, Mount{Path: "/home/dev/agent-home", Target: "/srv/agent"})
-	if _, err := e.Wrap(context.Background(), l); err == nil || !strings.Contains(err.Error(), `show no mount at, around or inside "/srv/agent/hooks.json"`) {
+	if _, err := e.Wrap(context.Background(), l); err == nil || !strings.Contains(err.Error(), `remove the mount at, around or inside "/srv/agent/hooks.json"`) {
 		t.Errorf("a home file inside a mount: %v", err)
 	}
 }

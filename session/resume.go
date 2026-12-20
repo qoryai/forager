@@ -144,6 +144,9 @@ func (r *Run) resumeLaunch(ctx context.Context, runtime string, rs *sessionResum
 		other := r.claimID(want.SessionID, want.Path)
 		if other == "" {
 			rel, err := caseClash(root.dir, root.under, strings.TrimPrefix(rs.Path, rs.Prefix), want.SessionID, "", true)
+			if errors.Is(err, errTooManyEntries) {
+				return failed(tooManyEntriesFix(rs.Prefix), fmt.Sprintf("the search below %s for transcripts of the session id %s in all but case listed more", rs.Prefix, accesskey.ShownName(want.SessionID, false)))
+			}
 			if err != nil {
 				return failed("Check the session's transcript directory "+pathShown(root.dir), fmt.Sprintf("the search below %s for transcripts of the session id %s in all but case failed: %s", rs.Prefix, accesskey.ShownName(want.SessionID, false), accesskey.ShownError(err).Error()))
 			}

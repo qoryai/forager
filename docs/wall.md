@@ -1015,8 +1015,7 @@ another mount's place. A folder between the home and the place that the image do
 have is made, owned by the agent's user, mode `0700`.
 
 Without a wall, Forager changes no file of your home, and the session writes one line
-on its standard error: "Run <runtime> behind a wall to record its hook events: without
-a wall, Forager leaves <file> as it is."
+on its standard error: "Run <runtime> behind a wall to record its hook events."
 
 ### Codex's hooks file
 

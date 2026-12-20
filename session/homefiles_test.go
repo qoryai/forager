@@ -130,7 +130,7 @@ func TestADescribedRuntimesHookFileIsLeftAloneWithoutAWall(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"Run agent behind a wall to record its hook events: without a wall, Forager leaves ~/.agent/hooks.json as it is."}
+	want := []string{"Run agent behind a wall to record its hook events."}
 	if !reflect.DeepEqual(launch.Lines, want) || len(launch.HomeFiles) != 0 {
 		t.Errorf("lines %q, home files %+v; want %q and none", launch.Lines, launch.HomeFiles, want)
 	}

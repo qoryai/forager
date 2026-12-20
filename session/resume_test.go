@@ -749,6 +749,39 @@ func TestAWalledAbsolutePrefixIsReadInItsWritableMount(t *testing.T) {
 	}
 }
 
+// TestAWalledResumeOverTheEntryCapIsNotRestored pins a walled resume whose search for
+// a transcript of the session id in all but case lists more than 10000 entries below
+// resume.prefix: the runtime starts without the resume arguments, with the line of a
+// failed resume whose fix is the entry cap's.
+func TestAWalledResumeOverTheEntryCapIsNotRestored(t *testing.T) {
+	t.Setenv("QORY_TEST_HOST_ONLY", "1")
+	home := t.TempDir()
+	prefix := homeInside + "/sessions/"
+	sessions := filepath.Join(home, "sessions")
+	sp := absoluteResumerSpec(t, prefix, sessions)
+	if err := os.Mkdir(sessions, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 10001 {
+		if err := os.WriteFile(filepath.Join(sessions, fmt.Sprintf("e%05d", i)), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sp.Wall, sp.Image = &openWall{}, "example.com/agent:1"
+	sp.Mounts = []wall.Mount{{Path: sp.Dir}, {Path: home, Target: homeInside}}
+	res, err := run(context.Background(), sp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := runLogText(t, events(t, res))
+	want := "This run starts without its earlier conversation, which could not be restored.\n" +
+		"Keep at most 10000 entries in the directories below " + prefix + " that the transcript's pattern reaches: " +
+		"the search below " + prefix + " for transcripts of the session id 0b5f4c1e-2d3a-4b6c-8d7e-9f0a1b2c3d4e in all but case listed more\n"
+	if !strings.Contains(out, want) || !strings.Contains(out, "args: \n") || strings.Contains(out, "restored: ok") {
+		t.Errorf("the runtime's output %q; want %q", out, want)
+	}
+}
+
 // TestAWalledAbsolutePrefixInAReadOnlyMountGetsNoTranscript pins a walled run whose
 // runtime's absolute resume.prefix lies inside a read-only mount's Target: the runtime
 // starts without the resume arguments, the session restores nothing and sends no
