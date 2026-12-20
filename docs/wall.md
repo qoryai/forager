@@ -1039,7 +1039,7 @@ wall adds the certificate to the image's trust stores:
    end, such as `/etc/ssl/cert.pem` to `/etc/ssl/certs/ca-certificates.crt` on Alpine.
 3. It writes a copy of the file with the run's certificate after it, mode `0644`, in the
    run's private directory, and binds the copy read-only over the file. It never binds
-   the node's own store files.
+   the node's `/etc/ssl` files.
 
 The agent's container, the build join's among them, After's, the setup containers, the
 step container and the app container bind the copies. The app container binds no store

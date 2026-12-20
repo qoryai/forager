@@ -338,12 +338,20 @@ func mountPlace(value string) string {
 	return ""
 }
 
-// reads reports whether the agent can read the file of the image whose tar header is h:
-// through the read bit of the others, or of its group when that is the agent's group.
-// The owner's bit is not read: a file the agent owns is one it writes ([renamer.writes]).
-// With ids not known, only the others' read bit counts.
+// reads reports whether the agent can read the file of the image whose tar header is h,
+// as Linux decides it: by the group's read bit alone when the file's group is the
+// agent's, and by the others' read bit when it is not. When the agent may be in the
+// file's group, with ids not known or anyGroup, both bits must be set. The owner's bit
+// is not read: a file the agent owns is one it writes ([renamer.writes]).
 func (a *renamer) reads(h *tar.Header) bool {
-	return h.Mode&0o004 != 0 || (a.uid >= 0 && h.Gid == a.gid && h.Mode&0o040 != 0)
+	group, others := h.Mode&0o040 != 0, h.Mode&0o004 != 0
+	switch {
+	case a.uid >= 0 && h.Gid == a.gid:
+		return group
+	case a.uid < 0 || a.anyGroup:
+		return group && others
+	}
+	return others
 }
 
 // writes reports whether the agent can write the file of the image whose tar header is

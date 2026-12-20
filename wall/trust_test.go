@@ -142,6 +142,9 @@ func TestStoreFile(t *testing.T) {
 		}, known, ""},
 		{"a file the agent cannot read", "/etc/ssl/certs/ca-certificates.crt", func(m map[string]*tar.Header) { m["/etc/ssl/certs/ca-certificates.crt"] = tarFile(0, 0, 0o600) }, known, ""},
 		{"a file the agent's group reads", "/etc/ssl/certs/ca-certificates.crt", func(m map[string]*tar.Header) { m["/etc/ssl/certs/ca-certificates.crt"] = tarFile(0, 1000, 0o640) }, known, "/etc/ssl/certs/ca-certificates.crt"},
+		{"a file the others read and the agent's group does not", "/etc/ssl/certs/ca-certificates.crt", func(m map[string]*tar.Header) { m["/etc/ssl/certs/ca-certificates.crt"] = tarFile(0, 1000, 0o604) }, known, ""},
+		{"a file the others read, the agent's groups unknown", "/etc/ssl/certs/ca-certificates.crt", func(m map[string]*tar.Header) { m["/etc/ssl/certs/ca-certificates.crt"] = tarFile(0, 50, 0o604) }, &renamer{uid: 1000, gid: 1000, anyGroup: true}, ""},
+		{"ids not known, a file the others read", "/etc/ssl/certs/ca-certificates.crt", func(m map[string]*tar.Header) { m["/etc/ssl/certs/ca-certificates.crt"] = tarFile(0, 0, 0o604) }, &renamer{uid: -1, gid: -1}, ""},
 		{"a file another group reads", "/etc/ssl/certs/ca-certificates.crt", func(m map[string]*tar.Header) { m["/etc/ssl/certs/ca-certificates.crt"] = tarFile(0, 50, 0o640) }, known, ""},
 		{"ids not known, a file the group reads", "/etc/ssl/certs/ca-certificates.crt", func(m map[string]*tar.Header) { m["/etc/ssl/certs/ca-certificates.crt"] = tarFile(0, 1000, 0o640) }, &renamer{uid: -1, gid: -1}, ""},
 		{"a file over the limit", "/etc/ssl/certs/ca-certificates.crt", func(m map[string]*tar.Header) {
