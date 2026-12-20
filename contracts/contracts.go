@@ -202,3 +202,8 @@ func ModelKeyNames() []string { return slices.Clone(denied().ModelKeys) }
 // with *** wherever they appear, and that mask.Shapes reads. key-shapes.schema.json is
 // its schema.
 const KeyShapesFile = "key-shapes.json"
+
+// TrustStoresFile is the file of the trust stores under forager/v1: the places a
+// program reads the authorities it trusts from, each with its encoding, a file of the
+// image or a variable, which wall.Docker reads and its CATrust extends.
+const TrustStoresFile = "trust-stores.json"

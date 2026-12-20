@@ -1024,6 +1024,43 @@ at mode `0666` on the node, so the read-only bind alone stops a write. Under nes
 Docker the filter on the inner daemon's socket refuses a container that binds the file
 or the folder above it ([Nested Docker](#nested-docker)).
 
+### The run's authority in the image's trust stores
+
+A program that reads its authorities from a fixed file, such as a build tool that reads
+the system's store, trusts the run's certificate too. For a run with an authority, the
+wall adds the certificate to the image's trust stores:
+
+1. It reads the stores from
+   [`trust-stores.json`](../contracts/forager/v1/trust-stores.json), then from
+   `wall.Docker.CATrust`. `qory` is to set `CATrust` from `wall.ca_trust`, beside
+   `wall.ca_env`.
+2. For each store's path, it follows the image's symbolic links to the file at their
+   end, such as `/etc/ssl/cert.pem` to `/etc/ssl/certs/ca-certificates.crt` on Alpine.
+3. It writes a copy of the file with the run's certificate after it, mode `0644`, in the
+   run's private directory, and binds the copy read-only over the file. It never binds a
+   file of the node.
+
+The agent's container, the build join's among them, After's, the setup containers and
+the step container bind the copies. A store's variable, such as `SSL_CERT_FILE`, points
+at `/qory/ca-bundle.pem`, as before.
+
+To add a store, add an entry: `{encoding: pem, path: /opt/tool/certs.pem}` for a file,
+or `{encoding: pem, variable: TOOL_CA_FILE}` for a variable. `pem` is the only encoding:
+a JVM's `cacerts` is not a store yet.
+
+The wall leaves a store as the image has it, with no error, when:
+
+- the path leads to no regular file, or through more than 40 symbolic links;
+- the file lies in `/qory`, `/proc`, `/sys` or `/dev`, or is `/etc/passwd` or
+  `/etc/group`;
+- the file is over 16 MiB;
+- the wall's user can write the file, or can rename a folder on the way to it, which
+  would move the bind;
+- a mount of the container is at the file, above it or below it.
+
+A container that an inner Docker daemon starts gets no copy; the daemons read
+`/qory/ca-bundle.pem` through their environment, as before.
+
 ### The measure of the enclosure
 
 When the runtime exits, `session.Exec` reads the enclosure's peak memory and CPU time

@@ -474,6 +474,17 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Added
 
+- The run's certificate in the image's trust stores: behind `docker`, for a run with an
+  authority, the wall binds a copy of each trust store's file in the image, with the
+  run's certificate added, read-only over the file, in the agent's, After's, the setup
+  and the step containers. `contracts/forager/v1/trust-stores.json` lists the stores
+  as data, a `path` or a `variable` with the encoding `pem`: the four files that
+  `wall.BundleFiles()` returns, in the same order, and the variables of
+  `wall.DefaultCAEnv`. `wall.Docker.CATrust` adds a deployment's entries, of type
+  `wall.TrustStore`; `qory` is to set it from `wall.ca_trust`. The wall leaves a store
+  as the image has it when the wall's user can write the file or rename a folder on the
+  way to it, and when a mount of the container covers its place; see the contract
+  README, §The wall.
 - `fault` on `dev.qory.run.exited`: the harness module that wrote the fault on which
   qory closed the run, `module`, 1 to 64 characters, and `from`, `qory` or `workspace`,
   as integrations' `contracts/run/v1/outcome.schema.json` has it. The close writes it

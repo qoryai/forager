@@ -50,6 +50,7 @@ func TestDockerConforms(t *testing.T) {
 	t.Run("a target through a link in the image is refused", targetThroughImageLink)
 	t.Run("a read-only target below a sticky directory of the image is bound", readOnlyTargetBelowSticky)
 	t.Run("a read-only file at /etc/codex/hooks.json stays as it is", codexHooksFileStays)
+	t.Run("the image's trust store holds the run's authority and stays read-only", trustStoreHoldsAuthority)
 	t.Run("the agent's user and group have names", agentUserHasNames)
 	t.Run("the session's environment file holds the image's and the launch's values", sessionEnvFile)
 	t.Run("a value with a line break reaches the agent and a setup command exactly", valueWithALineBreak)
@@ -959,6 +960,70 @@ cat "$f"`
 	}
 	if _, err := os.Stat(filepath.Join(dir, "written")); err != nil {
 		t.Errorf("the workspace on this machine: %v", err)
+	}
+}
+
+// trustStoreHoldsAuthority builds an image from busybox with a store at
+// /etc/ssl/certs/ca-certificates.crt, root's with mode 0644, a link to it at
+// /etc/ssl/cert.pem, as Alpine has, and a store the agent can write, mode 0666, at
+// /etc/ssl/ca-bundle.pem. For a run with an authority, the agent must read the image's
+// store with the run's certificate after it, through the link too, and must not write
+// or remove it or rename its folder; the store it can write stays as the image has it.
+func trustStoreHoldsAuthority(t *testing.T) {
+	command, helper := relayEngine(t)
+	image := fmt.Sprintf("qory-walltest-trust:%d", os.Getpid())
+	build := exec.Command(command, "build", "--quiet", "--tag", image, "-")
+	build.Stdin = strings.NewReader("FROM " + busybox + "\nRUN mkdir -p /etc/ssl/certs && echo IMAGE-STORE > /etc/ssl/certs/ca-certificates.crt && " +
+		"ln -s certs/ca-certificates.crt /etc/ssl/cert.pem && echo WRITABLE > /etc/ssl/ca-bundle.pem && chmod 666 /etc/ssl/ca-bundle.pem\n")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("the image %s: %v: %s", image, err, out)
+	}
+	t.Cleanup(func() { exec.Command(command, "image", "rm", image).Run() })
+	w := &wall.Docker{Command: command, Helper: helper, RelayArgs: e2e.RelayArgs, NestArgs: e2e.NestArgs}
+	runID := fmt.Sprintf("walltest-trust-%d-%d", os.Getpid(), time.Now().UnixNano())
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	e, err := w.Prepare(ctx, wall.Request{RunID: runID, Image: image})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { e.Close(context.Background()) })
+	proxy, err := net.Listen("tcp", e.ProxyAddr())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { proxy.Close() })
+	const ca = "-----BEGIN CERTIFICATE-----\nWALLTEST\n-----END CERTIFICATE-----\n"
+	dir := t.TempDir()
+	script := `f=/etc/ssl/certs/ca-certificates.crt
+cat "$f"
+echo @@@
+cat /etc/ssl/cert.pem
+echo @@@
+cat /etc/ssl/ca-bundle.pem
+echo @@@
+{ echo x > "$f"; } 2>/dev/null && echo did write the store
+rm -f "$f" 2>/dev/null && echo did remove the store
+mv /etc/ssl/certs /etc/ssl/moved 2>/dev/null && echo did rename its folder
+cat "$f"`
+	agent, err := e.Wrap(ctx, wall.Launch{Command: "sh", Args: []string{"-c", script}, Dir: dir, Mounts: []wall.Mount{{Path: dir}},
+		CA: []byte(ca), Proxy: proxy.Addr().String(), ProxyToken: relaySecret})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := (relayRun{agent: agent}).start(ctx, t)()
+	// An engine may add authorities of its own to an image's stores, as OrbStack does,
+	// so the test reads the start and the end of each.
+	parts := strings.Split(out, "@@@\n")
+	if len(parts) != 4 || strings.Contains(out, "did ") {
+		t.Fatalf("the agent printed %q; want four parts and no line with \"did\"", out)
+	}
+	store := parts[0]
+	if !strings.HasPrefix(store, "IMAGE-STORE\n") || !strings.HasSuffix(store, "\n"+ca) || parts[1] != store || parts[3] != store {
+		t.Errorf("the store, through its link and after the attempts to change it: %q; want the image's store, then the run's certificate, each time", parts)
+	}
+	if !strings.HasPrefix(parts[2], "WRITABLE\n") || strings.Contains(parts[2], "WALLTEST") {
+		t.Errorf("the store the agent can write: %q; want it as the image has it", parts[2])
 	}
 }
 
