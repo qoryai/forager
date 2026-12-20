@@ -474,6 +474,12 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Added
 
+- `fault` on `dev.qory.run.exited`: the harness module that wrote the fault on which
+  qory closed the run, `module`, 1 to 64 characters, and `from`, `qory` or `workspace`,
+  as integrations' `contracts/run/v1/outcome.schema.json` has it. The close writes it
+  when its caller closes the run with `(*session.Run).CloseWithFault` and a
+  `session.Fault`, and refuses a fault the schema refuses. `fault`, `fault/module` and
+  `fault/from` are in its `must_understand` pattern.
 - Session secrets: a run configuration's `session_secrets` lists the names of values
   the agent's process reads from its environment, such as a signing key; the server
   stores the values. The secrets request carries `session_secrets` beside

@@ -1094,15 +1094,30 @@ func (r *Run) Close(ctx context.Context, out Outcome) (*Closed, error) {
 // that failed qory's check, as dev.qory.run.exited's outputs, only with the Reason
 // outputs_invalid; nil writes none.
 func (r *Run) CloseWithOutputs(ctx context.Context, out Outcome, outputs []string) (*Closed, error) {
-	res, err := r.close(ctx, out, outputs)
+	res, err := r.close(ctx, out, outputs, nil)
 	return res, maskError(r.masker, err)
 }
 
-// close is CloseWithOutputs with its error unmasked.
-func (r *Run) close(ctx context.Context, out Outcome, outputs []string) (*Closed, error) {
+// CloseWithFault is [Run.Close] that also writes fault, the harness module that wrote
+// the fault on which the caller closes the run, as dev.qory.run.exited's fault. It
+// refuses a fault that [Fault] does not allow, as it refuses an outcome: it writes
+// nothing, and the run stays open.
+func (r *Run) CloseWithFault(ctx context.Context, out Outcome, fault Fault) (*Closed, error) {
+	res, err := r.close(ctx, out, nil, &fault)
+	return res, maskError(r.masker, err)
+}
+
+// close is CloseWithOutputs and CloseWithFault with its error unmasked; a nil fault
+// writes none.
+func (r *Run) close(ctx context.Context, out Outcome, outputs []string, fault *Fault) (*Closed, error) {
 	check := func() error {
 		if r.closed {
 			return errors.New("the run is closed already")
+		}
+		if fault != nil {
+			if err := checkFault(*fault); err != nil {
+				return err
+			}
 		}
 		return checkOutcome(out, r.numbered > 0 || r.maybeJoined, r.lastReason)
 	}
@@ -1150,6 +1165,9 @@ func (r *Run) close(ctx context.Context, out Outcome, outputs []string) (*Closed
 	}
 	if !closed && len(outputs) > 0 {
 		exited["outputs"] = outputs
+	}
+	if !closed && fault != nil {
+		exited["fault"] = map[string]any{"module": fault.Module, "from": fault.From}
 	}
 	if closed {
 		// The end of the run at the gateway is in its stream already: the session

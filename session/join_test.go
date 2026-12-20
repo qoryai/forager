@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -373,6 +374,79 @@ func TestTheCloseWritesTheOutputs(t *testing.T) {
 	exited := ofType(g.Events(), "dev.qory.run.exited")
 	if len(exited) != 1 || data(exited[0])["reason"] != "outputs_invalid" || fmt.Sprint(data(exited[0])["outputs"]) != "[test-report build-log]" {
 		t.Errorf("the link got %v", exited)
+	}
+}
+
+// TestTheCloseWritesTheFault pins a close failed with a fault after a join:
+// CloseWithFault writes dev.qory.run.exited with the fault's module and from, in the
+// session's record and as the link gets it. A fault with no module, a module of 65
+// characters or a from other than qory and workspace is refused, writes nothing and
+// leaves the run open; a module of 64 characters is taken.
+func TestTheCloseWritesTheFault(t *testing.T) {
+	sp, g := specGateway(t, "FAKE_EXIT=0")
+	ctx := context.Background()
+	r, err := session.Open(ctx, opened(sp))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Join(ctx, sp.SessionSpec); err != nil {
+		t.Fatal(err)
+	}
+	out := session.Outcome{State: "failed", Reason: "harness_invalid", ExitCode: 1}
+	for fault, want := range map[session.Fault]string{
+		{From: "qory"}: `the fault's module "" is not 1 to 64 characters`,
+		{Module: strings.Repeat("é", 65), From: "qory"}: `the fault's module "` + strings.Repeat("é", 65) + `" is not 1 to 64 characters`,
+		{Module: "core", From: "target"}:                `the fault's from "target" is neither qory nor workspace`,
+		{Module: "core"}:                                `the fault's from "" is neither qory nor workspace`,
+	} {
+		if _, err := r.CloseWithFault(ctx, out, fault); err == nil || err.Error() != want {
+			t.Errorf("CloseWithFault(%+v) = %v; want %s", fault, err, want)
+		}
+	}
+	if exited := ofType(g.Events(), "dev.qory.run.exited"); len(exited) != 0 {
+		t.Fatalf("a refused fault wrote %v", exited)
+	}
+	module := strings.Repeat("é", 64)
+	closed, err := r.CloseWithFault(ctx, out, session.Fault{Module: module, From: "workspace"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{"module": module, "from": "workspace"}
+	exited := ofType(g.Events(), "dev.qory.run.exited")
+	if len(exited) != 1 || data(exited[0])["reason"] != "harness_invalid" || !reflect.DeepEqual(data(exited[0])["fault"], want) {
+		t.Errorf("the link got %v", exited)
+	}
+	recorded := ofType(events(t, &session.Result{Dir: closed.Dir}), "dev.qory.run.exited")
+	if len(recorded) != 1 || !reflect.DeepEqual(data(recorded[0])["fault"], want) {
+		t.Errorf("the record has %v", recorded)
+	}
+}
+
+// TestACloseWithNoFaultWritesNone pins Close after a join: its dev.qory.run.exited, in
+// the session's record and as the link gets it, has no fault.
+func TestACloseWithNoFaultWritesNone(t *testing.T) {
+	sp, g := specGateway(t, "FAKE_EXIT=0")
+	ctx := context.Background()
+	r, err := session.Open(ctx, opened(sp))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Join(ctx, sp.SessionSpec); err != nil {
+		t.Fatal(err)
+	}
+	closed, err := r.Close(ctx, session.Outcome{State: "failed", Reason: "harness_invalid", ExitCode: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sent := ofType(g.Events(), "dev.qory.run.exited")
+	recorded := ofType(events(t, &session.Result{Dir: closed.Dir}), "dev.qory.run.exited")
+	if len(sent) != 1 || len(recorded) != 1 {
+		t.Fatalf("the link got %v, the record has %v", sent, recorded)
+	}
+	for _, e := range []map[string]any{sent[0], recorded[0]} {
+		if _, ok := data(e)["fault"]; ok {
+			t.Errorf("run.exited %v has a fault", data(e))
+		}
 	}
 }
 
