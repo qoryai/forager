@@ -1238,8 +1238,8 @@ release may change what an existing document does, and says so under Upgrading.
   `commit`, a `merge` and a `push` step after a `dev.qory.session.exited`, before the
   `dev.qory.run.exited`. The contract stays at revision 1.
 - `host`, a kind of `dev.qory.run.step_started`, `event.StepHost`: other host work of
-  the caller's, outside every session, that none of the other kinds names; its name says
-  what it does. `(*session.Run).StartStep` accepts it as it accepts `fetch`.
+  the caller's, outside every session, that no other kind covers; the step's name
+  describes the work. `(*session.Run).StartStep` accepts it as it accepts `fetch`.
   `fixtures/link/link-batch-host-step.json` is a batch with a `host` step right after
   `dev.qory.run.started`. The contract stays at revision 1.
 - `started_at` in `dev.qory.run.step_started`, optional: the step's start, RFC 3339 in

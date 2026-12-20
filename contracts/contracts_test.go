@@ -283,36 +283,35 @@ func namedSchema(s map[string]*jsonschema.Schema, f string) string {
 // schema of the gateway's link its name starts with: the discovery of the local link
 // and of a separate gateway, each with its proxy address, a run request without a wall,
 // one with a wall and its images, one with a start image as well, and one with a
-// narrowing as well, a run answer with a
-// wall, its placeholders, reserved names, credential hosts, image, applied and
-// certificate authority, one with a wall and an image but no certificate authority, one
-// without a wall, one without a wall whose gateway holds a credential, with its
-// certificate authority, and one without a policy, a reload answer with and without a
-// policy and one whose applied has ceiling_paths, a batch of a session's events without
-// sequence, a batch of a run.refused with a code the session decides, a batch of a
-// session.exited and a run.exited with timeout, two with interrupted, one of a refused
-// join, two of a failure at the join after its session.started, with no reason and with
-// the wall's refusal's code, and one of a run closed with no session, a batch of a
-// setup step after a run.started with machine and setup, a batch of a build step and
-// the run's run.built, a batch of a push step after a session.exited and before the
-// run.exited, a batch of a machine step right after the run.started, one whose
-// step_started has a started_at before the run.started's time, a batch of a merge step
-// right after the run.started, a batch of a commit, a merge and a push step
-// after a session.exited and before the run.exited, a batch of a host step right
-// after the run.started, a batch of a session with no
-// runtime, with bare, a join request with and without model_provider_credential_name
-// and a build join's, a join answer with and without model_provider_credential_name
-// and a build join's, a switch_image request and its answer, a batch answer with stop
-// and an empty one, a batch of a session.exited and a run.exited paused with
-// model_key_limit and one of a session.exited alone, the same two with
-// model_key_switch, and with model_key_unauthorized and failed, a batch answer with
-// each of those two stops, a batch of two session.transcript chunks, a batch of a
-// session.resume of each state, restored, not_restored and not_asked, a batch of a
-// run.exited with a member that its schema does not define, a batch of a run.exited
-// with outputs_invalid and its outputs, a batch of a run.exited with a fault and a
-// must_understand that lists /fault, and refusals from the gateway, two internal
-// ones among them, one whose message spans lines, three 410s with the state and the
-// reason of the run's end, one with its outputs too, and from apiary.
+// narrowing as well, a run answer with a wall, its placeholders, reserved names,
+// credential hosts, image, applied and certificate authority, one with a wall and an
+// image but no certificate authority, one without a wall, one without a wall whose
+// gateway holds a credential, with its certificate authority, and one without a policy,
+// a reload answer with and without a policy and one whose applied has ceiling_paths, a
+// batch of a session's events without sequence, a batch of a run.refused with a code
+// the session decides, a batch of a session.exited and a run.exited with timeout, two
+// with interrupted, one of a refused join, two of a failure at the join after its
+// session.started, with no reason and with the wall's refusal's code, and one of a run
+// closed with no session, a batch of a setup step after a run.started with machine and
+// setup, a batch of a build step and the run's run.built, a batch of a push step after
+// a session.exited and before the run.exited, a batch of a machine step right after the
+// run.started, one whose step_started has a started_at before the run.started's time, a
+// batch of a merge step right after the run.started, a batch of a commit, a merge and a
+// push step after a session.exited and before the run.exited, a batch of a host step
+// right after the run.started, a batch of a session with no runtime, with bare, a join
+// request with and without model_provider_credential_name and a build join's, a join
+// answer with and without model_provider_credential_name and a build join's, a
+// switch_image request and its answer, a batch answer with stop and an empty one, a
+// batch of a session.exited and a run.exited paused with model_key_limit and one of a
+// session.exited alone, the same two with model_key_switch, and with
+// model_key_unauthorized and failed, a batch answer with each of those two stops, a
+// batch of two session.transcript chunks, a batch of a session.resume of each state,
+// restored, not_restored and not_asked, a batch of a run.exited with a member that its
+// schema does not define, a batch of a run.exited with outputs_invalid and its outputs,
+// a batch of a run.exited with a fault and a must_understand that lists /fault, and
+// refusals from the gateway, two internal ones among them, one whose message spans
+// lines, three 410s with the state and the reason of the run's end, one with its
+// outputs too, and from apiary.
 func TestLinkFixturesValidate(t *testing.T) {
 	s := compile(t, linkDiscovery, linkRunRequest, linkRunAnswer, linkReload, linkBatch, linkRefusal,
 		linkJoinReq, linkJoinAnswer, linkBatchAns, linkSwitchReq, linkSwitchAns)

@@ -2682,7 +2682,7 @@ of memory while the step ran.
 | `after` | the command `SessionSpec.After` runs inside the wall once the runtime exits (§The wall, After) |
 | `container` | a command of the caller's in a step container, `Run.RunStep`: a new container of the run's image on the wall's inside network, with the unprivileged mark (§The gateway's link, The unprivileged mark), which gets no credential but one with `steps: "read"` on a `GET` or `HEAD` (§Credentials, Steps and package sources); it runs under the engine's default runtime, and a run whose image sets a container runtime that `wall/step-runtimes.json` does not list, such as `runsc`, runs none |
 | `app` | the start of the app container, `Run.StartApp`, from its creation until its port opens (§The wall, The app container): `succeeded` with `-1` when the port opens, `failed` with the exit status when the app's command exits first, `failed` with `-1` when an image to pull does not pull, `cancelled` with reason `timeout` at `AppSpec.Timeout` |
-| `host` | other host work of the caller's, outside every session, that none of these kinds names; its name says what it does |
+| `host` | other host work of the caller's, outside every session, that no other kind covers; the step's name describes the work |
 
 The steps come after `dev.qory.run.started`, numbered from 1 in the order they start,
 one at a time, apart from one case: a session with no runtime, `bare: true` in its

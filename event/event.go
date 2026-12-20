@@ -73,8 +73,8 @@ const (
 // wall once the runtime exits, a command in a step container of the wall, the build
 // join: the session that builds the run's image, from its join until it exits, with no
 // session number, the start of the app container, from its creation until its port
-// opens, and other host work of the caller's that none of these kinds names, whose name
-// says what it does.
+// opens, and other host work of the caller's, outside every session, that no other kind
+// covers; the step's name describes the work.
 const (
 	StepFetch     = "fetch"
 	StepCompose   = "compose"
