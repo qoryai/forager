@@ -207,9 +207,6 @@ release may change what an existing document does, and says so under Upgrading.
 - Update a separate gateway before a run sends a `commit` step: an older gateway answers
   that batch with `400` and ends the run `failed` with `batch_refused`. Then copy the
   updated `contracts/forager/v1/events/run.step_started.schema.json`.
-- Update a separate gateway before a run sends a `host` step: an older gateway answers
-  that batch with `400` and ends the run `failed` with `batch_refused`. Then copy the
-  updated `contracts/forager/v1/events/run.step_started.schema.json`.
 - Update a separate gateway before a run sends `started_at` on
   `dev.qory.run.step_started`: an older gateway answers that batch with `400` and ends
   the run `failed` with `batch_refused`. Then copy the updated
