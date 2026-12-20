@@ -8184,8 +8184,8 @@ another entry. For each path, the wall follows the image's symbolic links to the
 at their end, writes a copy of that file with the run's certificate after it, mode
 `0644`, in the run's private directory, and binds the copy read-only over the file. Two
 paths that lead to one file get one bind. The agent's container, the build join's
-among them, After's, the setup containers and the step container bind the copies. The
-wall leaves a store as the image has it, with no error, when:
+among them, After's, the setup containers, the step container and the app container
+bind the copies; the app container binds none at or inside `/workspace`. The wall leaves a store as the image has it, with no error, when:
 
 - the path leads to no regular file, or through more than 40 symbolic links;
 - the file lies in `/qory`, `/proc`, `/sys` or `/dev`, or is `/etc/passwd` or
@@ -8595,7 +8595,7 @@ root, with `no-new-privileges`, an init and a Docker daemon of its own, as the a
 container of a session with `SessionSpec.Docker` does, but with no filter: the app reaches
 the daemon's socket, in the wall's user's group with mode 0660, directly. It is on the
 inside network alone, by the name `qory-app`, with the helper, the bundle and the copies
-of `/etc/passwd` and `/etc/group`, and no other place of the machine. Its environment is
+of `/etc/passwd`, `/etc/group` and the trust stores, and no other place of the machine. Its environment is
 the relay's proxy variables with no password, the bundle's variables, the run's
 placeholders and `AppSpec.Env`: values from `Run.SetupEnv`, not credentials, refused as
 `SetupSpec.Env` is. A start runs in this order:

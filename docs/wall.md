@@ -1040,8 +1040,9 @@ wall adds the certificate to the image's trust stores:
    run's private directory, and binds the copy read-only over the file. It never binds a
    file of the node.
 
-The agent's container, the build join's among them, After's, the setup containers and
-the step container bind the copies. A store's variable, such as `SSL_CERT_FILE`, points
+The agent's container, the build join's among them, After's, the setup containers, the
+step container and the app container bind the copies. The app container binds no store
+at or inside `/workspace`. A store's variable, such as `SSL_CERT_FILE`, points
 at `/qory/ca-bundle.pem`, as before.
 
 To add a store, add an entry: `{encoding: pem, path: /opt/tool/certs.pem}` for a file,
@@ -1511,7 +1512,8 @@ What to know:
   credential lists the image's registry host: `registry-1.docker.io` for a Docker Hub
   name. An image the app pulls later gets none.
 - The app reaches its daemon directly, with no filter: the container holds no place of
-  the machine but the helper, the bundle and the copies of `/etc/passwd` and `/etc/group`.
+  the machine but the helper, the bundle and the copies of `/etc/passwd`, `/etc/group`
+  and the trust stores.
 - A step container has `qory-app` in `NO_PROXY` and `no_proxy` while the app runs.
 - `StartApp` is refused while a setup container runs. While the app runs, `Join`, a
   setup without `Unprivileged` and `SwitchImage` are refused: call `RemoveApp` first.
