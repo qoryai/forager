@@ -37,7 +37,7 @@ var Module = runtimes.Module{Name: Name, Args: checkArgs}
 // Described is Codex by the descriptor document, name being where it was read, with
 // the check of the launch's arguments for the flags of Codex 0.167.2 below. A caller
 // that resolves the name codex, the contract's descriptor or a machine's codex.yaml,
-// builds Codex with it, so every launch of Codex gets the check.
+// builds Codex with it or with [Module], so every launch of Codex gets the check.
 func Described(name string, document []byte, installers map[string]runtimes.Installer) (runtimes.Runtime, error) {
 	m := Module
 	m.Installers = installers

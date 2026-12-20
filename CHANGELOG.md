@@ -3332,9 +3332,10 @@ release may change what an existing document does, and says so under Upgrading.
   `config.fixed`, and for an endpoint that is a setting, right after the command,
   sorted by key, before the launch's arguments. A string is a TOML basic string with
   quotes, backslashes and control characters escaped, so each pair is one line.
-- `runtimes.Module`, `runtimes.DescribedWith`, `claude.Module`, `codex.Module`: a
-  runtime package gives its code that a descriptor cannot contain as one module, its
-  hook installers and its check of launch arguments. `catalog.Lookup` picks the module
+- `runtimes.Module`, `runtimes.Results`, `runtimes.DescribedWith`, `claude.Module`,
+  `codex.Module`: a runtime package gives its code that a descriptor cannot contain as
+  one module, its hook installers and its check of launch arguments. No module has
+  `Results` yet. `catalog.Lookup` picks the module
   by the runtime's name from one list, so a new runtime package adds one line there.
   Claude Code and Codex run as before.
 - `runtimes.ArgsChecker`, `runtimes.ArgsCheck`, `runtimes.DescribedWith`: the join
@@ -3348,8 +3349,8 @@ release may change what an existing document does, and says so under Upgrading.
   of no table.
 - `codex.New()` and `codex.Described`: Codex by the contract's descriptor or by another
   descriptor document, with the check of Codex 0.167.2's flags. `catalog.Lookup` builds
-  Codex with it, from the contract's descriptor and from a machine's `codex.yaml`, and
-  a runtime's `runtimes.ArgsCheck` runs also for a descriptor without `config`. The
+  Codex with `codex.Module`, from the contract's descriptor and from a machine's
+  `codex.yaml`, and a runtime's `runtimes.ArgsCheck` runs also for a descriptor without `config`. The
   join also fails on `--config` and `-c` with a pair at, under or above
   `model_providers`, `profile`, `profiles`, `projects`, `responses_api_metadata`,
   `skills` or `cloud.skills`, or that sets `openai_base_url`, `chatgpt_base_url` or an
