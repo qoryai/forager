@@ -29,6 +29,15 @@ func TestClaudeCodeIsARuntime(t *testing.T) {
 	if r, ok := rt.(runtimes.InstallRequired); !ok || !r.InstallRequired() {
 		t.Error("Claude Code does not require an installed folder")
 	}
+	if r, ok := rt.(runtimes.SystemConfigPaths); !ok || !reflect.DeepEqual(r.SystemConfigPaths(), []string{"/etc/claude-code"}) {
+		t.Error("Claude Code's system settings folders are not [/etc/claude-code]")
+	}
+	if r, ok := rt.(runtimes.ProtectedFolders); !ok || !reflect.DeepEqual(r.ProtectedFolders(), []string{".claude"}) {
+		t.Error("Claude Code's protected folders are not [.claude]")
+	}
+	if r, ok := rt.(runtimes.EnvPrefixes); !ok || !reflect.DeepEqual(r.EnvPrefixes(), []string{"CLAUDE_", "ANTHROPIC_"}) {
+		t.Error("Claude Code's variable prefixes are not [CLAUDE_ ANTHROPIC_]")
+	}
 	runtimetest.Conforms(t, rt)
 	runtimetest.Replays(t, rt, contracts.FS, "runtimes/claude/fixtures")
 }

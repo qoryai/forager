@@ -1803,7 +1803,12 @@ res, err := session.Resend(ctx, session.ResendSpec{
   session that resumes checks the arguments again with the resume arguments at their
   place: in `exec --json --enable -cx=y`, `--enable` takes `-cx=y` as its value, and
   `resume <id>` right before the last argument leaves `-cx=y` alone, a pair that sets
-  `x`.
+  `x`,
+- the folders it reads system-wide settings from, the folders in a project that hold
+  its settings, and the prefixes of the variables it reads its settings from, through
+  the optional `runtimes.SystemConfigPaths`, `runtimes.ProtectedFolders` and
+  `runtimes.EnvPrefixes`, from a descriptor's `system_config`, `protected_folders` and
+  `env_prefixes`, for a composer; no Forager code reads them.
 
 `catalog.Lookup(name, dir)` resolves a name to the first of these that applies:
 
