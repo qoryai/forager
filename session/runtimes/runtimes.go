@@ -375,17 +375,14 @@ func (bare) Headless([]string) bool { return false }
 // descriptor cannot contain. Name is the runtime it is for; the catalog picks a
 // module by it. Installers are the hook installers a descriptor may name, Args is the
 // check of launch arguments that [ArgsChecker] runs after the check of config.flag,
-// and Results reads what a program reports after it ends. Each part may be empty.
+// and Results reads the usage of a launch of a runtime with result: exit. Each part
+// may be empty.
 type Module struct {
 	Name       string
 	Installers map[string]Installer
 	Args       ArgsCheck
 	Results    Results
 }
-
-// Results reads what a program reports after it ends. No module has one yet, and
-// Forager calls none.
-type Results any
 
 // Described is the runtime a descriptor describes. name names the document in messages
 // and says by its extension whether it is YAML or JSON; the document is checked against
@@ -396,15 +393,16 @@ func Described(name string, document []byte, installers map[string]Installer) (R
 }
 
 // DescribedWith is [Described] with the parts of m: the descriptor may name one of
-// m.Installers, and m.Args refuses launch arguments that override a setting the session
-// passes through flags only this runtime has. m.Name is not checked against the
-// descriptor's runtime.
+// m.Installers, m.Args refuses launch arguments that override a setting the session
+// passes through flags only this runtime has, and m.Results reads the usage of a launch
+// when the descriptor has result: exit. m.Name is not checked against the descriptor's
+// runtime.
 func DescribedWith(name string, document []byte, m Module) (Runtime, error) {
 	d, err := descriptor.Parse(name, document)
 	if err != nil {
 		return nil, err
 	}
-	r := &described{d: d, check: m.Args}
+	r := &described{d: d, check: m.Args, results: m.Results}
 	if h := d.Sources.Hooks; h != nil {
 		r.install = m.Installers[h.Install]
 		if r.install == nil {
@@ -434,6 +432,7 @@ type described struct {
 	stop     Stop
 	headless []string
 	check    ArgsCheck
+	results  Results
 }
 
 // Name is the descriptor's runtime.
@@ -543,6 +542,12 @@ func (r *described) Secrets() Declarations {
 		out.OneOf = append(out.OneOf, g)
 	}
 	return out
+}
+
+// WritesResult reports whether the descriptor has result: exit, with the module's
+// Results.
+func (r *described) WritesResult() (Results, bool) {
+	return r.results, r.d.Result == descriptor.ResultExit
 }
 
 // InstallRequired is the descriptor's install_required.

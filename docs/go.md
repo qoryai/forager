@@ -1828,9 +1828,13 @@ A program that needs custom code implements the interface.
 `session/runtimes/runtimetest` runs the same checks on it.
 `runtimes.DescribedWith(name, document, module)` reads a descriptor with a
 `runtimes.Module`, the code of a runtime that a descriptor cannot contain: its hook
-installers and its `runtimes.ArgsCheck`, a check of flags that only that runtime has,
-which runs after the check of `config.flag`. `claude.Module` and `codex.Module` are
-today's modules. `catalog.Lookup` picks the module by the runtime's name from one list,
+installers, its `runtimes.ArgsCheck`, a check of flags that only that runtime has,
+which runs after the check of `config.flag`, and its `runtimes.Results`, the usage of a
+launch of a runtime whose descriptor has `result: exit`. `Results` reads the files below
+`resume.prefix` only through the `runtimes.Files` the session passes, which keeps the
+session's checks of links and sizes. A runtime with `result: exit` implements
+`runtimes.WritesResult`. `claude.Module` and `codex.Module` are today's modules; Codex's
+`Results` reads its rollouts. `catalog.Lookup` picks the module by the runtime's name from one list,
 and a descriptor of any runtime may name the installers of every module. A new runtime
 package adds its module to that list.
 

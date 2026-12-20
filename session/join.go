@@ -28,7 +28,6 @@ import (
 	"github.com/qoryai/forager/session/internal/socket"
 	"github.com/qoryai/forager/session/internal/variables"
 	"github.com/qoryai/forager/session/runtimes"
-	"github.com/qoryai/forager/session/runtimes/codex"
 	"github.com/qoryai/forager/wall"
 )
 
@@ -1379,10 +1378,16 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 		trDir = shown.Dir
 	}
 	tr = r.sessionTranscript(resume, n, spec.Wall != nil, transcriptAt, launch.Env, trDir, masker, hidden, restore)
-	// Codex's usage is each rollout's tokens since this point, before the launch
-	// starts and after a restore.
-	if tr != nil && rt.Name() == codex.Name {
-		tr.codexBaseline()
+	// A runtime with result: exit prints no result line: the session writes the
+	// launch's dev.qory.runtime.result at its end, with the usage its module reads
+	// since this point, before the launch starts and after a restore.
+	var results runtimes.Results
+	writesResult := false
+	if w, ok := rt.(runtimes.WritesResult); ok {
+		results, writesResult = w.WritesResult()
+	}
+	if tr != nil && writesResult && results != nil {
+		tr.baseline(results)
 	}
 	// The transcript's reads end before the join returns, on every path: the end of
 	// the runtime below, and a panic in between.
@@ -1479,19 +1484,21 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 	if tr != nil && !closed {
 		tr.finish()
 	}
-	// Codex prints no result line: the session writes the launch's
-	// dev.qory.runtime.result before its dev.qory.session.exited, with the usage
-	// it reads from the rollouts, which are complete once Codex exited. A launch
-	// with no dev.qory.runtime.started has no thread, and gets none.
-	codexThread, _ := launchThread.Load().(string)
-	writesResult := rt.Name() == codex.Name && codexThread != ""
-	var codexUsage map[string]any
+	// The session writes the launch's dev.qory.runtime.result of a runtime with
+	// result: exit before its dev.qory.session.exited, with the usage its module
+	// reads from the files the runtime wrote, which are complete once it exited. A
+	// launch with no dev.qory.runtime.started has no session id, and gets none.
+	thread, _ := launchThread.Load().(string)
+	writesResult = writesResult && thread != ""
+	var usage map[string]any
 	switch {
-	case !writesResult || closed:
+	case !writesResult || closed || results == nil:
 	case tr == nil:
-		r.writeLog("stderr", n, 0, []byte(neutral(noTranscriptUsage)+"\n"))
+		if _, line := results.Usage(nil, nil, thread); line != "" {
+			r.writeLog("stderr", n, 0, []byte(neutral(line)+"\n"))
+		}
 	default:
-		codexUsage = tr.codexUsage(codexThread)
+		usage = tr.usage(results, thread)
 	}
 	// A setup step still open when the launch ended has no exit status.
 	setupSteps.finish(closed || timedOut || inactive || cancelled)
@@ -1506,7 +1513,7 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 	if err != nil && !closed {
 		r.stops.end()
 		if writesResult {
-			r.writeCodexResult(n, codexThread, event.StateFailed, codexUsage, masker, hidden, neutralText)
+			r.writeExitResult(n, thread, event.StateFailed, usage, masker, hidden, neutralText)
 		}
 		r.write(event.SessionExited, map[string]any{"session": n, "state": event.StateFailed, "exit_code": -1, "duration_ms": time.Since(start).Milliseconds()})
 		r.lastExit, r.lastReason = -1, ""
@@ -1594,7 +1601,7 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 		r.lastExit = -1
 	}
 	if writesResult && !closed {
-		r.writeCodexResult(n, codexThread, state, codexUsage, masker, hidden, neutralText)
+		r.writeExitResult(n, thread, state, usage, masker, hidden, neutralText)
 	}
 	res := &Result{RunID: r.id, Dir: dir, SessionDir: sessionDir, Session: n, ExitCode: exit.code, Signal: exit.signal, State: state, Reason: reason, TimedOut: timedOut && !closed, Inactive: inactive && !closed, Cancelled: cancelled, RunClosed: closed, Duration: elapsed, After: afterSteps.result()}
 	switch {

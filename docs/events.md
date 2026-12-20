@@ -214,13 +214,14 @@ tries. `not_asked` means the run answer has no `resume`, for every session of th
 In a run with `resume`, a session after the one that tried writes none, and so does a
 session whose join fails. Setup commands inside the wall run after it.
 
-Codex prints no result line, so the session writes the `dev.qory.runtime.result` of
-each launch of Codex itself, right before the session's `dev.qory.session.exited`, for
-a launch that wrote `dev.qory.runtime.started`. `outcome` is `success` for a launch whose
+A runtime whose descriptor has `result: exit`, such as Codex, prints no result line, so
+the session writes the `dev.qory.runtime.result` of each launch itself, right before the
+session's `dev.qory.session.exited`, for a launch that wrote
+`dev.qory.runtime.started`. `outcome` is `success` for a launch whose
 session ended `succeeded`, and `error_during_execution` otherwise; `is_error` is false for `success` and
 for a launch paused with `model_key_limit` or `model_key_switch`, and true otherwise.
-`usage` is the launch's tokens, read from the rollouts below `resume.prefix` once Codex
-exited: for the launch's thread and each child agent's rollout, the children of
+`usage` is what the runtime's module in Forager reads; for Codex, the launch's tokens,
+read from the rollouts below `resume.prefix` once Codex exited: for the launch's thread and each child agent's rollout, the children of
 children included, the total less what the file had before the launch started.
 `input` is Codex's `input_tokens` less its cached and cache-write tokens. The session
 reads the first 64 KiB of every other rollout that changed during the launch to find
@@ -451,7 +452,7 @@ records come from outside. A **descriptor** maps those reports to events:
 | `dev.qory.runtime.text`              | The runtime printed a text block      |
 | `dev.qory.runtime.notification`      | The runtime notified its user         |
 | `dev.qory.runtime.ended`             | The runtime closed its session        |
-| `dev.qory.runtime.result`            | A headless session printed its result, or a launch of Codex ended |
+| `dev.qory.runtime.result`            | A headless session printed its result, or a launch of a runtime with `result: exit` ended |
 
 Forager ships the descriptor for Claude Code. A runtime that nothing describes still
 runs: its run, its log and its egress are recorded, with no runtime events. See

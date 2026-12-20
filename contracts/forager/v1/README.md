@@ -2392,7 +2392,7 @@ The runtime's, produced by a descriptor from what the runtime reports:
 | `dev.qory.runtime.text` | the runtime printed a text or thinking block, of the main conversation or of a subagent, on its standard output | `session_id`, `text`, `kind`, `role`, `agent_id`, `agent_type`, `message_id`, `truncated` |
 | `dev.qory.runtime.notification` | the runtime notified its user: waiting for a permission, idle | `session_id`, `kind`, `message`, `title` |
 | `dev.qory.runtime.ended` | the runtime closed its session | `session_id`, `reason` |
-| `dev.qory.runtime.result` | a non-interactive session printed its result, or a launch of Codex ended | `session_id`, `outcome`, `is_error`, `turns`, `duration_ms`, `cost_usd`, `result`, `usage` |
+| `dev.qory.runtime.result` | a non-interactive session printed its result, or a launch of a runtime with `result: exit`, such as Codex, ended | `session_id`, `outcome`, `is_error`, `turns`, `duration_ms`, `cost_usd`, `result`, `usage` |
 
 **Work in the background.** A runtime that starts a command or a subagent in the
 background reports it where it reports everything else: the start is a tool call,
@@ -2448,12 +2448,14 @@ total too. The line's `usage` counts neither the subagents nor the lines before,
 `turns` counts the turns since the line before. A line with no `modelUsage` gives no
 `usage`.
 
-**Codex's result.** Codex 0.167.2 prints no result line, so the session writes one
-`dev.qory.runtime.result` at the end of each launch of Codex, right before
-`dev.qory.session.exited`, with `session_id`, the launch's thread id from its
-`dev.qory.runtime.started`, and no `line`, `turns`, `duration_ms`, `cost_usd` or
+**Codex's result.** A runtime whose descriptor has `result: exit` prints no result
+line, so the session writes one `dev.qory.runtime.result` at the end of each launch,
+right before `dev.qory.session.exited`, with `session_id`, the launch's session id from
+its `dev.qory.runtime.started`, and no `line`, `turns`, `duration_ms`, `cost_usd` or
 `result`. A launch with no `dev.qory.runtime.started` gets none, and a run closed from
-outside gets none.
+outside gets none. The runtime's module in Forager reads `usage`; with no module that
+reads it, the result has no `usage`. Codex 0.167.2 is such a runtime, and the rest of
+this section is about Codex: its session id is the launch's thread id.
 
 | The launch | `outcome` | `is_error` |
 |---|---|---|
@@ -7286,6 +7288,12 @@ SessionSpec.RuntimeInstall for a session of the runtime claude: the session star
 runtime only from the folder it was installed in`. Absent or `false`, a session of the
 runtime may pass no folder and starts the command as the caller names it, such as from
 the run's image. `runtimes.json` lists it for every runtime.
+
+**Result**, optional: `result: exit` for a runtime that prints no result line, such as
+Codex. The session writes the `dev.qory.runtime.result` of each launch at its end, with
+the outcome from the session's end and the usage that the runtime's module reads (§The
+events, Codex's result). Absent, the session writes no result: the runtime's rules map
+its result line, if it prints one.
 
 **Resume**, optional: where the runtime writes the transcript of its session, and how
 the session starts the runtime again from it. `path_from`, optional, is the member of a

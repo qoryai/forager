@@ -84,6 +84,9 @@ type Descriptor struct {
 	// SessionSpec.RuntimeInstall. False starts it also as the caller names it, such as
 	// from the run's image.
 	InstallRequired bool `yaml:"install_required" json:"install_required,omitempty"`
+	// Result is [ResultExit] for a runtime that prints no result line: the session
+	// writes the dev.qory.runtime.result of each launch at its end. Empty otherwise.
+	Result string `yaml:"result" json:"result,omitempty"`
 	// Resume is where the runtime writes the transcript of its session, and how the
 	// session starts the runtime again from it. Nil when the runtime has no resume.
 	Resume *Resume `yaml:"resume" json:"resume,omitempty"`
@@ -146,6 +149,10 @@ type Resume struct {
 // PlaceBeforeLast is the resume.place whose arguments go before the launch's last
 // argument after resume.after, the prompt, or before the first -- after resume.after.
 const PlaceBeforeLast = "before_last"
+
+// ResultExit is the descriptor's result for a runtime whose result the session writes
+// at the end of each launch.
+const ResultExit = "exit"
 
 // Tools is what the session copies from a tool's input onto the runtime's tool events.
 // Nil when the descriptor has no tools member.

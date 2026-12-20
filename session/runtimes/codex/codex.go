@@ -31,8 +31,8 @@ func New() (runtimes.Runtime, error) {
 }
 
 // Module is the code of Codex that a descriptor cannot contain: the check of the
-// launch's arguments.
-var Module = runtimes.Module{Name: Name, Args: checkArgs}
+// launch's arguments, and the usage of a launch from its rollouts.
+var Module = runtimes.Module{Name: Name, Args: checkArgs, Results: results{}}
 
 // Described is Codex by the descriptor document, name being where it was read, with
 // the check of the launch's arguments for the flags of Codex 0.167.2 below. A caller

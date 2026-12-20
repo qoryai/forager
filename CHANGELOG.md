@@ -816,6 +816,20 @@ release may change what an existing document does, and says so under Upgrading.
   sums `modelUsage` over the models; a line with no `modelUsage` has no `usage`. Fixture:
   `runtimes/claude/fixtures/background-result/`, three result lines of one launch with
   a subagent in the background.
+- The descriptor member `result: exit`, for a runtime that prints no result line: the
+  session writes the `dev.qory.runtime.result` of each launch at its end, with the
+  usage that the runtime's module reads. `runtimes.Results` is
+  `{Baseline(Files) (Baseline, string); Usage(Files, Baseline, thread string)
+  (map[string]any, string)}`, and reads the files below `resume.prefix` only through
+  `runtimes.Files`, which keeps the session's checks of links and sizes; a runtime with
+  `result: exit` implements `runtimes.WritesResult`. Added with them:
+  `runtimes.Baseline`, `runtimes.File`, `runtimes.FileState`, `runtimes.LinksError`,
+  `runtimes.StatError`, `runtimes.ErrTooManyEntries`, `runtimes.ErrLinked`,
+  `runtimes.ErrNotRegular`, `runtimes.ErrTooLarge`, `runtimes.MaxEntries`,
+  `runtimes.MaxFileSize` and `runtimes.MaxSessionID`. The Codex descriptor has
+  `result: exit`, and `codex.Module`'s `Results` reads the rollouts. Codex's result
+  and its lines stay as they were. A machine's `codex.yaml` needs `result: exit` for
+  a result: the session no longer writes one for every runtime named `codex`.
 - A launch of Codex has a `dev.qory.runtime.result`, which the session writes right
   before `dev.qory.session.exited`, since Codex 0.167.2 prints no result line:
   `success` with `is_error` false for a session that ended `succeeded`,
@@ -3334,8 +3348,8 @@ release may change what an existing document does, and says so under Upgrading.
   quotes, backslashes and control characters escaped, so each pair is one line.
 - `runtimes.Module`, `runtimes.Results`, `runtimes.DescribedWith`, `claude.Module`,
   `codex.Module`: a runtime package gives its code that a descriptor cannot contain as
-  one module, its hook installers and its check of launch arguments. No module has
-  `Results` yet. `catalog.Lookup` picks the module
+  one module, its hook installers, its check of launch arguments and its `Results`.
+  `catalog.Lookup` picks the module
   by the runtime's name from one list, so a new runtime package adds one line there.
   Claude Code and Codex run as before.
 - `runtimes.ArgsChecker`, `runtimes.ArgsCheck`, `runtimes.DescribedWith`: the join

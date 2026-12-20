@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math"
 	"os"
 	"path"
 	"strings"
@@ -12,6 +11,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/qoryai/forager/accesskey"
+	"github.com/qoryai/forager/session/runtimes"
 )
 
 // maxWatchDepth is how many directories below its start [sizesBelow] goes down: 8.
@@ -126,10 +126,10 @@ func (t *transcript) files(id, rel string, limit int) (map[string]int64, error) 
 		return nil, err
 	}
 	for p, st := range states {
-		if b, ok := t.subagentsBefore[p]; ok && b.dev == st.dev && b.ino == st.ino {
+		if b, ok := t.subagentsBefore[p]; ok && b.Dev == st.Dev && b.Ino == st.Ino {
 			continue
 		}
-		sizes[p] = st.size
+		sizes[p] = st.Size
 	}
 	return sizes, nil
 }
@@ -148,11 +148,12 @@ func (t *transcript) subagentBaseline() {
 	}
 }
 
-// searchBelow returns the [rolloutState] of each file below resume.prefix that p
-// matches, listing at most limit entries, every entry for 0.
-func (t *transcript) searchBelow(p *pathPattern, limit int) (map[string]rolloutState, error) {
-	s := &search{pattern: p, limit: limit, stop: math.MaxInt, states: map[string]rolloutState{}}
-	if err := s.run(t.home, t.prefix(), true); err != nil {
+// searchBelow returns the [runtimes.FileState] of each file below resume.prefix that p
+// matches, listing at most limit entries, every entry for 0, with the search of
+// [launchFiles.Search] ([transcript.searchStates]). The watch calls it without a wall.
+func (t *transcript) searchBelow(p *pathPattern, limit int) (map[string]runtimes.FileState, error) {
+	s, err := t.searchStates(p, limit)
+	if err != nil {
 		return nil, err
 	}
 	return s.states, nil

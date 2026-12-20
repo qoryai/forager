@@ -375,3 +375,45 @@ func TestADescriptorSaysHowItResumesThroughTheOptionalInterface(t *testing.T) {
 		}
 	}
 }
+
+// noResults is a [runtimes.Results] that reads nothing.
+type noResults struct{}
+
+func (noResults) Baseline(runtimes.Files) (runtimes.Baseline, string) { return nil, "" }
+
+func (noResults) Usage(runtimes.Files, runtimes.Baseline, string) (map[string]any, string) {
+	return nil, ""
+}
+
+// TestADescriptorWithResultExitWritesResult pins result: exit through the optional
+// interface: with it, WritesResult is true with the module's Results, also with none
+// and also with a parent; without it, false.
+func TestADescriptorWithResultExitWritesResult(t *testing.T) {
+	exit := strings.Replace(other, "rules:\n", "result: exit\nrules:\n", 1)
+	parented := strings.Replace(exit, "rules:\n", "parent: {source: output, match: {kind: line}, agent_id: agent, tool_use_id: call}\nrules:\n", 1)
+	for _, c := range []struct {
+		name, doc string
+		results   runtimes.Results
+		writes    bool
+	}{
+		{"result: exit", exit, noResults{}, true},
+		{"result: exit, no Results", exit, nil, true},
+		{"result: exit, a parent", parented, noResults{}, true},
+		{"no result", other, noResults{}, false},
+	} {
+		rt, err := runtimes.DescribedWith("other-agent.yaml", []byte(c.doc), runtimes.Module{Results: c.results})
+		if err != nil {
+			t.Fatal(err)
+		}
+		w, ok := rt.(runtimes.WritesResult)
+		if !ok {
+			t.Fatalf("%s: no WritesResult", c.name)
+		}
+		if got, writes := w.WritesResult(); writes != c.writes || got != c.results {
+			t.Errorf("%s: WritesResult = %v %v; want %v %v", c.name, got, writes, c.results, c.writes)
+		}
+	}
+	if _, err := runtimes.Described("other-agent.yaml", []byte(strings.Replace(other, "rules:\n", "result: line\nrules:\n", 1)), nil); err == nil {
+		t.Error("result: line passed the schema")
+	}
+}

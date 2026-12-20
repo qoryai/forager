@@ -104,6 +104,9 @@ agent_variables:
   - CODEX_THREAD_ID
   # The version of Codex in the agent's shell commands.
   - CODEX_VERSION
+# Codex 0.167.2 prints no result line, so the session writes the result of each launch
+# at its end. codex.Module reads its usage from the rollouts below resume.prefix.
+result: exit
 # Codex writes the transcript of its session, the rollout, below CODEX_HOME, which a
 # composer sets through the launch's fixed variables: sessions/<yyyy>/<mm>/<dd>/
 # rollout-<time>-<thread id>.jsonl. codex exec resume <thread id> looks up the rollout by

@@ -98,14 +98,15 @@ type transcript struct {
 	sent    int64
 	seen    bool
 	ended   bool
-	// bases is the state of each rollout of Codex before the launch, by its path below
-	// resume.prefix, nil before [transcript.codexBaseline]; baseFailed is the line of a
-	// baseline whose search failed, empty otherwise.
-	bases      map[string]rolloutState
+	// bases is the module's baseline of a runtime with result: exit, nil before
+	// [transcript.baseline]; baseFailed is the line of a baseline that failed, empty
+	// otherwise.
+	bases      runtimes.Baseline
 	baseFailed string
-	// hooks, when not nil, gets each open of a rollout and each read of a rollout's
-	// first bytes; a test counts them or changes the file there. Nil outside tests.
-	hooks *rolloutHooks
+	// hooks, when not nil, gets each open of a file of [launchFiles], each read of its
+	// first bytes and each fstatat of a search; a test counts them or changes the file
+	// there. Nil outside tests.
+	hooks *fileHooks
 	// progress, when not nil, is called on each read that finds the file grown, and on
 	// each read that finds another transcript of the session grown ([transcript.watch]).
 	// It is set before start. sizes is the size of each file the last watch found, nil
@@ -115,7 +116,7 @@ type transcript struct {
 	// it is set before start.
 	progress        func()
 	sizes           map[string]int64
-	subagentsBefore map[string]rolloutState
+	subagentsBefore map[string]runtimes.FileState
 	// quiet, when not nil, reports whether half of the inactivity limit passed with no
 	// progress; it is set with progress. uncapped is true once a watch listed more than
 	// [maxFindEntries] entries, and watchWrote once a watch wrote its line; only the
@@ -315,7 +316,7 @@ func (t *transcript) setPath(rel string) bool {
 
 // maxSessionID is the longest session id dev.qory.session.transcript's session_id
 // contains.
-const maxSessionID = 128
+const maxSessionID = runtimes.MaxSessionID
 
 // maxTranscriptPath is the longest path relative to the home that
 // dev.qory.session.transcript's path, ~/ or / and this path, can contain.
@@ -734,7 +735,7 @@ const findBatch = 256
 // transcript with one line. A search for the transcript without a wall lists every
 // entry. The inactivity limit's watch lists at most this many until one watch lists
 // more ([transcript.watch]).
-const maxFindEntries = 10000
+const maxFindEntries = runtimes.MaxEntries
 
 // errTooManyEntries is the error of a search that listed more than [maxFindEntries]
 // entries.
@@ -854,11 +855,11 @@ type search struct {
 	limit   int
 	// stop is how many paths end the search, 2 when it is 0.
 	stop int
-	// states, when not nil, gets the [rolloutState] of each path found, by fstatat
+	// states, when not nil, gets the [runtimes.FileState] of each path found, by fstatat
 	// without following a symbolic link; a path whose fstatat fails has none, and
 	// statErr gets the first such error other than ENOENT, the error of a file removed
 	// between the listing of its directory and the fstatat.
-	states  map[string]rolloutState
+	states  map[string]runtimes.FileState
 	statErr error
 	// beforeStat, when not nil, gets each path found just before its fstatat; a test
 	// removes the file there. Nil outside tests.
