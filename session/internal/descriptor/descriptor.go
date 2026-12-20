@@ -356,11 +356,31 @@ type Output struct {
 }
 
 // Hooks describes the hook source: how the forwarder is installed and for which of the
-// runtime's events.
+// runtime's events. File, Format, At and Entry are set for [InstallSettingsFile] alone.
 type Hooks struct {
 	Install string   `yaml:"install" json:"install"`
 	Events  []string `yaml:"events" json:"events"`
+	// File is the runtime's hook file; nil for another installer.
+	File *HookFile `yaml:"file" json:"file,omitempty"`
+	// Format is how the hook file is written: json.
+	Format string `yaml:"format" json:"format,omitempty"`
+	// At is the dotted path of the list of hooks of one event in the file, with {event}
+	// as one name, such as hooks.{event}.
+	At string `yaml:"at" json:"at,omitempty"`
+	// Entry is the hook added to the list of each event: a JSON object whose strings
+	// {command} and {timeout} are replaced.
+	Entry map[string]any `yaml:"entry" json:"entry,omitempty"`
 }
+
+// HookFile is where the runtime reads its hook file: Home, a path that starts with ~/,
+// the runtime's home, or with ${<resume.home_var>}/.
+type HookFile struct {
+	Home string `yaml:"home" json:"home"`
+}
+
+// InstallSettingsFile is the hooks.install of the installer that adds the forwarder to
+// the runtime's hook file below its home, as hooks.file, format, at and entry say.
+const InstallSettingsFile = "settings-file"
 
 // Rule maps records of one source to one event type.
 type Rule struct {
@@ -485,6 +505,9 @@ func Parse(name string, b []byte) (*Descriptor, error) {
 		return nil, fmt.Errorf("%s: %w", shown, err)
 	}
 	if err := d.Resume.check(); err != nil {
+		return nil, fmt.Errorf("%s: %w", shown, err)
+	}
+	if err := d.checkHookFile(); err != nil {
 		return nil, fmt.Errorf("%s: %w", shown, err)
 	}
 	if err := d.checkConfig(); err != nil {
@@ -708,6 +731,95 @@ func (r *Resume) check() error {
 		return fmt.Errorf("resume: set resume.after when resume.place is %s: the resume arguments go before the first -- after the value of resume.after, or else before the last argument after it", r.Place)
 	}
 	return nil
+}
+
+// checkHookFile checks what the schema cannot express of a settings-file hook source:
+// hooks.file.home starts with ${<resume.home_var>}/ when it names a variable, has no
+// empty, . or .. name, and does not end in /; and hooks.entry holds the string
+// {command} at some depth. Another hook source passes.
+func (d *Descriptor) checkHookFile() error {
+	h := d.Sources.Hooks
+	if h == nil || h.File == nil {
+		return nil
+	}
+	p := h.File.Home
+	rest, ok := strings.CutPrefix(p, "~/")
+	if !ok {
+		homeVar := ""
+		if d.Resume != nil {
+			homeVar = d.Resume.HomeVar
+		}
+		lead := "${" + homeVar + "}/"
+		if rest, ok = strings.CutPrefix(p, lead); !ok || homeVar == "" {
+			return fmt.Errorf("hooks: start file.home %s with ~/ or with ${<resume.home_var>}/: the hook file lies below the runtime's home",
+				accesskey.ShownValue(p, true))
+		}
+	}
+	for _, name := range strings.Split(rest, "/") {
+		if name == "" || name == "." || name == ".." {
+			return fmt.Errorf("hooks: remove the empty, . or .. name from file.home %s: the hook file lies below the runtime's home",
+				accesskey.ShownValue(p, true))
+		}
+	}
+	if !holds(h.Entry, hookCommand) {
+		return fmt.Errorf("hooks: put the string %s in entry: it is where the forwarder's command goes", hookCommand)
+	}
+	return nil
+}
+
+// The strings of a settings-file's hooks.entry that the installer replaces.
+const (
+	hookCommand = "{command}"
+	hookTimeout = "{timeout}"
+)
+
+// holds reports whether v holds the string s, as a value at any depth.
+func holds(v any, s string) bool {
+	switch v := v.(type) {
+	case string:
+		return v == s
+	case []any:
+		return slices.ContainsFunc(v, func(e any) bool { return holds(e, s) })
+	case map[string]any:
+		for _, e := range v {
+			if holds(e, s) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// HookEntry is a settings-file's hooks.entry for one launch: a copy in which each
+// string {command} is command and each string {timeout} is the number timeout.
+func (h *Hooks) HookEntry(command string, timeout int) any {
+	return entryWith(h.Entry, command, timeout)
+}
+
+func entryWith(v any, command string, timeout int) any {
+	switch v := v.(type) {
+	case string:
+		switch v {
+		case hookCommand:
+			return command
+		case hookTimeout:
+			return timeout
+		}
+		return v
+	case []any:
+		out := make([]any, len(v))
+		for i, e := range v {
+			out[i] = entryWith(e, command, timeout)
+		}
+		return out
+	case map[string]any:
+		out := make(map[string]any, len(v))
+		for k, e := range v {
+			out[k] = entryWith(e, command, timeout)
+		}
+		return out
+	}
+	return v
 }
 
 // checkFixed checks what the schema cannot express of the fixed variables: no name of

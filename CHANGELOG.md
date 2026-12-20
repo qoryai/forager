@@ -830,6 +830,22 @@ release may change what an existing document does, and says so under Upgrading.
   `result: exit`, and `codex.Module`'s `Results` reads the rollouts. Codex's result
   and its lines stay as they were. A machine's `codex.yaml` needs `result: exit` for
   a result: the session no longer writes one for every runtime named `codex`.
+- The hook installer `settings-file`, which any descriptor may name with no module of
+  Forager's: `hooks.file.home`, the runtime's hook file below its home, `~/` or
+  `${<resume.home_var>}/` and a path; `hooks.format: json`; `hooks.at`, the dotted path
+  of one event's list of hooks with `{event}` as one name, such as `hooks.{event}`; and
+  `hooks.entry`, the hook to add, an object whose string `{command}` becomes the
+  forwarder's command line and whose string `{timeout}` becomes 5. Behind a wall the
+  session reads the image's file at that place, adds the hook to each listed event's
+  list, keeps every other member, writes the result in the session's directory and has
+  the wall bind it read-only there. Without a wall it changes no file and writes one
+  line on the session's standard error: "Run <runtime> behind a wall to record its
+  hook events: without a wall, Forager leaves <file> as it is." Added with it:
+  `runtimes.SettingsFileInstaller`, `runtimes.HookTimeout`, `runtimes.ShellLine`,
+  `runtimes.HomeFile`, `runtimes.Launch.HomeFiles` and `runtimes.Launch.Lines`. The
+  schema refuses `file`, `format`, `at` and `entry` for `claude-settings`, and needs
+  them for `settings-file`. Claude Code and Codex are unchanged: Codex has no hooks
+  source, and Forager installs nothing for it.
 - A launch of Codex has a `dev.qory.runtime.result`, which the session writes right
   before `dev.qory.session.exited`, since Codex 0.167.2 prints no result line:
   `success` with `is_error` false for a session that ended `succeeded`,
@@ -2908,6 +2924,15 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Added
 
+- `wall.Launch.HomeFiles` and `wall.HomeFile`: files a runtime reads below its home,
+  which `wall.Docker` binds read-only below the home of the agent's user, the home the
+  transcript directory is bound below, or at an absolute place. Each name on the way
+  must be no symbolic link in the image, each above the place a directory, and the
+  place, when the image has it, a regular file; a place inside `/qory` or at, around or
+  inside another mount's place is refused. A folder between the home and the place
+  that the image lacks is made owned by the agent's user, as for the transcript
+  directory. `wall.HomeFileReader`, which `wall.Docker`'s enclosure is, reads the
+  image's file at that place before `Wrap`.
 - docs/wall.md, Codex's hooks file: `qory` passes a walled Codex run's hooks file
   read-only at `/etc/codex/hooks.json`, with the owner it has on the node, and the wall
   copies nothing. Codex 0.167.2 reads that path as managed hooks, and the agent cannot
@@ -3084,6 +3109,9 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Changed
 
+- docs/wall.md, Codex's hooks file: `qory` binds a walled Codex run's system settings
+  folder, holding `hooks.json` alone, read-only at `/etc/codex`. The bind hides the
+  image's `/etc/codex`, so the advice to give that folder to root is gone.
 - `wall.Docker` writes a step's `Launch.Env` into the step's environment file after the
   proxy and bundle variables, as for the setup container. Before, `Launch.Env` came
   first.
@@ -4321,6 +4349,11 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Changed
 
+- `TestDockerConforms` has the case "a read-only folder at /etc/codex stays as it is"
+  in place of "a read-only file at /etc/codex/hooks.json stays as it is": a folder of
+  mode `0777` holding `hooks.json` at mode `0666`, bound read-only at `/etc/codex` as
+  qory binds it. The agent reads the file and cannot write, remove, rename or replace
+  it, add a file or a link beside it, or rename or remove `/etc/codex`.
 - CI's nested Docker job installs Sysbox 0.7.2 in place of 0.7.1. It still turns off
   Docker's time namespaces (nestybox/sysbox#1011).
 - `TestDockerClaudeCodeThroughTheWall` no longer sets

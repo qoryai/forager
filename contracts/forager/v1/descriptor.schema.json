@@ -47,20 +47,48 @@
           }
         },
         "hooks": {
-          "description": "Hook calls the runtime makes. The session installs its forwarder as a command hook for each listed event in the settings the launch passes; the forwarder writes what it reads on its standard input to the local socket as one record.",
+          "description": "Hook calls the runtime makes. The session installs its forwarder as a hook for each listed event, the way install says; the forwarder writes what it reads on its standard input to the local socket as one record.",
           "type": "object",
           "additionalProperties": false,
           "required": [
             "install",
             "events"
           ],
+          "if": {"properties": {"install": {"const": "settings-file"}}},
+          "then": {"required": ["file", "format", "at", "entry"]},
+          "else": {"properties": {"file": false, "format": false, "at": false, "entry": false}},
           "properties": {
             "install": {
-              "description": "How the session installs its forwarder, chosen among the ways the binary implements. claude-settings: a command hook per event, added to the JSON settings file the launch passes with --settings, or to a new one when it passes none.",
+              "description": "How the session installs its forwarder, chosen among the ways the binary implements. claude-settings: a command hook per event, added to the JSON settings file the launch passes with --settings, or to a new one when it passes none. settings-file: a hook per event, added to the runtime's hook file below its home, as file, format, at and entry say; behind a wall only.",
               "type": "string",
               "enum": [
-                "claude-settings"
+                "claude-settings",
+                "settings-file"
               ]
+            },
+            "file": {
+              "description": "settings-file only: the runtime's hook file. home is its path below the runtime's home: ~/ and a path, or ${<resume.home_var>}/ and a path, such as ~/.agent/hooks.json. The path has no . or .. name and no $.",
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["home"],
+              "properties": {
+                "home": {"type": "string", "maxLength": 1024, "pattern": "^(~|\\$\\{[A-Za-z_][A-Za-z0-9_]{0,127}\\})/[^\\s$]+$"}
+              }
+            },
+            "format": {
+              "description": "settings-file only: how the hook file is written. json: one JSON object.",
+              "const": "json"
+            },
+            "at": {
+              "description": "settings-file only: the dotted path of the list of hooks of one event in the file, with {event} as one name for the event's name, such as hooks.{event}. Each object on the way that is missing, or is no object, becomes an empty object, and a list that is missing, or is no list, an empty list.",
+              "type": "string",
+              "maxLength": 256,
+              "pattern": "^([^.{}]+\\.)*\\{event\\}(\\.[^.{}]+)*$"
+            },
+            "entry": {
+              "description": "settings-file only: the hook the session adds to the list of each event, a JSON object. A string that is {command} becomes the forwarder's command line for a shell, and one that is {timeout} becomes the seconds the runtime gives the forwarder, a number. It must hold {command}.",
+              "type": "object",
+              "minProperties": 1
             },
             "events": {
               "description": "The runtime's hook event names to install the forwarder for, in the runtime's spelling.",

@@ -993,36 +993,48 @@ is `/qory/runtime/claude/bin/claude` inside. Claude Code's descriptor sets
   which Sysbox in shiftfs mode adds. And it exits 125 when the program lies below
   `/qory/runtime/<runtime>` and no mount lies there.
 
+### A runtime's hook file below its home
+
+A runtime whose descriptor names the hook installer `settings-file` reads its hooks from
+a JSON file below its home, `hooks.file.home` (the contract's README, The descriptor).
+Behind a wall the session reads the image's file at that place, adds the forwarder for
+each event the descriptor lists, and writes the result in the session's directory. The
+wall binds that file read-only at the place, in place of the image's file, so the
+agent cannot change it. The home is the one the transcript directory is bound below:
+the launch's `HOME`, else the image's, else the home of the wall's user in the image's
+`/etc/passwd`; or the value of `resume.home_var` for a path that starts with it.
+
+The wall refuses the launch when a name on the way to the place is a symbolic link in
+the image, when a name above it is no folder, when the image has something other than a
+regular file there, when the place lies in `/qory`, and when it is, contains or lies in
+another mount's place. A folder between the home and the place that the image does not
+have is made, owned by the agent's user, mode `0700`.
+
+Without a wall, Forager changes no file of your home, and the session writes one line
+on its standard error: "Run <runtime> behind a wall to record its hook events: without
+a wall, Forager leaves <file> as it is."
+
 ### Codex's hooks file
 
-`qory` passes a walled Codex run's hooks file as a read-only mount in
-`SessionSpec.Mounts`, with `Target: /etc/codex/hooks.json`. The wall binds the file as
-it is on the node: it copies nothing, and the file has the owner and mode it has on the
-node. The read-only bind is enough for two reasons:
+`qory` passes a walled Codex run's system settings folder as a read-only mount in
+`SessionSpec.Mounts`, with `Target: /etc/codex`. The folder holds `hooks.json` alone.
+The wall binds the folder as it is on the node. It copies nothing, and the folder and
+its file keep the owner and mode they have on the node.
 
-- Codex 0.167.2 reads `hooks.json` in `/etc/codex`, its system configuration folder,
-  as managed hooks because of that path, and runs them with no check against a stored
-  hash. Codex does not check the file's owner. In the source of Codex 0.167.2 this is
-  `hook_metadata_for_config_layer_source` and `hook_trusted_hash` in
-  `codex-rs/hooks/src/engine/discovery.rs`.
-- The agent cannot change the file. The bind is read-only, so a write, an append and a
-  `chmod` fail. The file is a mount point, so a remove, a rename and a replace with
-  another file fail. In an image with no `/etc/codex`, the engine makes `/etc/codex` as
-  root's with mode `0755`, so the agent, which is not root and has no capability,
-  cannot add a file or a link beside `hooks.json`. The
-  [image rename check](#no-bind-from-a-place-an-agent-can-change) fails the session
-  when the agent can rename names in `/etc`. With `/etc` root's at mode `0755`, a
-  rename of `/etc/codex` by the agent fails with `Permission denied`.
+- Codex 0.170.0 reads `hooks.json` and `config.toml` in `/etc/codex`, and runs that
+  folder's hooks as managed hooks, with no check against a stored hash
+  (`codex-rs/config/src/loader/mod.rs`, `SYSTEM_CONFIG_TOML_FILE_UNIX`;
+  `codex-rs/hooks/src/engine/discovery.rs`, `hook_trust_status`).
+- The agent cannot change the folder. The bind is read-only, so a write, a new file, a
+  link, a remove and a rename inside it fail. The folder is a mount point, so a remove
+  or a rename of `/etc/codex` fails.
+- The bind hides the image's own `/etc/codex`, with any `config.toml` in it.
+- A symbolic link at `/etc/codex`, or on the way to it, stops the launch before the
+  agent's container starts (`targetLinks` in `wall/docker.go`).
 
-If your image has `/etc/codex`, give it to root with no write for the group or others.
-The rename check does not read that folder, the parent of the mount, and an agent that
-can write it can add files beside `hooks.json`, such as `/etc/codex/config.toml`.
-
-The case "a read-only file at /etc/codex/hooks.json stays as it is" of the
-[conformance suite](../e2e/docker_test.go) checks this against Docker, with the file
-at mode `0666` on the node, so the read-only bind alone stops a write. Under nested
-Docker the filter on the inner daemon's socket refuses a container that binds the file
-or the folder above it ([Nested Docker](#nested-docker)).
+The conformance case "a read-only folder at /etc/codex stays as it is" checks this
+against Docker. Under nested Docker, the filter on the inner daemon's socket refuses a
+container that binds the folder or a folder above it ([Nested Docker](#nested-docker)).
 
 ### The measure of the enclosure
 

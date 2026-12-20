@@ -1,0 +1,119 @@
+package wall
+
+import (
+	"archive/tar"
+	"context"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// homeFilePath is the home file of homeLaunch on this machine.
+const homeFilePath = "/home/dev/.qory/runs/" + runID + "/sessions/1/home-hooks.json"
+
+// homeLaunch is launch with a home file at .agent/hooks.json below the home inside,
+// and env added.
+func homeLaunch(env ...string) Launch {
+	l := launch()
+	l.Env = append(l.Env, env...)
+	l.HomeFiles = []HomeFile{{Path: homeFilePath, Under: ".agent/hooks.json"}}
+	return l
+}
+
+// homeEnclosure is a prepared enclosure of rec.
+func homeEnclosure(t *testing.T, rec *recorder) Enclosure {
+	t.Helper()
+	d := &Docker{Helper: "/opt/qory/qory-linux", RelayArgs: []string{"relay"}, sys: rec}
+	e, err := d.Prepare(context.Background(), Request{RunID: runID, Image: "example.com/agent:1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { e.Close(context.Background()) })
+	return e
+}
+
+// TestAHomeFileIsReadFromTheImageAndBoundReadOnly pins a launch's home file: the
+// enclosure reads the image's file at its place below the home, and binds the file
+// read-only there, with no directory made when the image has every one.
+func TestAHomeFileIsReadFromTheImageAndBoundReadOnly(t *testing.T) {
+	place := "/home/agent/.agent/hooks.json"
+	rec := &recorder{t: t, gateway: "172.30.0.1", uid: 1000, user: `"1000"`,
+		files: map[string]string{place: `{"hooks": {}}`},
+		dirs:  map[string]bool{"/home": true, "/home/agent": true, "/home/agent/.agent": true},
+		heads: map[string]tar.Header{place: {Name: "hooks.json", Typeflag: tar.TypeReg, Mode: 0o644}}}
+	e := homeEnclosure(t, rec)
+	l := homeLaunch("HOME=/home/agent")
+	b, err := e.(HomeFileReader).ReadHomeFile(context.Background(), l.Env, l.HomeFiles[0])
+	if err != nil || string(b) != `{"hooks": {}}` {
+		t.Fatalf("the image's file is %q, %v; want its content", b, err)
+	}
+	wrapped, err := e.Wrap(context.Background(), l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "--mount type=bind,src=" + homeFilePath + ",dst=" + place + ",readonly "
+	if run := words(wrapped.Args); !strings.HasPrefix(run, "run --rm --interactive ") || !strings.Contains(run, want) {
+		t.Errorf("the launch is %q; want the agent's docker run with %s", run, want)
+	}
+	if slices.Contains(rec.lines, "docker cp - qory-"+runID+"-agent:/") {
+		t.Error("a docker cp into the agent's container; want none when the image has every directory")
+	}
+}
+
+// TestAHomeFileTheImageLacksIsBoundWithItsFolderMade pins a home file the image does
+// not have: none is read, and the folder between the home and it is made in the agent's
+// container, owned by the agent's user, before it starts.
+func TestAHomeFileTheImageLacksIsBoundWithItsFolderMade(t *testing.T) {
+	rec := &recorder{t: t, gateway: "172.30.0.1", uid: 1000, user: `"1000"`,
+		files: map[string]string{}, dirs: map[string]bool{"/home": true, "/home/agent": true}}
+	e := homeEnclosure(t, rec)
+	l := homeLaunch("HOME=/home/agent")
+	if b, err := e.(HomeFileReader).ReadHomeFile(context.Background(), l.Env, l.HomeFiles[0]); err != nil || b != nil {
+		t.Fatalf("the image's file is %q, %v; want none", b, err)
+	}
+	if _, err := e.Wrap(context.Background(), l); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(agentCreate(rec), "--mount type=bind,src="+homeFilePath+",dst=/home/agent/.agent/hooks.json,readonly ") {
+		t.Errorf("the agent's docker create %q; want the home file bound read-only", agentCreate(rec))
+	}
+	want := []tar.Header{{Name: "home/agent/.agent/", Typeflag: tar.TypeDir, Mode: 0o700, Uid: 1000, Gid: 1000}}
+	if got := copiedDirs(t, rec); !slices.EqualFunc(got, want, func(a, b tar.Header) bool {
+		return a.Name == b.Name && a.Typeflag == b.Typeflag && a.Mode == b.Mode && a.Uid == b.Uid && a.Gid == b.Gid
+	}) {
+		t.Errorf("the tar has %+v; want %+v", got, want)
+	}
+}
+
+// TestAHomeFilePlaceTheWallCannotBindIsRefused pins the places the enclosure does not
+// bind a home file at: one reached through a symbolic link, one below a file, one that
+// is no regular file, one inside /qory, and one that overlaps a mount.
+func TestAHomeFilePlaceTheWallCannotBindIsRefused(t *testing.T) {
+	for name, c := range map[string]struct {
+		home  string
+		heads map[string]tar.Header
+		want  string
+	}{
+		"a link on the way": {"/home/agent", map[string]tar.Header{"/home/agent/.agent": {Name: ".agent", Typeflag: tar.TypeSymlink, Linkname: "/qory"}},
+			`make "/home/agent/.agent" no symbolic link in the image`},
+		"a file on the way": {"/home/agent", map[string]tar.Header{"/home/agent/.agent": {Name: ".agent", Typeflag: tar.TypeReg}},
+			`make "/home/agent/.agent" a directory in the image`},
+		"a folder at the place": {"/home/agent", map[string]tar.Header{"/home/agent/.agent/hooks.json": {Name: "hooks.json", Typeflag: tar.TypeDir}},
+			`make "/home/agent/.agent/hooks.json" a regular file in the image`},
+		"inside /qory":   {"/qory/home", nil, "set the runtime's home to a directory outside /qory"},
+		"inside a mount": {"/work", nil, `show no mount at, around or inside "/work/.agent/hooks.json"`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rec := &recorder{t: t, gateway: "172.30.0.1", uid: 1000, user: `"1000"`, files: map[string]string{},
+				dirs: map[string]bool{"/home": true, "/home/agent": true, "/home/agent/.agent": true}, heads: c.heads}
+			e := homeEnclosure(t, rec)
+			l := homeLaunch("HOME=" + c.home)
+			if _, err := e.Wrap(context.Background(), l); err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Errorf("Wrap: %v; want %s", err, c.want)
+			}
+			if agentCreate(rec) != "" {
+				t.Errorf("commands %q; want no agent's container", rec.lines)
+			}
+		})
+	}
+}

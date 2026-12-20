@@ -62,6 +62,13 @@ type Launch struct {
 	// whose values reach the program's environment, such as the env object of Claude
 	// Code's --settings, sorted; the session reports a forge token's or a model key's.
 	LeftOut []string
+	// HomeFiles are the files below the runtime's home that a walled launch gets in
+	// place of the image's: the session has each written from the image's file and
+	// bound read-only inside. Empty without a wall.
+	HomeFiles []HomeFile
+	// Lines are for the person who runs the session: the session writes each on the
+	// session's standard error once it starts.
+	Lines []string
 }
 
 // Attach is what Prepare is given.
@@ -386,8 +393,9 @@ type Module struct {
 
 // Described is the runtime a descriptor describes. name names the document in messages
 // and says by its extension whether it is YAML or JSON; the document is checked against
-// the contract's schema. installers are the ones the descriptor may name; one it names
-// that is not among them is an error.
+// the contract's schema. installers are the ones the descriptor may name beside
+// [SettingsFileInstaller], which every descriptor may name; one it names that is
+// neither is an error.
 func Described(name string, document []byte, installers map[string]Installer) (Runtime, error) {
 	return DescribedWith(name, document, Module{Installers: installers})
 }
@@ -405,6 +413,13 @@ func DescribedWith(name string, document []byte, m Module) (Runtime, error) {
 	r := &described{d: d, check: m.Args, results: m.Results}
 	if h := d.Sources.Hooks; h != nil {
 		r.install = m.Installers[h.Install]
+		if h.Install == SettingsFileInstaller {
+			homeVar := ""
+			if d.Resume != nil {
+				homeVar = d.Resume.HomeVar
+			}
+			r.install = settingsFile(d.Runtime, h, homeVar)
+		}
 		if r.install == nil {
 			return nil, fmt.Errorf("%s: hook installer %q is not one Forager implements", accesskey.ShownValue(name, false), h.Install)
 		}

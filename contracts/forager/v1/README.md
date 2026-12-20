@@ -6966,7 +6966,23 @@ descriptor selects an installer and never contains one, so a program that takes 
 another way needs an installer in Forager before a descriptor can select it.
 `claude-settings` adds a group per event under `hooks` in the JSON settings the launch
 passes with its first `--settings`, leaving the groups already there; a launch that
-passes `--settings` more than once is handled as §Sequence step 6 says. The forwarder
+passes `--settings` more than once is handled as §Sequence step 6 says.
+`settings-file` needs no installer of a runtime's own: it adds a hook per event to the
+runtime's JSON hook file below its home, as four more members of `hooks` say. `file`
+is `{home: <path>}`, `~/` or `${<resume.home_var>}/` and a path with no `.` or `..`
+name, such as `~/.agent/hooks.json`. `format` is `json`. `at` is the dotted path of one
+event's list of hooks, with `{event}` as one name, such as `hooks.{event}`; an object on
+the way that is missing or no object becomes `{}`, and a list that is missing or no
+list becomes `[]`. `entry` is the hook added to each listed event's list, an object in
+which the string `{command}` becomes the forwarder's command line and the string
+`{timeout}` the number 5; it must hold `{command}`. Behind a wall the session reads the
+image's file at that place, keeps every member of it, adds the entries, writes the
+result in the session's directory, and the wall binds it read-only at the place
+(docs/wall.md, A runtime's hook file below its home). An image's file that is no JSON
+object fails the launch. Without a wall the session changes no file and writes one
+line on its standard error: "Run <runtime> behind a wall to record its hook events:
+without a wall, Forager leaves <file> as it is." Only `settings-file` takes `file`,
+`format`, `at` and `entry`, and it needs all four. The forwarder
 writes the JSON it reads on its standard input to the local socket, as one record. A
 forwarder exits 0 and prints nothing, which every hook interface reads as no decision,
 so an installed hook observes and never changes what the runtime does.
@@ -7978,11 +7994,12 @@ up in its parent, so two binds of one root are allowed:
   through another bind, and its path on the machine is, contains and lies inside no
   other place's: `mount_mode_conflict` for the other mode, otherwise
   `mount_target_conflict`. So the agent cannot change a read-only file through a
-  writable directory of the machine. A walled Codex run's hooks file is such a mount,
-  read-only at `/etc/codex/hooks.json`, which Codex 0.167.2 reads as managed hooks
-  because of that path; the file has the owner it has on the machine, and in an image
-  with no `/etc/codex` the agent cannot change, rename or replace the file, add a file
-  beside it, or rename `/etc/codex` (docs/wall.md, Codex's hooks file).
+  writable directory of the machine. A walled Codex run's system settings folder is
+  such a mount, read-only at `/etc/codex` and holding `hooks.json` alone, which Codex
+  0.170.0 reads as managed hooks because of that path; the folder and its file have
+  the owner and mode they have on the machine, and the agent cannot change, rename or
+  replace the file, add a file beside it, or rename `/etc/codex` (docs/wall.md, Codex's
+  hooks file).
   Inside, places are nested by their places inside, when one of them has a target: a
   read-only place may lie one name inside a writable one, such as a read-only
   `/var/lib/agent-home/hooks.json` in a writable `/var/lib/agent-home`, or deeper when

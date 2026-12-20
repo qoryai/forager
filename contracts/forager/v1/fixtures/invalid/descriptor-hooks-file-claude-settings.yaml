@@ -1,0 +1,10 @@
+# Only settings-file takes a hook file: claude-settings adds to the --settings file.
+version: 1
+runtime: agent
+sources:
+  hooks:
+    install: claude-settings
+    events: [Stop]
+    file: {home: ~/.claude/settings.json}
+rules:
+  - {source: hooks, match: {hook_event_name: Stop}, type: dev.qory.runtime.ended, data: {reason: reason}}

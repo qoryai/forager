@@ -814,6 +814,7 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 	if prepared, err = rt.Prepare(attach); err != nil {
 		return fail(fmt.Errorf("runtime %s: %w", accesskey.ShownName(rt.Name(), false), accesskey.ShownError(err)))
 	}
+	homeFiles, preparedLines := prepared.HomeFiles, prepared.Lines
 	// A runtime that reads its settings as TOML gets its descriptor's config.fixed and,
 	// for an endpoint that is a setting, the default model provider credential's
 	// endpoint, before the launch's arguments. A later argument that sets one of them
@@ -996,6 +997,9 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 	}
 	started, start = true, time.Now()
 	if line := resumed.line(); line != "" {
+		r.writeLog("stderr", n, 0, []byte(neutral(line)+"\n"))
+	}
+	for _, line := range preparedLines {
 		r.writeLog("stderr", n, 0, []byte(neutral(line)+"\n"))
 	}
 	// A resume.prefix inside a read-only mount gets no transcript: one line, as for a
@@ -1275,7 +1279,13 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 		Command: command, Args: args, Dir: spec.Dir,
 		Env: environment(spec.Env, vars.Env, vars.Fixed, prepared.Env, fwd.Env(), []string{EnvSocket + "=" + sock.Path()}, ownEnv, r.caVars, placeholders(placeholderNames, key)),
 	}
+	var boundHome []wall.HomeFile
 	if enclosure != nil {
+		// The runtime's files below its home are written from the image's, now that
+		// the image is there.
+		if boundHome, err = writeHomeFiles(runCtx, enclosure, wrapEnv, spec.Docker, homeFiles); err != nil {
+			return fail(accesskey.ShownError(err))
+		}
 		// The places again, just before the enclosure binds them, and the wall's binds,
 		// which exist by now, against the walled runs still going; the run's entry then
 		// lists them all. No walled agent of this user's can change a directory a name
@@ -1314,6 +1324,7 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 			Proxy: fwd.Addr(), Socket: sock.Path(), Mounts: shown.Mounts, Limits: spec.Limits,
 			ProxyToken: r.relayToken, ProxyPassword: walledPassword, ProxyPeer: r.relayPeer,
 			Transcript: transcriptAt.wallTranscript(),
+			HomeFiles:  boundHome,
 			Runtime:    runtimeFolder(spec, rt),
 			Unset:      unset,
 			Setup:      spec.SetupName,

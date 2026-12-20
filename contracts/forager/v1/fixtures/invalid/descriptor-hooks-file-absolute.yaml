@@ -1,0 +1,13 @@
+# The hook file lies below the runtime's home, not at an absolute path.
+version: 1
+runtime: agent
+sources:
+  hooks:
+    install: settings-file
+    events: [Stop]
+    file: {home: /etc/agent/hooks.json}
+    format: json
+    at: hooks.{event}
+    entry: {command: "{command}"}
+rules:
+  - {source: hooks, match: {hook_event_name: Stop}, type: dev.qory.runtime.ended, data: {reason: reason}}
