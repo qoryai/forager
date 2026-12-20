@@ -1641,6 +1641,20 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Changed
 
+- Behind a wall, a runtime's session id is 1 to 128 ASCII letters, digits, `-` or `_`,
+  starting with a letter or digit, in place of a UUID in lower case: the session reads,
+  restores and reads the usage of a transcript under such an id. An id with `/`, `.`,
+  `*`, NUL or a newline, or over 128 bytes, still gets none. The fix line is now `Use a
+  runtime whose session ids are 1 to 128 letters, digits, - or _, starting with a letter
+  or digit`. An id that equals, in all but case, another session id of the run or the id
+  of a file below `resume.prefix` gets none either, with the line `Use session ids that
+  differ by more than letter case. Id "<id>" matches transcript "<path>" in all but
+  case`: on a case-insensitive folder both map to one file. Without a wall, a
+  `resume.subagent_path` with `{session_id}` matches nothing for an id of another shape.
+  The descriptor member `resume.session_id_from`, default `session_id`, is the member of
+  a hook's input that contains the session id; it and `resume.path_from` are dotted
+  paths, so `sessionId` and `transcriptPath` pass. `runtimes.Resume` adds
+  `SessionIDFrom`, `PathIn` and `SessionIDIn`. Claude Code and Codex run as before.
 - The enum of `events/run.refused.schema.json` adds `wall_required`, `internal` and
   `credential_conflict`: the gateway writes the first two in its own
   `dev.qory.run.refused`, and a session still cannot post them on the link.

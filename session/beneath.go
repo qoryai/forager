@@ -11,6 +11,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/qoryai/forager/accesskey"
 	"github.com/qoryai/forager/server"
 )
 
@@ -18,10 +19,46 @@ import (
 // one, [server.MaxTranscript], 64 MiB: the largest one a continuation restores.
 const maxTranscript = server.MaxTranscript
 
-// walledSessionID is the shape of a runtime's session id behind a wall: a UUID in
-// lower case, as Claude Code writes its session ids. The session reads, and restores,
-// a walled runtime's transcript only under a session id of this shape.
-var walledSessionID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+// sessionIDShape is the shape of a session id the session puts in a path: 1 to
+// [maxSessionID] ASCII letters, digits, - or _, starting with a letter or digit, so
+// with no /, ., *, NUL or newline, and never read as an option.
+var sessionIDShape = regexp.MustCompile(fmt.Sprintf(`^[A-Za-z0-9][A-Za-z0-9_-]{0,%d}$`, maxSessionID-1))
+
+// safeSessionID reports whether id has [sessionIDShape]. The session reads, restores
+// and reads the usage of a walled runtime's transcript only under such an id, and
+// matches subagent transcripts without a wall only by such an id.
+func safeSessionID(id string) bool { return sessionIDShape.MatchString(id) }
+
+// caseClash returns the path, below the transcript directory root at the names under,
+// of a file whose path matches below, the part of resume.path under resume.prefix,
+// with id in all but case and not with id as it is, empty for none. On a
+// case-insensitive folder, such as macOS APFS by default, that file is the file of id.
+// {cwd_slug} is slug, or any slug with anySlug. The search lists each directory whose
+// name has {session_id} rather than opening id's name, and lists at most
+// [maxFindEntries] entries, more being [errTooManyEntries].
+func caseClash(root, under, below, id, slug string, anySlug bool) (string, error) {
+	found, err := findUpTo(root, under, foldedPattern(below, id, slug, anySlug), maxFindEntries, false, maxFindEntries)
+	if err != nil {
+		return "", err
+	}
+	exact := newPathPattern(below, id, slug, anySlug)
+	for _, rel := range found {
+		if !exact.matches(rel) {
+			return rel, nil
+		}
+	}
+	return "", nil
+}
+
+// caseClashFix is the fix of a session id that matches another in all but case.
+const caseClashFix = "Use session ids that differ by more than letter case"
+
+// shownClash is the path of a transcript whose session id matches another in all but
+// case, as a line quotes it: the agent chooses its names, so it is cut to its first 256
+// bytes, with any secret prefix in it replaced.
+func shownClash(p string) string {
+	return accesskey.ShownValue(p[:min(len(p), 256)], false)
+}
 
 // beneathRefused is a transcript that the session does not read or write: fix is the
 // change that lets it, and why the cause.

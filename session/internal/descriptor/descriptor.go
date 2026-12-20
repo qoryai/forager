@@ -33,6 +33,7 @@
 package descriptor
 
 import (
+	"cmp"
 	"encoding/json"
 	jsonv2 "encoding/json/v2"
 	"errors"
@@ -119,9 +120,13 @@ type Resume struct {
 	// HomeVar is the variable of the launch's environment that contains the runtime's
 	// home, such as CODEX_HOME; empty when Prefix and Path start with ~/ or /.
 	HomeVar string `yaml:"home_var" json:"home_var,omitempty"`
-	// PathFrom is the member of a hook's input that contains the transcript's path,
-	// such as transcript_path; empty when the session takes the path from Path alone.
+	// PathFrom is the dotted path of the member of a hook's input that contains the
+	// transcript's path, such as transcript_path; empty when the session takes the path
+	// from Path alone.
 	PathFrom string `yaml:"path_from" json:"path_from,omitempty"`
+	// SessionIDFrom is the dotted path of the member of a hook's input that contains
+	// the runtime's session id, such as sessionId; empty for session_id.
+	SessionIDFrom string `yaml:"session_id_from" json:"session_id_from,omitempty"`
 	// Path is the transcript's path while no hook input contains PathFrom: a template
 	// with {session_id} and {cwd_slug}, in which a * matches any characters other than
 	// / inside one path name. It starts with Prefix.
@@ -663,6 +668,26 @@ func (d *Descriptor) checkConfig() error {
 		}
 	}
 	return nil
+}
+
+// PathIn is the transcript's path in a hook's input, the string at PathFrom, and
+// true; false when PathFrom is empty or the input has no string there.
+func (r Resume) PathIn(input map[string]any) (string, bool) {
+	if r.PathFrom == "" {
+		return "", false
+	}
+	v, _ := lookup(input, r.PathFrom)
+	s, ok := v.(string)
+	return s, ok
+}
+
+// SessionIDIn is the runtime's session id in a hook's input, the string at
+// SessionIDFrom, or at session_id when SessionIDFrom is empty, and true; false when
+// the input has no string there.
+func (r Resume) SessionIDIn(input map[string]any) (string, bool) {
+	v, _ := lookup(input, cmp.Or(r.SessionIDFrom, "session_id"))
+	s, ok := v.(string)
+	return s, ok
 }
 
 // check checks what the schema cannot express of resume: path and subagent_path start

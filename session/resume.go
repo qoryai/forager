@@ -102,7 +102,7 @@ func (r *Run) resumeLaunch(ctx context.Context, runtime string, rs *sessionResum
 		return failed(checkPath, fmt.Sprintf("its path %s lies outside %s", want.Path, rs.Prefix))
 	}
 	// The session id goes into the runtime's arguments: one that starts with - would be
-	// read as an option. Behind a wall it must also be a UUID, below.
+	// read as an option. Behind a wall it must also have [sessionIDShape], below.
 	if strings.HasPrefix(want.SessionID, "-") {
 		return failed("Check resume.session_id in the run configuration", fmt.Sprintf("its session id %s starts with -, so the runtime would read it as an option", accesskey.ShownName(want.SessionID, false)))
 	}
@@ -123,8 +123,8 @@ func (r *Run) resumeLaunch(ctx context.Context, runtime string, rs *sessionResum
 			}
 			return failed("Use a runtime whose resume.prefix is a directory below the runtime's home, or an absolute one", "the session has no transcript directory behind the wall")
 		}
-		if !walledSessionID.MatchString(want.SessionID) {
-			return failed("Check resume.session_id in the run configuration", fmt.Sprintf("its session id %s is not a UUID in lower case", accesskey.ShownName(want.SessionID, false)))
+		if !safeSessionID(want.SessionID) {
+			return failed("Check resume.session_id in the run configuration", fmt.Sprintf("its session id %s is not 1 to %d letters, digits, - or _, starting with a letter or digit", accesskey.ShownName(want.SessionID, false), maxSessionID))
 		}
 	}
 	// base is the directory without a wall that rel lies below: the runtime's home, or /.
@@ -136,6 +136,23 @@ func (r *Run) resumeLaunch(ctx context.Context, runtime string, rs *sessionResum
 	}
 	if pattern := newPathPattern(strings.TrimPrefix(rs.Path, rs.Prefix), want.SessionID, "", true); !pattern.matches(below) {
 		return failed(checkPath, fmt.Sprintf("its path %s does not match %s%s, with {cwd_slug} a slug", r.answer.Resume.Path, rs.prefix, pattern.shown))
+	}
+	// On a case-insensitive transcript directory, the restored file would replace a
+	// file whose session id differs only in case ([caseClash]).
+	if walled {
+		other := r.claimID(want.SessionID, want.Path)
+		if other == "" {
+			rel, err := caseClash(root.dir, root.under, strings.TrimPrefix(rs.Path, rs.Prefix), want.SessionID, "", true)
+			if err != nil {
+				return failed("Check the session's transcript directory "+pathShown(root.dir), fmt.Sprintf("the search below %s for transcripts of the session id %s in all but case failed: %s", rs.Prefix, accesskey.ShownName(want.SessionID, false), accesskey.ShownError(err).Error()))
+			}
+			if rel != "" {
+				other = rs.Prefix + rel
+			}
+		}
+		if other != "" {
+			return failed(caseClashFix, fmt.Sprintf("its session id %s matches transcript %q in all but case", accesskey.ShownName(want.SessionID, false), shownClash(other)))
+		}
 	}
 	if err := check(at, args); err != nil {
 		return launch, resumeOutcome{}, nil, err

@@ -90,8 +90,8 @@ func (t *transcript) measure(root, under, id, rel string, limit int) (map[string
 // of each file below resume.prefix that resume.subagent_path matches, by its path below
 // the prefix. With
 // {session_id} in subagent_path, id is its value, and {cwd_slug} matches any slug, as
-// a resumed session's transcript may lie under the paused run's; with no id yet, it
-// matches nothing. Without {session_id}, subagent_path may match other sessions'
+// a resumed session's transcript may lie under the paused run's; with no id yet, or
+// one not of [sessionIDShape], it matches nothing. Without {session_id}, subagent_path may match other sessions'
 // files: a file that [transcript.subagentBaseline] found before the launch is left
 // out. It searches as [transcript.find] does without a wall.
 func (t *transcript) files(id, rel string, limit int) (map[string]int64, error) {
@@ -118,7 +118,7 @@ func (t *transcript) files(id, rel string, limit int) (map[string]int64, error) 
 		return sizes, nil
 	}
 	bySession := strings.Contains(tmpl, "{session_id}")
-	if bySession && id == "" {
+	if bySession && !safeSessionID(id) {
 		return sizes, nil
 	}
 	states, err := t.searchBelow(newPathPattern(strings.TrimPrefix(tmpl, t.resume.Prefix), id, t.slug, bySession), limit)

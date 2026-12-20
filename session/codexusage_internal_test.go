@@ -248,7 +248,7 @@ func TestCodexUsageCases(t *testing.T) {
 				t.Errorf("no thread: usage %v, lines %q", got, s.lines)
 			}
 			if walled {
-				if got := tr.codexUsage("Not-A-UUID"); got != nil || len(s.lines) != 0 {
+				if got := tr.codexUsage("not.a-thread"); got != nil || len(s.lines) != 0 {
 					t.Errorf("an id of another shape: usage %v, lines %q", got, s.lines)
 				}
 			}

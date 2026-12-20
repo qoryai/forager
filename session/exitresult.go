@@ -69,12 +69,12 @@ func (t *transcript) baseline(rs runtimes.Results) {
 // usage is the module's usage of the launch whose session id is id, after the launch's
 // end and [transcript.finish], nil when it is unknown. It writes the line of a baseline
 // that failed in place of the usage, and the module's line. A session id that is
-// empty, longer than [maxSessionID] bytes, or no UUID in lower case behind a wall gets
-// no usage and no line.
+// empty, longer than [maxSessionID] bytes, or not of [sessionIDShape] behind a wall
+// gets no usage and no line.
 func (t *transcript) usage(rs runtimes.Results, id string) map[string]any {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if id == "" || len(id) > maxSessionID || (t.root != "" && !walledSessionID.MatchString(id)) || (t.root == "" && t.home == "") {
+	if id == "" || len(id) > maxSessionID || (t.root != "" && !safeSessionID(id)) || (t.root == "" && t.home == "") {
 		return nil
 	}
 	if t.baseFailed != "" {

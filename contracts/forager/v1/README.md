@@ -3080,16 +3080,27 @@ prefix, whose missing parents the engine makes owned by root. The session reads 
 in the directory, the part of `resume.path` below `resume.prefix`, such as
 `<slug>/<session id>.jsonl` for Claude Code, with `<slug>` from the working directory
 inside, or the one file a pattern matches, and ignores `resume.path_from`. It takes the session id from the first hook input
-or `dev.qory.runtime.started` with `session_id`, and reads only under an id that is a
-UUID in lower case, such as `5d0c6a51-3b2e-4f7a-9c1d-8e6f4a2b0c37`. It opens the file
+with the member `resume.session_id_from`, `session_id` by default, or
+`dev.qory.runtime.started` with `session_id`, and reads only under an id of 1 to 128
+ASCII letters, digits, `-` or `_` that starts with a letter or digit,
+`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`, such as `5d0c6a51-3b2e-4f7a-9c1d-8e6f4a2b0c37` or
+`Thread_7Kx`: no `/`, `.`, `*`, NUL or newline. It opens the file
 with no symbolic link among its names and without waiting for a writer, and reads it
 only when it is a regular file with one link and at most 67108864 bytes (64 MiB). A
 session id of another shape, or any other file, sends nothing of it and writes one
-line: `Use a runtime whose session ids are UUIDs in lower case. A continuation of this
-run starts the runtime without a resume: the runtime's session id "<id>" is not a UUID
-in lower case, so the session reads no transcript`, with at most the id's first 64 bytes,
-quoted, or `<fix>. A continuation of this run starts the runtime without a resume: the
-session reads no transcript at <path>: <cause>`. A file that does not exist yet is read
+line: `Use a runtime whose session ids are 1 to 128 letters, digits, - or _, starting
+with a letter or digit. A continuation of this run starts the runtime without a resume:
+the runtime's session id "<id>" has another shape, so the session reads no transcript`,
+with at most the id's first 64 bytes, quoted, or `<fix>. A continuation of this run
+starts the runtime without a resume: the session reads no transcript at <path>:
+<cause>`. On a case-insensitive folder, such as macOS APFS by default, two ids that
+differ only in letter case map to one file. So the session also reads nothing under an id
+that equals, in all but case, another session id that a walled session of the run took,
+or the id of a file below `resume.prefix` that `resume.path` matches, and writes one
+line: `Use session ids that differ by more than letter case. Id "<id>" matches transcript
+"<path>" in all but case`, with at most the path's first 256 bytes. It checks on every
+host, by listing the directories whose name has `{session_id}`, at most 10000 entries;
+a search that lists more, or fails, reads nothing too, with one line. A file that does not exist yet is read
 once it exists; one that still does not exist when the runtime exits writes `Check that
 the runtime writes its transcript at <path>. A continuation of this run starts the
 runtime without a resume: the file does not exist, so the session sent no transcript`.
@@ -6599,7 +6610,10 @@ keeps `startup`. A hook input whose `resume.path_from` is the path of a file oth
 `<session id>.jsonl`, under any slug, writes one line, `Check that the runtime resumes
 from <path>. The session reads the restored transcript there, and <path_from> of the
 hook input is "<path>"`, and the session goes on reading the restored file. A
-`resume.session_id` that is not a UUID in lower case, or a `resume.path` other than
+`resume.session_id` that is not 1 to 128 letters, digits, `-` or `_` starting with a
+letter or digit, or that equals in all but case another session id of the run or the
+id of a file below `resume.prefix`, with the fix `Use session ids that differ by more
+than letter case`, or a `resume.path` other than
 `resume.prefix`, a slug, `/`, `resume.session_id` and `.jsonl`, is a failed resume, and
 so is a walled session whose transcript directory the wall does not bind, or whose
 absolute `resume.prefix` lies inside a read-only mount (§The events, A session's
@@ -6637,8 +6651,8 @@ start. `state` is one of three:
 
 In a run with `resume`, a session after the one that tried writes no
 `dev.qory.session.resume`. For example, `{"session": 1, "state": "not_restored", "fix":
-"Check resume.session_id in the run configuration", "cause": "its session id S-1 is not
-a UUID in lower case"}`.
+"Check resume.session_id in the run configuration", "cause": "its session id s.1 is not
+1 to 128 letters, digits, - or _, starting with a letter or digit"}`.
 
 `resume.runs`, optional, lists the paused runs this run continues, oldest first, through
 each run's continuation: a run that ended `paused` queued a continuation, which may end
@@ -7298,7 +7312,9 @@ its result line, if it prints one.
 **Resume**, optional: where the runtime writes the transcript of its session, and how
 the session starts the runtime again from it. `path_from`, optional, is the member of a
 hook's input that contains the transcript's path, `transcript_path` for Claude Code;
-absent, the session takes the path from `path` alone. `path` is the path while no hook
+absent, the session takes the path from `path` alone. `session_id_from`, optional, is
+the member of a hook's input that contains the runtime's session id, `session_id` when
+absent. Each is a dotted path, such as `transcriptPath` or `sessionId`. `path` is the path while no hook
 input contains it, a template with `{session_id}` and `{cwd_slug}`:
 `~/.claude/projects/{cwd_slug}/{session_id}.jsonl`. A `*` in `path` matches any
 characters other than `/` inside one path name, for a runtime that puts a date in the
@@ -7316,7 +7332,8 @@ start with exactly `${<home_var>}/`; without it, they start with `~/` or `/`.
 for the rollouts of its child agents, `${CODEX_HOME}/sessions/*/*/*/rollout-*.jsonl`.
 A session with `SessionSpec.Inactivity` and no wall counts the growth of each file it
 matches as progress, beside the main transcript. With `{session_id}`, `{cwd_slug}`
-matches any slug, as after a resume. Without `{session_id}`, other sessions' files may
+matches any slug, as after a resume, and a session id that is not 1 to 128 letters,
+digits, `-` or `_` starting with a letter or digit matches no file. Without `{session_id}`, other sessions' files may
 match too: a file created before the runtime's start does not count, and one that
 another session creates after the start counts too. Behind a wall, every file of the
 session's transcript directory counts, at most 8 directories down, with or without
