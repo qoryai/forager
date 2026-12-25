@@ -91,3 +91,55 @@ func TestTheRunMasksItsSessionSecrets(t *testing.T) {
 		t.Errorf("the Report lines %q, want %q", lines, want)
 	}
 }
+
+// TestASessionSecretIsMaskedWithoutTheLineBreaksAtItsEnd pins addSessionSecrets for a value
+// that ends in line breaks: the masker replaces it, and HasSecret finds it, with them and
+// without them. The spaces around it stay part of it, a single line of a longer secret is
+// not masked, and neither is what is left when that has under 8 characters.
+func TestASessionSecretIsMaskedWithoutTheLineBreaksAtItsEnd(t *testing.T) {
+	for _, c := range []struct {
+		value, text, want string
+		secret            bool
+	}{
+		{"fake-value\n", "a fake-value b", "a *** b", true},
+		{"fake-value\r\n", "a fake-value b", "a *** b", true},
+		{"fake-value\r", "a fake-value b", "a *** b", true},
+		{"fake-value\n\r\n\n", "a fake-value b", "a *** b", true},
+		{"fake/value\n", "a fake%2Fvalue b", "a *** b", true},
+		{"fake-value\n", "a fake-value\nb", "a ***b", true},
+		{"fake-value\r\n", "a fake-value\r\nb", "a ***b", true},
+		{"1234567\n", "a 1234567 b", "a 1234567 b", false},
+		{"1234567\n", "a 1234567\nb", "a ***b", true},
+		{"12345678\n", "a 12345678 b", "a *** b", true},
+		{"fake-line-one\nfake-line-two\n", "a fake-line-one\nfake-line-two b", "a *** b", true},
+		{"fake-line-one\nfake-line-two\n", "a fake-line-one b fake-line-two c", "a fake-line-one b fake-line-two c", false},
+		{" fake-value \n", "a fake-value b", "a***b", true},
+		{"\nfake-value\n", "a fake-value b", "a fake-value b", false},
+	} {
+		r := &Run{masker: mask.New(), passwords: &mask.Masker{}}
+		r.addSessionSecrets(map[string]string{"SIGNING_KEY": c.value})
+		if got := r.masker.Replace(c.text); got != c.want {
+			t.Errorf("with the secret %q, Replace(%q) = %q, want %q", c.value, c.text, got, c.want)
+		}
+		if got := r.masker.HasSecret(c.text); got != c.secret {
+			t.Errorf("with the secret %q, HasSecret(%q) = %v, want %v", c.value, c.text, got, c.secret)
+		}
+	}
+}
+
+// TestASessionSecretWithALineBreakPastTheCapIsOneReportLine pins a masker with room for no
+// value, and for one of a secret's two: one Report line with the secret's name, not its value.
+func TestASessionSecretWithALineBreakPastTheCapIsOneReportLine(t *testing.T) {
+	for _, room := range []int{0, 1} {
+		var lines []string
+		r := &Run{masker: mask.New(), passwords: &mask.Masker{}, open: OpenSpec{Report: func(l string) { lines = append(lines, l) }}}
+		for i := range mask.MaxSecrets - room {
+			r.masker.AddSecret(fmt.Appendf(nil, "fake-filler-%04d", i))
+		}
+		r.addSessionSecrets(map[string]string{"SIGNING_KEY": "fake-value\n"})
+		want := []string{"the session secret SIGNING_KEY is not masked: the run's masker has 1024 values already"}
+		if !slices.Equal(lines, want) {
+			t.Errorf("with room for %d, the Report lines %q, want %q", room, lines, want)
+		}
+	}
+}

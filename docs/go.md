@@ -1930,6 +1930,9 @@ from `QORY_RUN_SYSTEM`'s and `QORY_RUN_REPOSITORIES`', the values of the run's s
 secrets of 8 characters or more, whatever their names, and the forwarders' passwords, and
 `Close` overwrites its copies.
 
+A session secret that ends in line breaks is masked without them too, when 8 characters or
+more are left. A single line of a longer secret is not.
+
 To check whether a text contains a secret, such as a line you are about to push, call
 `HasSecret` on the masker: it is true for a text with a secret, in any form the masker
 looks for. It does not look for the key shapes. A variable's value counts as a secret when
