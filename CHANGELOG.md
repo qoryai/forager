@@ -3930,6 +3930,9 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Fixed
 
+- A session secret saved with a line break at its end is masked, and found by
+  `mask.Masker.HasSecret`, also in a text that has it without that line break, when 8
+  characters or more are left. Before, only the value with the line break was.
 - One runtime event no longer ends the run `batch_refused`. The session cuts every
   string of a runtime event's data at 64 KiB, as it already cut `text` and `content`: a
   denial's `message` or a string in a tool's `response`, for example. `result` of

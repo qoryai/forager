@@ -247,3 +247,32 @@ func TestTheRunsMaskerTellsVariablesFromSecrets(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// TestASessionSecretWithALineBreakIsMaskedInALogLine pins a run whose session secrets end in
+// \n and \r\n: a host step's line that has each without its break has *** in its place, in
+// output.log and in what the gateway received.
+func TestASessionSecretWithALineBreakIsMaskedInALogLine(t *testing.T) {
+	const key, password = "fake-signing-key", "fake-db-password"
+	sp, g := specGateway(t)
+	g.OnRun(func(req server.LinkRunRequest) linktest.Reply {
+		a := linktest.RunAnswer(req)
+		a["session_secrets"] = map[string]any{"SIGNING_KEY": map[string]any{"value": key + "\n"}, "DB_PASSWORD": map[string]any{"value": password + "\r\n"}}
+		return linktest.Reply{Status: 200, Body: a}
+	})
+	ctx := context.Background()
+	r, err := session.Open(ctx, opened(sp))
+	if err != nil {
+		t.Fatal(err)
+	}
+	hostStep(t, r, event.StepFetch, "fetch", "key "+key+" password "+password+" end\n")
+	if _, err := r.Close(ctx, session.Outcome{State: event.StateFailed, ExitCode: -1}); err != nil {
+		t.Fatal(err)
+	}
+	want := "key *** password *** end\n"
+	if got, _ := os.ReadFile(filepath.Join(r.Dir(), sink.OutputFile)); string(got) != want {
+		t.Errorf("output.log %q, want %q", got, want)
+	}
+	if sent := noneSent(t, g, key, password); sent != want {
+		t.Errorf("the gateway's run.log chunks %q, want %q", sent, want)
+	}
+}
