@@ -166,10 +166,11 @@ type OpenSpec struct {
 	// as they are, percent-encoded and JSON-escaped, from the open to the close, before
 	// the first event is written, in the host steps and in every session. Make it with
 	// mask.New, add the secret values you know and the run does not with
-	// mask.Masker.AddSecret, such as the values of qory's --env and wall.env, a run
-	// code, a run key and the query values of a harness URL, and wrap your writers
-	// with mask.NewWriter on the same masker, so your output and the run's are masked
-	// with one set of values. The run adds to it the server's variable values of 8
+	// mask.Masker.AddSecret, such as a run code, a run key and the query values of a
+	// harness URL, and the variables you know, such as those of qory's --env and
+	// wall.env, with mask.Masker.AddVariable, and wrap your writers with mask.NewWriter
+	// on the same masker, so your output and the run's are masked with one set of values.
+	// The run adds to it with AddVariable the server's variable values of 8
 	// characters or more, apart from QORY_RUN_SYSTEM's and QORY_RUN_REPOSITORIES', which
 	// are not secrets, the run answer's at the open and each reload's from that reload
 	// on, the run answer's session secrets of 8 characters or more, whatever their

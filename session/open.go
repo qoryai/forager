@@ -356,7 +356,8 @@ func (r *Run) clearMaskers() {
 const minServerMask = 8
 
 // addServerValues adds to the run's masker each of values, the server's variables by
-// name, of minServerMask characters or more. It leaves out QORY_RUN_SYSTEM and
+// name, of minServerMask characters or more, as variables: mask.Masker.HasSecret looks
+// for a value only when its name tells of a key. It leaves out QORY_RUN_SYSTEM and
 // QORY_RUN_REPOSITORIES by name: they are not secrets, and a step's name contains them,
 // such as fetch github.com/example-org/app. Another variable with the same value still
 // adds it. A value the masker refuses, past its mask.MaxSecrets different values, is not
@@ -372,7 +373,7 @@ func (r *Run) addServerValues(values map[string]string) {
 			continue
 		}
 		b := []byte(v)
-		if err := r.masker.AddSecret(b); err != nil {
+		if err := r.masker.AddVariable(name, b); err != nil {
 			r.open.Report(fmt.Sprintf("the server's variable %s is not masked: the run's masker has %d values already", accesskey.ShownName(name, false), mask.MaxSecrets))
 		}
 		clear(b)
