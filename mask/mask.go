@@ -19,19 +19,21 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"unicode"
 )
 
 // ProxyPassword is what replaces the password of a forwarder's proxy URL.
 const ProxyPassword = "qory-proxy-password"
 
-// Secret is what replaces a value [Masker.AddSecret] adds, in every form of the value.
+// Secret is what replaces a value [Masker.AddSecret] or [Masker.AddVariable] adds, in
+// every form of the value.
 const Secret = "***"
 
-// The bounds of [Masker.AddSecret].
+// The bounds of [Masker.AddSecret] and [Masker.AddVariable].
 const (
-	// MaxSecrets is how many different values AddSecret adds to one masker.
+	// MaxSecrets is how many different values the two add to one masker.
 	MaxSecrets = 1024
-	// MaxSecretSize is how many bytes one value of AddSecret may have: the largest
+	// MaxSecretSize is how many bytes one value of theirs may have: the largest
 	// sealed value, sealed.MaxValueBytes.
 	MaxSecretSize = 16384
 )
@@ -53,7 +55,8 @@ type Masker struct {
 	// cleared counts the calls of Clear, so a Writer drops the bytes it kept back
 	// before one.
 	cleared uint64
-	// secrets counts the different values AddSecret added since the last Clear.
+	// secrets counts the different values AddSecret and AddVariable added since the last
+	// Clear.
 	secrets int
 	// shapes are the shapes the masker replaces, from New or NewWith, and shapeLongest the
 	// longest find one of them can have; Clear leaves them.
@@ -87,8 +90,12 @@ func NewWith(shapes []Shape) *Masker {
 // it, plus one: the longest find of a value or of a shape.
 func (m *Masker) window() int { return max(m.longest, m.shapeLongest) }
 
-// pair is one form of the value and the placeholder in the same form.
-type pair struct{ find, put []byte }
+// pair is one form of the value and the placeholder in the same form. plain is true when
+// only AddVariable added the find, for variables whose names do not tell of a key.
+type pair struct {
+	find, put []byte
+	plain     bool
+}
 
 // Proxy is the masker of the passwords of proxy URLs with the user name user, each
 // replaced with ProxyPassword in the forms [Masker.AddProxy] adds: each password as it
@@ -127,7 +134,7 @@ func (m *Masker) AddProxy(user, password string) {
 	// escaped. addPair keeps one find of the forms that are the same.
 	userinfo := strings.TrimPrefix(url.UserPassword(user, password).String(), url.User(user).String()+":")
 	for _, escaped := range []string{userinfo, url.QueryEscape(password), url.PathEscape(password), string(percent([]byte(password)))} {
-		m.addPair([]byte(escaped), []byte(ProxyPassword))
+		m.addPair([]byte(escaped), []byte(ProxyPassword), false)
 	}
 	pair := []byte(user + ":" + password)
 	// A padded form comes first: at the same place the longest find wins, so a copy
@@ -188,7 +195,19 @@ func (m *Masker) Add(find, put []byte) {
 // masker does not have yet once it has MaxSecrets different values; a value it has
 // already does not count again. The error contains no value. value stays the caller's
 // to clear; AddSecret keeps copies.
-func (m *Masker) AddSecret(value []byte) error {
+func (m *Masker) AddSecret(value []byte) error { return m.addValue(value, false) }
+
+// AddVariable adds the value of the variable name as [Masker.AddSecret] adds a value,
+// with the same finds, bounds and errors. [Masker.HasSecret] looks for it only when the
+// name tells of a key, or when the value was added another way too, before or after. A
+// name tells of a key when a word of it is one such as KEY, TOKEN, SECRET or PASSWORD (the
+// list is in docs/go.md).
+func (m *Masker) AddVariable(name string, value []byte) error {
+	return m.addValue(value, !keyName(name))
+}
+
+// addValue is AddSecret, whose finds are plain when plain is true.
+func (m *Masker) addValue(value []byte, plain bool) error {
 	if len(value) == 0 {
 		return nil
 	}
@@ -204,12 +223,51 @@ func (m *Masker) AddSecret(value []byte) error {
 		m.secrets++
 	}
 	for _, form := range forms {
-		m.addPair(form(value), []byte(Secret))
+		m.addPair(form(value), []byte(Secret), plain)
 	}
 	if bytes.IndexByte(value, '\n') >= 0 {
-		m.addPair(bytes.ReplaceAll(value, []byte("\n"), []byte("\r\n")), []byte(Secret))
+		m.addPair(bytes.ReplaceAll(value, []byte("\n"), []byte("\r\n")), []byte(Secret), plain)
 	}
 	return nil
+}
+
+// keyWords are the words of a variable's name that tell of a key as a whole word, and
+// keyEnds the ones that also tell of it at the end of a word, such as PGPASSWORD.
+var (
+	keyWords = []string{"KEY", "KEYS", "APIKEY", "APIKEYS", "PASS", "PASSPHRASE"}
+	keyEnds  = []string{"TOKEN", "TOKENS", "SECRET", "SECRETS", "PASSWORD", "PASSWORDS", "PASSWD", "CREDENTIAL", "CREDENTIALS"}
+)
+
+// keyName reports whether a word of the variable name, in any case, tells that its value
+// is a key: one of keyWords, or a word that ends with one of keyEnds. A word ends at each
+// character that is not a letter.
+func keyName(name string) bool {
+	for _, word := range strings.FieldsFunc(strings.ToUpper(name), func(r rune) bool { return !unicode.IsLetter(r) }) {
+		if slices.Contains(keyWords, word) || slices.ContainsFunc(keyEnds, func(end string) bool { return strings.HasSuffix(word, end) }) {
+			return true
+		}
+	}
+	return false
+}
+
+// HasSecret reports whether text contains a value of the masker, in any form the masker
+// looks for, apart from the values that only [Masker.AddVariable] added, for variables
+// whose names have no word such as KEY, TOKEN, SECRET or PASSWORD (the list is in
+// docs/go.md). It does not look for the masker's shapes. A nil masker has no value.
+func (m *Masker) HasSecret(text string) bool {
+	if m == nil {
+		return false
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	b := []byte(text)
+	defer clear(b)
+	for _, p := range m.pairs {
+		if !p.plain && bytes.Contains(b, p.find) {
+			return true
+		}
+	}
+	return false
 }
 
 // has reports whether the masker has value as it is among its finds. Called with the
@@ -226,20 +284,21 @@ func (m *Masker) has(value []byte) bool {
 // addForm adds find and put in the form, unless the masker has that find already.
 // Called with the lock held.
 func (m *Masker) addForm(find, put []byte, form func([]byte) []byte) {
-	m.addPair(form(find), form(put))
+	m.addPair(form(find), form(put), false)
 }
 
 // addPair adds the find f, which it keeps, and its put, unless the masker has that find
-// already: then it clears f. The masker of headers in any case is made again on its
-// next use. Called with the lock held.
-func (m *Masker) addPair(f, put []byte) {
-	for _, p := range m.pairs {
+// already: then it clears f, and the find stays plain only if plain is true. The masker
+// of headers in any case is made again on its next use. Called with the lock held.
+func (m *Masker) addPair(f, put []byte, plain bool) {
+	for i, p := range m.pairs {
 		if bytes.Equal(p.find, f) {
+			m.pairs[i].plain = p.plain && plain
 			clear(f)
 			return
 		}
 	}
-	m.pairs = append(m.pairs, pair{find: f, put: put})
+	m.pairs = append(m.pairs, pair{find: f, put: put, plain: plain})
 	m.longest = max(m.longest, len(f))
 	if m.fold != nil {
 		m.fold.Clear()
@@ -248,7 +307,7 @@ func (m *Masker) addPair(f, put []byte) {
 }
 
 // Clone returns a new masker with copies of m's finds and puts, its shapes and its
-// count of AddSecret's values: a value added to the clone, and a Clear of it, leave m as
+// count of values: a value added to the clone, and a Clear of it, leave m as
 // it is, and a value added to m later is not in the clone. A nil m gives a masker with
 // no find and no shape.
 func (m *Masker) Clone() *Masker {
@@ -260,7 +319,7 @@ func (m *Masker) Clone() *Masker {
 	defer m.mu.RUnlock()
 	c.pairs = make([]pair, len(m.pairs))
 	for i, p := range m.pairs {
-		c.pairs[i] = pair{find: bytes.Clone(p.find), put: bytes.Clone(p.put)}
+		c.pairs[i] = pair{find: bytes.Clone(p.find), put: bytes.Clone(p.put), plain: p.plain}
 	}
 	c.longest, c.secrets = m.longest, m.secrets
 	c.shapes, c.shapeLongest = slices.Clone(m.shapes), m.shapeLongest

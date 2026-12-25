@@ -608,3 +608,149 @@ func TestAValueWithALineBreakIsMaskedAsATerminalWritesIt(t *testing.T) {
 		}
 	}
 }
+
+// TestAddVariableMarksAKeyByTheVariablesName pins the names that tell of a key: HasSecret
+// finds the value of a variable with a telling word, in any case, and no other's; the
+// masker replaces both.
+func TestAddVariableMarksAKeyByTheVariablesName(t *testing.T) {
+	const value = "fake-variable-value"
+	for want, names := range map[bool][]string{
+		true: {
+			"KEY", "SHOP_API_KEY", "shop_api_key", "KEYS", "AWS_ACCESS_KEY_ID", "NEXT_PUBLIC_MAPS_KEY", "KEY2", "SORT-KEY", "MAPS_APIKEY", "APIKEYS",
+			"TOKEN", "AUTHTOKEN", "OAUTH2TOKEN", "OAUTH_TOKEN_URL", "BOT_TOKENS",
+			"CLIENT_SECRET", "clientSecret", "APP_SECRETS",
+			"DB_PASSWORD", "PGPASSWORD", "PASSWORDS", "ROOT_PASSWD", "SMTP_PASS", "GPG_PASSPHRASE",
+			"AWS_CREDENTIAL", "GOOGLECREDENTIALS",
+		},
+		false: {
+			"", "NEXT_PUBLIC_SITE_URL", "DATABASE_URL", "KEYBOARD_LAYOUT", "MONKEY", "STRIPEKEY", "stripeKey", "TOKENIZER_URL", "SECRETARY",
+			"PASSWORDLESS", "COMPASS", "BYPASS", "PASSENGER", "MYSQL_PWD", "BASIC_AUTH", "SENTRY_DSN", "KE_Y",
+		},
+	} {
+		for _, name := range names {
+			m := &mask.Masker{}
+			if err := m.AddVariable(name, []byte(value)); err != nil {
+				t.Fatal(err)
+			}
+			if got := m.HasSecret("a " + value + " b"); got != want {
+				t.Errorf("HasSecret with the value of %q: %v, want %v", name, got, want)
+			}
+			if got := m.Replace("a " + value + " b"); got != "a *** b" {
+				t.Errorf("Replace with the value of %q: %q", name, got)
+			}
+		}
+	}
+}
+
+// TestAddVariableMasksAsAddSecretDoes pins that the two mask alike: the same finds in the
+// same order, so the same Replace and the same Writer, and the same errors at the bounds.
+func TestAddVariableMasksAsAddSecretDoes(t *testing.T) {
+	values := []string{"https://shop.example.com/a?b=<1>", "fake-line-one\nfake-line-two", "shop.example.com", "", strings.Repeat("v", mask.MaxSecretSize+1)}
+	for i := range mask.MaxSecrets {
+		values = append(values, fmt.Sprintf("fake-value-%04d", i))
+	}
+	secrets, variables := mask.New(), mask.New()
+	for _, v := range values {
+		want, got := secrets.AddSecret([]byte(v)), variables.AddVariable("SITE_URL", []byte(v))
+		if fmt.Sprint(got) != fmt.Sprint(want) {
+			t.Fatalf("AddVariable: %v, AddSecret: %v", got, want)
+		}
+	}
+	if !slices.EqualFunc(variables.Finds(), secrets.Finds(), bytes.Equal) {
+		t.Fatal("the finds differ")
+	}
+	in := `a https://shop.example.com/a?b=<1> b https%3A%2F%2Fshop.example.com%2Fa%3Fb%3D%3C1%3E c "https:\/\/shop.example.com\/a?b=<1>" ` +
+		"fake-line-one\r\nfake-line-two shop.example.com fake-value-0000 fake-value-1023 sk-ant-example0example0example0"
+	want := secrets.Replace(in)
+	if got := variables.Replace(in); got != want || !strings.HasPrefix(got, `a *** b *** c "***" *** *** *** fake-value-1023 `) {
+		t.Errorf("Replace:\n%s\nwant:\n%s", got, want)
+	}
+	var out bytes.Buffer
+	w := mask.NewWriter(&out, variables)
+	for i := range len(in) {
+		w.Write([]byte{in[i]})
+	}
+	w.Flush()
+	if out.String() != want {
+		t.Errorf("writes of 1 byte:\n%s\nwant:\n%s", out.String(), want)
+	}
+}
+
+// TestHasSecretFindsASecretInEveryForm pins HasSecret: a value of AddSecret and a password
+// of AddProxy in each form, also where a plain variable's value contains the secret or is
+// a part or a form of it. A text with a plain value alone, one with a key's shape alone, a
+// nil masker and a cleared one have none.
+func TestHasSecretFindsASecretInEveryForm(t *testing.T) {
+	const site = "https://shop.example.com"
+	m := mask.New()
+	for name, v := range map[string]string{"SITE_URL": site, "LONGER": "x fake/secret\n<1> y", "PART": "fake/secr", "FORM": "fake%2Fsecret%0A%3C1%3E"} {
+		if err := m.AddVariable(name, []byte(v)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m.AddSecret([]byte("fake/secret\n<1>"))
+	m.AddProxy("qory", fakePassword)
+	for text, want := range map[string]bool{
+		"a fake/secret\n<1> b":               true,
+		"a fake/secret\r\n<1> b":             true,
+		"a fake%2Fsecret%0A%3C1%3E":          true,
+		`a fake/secret\n<1> b`:               true,
+		`a fake/secret\n\u003c1\u003e`:       true,
+		`a fake\/secret\n<1>`:                true,
+		"x fake/secret\n<1> y":               true,
+		site + "fake/secret\n<1>":            true,
+		"http://qory:" + fakePassword + "@x": true,
+		base64.StdEncoding.EncodeToString([]byte("qory:" + fakePassword)): true,
+		"a " + site + " b":                false,
+		"a fake/secr b":                   false,
+		"sk-ant-example0example0example0": false,
+		"":                                false,
+	} {
+		if got := m.HasSecret(text); got != want {
+			t.Errorf("HasSecret(%q) = %v, want %v", text, got, want)
+		}
+	}
+	m.Clear()
+	if m.HasSecret(fakePassword) || (*mask.Masker)(nil).HasSecret(fakePassword) {
+		t.Error("a cleared or a nil masker has a secret")
+	}
+}
+
+// TestAValueAddedBothWaysIsASecret pins a value added as a plain variable and another way,
+// in either order, before and after a Clone: HasSecret finds it. The clone keeps the marks,
+// and a secret added to one leaves the other's mark.
+func TestAValueAddedBothWaysIsASecret(t *testing.T) {
+	const value = "fake/value/both-ways"
+	plain := func(m *mask.Masker) { m.AddVariable("SITE_URL", []byte(value)) }
+	for name, other := range map[string]func(m *mask.Masker){
+		"AddSecret":              func(m *mask.Masker) { m.AddSecret([]byte(value)) },
+		"a telling variable":     func(m *mask.Masker) { m.AddVariable("SHOP_API_KEY", []byte(value)) },
+		"Add":                    func(m *mask.Masker) { m.Add([]byte(value), []byte(mask.Secret)) },
+		"a password of AddProxy": func(m *mask.Masker) { m.AddProxy("qory", value) },
+	} {
+		first, second := mask.New(), mask.New()
+		plain(first)
+		other(first)
+		other(second)
+		plain(second)
+		if !first.HasSecret(value) || !first.HasSecret(url.QueryEscape(value)) {
+			t.Errorf("%s after the plain variable: HasSecret is false", name)
+		}
+		if !second.HasSecret(value) || !second.HasSecret(url.QueryEscape(value)) {
+			t.Errorf("%s before the plain variable: HasSecret is false", name)
+		}
+		if !first.Clone().HasSecret(value) {
+			t.Errorf("%s: the clone's HasSecret is false", name)
+		}
+		m := mask.New()
+		plain(m)
+		c := m.Clone()
+		if c.HasSecret(value) {
+			t.Error("the clone of a plain variable's masker has a secret")
+		}
+		other(c)
+		if !c.HasSecret(value) || m.HasSecret(value) {
+			t.Errorf("%s on the clone: the clone %v, want true; the masker %v, want false", name, c.HasSecret(value), m.HasSecret(value))
+		}
+	}
+}

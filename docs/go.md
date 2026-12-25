@@ -1885,13 +1885,14 @@ empty: "elsewhere"`.
 
 Set `Masker` to the run's masker, so your output and the run's are masked with one set
 of values. Make it with `mask.New()`, add the secret values you know and the run does
-not with `AddSecret`, such as the values of `--env` and `wall.env`, the run code, the
-run key and the query values of a harness URL, and wrap your writers with
-`mask.NewWriter` on the same masker. From the open to the close, the run's masker
-replaces each value with `***`, as it is, percent-encoded and JSON-escaped, before the
-first event is written: in every `dev.qory.run.log` chunk of the runtime's output, of
-the host steps and of the setup steps, and so in `output.log`; in every event the
-runtime's output and hooks map to; in every string of `dev.qory.session.started`, such
+not with `AddSecret`, such as the run code, the run key and the query values of a harness
+URL, and the variables you know, such as those of `--env` and `wall.env`, with
+`AddVariable`. Wrap your writers with `mask.NewWriter` on the same masker. From the open
+to the close, the run's masker replaces each value with `***`, as it is, percent-encoded
+and JSON-escaped, before the first event is written: in every `dev.qory.run.log` chunk
+of the runtime's output, of the host steps and of the setup steps, and so in
+`output.log`; in every event the runtime's output and hooks map to; in every string of
+`dev.qory.session.started`, such
 as a harness source's URL, a setup command's name and the args; in each step's name; in
 the `environment_ref` of `dev.qory.run.built`; in every string of `dev.qory.run.started`
 but its `labels`, its `host`, `wall` and `about`'s members among them; in each `Report`
@@ -1928,6 +1929,23 @@ a masker you pass as it is: call its `Clear` once your writers are flushed. With
 from `QORY_RUN_SYSTEM`'s and `QORY_RUN_REPOSITORIES`', the values of the run's session
 secrets of 8 characters or more, whatever their names, and the forwarders' passwords, and
 `Close` overwrites its copies.
+
+To check whether a text contains a secret, such as a line you are about to push, call
+`HasSecret` on the masker: it is true for a text with a secret, in any form the masker
+looks for. It does not look for the key shapes. A variable's value counts as a secret when
+the variable's name tells of a key. The run adds the server's variables with
+`AddVariable(name, value)`, which masks as `AddSecret` does; add the values of `--env` and
+`wall.env` with it too. A name tells of a key when one of its words, in any case, is:
+
+- `KEY`, `KEYS`, `APIKEY`, `APIKEYS`, `PASS` or `PASSPHRASE`, as the whole word;
+- `TOKEN`, `SECRET`, `PASSWORD` or `CREDENTIAL`, or its plural, or `PASSWD`, also at the end
+  of a word, as in `PGPASSWORD`.
+
+A word ends at each character that is not a letter. `SHOP_API_KEY` and `OAUTH_TOKEN_URL`
+tell of a key; `NEXT_PUBLIC_SITE_URL`, `KEYBOARD_LAYOUT` and `DATABASE_URL` do not, so
+`HasSecret` is false for an address with a password in it under such a name, unless that
+value is added as a secret too. A value added both as a variable and as a secret, in either
+order, is a secret.
 
 A masker from `mask.New()` also replaces text in the shape of a known key with a bare
 `***`, its prefix included, whether or not anyone added the key's value. `mask.Shapes()`

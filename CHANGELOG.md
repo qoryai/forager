@@ -531,6 +531,11 @@ release may change what an existing document does, and says so under Upgrading.
   that contains one is masked whole.
 - `mask.Masker.Clone`: a copy of a masker's finds and shapes, to which values can be
   added without changing the masker.
+- `mask.Masker.HasSecret`: whether a text contains a secret of the masker, in any form it
+  looks for. `mask.Masker.AddVariable` adds a variable's value, masked as `AddSecret` masks
+  it, which `HasSecret` finds only when the variable's name has a word such as `KEY`,
+  `TOKEN`, `SECRET` or `PASSWORD`, or when the value was added as a secret too. The run adds
+  the server's variables with it; what the run masks stays the same.
 - `Run.StartApp` and `Run.RemoveApp`, experimental: the app container, which runs the
   app of a pass in a run whose image has Docker, between sessions, at `qory-app:<port>`
   for the steps. Before the app's files are copied in, its daemon pulls the images of
@@ -3654,10 +3659,11 @@ release may change what an existing document does, and says so under Upgrading.
   them. `runtimes.Attach.DeniedVariables` also has the names of `forge_tokens` and
   `model_keys` of `denied-variables.json`, so a runtime leaves them out of such a copy.
 - `session.OpenSpec.Masker`, the run's masker, which the caller makes with `mask.New()`,
-  fills with `mask.Masker.AddSecret` and wraps its writers with `mask.NewWriter` on, so
-  the caller's output and the run's are masked with one set of values: secret values the
-  caller knows and the run does not, such as the values of qory's `--env` and
-  `wall.env`, the run code, the run key and the query values of a harness URL. The run
+  fills with `mask.Masker.AddSecret` and `AddVariable` and wraps its writers with
+  `mask.NewWriter` on, so the caller's output and the run's are masked with one set of
+  values: secret values the caller knows and the run does not, such as the values of
+  qory's `--env` and `wall.env`, the run code, the run key and the query values of a
+  harness URL. The run
   adds the server's variable values of 8 characters or more, the run answer's and each
   reload's from that reload on, and each forwarder's password. From the open to the
   close, the masker replaces each value with `***` (`mask.Secret`), as it is,

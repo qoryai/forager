@@ -189,3 +189,61 @@ func TestARunWithNoSessionSecretListsNone(t *testing.T) {
 		t.Errorf("SessionSecrets %q, want nil", got)
 	}
 }
+
+// TestTheRunsMaskerTellsVariablesFromSecrets pins the caller's masker after the run answer
+// and after a reload: it replaces a site address, the value of a variable whose name tells
+// of a key, and a session secret; HasSecret is false for the address alone.
+func TestTheRunsMaskerTellsVariablesFromSecrets(t *testing.T) {
+	const secret = "fake-session-secret"
+	first, second := "sha256="+strings.Repeat("1", 64), "sha256="+strings.Repeat("2", 64)
+	variables := func(n string) map[string]any {
+		return map[string]any{
+			"NEXT_PUBLIC_SITE_URL": map[string]any{"value": "https://shop" + n + ".example.com"},
+			"EXAMPLE_API_KEY":      map[string]any{"value": "fake-key-value-" + n},
+		}
+	}
+	sp, g := specGateway(t)
+	g.SetRunDigest(first)
+	g.OnRun(func(req server.LinkRunRequest) linktest.Reply {
+		a := linktest.RunAnswer(req)
+		a["variables"] = variables("1")
+		a["session_secrets"] = map[string]any{"SIGNING": map[string]any{"value": secret}}
+		return linktest.Reply{Status: 200, Body: a}
+	})
+	g.OnReload(func(string) linktest.Reply {
+		return linktest.Reply{Status: 200, Body: map[string]any{"version": 1, "variables": variables("2"),
+			"applied": map[string]any{"mode": "observe", "allow": []string{}, "deny": []string{}, "source": "none"}}}
+	})
+	m := maskerOf(t)
+	sp.Masker = m
+	ctx := context.Background()
+	r, err := session.Open(ctx, opened(sp))
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(n string) {
+		t.Helper()
+		if got := m.Replace("https://shop" + n + ".example.com fake-key-value-" + n + " " + secret); got != "*** *** ***" {
+			t.Errorf("Replace: %q", got)
+		}
+		for text, want := range map[string]bool{"https://shop" + n + ".example.com": false, "fake-key-value-" + n: true, secret: true} {
+			if got := m.HasSecret(text); got != want {
+				t.Errorf("HasSecret(%q) = %v, want %v", text, got, want)
+			}
+		}
+	}
+	check("1")
+	g.SetRunDigest(second)
+	hostStep(t, r, event.StepFetch, "fetch", "before the reload\n")
+	deadline := time.Now().Add(10 * time.Second)
+	for len(ofType(g.Events(), event.PolicyApplied)) < 2 {
+		if time.Now().After(deadline) {
+			t.Fatalf("no reload was recorded; reloads %q", g.Reloads())
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	check("2")
+	if _, err := r.Close(ctx, session.Outcome{State: event.StateFailed, ExitCode: -1}); err != nil {
+		t.Fatal(err)
+	}
+}
