@@ -199,8 +199,9 @@ func (m *Masker) AddSecret(value []byte) error { return m.addValue(value, false)
 
 // AddVariable adds the value of the variable name as [Masker.AddSecret] adds a value,
 // with the same finds, bounds and errors. [Masker.HasSecret] looks for it only when the
-// name tells of a key, see [keyName], or when the value was added another way too, before
-// or after.
+// name tells of a key, or when the value was added another way too, before or after. A
+// name tells of a key when a word of it is one such as KEY, TOKEN, SECRET or PASSWORD (the
+// list is in docs/go.md).
 func (m *Masker) AddVariable(name string, value []byte) error {
 	return m.addValue(value, !keyName(name))
 }
@@ -251,8 +252,8 @@ func keyName(name string) bool {
 
 // HasSecret reports whether text contains a value of the masker, in any form the masker
 // looks for, apart from the values that only [Masker.AddVariable] added, for variables
-// whose names do not tell of a key. It does not look for the masker's shapes. A nil masker
-// has no value.
+// whose names have no word such as KEY, TOKEN, SECRET or PASSWORD (the list is in
+// docs/go.md). It does not look for the masker's shapes. A nil masker has no value.
 func (m *Masker) HasSecret(text string) bool {
 	if m == nil {
 		return false

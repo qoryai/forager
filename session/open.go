@@ -357,12 +357,13 @@ const minServerMask = 8
 
 // addServerValues adds to the run's masker each of values, the server's variables by
 // name, of minServerMask characters or more, as variables: mask.Masker.HasSecret looks
-// for a value only when its name tells of a key. It leaves out QORY_RUN_SYSTEM and
-// QORY_RUN_REPOSITORIES by name: they are not secrets, and a step's name contains them,
-// such as fetch github.com/example-org/app. Another variable with the same value still
-// adds it. A value the masker refuses, past its mask.MaxSecrets different values, is not
-// masked, and is a Report line with its variable's name: the run goes on, since the
-// server's values are not the caller's to change. The names are taken in order, so the
+// for a value only when its name has a word such as KEY, TOKEN, SECRET or PASSWORD (the
+// list is in docs/go.md). It leaves out QORY_RUN_SYSTEM and QORY_RUN_REPOSITORIES by
+// name: they are not secrets, and a step's name contains them, such as fetch
+// github.com/example-org/app. Another variable with the same value still adds it. A value
+// the masker refuses, past its mask.MaxSecrets different values, is not masked, and is
+// a Report line with its variable's name: the run goes on, since the server's values
+// are not the caller's to change. The names are taken in order, so the
 // values over the count are the same on every run. Each value has at most
 // mask.MaxSecretSize bytes already: the link refuses a run or reload answer with a
 // variable's value of more than server.MaxVariableValue bytes, 4096.

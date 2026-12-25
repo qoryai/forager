@@ -1888,10 +1888,11 @@ of values. Make it with `mask.New()`, add the secret values you know and the run
 not with `AddSecret`, such as the run code, the run key and the query values of a harness
 URL, and the variables you know, such as those of `--env` and `wall.env`, with
 `AddVariable`. Wrap your writers with `mask.NewWriter` on the same masker. From the open
-to the close, the run's masker replaces each value with `***`, as it is, percent-encoded and JSON-escaped, before the
-first event is written: in every `dev.qory.run.log` chunk of the runtime's output, of
-the host steps and of the setup steps, and so in `output.log`; in every event the
-runtime's output and hooks map to; in every string of `dev.qory.session.started`, such
+to the close, the run's masker replaces each value with `***`, as it is, percent-encoded
+and JSON-escaped, before the first event is written: in every `dev.qory.run.log` chunk
+of the runtime's output, of the host steps and of the setup steps, and so in
+`output.log`; in every event the runtime's output and hooks map to; in every string of
+`dev.qory.session.started`, such
 as a harness source's URL, a setup command's name and the args; in each step's name; in
 the `environment_ref` of `dev.qory.run.built`; in every string of `dev.qory.run.started`
 but its `labels`, its `host`, `wall` and `about`'s members among them; in each `Report`

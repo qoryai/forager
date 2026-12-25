@@ -3660,9 +3660,10 @@ release may change what an existing document does, and says so under Upgrading.
   `model_keys` of `denied-variables.json`, so a runtime leaves them out of such a copy.
 - `session.OpenSpec.Masker`, the run's masker, which the caller makes with `mask.New()`,
   fills with `mask.Masker.AddSecret` and `AddVariable` and wraps its writers with
-  `mask.NewWriter` on, so the caller's output and the run's are masked with one set of values: secret values the
-  caller knows and the run does not, such as the values of qory's `--env` and
-  `wall.env`, the run code, the run key and the query values of a harness URL. The run
+  `mask.NewWriter` on, so the caller's output and the run's are masked with one set of
+  values: secret values the caller knows and the run does not, such as the values of
+  qory's `--env` and `wall.env`, the run code, the run key and the query values of a
+  harness URL. The run
   adds the server's variable values of 8 characters or more, the run answer's and each
   reload's from that reload on, and each forwarder's password. From the open to the
   close, the masker replaces each value with `***` (`mask.Secret`), as it is,
