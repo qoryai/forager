@@ -40,6 +40,10 @@ type recorder struct {
 	gateway  string
 	local_   bool
 	uid      int
+	// usernsID and uidMap are Forager's user namespace; empty is a machine where
+	// neither can be read.
+	usernsID string
+	uidMap   string
 	lines    []string
 	fail     string
 	// failOut, when set, is what a command that fail selects prints, in place of
@@ -442,6 +446,7 @@ func (r *recorder) tempDir() (string, error) {
 	return dir, err
 }
 func (r *recorder) ids() (int, int)          { return r.uid, 1000 }
+func (r *recorder) userns() (string, string) { return r.usernsID, r.uidMap }
 func (r *recorder) checkHelper(string) error { return nil }
 func (r *recorder) socket(p string) bool     { return strings.HasSuffix(p, ".sock") }
 

@@ -35,9 +35,9 @@ func (e *dockerEnclosure) app() string { return e.base + "-app" }
 // CreateApp creates the app container with docker create --rm and returns the docker
 // start --attach that starts it, on the pipes of whoever starts it, with no input. The
 // container is of the run's image, which must have Docker: under the run's runtime, as
-// the enclosure's root with no new privileges and an init, the daemon's store a volume
-// of the run's, on the inside network alone with the alias [AppAlias], with the helper,
-// with l.CA the bundle and the copies of the trust stores, [dockerEnclosure.appTrustMounts],
+// the enclosure's root with no new privileges and an init, the daemon's store a volume of
+// the run's, on the inside network alone with the alias [AppAlias], with the helper, with l.CA the
+// bundle and the copies of the trust stores, [dockerEnclosure.appTrustMounts],
 // and the copies of /etc/passwd and /etc/group; no other place of this machine. Its environment, through a file, is l.Env, then the relay's proxy
 // variables with no password and, with l.CA, the variables that point at the bundle; a
 // value with a line break goes through a second file, which the helper sets before
@@ -92,7 +92,9 @@ func (e *dockerEnclosure) CreateApp(ctx context.Context, l Launch, pull []string
 		create = append(create, "--runtime", e.req.Runtime)
 	}
 	// As the agent's container with nested Docker: the daemon needs the enclosure's root,
-	// and nest drops to the wall's user before the app's command.
+	// and nest drops to the wall's user before the app's command. It gets none of
+	// [dockerEnclosure.nestOptions], so its daemon does not start under runc: the app
+	// reaches the daemon with no filter, and could use those options as root.
 	create = append(create, "--user", "0:0", "--security-opt", "no-new-privileges", "--init", "--mount", "type=volume,dst="+nestStore, "--no-healthcheck")
 	create = append(create, limits...)
 	create = append(create, "--env-file", envFile, "--workdir", appWorkspace, "--mount", helper)
@@ -107,7 +109,8 @@ func (e *dockerEnclosure) CreateApp(ctx context.Context, l Launch, pull []string
 	create = append(create, e.neverPull()...)
 	create = append(create, "--entrypoint", HelperPath, e.req.Image)
 	create = append(create, e.d.NestArgs...)
-	create = append(create, "--user", e.user, "--own", appWorkspace, "--hold", appStart)
+	create = append(create, e.nestUser()...)
+	create = append(create, "--own", appWorkspace, "--hold", appStart)
 	for _, p := range pull {
 		create = append(create, "--pull", p)
 	}

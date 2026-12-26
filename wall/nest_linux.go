@@ -35,6 +35,11 @@ func nest(n nestArgs, filter []string) error {
 	if err := userNamespaced(string(uidMap)); err != nil {
 		return err
 	}
+	if n.outer != "" {
+		if err := separateUserns(usernsID(), n.outer); err != nil {
+			return err
+		}
+	}
 	if os.Getuid() != 0 {
 		return fmt.Errorf("nest: the enclosure starts as uid %d, not as its root; the wall starts it as 0:0 under a runtime that maps it to a user of the machine's", os.Getuid())
 	}

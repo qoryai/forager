@@ -1,0 +1,11 @@
+{
+  "sysbox-runc": {
+    "user_namespace": "separate",
+    "ignores_cap_drop": true
+  },
+  "runc": {
+    "user_namespace": "shared",
+    "cap_add": ["NET_ADMIN", "SYS_ADMIN", "SYS_PTRACE"],
+    "security_opt": ["seccomp=unconfined", "systempaths=unconfined", "writable-cgroups=true"]
+  }
+}

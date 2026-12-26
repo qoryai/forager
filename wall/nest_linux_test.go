@@ -151,3 +151,19 @@ func TestNestStopsTheDaemon(t *testing.T) {
 		t.Errorf("after %s the containerd is gone %v, the daemon ended %v", time.Since(start), gone.Load(), d.cmd.ProcessState)
 	}
 }
+
+// TestNestRefusesTheNamespaceItGets pins that nest reads its user namespace and refuses
+// to start in the one that --outer-userns names. It needs a user namespace whose root is
+// not the machine's root, such as a pod's, since nest refuses any other first.
+func TestNestRefusesTheNamespaceItGets(t *testing.T) {
+	id, uidMap := hostSystem{}.userns()
+	if id == "" {
+		t.Fatal("/proc/self/ns/user cannot be read")
+	}
+	if err := userNamespaced(uidMap); err != nil {
+		t.Skipf("needs a pod with a user namespace: %v", err)
+	}
+	if err := nest(nestArgs{user: "1000:1000", outer: id, argv: []string{"true"}}, nil); err == nil || !strings.Contains(err.Error(), "no separate user namespace") {
+		t.Errorf("got %v", err)
+	}
+}
