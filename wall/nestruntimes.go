@@ -23,8 +23,8 @@ type nestRuntime struct {
 	// IgnoresCapDrop is true for a runtime that gives a container every capability, the
 	// full bounding set included, whatever --cap-drop asks.
 	IgnoresCapDrop bool `json:"ignores_cap_drop"`
-	// CapAdd and SecurityOpt are the --cap-add and --security-opt values that the Docker
-	// daemon in the agent's container needs under the runtime.
+	// CapAdd and SecurityOpt are the --cap-add and --security-opt values that a Docker
+	// daemon in a container needs under the runtime.
 	CapAdd      []string `json:"cap_add"`
 	SecurityOpt []string `json:"security_opt"`
 }
@@ -49,8 +49,9 @@ var nestRuntimes = func() map[string]nestRuntime {
 	return f
 }()
 
-// nestOptions are the options that the run's runtime needs for the agent's container
-// with a Docker daemon, [Launch.Nest].
+// nestOptions are the options that the run's runtime needs for a container with a Docker
+// daemon: the agent's with [Launch.Nest], and through [dockerEnclosure.appFilter] the app
+// container.
 func (e *dockerEnclosure) nestOptions() []string {
 	r := nestRuntimes[e.req.Runtime]
 	var out []string
@@ -61,6 +62,18 @@ func (e *dockerEnclosure) nestOptions() []string {
 		out = append(out, "--security-opt", o)
 	}
 	return out
+}
+
+// appFilter is what the app container gets under a runtime with usernsShared, both parts
+// or neither: options, [dockerEnclosure.nestOptions], and nest, the arguments that make
+// [Nest] put the filter in front of the container's daemon. With the options and no
+// filter, the app could start a privileged container and be root in the pod's user
+// namespace.
+func (e *dockerEnclosure) appFilter() (options, nest []string) {
+	if nestRuntimes[e.req.Runtime].UserNamespace != usernsShared {
+		return nil, nil
+	}
+	return e.nestOptions(), []string{"--dir", appWorkspace}
 }
 
 // outerFlag is the argument of [Nest] with the id of the user namespace of Forager's

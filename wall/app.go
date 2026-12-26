@@ -32,8 +32,9 @@ const appWorkspace = "/workspace"
 // app is the name of the run's app container.
 func (e *dockerEnclosure) app() string { return e.base + "-app" }
 
-// CreateApp creates the app container with docker create --rm and returns the docker
-// start --attach that starts it, on the pipes of whoever starts it, with no input. The
+// CreateApp creates the app container with docker create --rm, or without --rm when it
+// has the filter, whose last refusal [dockerEnclosure.AppRefused] reads after the
+// container ended, and returns the docker start --attach that starts it, on the pipes of whoever starts it, with no input. The
 // container is of the run's image, which must have Docker: under the run's runtime, as
 // the enclosure's root with no new privileges and an init, the daemon's store a volume of
 // the run's, on the inside network alone with the alias [AppAlias], with the helper, with l.CA the
@@ -41,8 +42,9 @@ func (e *dockerEnclosure) app() string { return e.base + "-app" }
 // and the copies of /etc/passwd and /etc/group; no other place of this machine. Its environment, through a file, is l.Env, then the relay's proxy
 // variables with no password and, with l.CA, the variables that point at the bundle; a
 // value with a line break goes through a second file, which the helper sets before
-// l.Command, [dockerEnclosure.envFiles]. Its entrypoint is the helper with NestArgs: nest starts the daemon, pulls each of pull
-// and, when there were any, starts the daemon again, and waits for the start file that
+// l.Command, [dockerEnclosure.envFiles]. Its entrypoint is the helper with NestArgs: nest starts the daemon, with
+// [dockerEnclosure.appFilter] behind the agent's filter for [appWorkspace], pulls each of
+// pull and, when there were any, starts the daemon again, and waits for the start file that
 // [dockerEnclosure.CopyApp] copies in after the files; it then gives [appWorkspace] to
 // the wall's user and runs l.Command and l.Args as that user there. Only l.Command,
 // l.Args, l.Env, l.CA, l.Limits, l.Proxy, l.ProxyToken and l.ProxyPeer are read. It
@@ -87,15 +89,20 @@ func (e *dockerEnclosure) CreateApp(ctx context.Context, l Launch, pull []string
 	if err != nil {
 		return Launch{}, err
 	}
-	create := []string{"create", "--rm", "--name", e.app(), "--label", e.label(), "--network", e.inside(), "--network-alias", AppAlias}
+	options, filter := e.appFilter()
+	create := []string{"create"}
+	if filter == nil {
+		create = append(create, "--rm")
+	}
+	create = append(create, "--name", e.app(), "--label", e.label(), "--network", e.inside(), "--network-alias", AppAlias)
 	if e.req.Runtime != "" {
 		create = append(create, "--runtime", e.req.Runtime)
 	}
 	// As the agent's container with nested Docker: the daemon needs the enclosure's root,
-	// and nest drops to the wall's user before the app's command. It gets none of
-	// [dockerEnclosure.nestOptions], so its daemon does not start under runc: the app
-	// reaches the daemon with no filter, and could use those options as root.
-	create = append(create, "--user", "0:0", "--security-opt", "no-new-privileges", "--init", "--mount", "type=volume,dst="+nestStore, "--no-healthcheck")
+	// and nest drops to the wall's user before the app's command.
+	create = append(create, "--user", "0:0", "--security-opt", "no-new-privileges", "--init", "--mount", "type=volume,dst="+nestStore)
+	create = append(create, options...)
+	create = append(create, "--no-healthcheck")
 	create = append(create, limits...)
 	create = append(create, "--env-file", envFile, "--workdir", appWorkspace, "--mount", helper)
 	if bundle != "" {
@@ -109,6 +116,7 @@ func (e *dockerEnclosure) CreateApp(ctx context.Context, l Launch, pull []string
 	create = append(create, e.neverPull()...)
 	create = append(create, "--entrypoint", HelperPath, e.req.Image)
 	create = append(create, e.d.NestArgs...)
+	create = append(create, filter...)
 	create = append(create, e.nestUser()...)
 	create = append(create, "--own", appWorkspace, "--hold", appStart)
 	for _, p := range pull {
@@ -296,6 +304,21 @@ func writeTree(w io.Writer, dir string) error {
 		return err
 	}
 	return tw.Close()
+}
+
+// AppRefused is the text of the last request of the app's docker command that the filter
+// refused, such as "qory: --privileged is not allowed in this session"; "" when it
+// refused none, or the container has no filter. Call it before RemoveApp, also after the
+// container ended.
+func (e *dockerEnclosure) AppRefused(ctx context.Context) (string, error) {
+	if _, filter := e.appFilter(); filter == nil {
+		return "", nil
+	}
+	b, _, err := e.copyOut(ctx, e.app(), nestRefused)
+	if err != nil {
+		return "", fmt.Errorf("wall docker: what the app's Docker refused: %w", err)
+	}
+	return string(b), nil
 }
 
 // AppAddr is the app container's IPv4 address on the inside network, read with docker

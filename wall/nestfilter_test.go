@@ -8,6 +8,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -427,7 +428,9 @@ func TestNestFilterPassesOnAndRefuses(t *testing.T) {
 
 	b := &fakeBinds{}
 	handedBack := make(chan string, 10)
-	f := &nestFilter{dir: "/workspace", bind: b.bind, handBack: func(target string, _ []string) { handedBack <- target }}
+	var refused []string
+	f := &nestFilter{dir: "/workspace", bind: b.bind, handBack: func(target string, _ []string) { handedBack <- target },
+		refused: func(text string) { refused = append(refused, text) }}
 	fl, err := net.Listen("unix", filterSocket)
 	if err != nil {
 		t.Fatal(err)
@@ -459,6 +462,10 @@ func TestNestFilterPassesOnAndRefuses(t *testing.T) {
 	<-got
 	if status != http.StatusBadRequest || strings.Join(b.removed, " ") != "src" {
 		t.Errorf("the failed create: %d; removed %q, want src", status, b.removed)
+	}
+
+	if want := []string{"qory: --privileged is not allowed in this session"}; !slices.Equal(refused, want) {
+		t.Errorf("the refusals kept %q, want %q", refused, want)
 	}
 
 	stop := make(chan struct{})
@@ -527,6 +534,56 @@ func createIn(t *testing.T, f *nestFilter, id string, rels ...string) {
 	if err := f.created(resp, made); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// TestNestFilterServesADaemonThatStartedAgain pins that the filter passes requests on to
+// a daemon that started again on the same socket, as the app container's does after its
+// pulls, answers 502 while none runs, and refuses the same requests at every time.
+func TestNestFilterServesADaemonThatStartedAgain(t *testing.T) {
+	dir, err := os.MkdirTemp("/tmp", "qory-filter-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	socket := filepath.Join(dir, "d.sock")
+	start := func(name string) *http.Server {
+		t.Helper()
+		ln, err := net.Listen("unix", socket)
+		if err != nil {
+			t.Fatal(err)
+		}
+		srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, name) })}
+		go srv.Serve(ln)
+		return srv
+	}
+	srv := httptest.NewServer((&nestFilter{dir: "/workspace"}).handler(socket, log.New(io.Discard, "", 0)))
+	defer srv.Close()
+	check := func(when string, status int, body string) {
+		t.Helper()
+		resp, err := http.Post(srv.URL+"/images/create?fromImage=redis:7", "application/json", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != status || string(b) != body {
+			t.Errorf("a pull %s: %d %q, want %d %q", when, resp.StatusCode, b, status, body)
+		}
+		if resp, err = http.Post(srv.URL+"/containers/create", "application/json", strings.NewReader(`{"HostConfig":{"Privileged":true}}`)); err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusForbidden {
+			t.Errorf("a privileged create %s: %d, want 403", when, resp.StatusCode)
+		}
+	}
+	daemon := start("first")
+	check("from the first daemon", http.StatusOK, "first")
+	daemon.Close()
+	check("between the daemons", http.StatusBadGateway, "")
+	daemon = start("second")
+	defer daemon.Close()
+	check("from the second daemon", http.StatusOK, "second")
 }
 
 // TestNestFilterLeavesWhatRunningContainersUse pins that the hand-back of a container

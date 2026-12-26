@@ -70,8 +70,9 @@ func TestNestRuntimesFile(t *testing.T) {
 }
 
 // TestNestRuntimeOptions pins the options of each container of a run under each kind of
-// runtime: only the agent's container of a session with Docker gets those of
-// nest-runtimes.json, and a runtime the file does not name gets none.
+// runtime: only the agent's container of a session with Docker and the app container get
+// those of nest-runtimes.json, and a runtime the file does not name gets none. The app
+// container gets them only with the filter, and is kept after its end only then.
 func TestNestRuntimeOptions(t *testing.T) {
 	const (
 		needed   = "--cap-add NET_ADMIN --cap-add SYS_ADMIN --cap-add SYS_PTRACE --security-opt seccomp=unconfined --security-opt systempaths=unconfined --security-opt writable-cgroups=true"
@@ -81,12 +82,13 @@ func TestNestRuntimeOptions(t *testing.T) {
 	)
 	for _, c := range []struct {
 		runtime, docker, noDocker string
-		// outer is what nest gets before --user.
-		outer string
+		// outer is what nest gets before --user, and app the app container's options, and
+		// filter what its nest gets first.
+		outer, app, filter string
 	}{
-		{"sysbox-runc", daemon + "--no-healthcheck", helped, "--outer-userns 4026532464 "},
-		{"runc", daemon + needed + " --no-healthcheck", hardened, ""},
-		{"kata", daemon + "--no-healthcheck", hardened, ""},
+		{"sysbox-runc", daemon + "--no-healthcheck", helped, "--outer-userns 4026532464 ", daemon + "--no-healthcheck", ""},
+		{"runc", daemon + needed + " --no-healthcheck", hardened, "", daemon + needed + " --no-healthcheck", "--dir /workspace "},
+		{"kata", daemon + "--no-healthcheck", hardened, "", daemon + "--no-healthcheck", ""},
 	} {
 		t.Run(c.runtime, func(t *testing.T) {
 			ctx := context.Background()
@@ -119,9 +121,16 @@ func TestNestRuntimeOptions(t *testing.T) {
 				t.Fatalf("no app container in %q", rec.lines)
 			}
 			app := rec.lines[i]
+			filtered := strings.Contains(app, "--dir "+appWorkspace)
+			if filtered != (c.filter != "") || strings.Contains(app, "--rm") == filtered {
+				t.Errorf("the app container has the filter %v, want %v, and --rm only without it:\n%s", filtered, c.filter != "", app)
+			}
+			if !filtered && (strings.Contains(app, "--cap-add") || strings.Contains(app, "unconfined")) {
+				t.Errorf("the app container has options of Docker's and no filter:\n%s", app)
+			}
 			for _, got := range []struct{ name, line, want, nest string }{
 				{"the agent's container with Docker", with, c.docker, "run nest --dir /work " + c.outer + "--user 1000:1000 -- "},
-				{"the app container", app, daemon + "--no-healthcheck", "run nest " + c.outer + "--user 1000:1000 --own "},
+				{"the app container", app, c.app, "run nest " + c.filter + c.outer + "--user 1000:1000 --own "},
 				{"the agent's container without Docker", without, c.noDocker, "run nest --no-daemon " + c.outer + "--user 1000:1000 -- "},
 				{"After's container", after, c.noDocker, "run nest --no-daemon " + c.outer + "--user 1000:1000 -- "},
 			} {
@@ -131,7 +140,7 @@ func TestNestRuntimeOptions(t *testing.T) {
 				if got.want != hardened && !strings.Contains(got.line, got.nest) {
 					t.Errorf("%s lacks %q:\n%s", got.name, got.nest, got.line)
 				}
-				if got.name != "the agent's container with Docker" && (strings.Contains(got.line, "--cap-add") || strings.Contains(got.line, "unconfined") || strings.Contains(got.line, "writable-cgroups")) {
+				if got.want == c.noDocker && (strings.Contains(got.line, "--cap-add") || strings.Contains(got.line, "unconfined") || strings.Contains(got.line, "writable-cgroups")) {
 					t.Errorf("%s has an option of Docker's:\n%s", got.name, got.line)
 				}
 			}
@@ -204,6 +213,33 @@ func TestDockerUnderASharedNamespaceNeedsAPod(t *testing.T) {
 		}
 		if c.want != "" && len(rec.lines) != 0 {
 			t.Errorf("%s: commands ran: %q", name, rec.lines)
+		}
+	}
+}
+
+// TestDockerAppRefused pins the read of the filter's last refusal out of the app
+// container: under runc the content of the file, or an error when it is not there, and
+// under sysbox-runc, whose app container has no filter, nothing and no command.
+func TestDockerAppRefused(t *testing.T) {
+	const text = "qory: --privileged is not allowed in this session"
+	for _, c := range []struct {
+		runtime, text string
+		files         map[string]string
+		fails         bool
+	}{
+		{"runc", text, map[string]string{nestRefused: text}, false},
+		{"runc", "", map[string]string{nestRefused: ""}, false},
+		{"runc", "", nil, true},
+		{"sysbox-runc", "", nil, false},
+	} {
+		rec := &recorder{t: t, gateway: "172.30.0.1", local_: true, uid: 1000, files: c.files}
+		e := &dockerEnclosure{d: &Docker{}, sys: rec, base: "qory-" + runID, req: Request{RunID: runID, Runtime: c.runtime, Docker: true}}
+		got, err := e.AppRefused(context.Background())
+		if got != c.text || (err != nil) != c.fails {
+			t.Errorf("%s with %v: %q, %v", c.runtime, c.files, got, err)
+		}
+		if n := len(rec.lines); (n > 0) != (c.runtime == "runc") {
+			t.Errorf("%s: commands ran: %q", c.runtime, rec.lines)
 		}
 	}
 }

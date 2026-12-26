@@ -1,6 +1,8 @@
 package wall
 
 import (
+	"io"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -186,5 +188,26 @@ func TestNestFilterBindsWhatItOpened(t *testing.T) {
 	}
 	if got, err := os.ReadFile(filepath.Join(target, "f")); err != nil || string(got) != "inside\n" {
 		t.Errorf("the bind after a link took the path's place: %q %v, want the folder that was opened", got, err)
+	}
+}
+
+// TestKeepRefusal pins the file of the last refusal: the last text alone, cut when it is
+// long, in a file that only its owner reads.
+func TestKeepRefusal(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "refused")
+	keep := keepRefusal(file, log.New(io.Discard, "", 0))
+	for text, want := range map[string]string{
+		"qory: --privileged is not allowed in this session": "qory: --privileged is not allowed in this session",
+		strings.Repeat("ä", refusalLimit):                   strings.Repeat("ä", refusalLimit/2) + "...",
+	} {
+		keep("an earlier refusal")
+		keep(text)
+		got, err := os.ReadFile(file)
+		if err != nil || string(got) != want {
+			t.Errorf("%.20s: the file has %q, %v", text, got, err)
+		}
+	}
+	if info, err := os.Stat(file); err != nil || info.Mode().Perm() != 0o600 {
+		t.Errorf("the file's mode: %v, %v", info, err)
 	}
 }

@@ -37,6 +37,9 @@ const (
 	// nestBinds holds the binds the filter makes, one for each bind of a container the
 	// agent creates.
 	nestBinds = nestDaemonDir + "/binds"
+	// nestRefused is the file with the text of the last refusal of the filter, empty
+	// before the first.
+	nestRefused = nestDaemonDir + "/refused"
 )
 
 // nestDaemonSettings is the daemon's configuration: BuildKit grants no build the host's
@@ -150,6 +153,8 @@ type nestFilter struct {
 	dir      string
 	bind     func(rel string, readOnly, create bool) (target string, remove func(), err error)
 	handBack func(target string, skip []string)
+	// refused, when set, gets the text of each refusal before its answer is sent.
+	refused func(text string)
 
 	mu sync.Mutex
 	// containers are the containers the filter made binds for, by their ID.
@@ -1058,6 +1063,9 @@ func (f *nestFilter) handler(daemon string, logger *log.Logger) http.Handler {
 				status, message = http.StatusInternalServerError, "qory: the filter in front of the Docker daemon failed: "+message
 			}
 			logger.Printf("%s %s: %s", r.Method, r.URL.Path, message)
+			if status == http.StatusForbidden && f.refused != nil {
+				f.refused(message)
+			}
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(status)
 			json.NewEncoder(w).Encode(map[string]string{"message": message})

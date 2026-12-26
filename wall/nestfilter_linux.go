@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -53,7 +54,7 @@ func nestServe(dir string, agent nestOwner) error {
 		if err := handBack(target, agent, skip); err != nil {
 			logger.Printf("giving the agent what a container left in %s: %v", target, err)
 		}
-	}}
+	}, refused: keepRefusal(nestRefused, logger)}
 	stop := make(chan struct{})
 	defer close(stop)
 	go f.watch(nestDaemonSocket, start, logger, stop)
@@ -73,6 +74,26 @@ func nestServe(dir string, agent nestOwner) error {
 		return nil
 	default:
 		return fmt.Errorf("nest: the filter: %w", err)
+	}
+}
+
+// refusalLimit is the most bytes of a refusal's text that [keepRefusal] writes: the text
+// may have a path as long as a request.
+const refusalLimit = 1024
+
+// keepRefusal returns the function that writes the last refusal's text to file, where
+// [dockerEnclosure.AppRefused] reads it.
+func keepRefusal(file string, logger *log.Logger) func(string) {
+	var mu sync.Mutex
+	return func(text string) {
+		if len(text) > refusalLimit {
+			text = strings.ToValidUTF8(text[:refusalLimit], "") + "..."
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if err := writeRootFile(file, []byte(text)); err != nil {
+			logger.Printf("keeping a refusal: %v", err)
+		}
 	}
 }
 

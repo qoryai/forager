@@ -85,13 +85,15 @@ const nestWait = 2 * 60
 // --owner and the agent's uid:gid, so the arguments the binary passes to Nest are the
 // last of its command line.
 //
-// The app container, session.Run.StartApp's, starts it with neither --dir nor
-// --no-daemon, and with more arguments before --: --hold, the file it waits for before
-// the launch; --own, the folder it gives to the agent's user then, without following a
-// link; and --pull, once per image. It starts dockerd on [NestSocket] itself, in the
-// agent's group with mode 0660, with no filter, since the container holds no place of
-// the machine's but read-only ones. It pulls each image through the daemon, stops the
-// daemon and its containerd and starts the daemon again, so no process keeps a
+// The app container, session.Run.StartApp's, starts it without --no-daemon and with more
+// arguments before --: --hold, the file it waits for before the launch; --own, the folder
+// it gives to the agent's user then, without following a link; and --pull, once per image. With --dir, which the wall passes under a runtime
+// whose container may share the pod's user namespace, it starts the filter for that
+// folder on [NestSocket] and dockerd behind it, as for the agent, so the app has no way
+// to the daemon's socket at any time. Without --dir it starts dockerd on [NestSocket]
+// itself, in the agent's group with mode 0660, with no filter, since the container holds
+// no place of the machine's but read-only ones. It pulls each image through the daemon,
+// stops the daemon and its containerd and starts the daemon again, so no process keeps a
 // registry's token, writes the pulls' results to /run/qory/app/pulled, and waits for the
 // --hold file. It then drops every capability, becomes the agent's user and executes the
 // launch, as with --no-daemon, but with the agent's docker configuration. Four
@@ -141,7 +143,7 @@ func Nest(args []string) error {
 		return nestPullNow(n.pull)
 	case n.copy != "":
 		return nestCopy(n.copy)
-	case !n.daemon || n.hold != "":
+	case n.dir == "":
 		return nest(n, nil)
 	}
 	k := len(os.Args) - len(args)
@@ -250,7 +252,7 @@ type nestArgs struct {
 }
 
 // errNestArgs is the error of arguments Nest does not take.
-var errNestArgs = errors.New("nest: want --dir folder or --no-daemon, then --user uid:gid -- command [args]; --user uid:gid --hold file --own dir [--pull image]... -- command [args], each with --outer-userns id before --; --env-lines file -- command [args]; --wait file; --dial host:port; --copy folder; or --pull image [--pull image]...")
+var errNestArgs = errors.New("nest: want --dir folder or --no-daemon, then --user uid:gid -- command [args]; [--dir folder] --user uid:gid --hold file --own dir [--pull image]... -- command [args], each with --outer-userns id before --; --env-lines file -- command [args]; --wait file; --dial host:port; --copy folder; or --pull image [--pull image]...")
 
 // parseNest reads Nest's arguments.
 func parseNest(args []string) (nestArgs, error) {
@@ -282,11 +284,12 @@ func parseNest(args []string) (nestArgs, error) {
 		}
 		n.dir, args = dir, args[2:]
 	}
-	// The app container's form alone has neither the working folder nor --no-daemon.
+	// Without the working folder and --no-daemon it is the app container's form, or --pull
+	// alone.
 	app := n.daemon && n.dir == ""
 	for i := 0; i < len(args); i += 2 {
 		if args[i] == "--" {
-			if n.user == "" || i+1 >= len(args) || args[i+1] == "" || (n.hold == "") != (n.own == "") || len(n.pull) > 0 && n.hold == "" || app != (n.hold != "") {
+			if n.user == "" || i+1 >= len(args) || args[i+1] == "" || (n.hold == "") != (n.own == "") || len(n.pull) > 0 && n.hold == "" || app && n.hold == "" || !n.daemon && n.hold != "" {
 				return nestArgs{}, errNestArgs
 			}
 			n.argv = args[i+1:]
