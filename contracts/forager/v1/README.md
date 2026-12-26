@@ -7643,7 +7643,7 @@ runtime's program: the wall binds the folder the caller installed it in, read-on
 | name | what a policy, the machine's start image or its default selects it by, in a credential's grammar |
 | reference | the image, pinned by digest where the machine requires the same image every time |
 | runtime | the container runtime the wall starts it under, one the machine's engine has: `sysbox-runc`. Absent is the engine's default |
-| docker | a session that asks for it, `SessionSpec.Docker`, gets nested Docker (§The wall). It needs a runtime that runs a Docker daemon without privileges. Experimental |
+| docker | a session that asks for it, `SessionSpec.Docker`, gets nested Docker (§The wall). It needs a runtime that runs a Docker daemon without privileges: `sysbox-runc`, or `runc` in a pod with a user namespace. Experimental |
 
 ```yaml
 version: 1
@@ -8592,11 +8592,12 @@ one in a run whose image has no Docker is refused before its join request,
 in such a run (§The wall, The app container). The daemon needs
 a runtime that runs a daemon in a container without privileges: `sysbox-runc`, whose
 container has a separate root, in a user namespace, mapped to a user of the machine's
-that is not root. The helper refuses to start the daemon where the enclosure's root is
+that is not root, or `runc` in a pod with a user namespace (The runtimes, below). The
+helper refuses to start the daemon where the enclosure's root is
 the machine's, which it reads from `/proc/self/uid_map`, so a runtime without a user
 namespace is no run. The agent's container of a session with Docker starts as that root,
-with no privileged mode and `no-new-privileges`, and with the whole
-set of capabilities the runtime grants it inside its user namespace, which the daemon
+with no privileged mode and `no-new-privileges`, and with the
+capabilities the runtime grants it inside its user namespace, which the daemon
 needs; the wall's helper, not the image, starts it: `dockerd` on a Unix socket alone,
 `/run/qory/dockerd/docker.sock`, which only the enclosure's root reaches, never a port
 of the enclosure's network, with its configuration in `/run/qory/dockerd/daemon.json`,
@@ -8615,7 +8616,8 @@ and its output is root's inside the enclosure, not the agent's to read. Three gu
 read differently under it, and every other stands as written:
 
 - *no added capabilities*: the agent has none, and none to gain. The enclosure's root has
-  every capability inside its user namespace, and nothing of the machine's;
+  capabilities inside its user namespace, every one under `sysbox-runc`, and nothing of
+  the machine's. Under `runc` that namespace may be the pod's (The runtimes, below);
 - *not root*: the agent runs as a user that is not root. The enclosure has a root, a
   user of the machine's that is not root. A container the agent starts runs as that
   root or as a user of its image, inside the enclosure and nowhere else, with only what
@@ -8648,6 +8650,31 @@ umask, and on a `/run/qory` already in the image, and refuses a link in either p
 The containers the agent starts get the run's bundle only when the agent mounts it into
 them, and they inherit `no-new-privileges`, so a setuid program in them gains nothing.
 Docker in Docker with `--privileged`, and the machine's socket, stay refused.
+
+*The runtimes.* `wall/nest-runtimes.json` has an entry for each runtime the wall knows:
+
+| Field | Meaning |
+|---|---|
+| `user_namespace` | `separate`: each container has a separate user namespace, and the helper refuses to start in the one of Forager's process. `shared`: the container's user namespace may be the pod's, the one of Forager's process |
+| `ignores_cap_drop` | `true` for a runtime that gives a container every capability whatever `--cap-drop` asks |
+| `cap_add`, `security_opt` | the `--cap-add` and `--security-opt` values of the agent's container of a session with Docker. No other container gets them |
+
+`sysbox-runc` is `separate` and ignores `--cap-drop`. `runc` is `shared` and adds
+`NET_ADMIN`, `SYS_ADMIN` and `SYS_PTRACE`, `seccomp=unconfined`,
+`systempaths=unconfined` and `writable-cgroups=true`. A runtime with no entry gets no
+option, and only the helper's check of the machine's root.
+
+Forager compares the namespaces by their ids, `/proc/self/ns/user`: it passes the id of
+its process to the helper as `--outer-userns`, under a `separate` runtime. On a system
+where it cannot read the id, such as macOS, it passes none. Under a `shared` runtime
+Forager refuses a run whose image has Docker, before any container starts, when
+`/proc/self/uid_map` maps root to the machine's root, as on a server with no pod, or
+cannot be read. The refusal has no code.
+
+Root in the agent's container is not separated from the pod under `runc`: a process that
+gets to be that root, through a fault in the filter, the daemon or `runc`, may reach the
+other processes of the pod, the gateway with the run's key among them. The app container
+gets none of the options, so its Docker daemon does not start under `runc`.
 
 *The filter.* The helper starts it before the agent, as the enclosure's root, and it
 passes the agent's requests on to the daemon. It passes the Engine API's `_ping`,
@@ -8772,7 +8799,7 @@ files and need neither.
 engine that command reaches. It is supported where the suite passes. An engine in a
 virtual machine on a Mac is where a wall is developed, not a target: the suite passes
 there without the hook check (§Limits). The agent's image is the caller's; the wall
-builds none. Nested Docker is experimental, under `sysbox-runc` on Docker Engine 28 or
+builds none. Nested Docker is experimental, under `sysbox-runc`, or `runc` in a pod, on Docker Engine 28 or
 later through the `docker` command, where the suite passes with it: Forager's CI
 installs Sysbox on a Linux machine and runs the suite in an enclosure with a daemon. The
 suite checks the list as the agent's user; what

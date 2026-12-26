@@ -1412,8 +1412,9 @@ gets none: its agent has no capability, no daemon and no daemon socket. A join w
 whose image has no Docker is refused before its join request with
 `image_without_docker`, and writes nothing.
 
-- The agent's containers run under a runtime that runs a daemon without privileges:
-  `sysbox-runc`, in every session of the run.
+- The agent's containers run under a runtime that runs a daemon without privileges, in
+  every session of the run: `sysbox-runc`, or `runc` in a pod
+  ([Docker under runc in a pod](#docker-under-runc-in-a-pod)).
 - The enclosure's root is then a user of the machine's that is not root.
 - The agent is not root.
 - `wall.Nest` refuses a runtime that maps the enclosure's root to the machine's.
@@ -1456,6 +1457,29 @@ the mounts the run lists as the machine's root. It has not been verified. So:
 
 - the option may change;
 - a run that uses it mounts nothing the machine's root must protect.
+
+### Docker under runc in a pod
+
+In a pod with a user namespace, `runc` runs nested Docker without Sysbox inside the pod:
+
+1. Start the pod with `hostUsers: false`. Its container runs Docker Engine 28 or later
+   and Forager.
+2. Block `binfmt_misc` on the node. From Linux 6.7, a program handler that root in the
+   agent's container registers applies to the pod's processes too.
+3. Set the image's runtime to `runc`: `{Name: "with-docker", Ref:
+   "example.com/agent:1-docker", Runtime: "runc", Docker: true}`.
+
+The agent's container of a session with `Docker` then gets the capabilities and security
+options of `runc` in `wall/nest-runtimes.json`. A session without `Docker` gets none.
+Outside such a pod, the run is refused before any container starts.
+
+Use it for your own work only. The agent's container may share the pod's user namespace,
+so a process that becomes root there, through a security fault, could take the run's key
+and push with it until the run ends. For other people's work, use a server for each run
+with `sysbox-runc`.
+
+The app container's Docker daemon does not start under `runc`, so `Run.StartApp` fails
+there.
 
 ### The filter on the daemon's socket
 
