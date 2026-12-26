@@ -172,18 +172,21 @@ func appContainer(t *testing.T, o Options) {
 			if e == nil || !strings.HasPrefix(e.Error(), want) {
 				t.Fatalf("the start: %v", e)
 			}
-			record, err := os.ReadFile(filepath.Join(r.Dir(), "events.jsonl"))
-			if err != nil {
-				t.Fatal(err)
-			}
+			// The gateway writes the record, and may do so after the start returned.
 			said := false
-			for _, line := range strings.Split(strings.TrimSpace(string(record)), "\n") {
-				var ev struct {
-					Data struct{ Bytes []byte }
+			for deadline := time.Now().Add(10 * time.Second); !said && time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+				record, err := os.ReadFile(filepath.Join(r.Dir(), "events.jsonl"))
+				if err != nil {
+					t.Fatal(err)
 				}
-				// Another event may have a member bytes of another type.
-				if json.Unmarshal([]byte(line), &ev) == nil {
-					said = said || strings.HasPrefix(string(ev.Data.Bytes), want)
+				for _, line := range strings.Split(strings.TrimSpace(string(record)), "\n") {
+					var ev struct {
+						Data struct{ Bytes []byte }
+					}
+					// Another event may have a member bytes of another type.
+					if json.Unmarshal([]byte(line), &ev) == nil {
+						said = said || strings.HasPrefix(string(ev.Data.Bytes), want)
+					}
 				}
 			}
 			if !said {
