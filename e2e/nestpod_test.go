@@ -2,6 +2,8 @@ package e2e_test
 
 import (
 	"context"
+	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,8 +21,8 @@ import (
 // agent has no capability; the root of its container has the engine's default ones and
 // the three that wall/nest-runtimes.json adds; that root cannot mount binfmt_misc, which
 // the node must block, since its handlers would apply to the pod's processes; and the
-// helper refuses to start in the user namespace that --outer-userns names. It is skipped
-// unless QORY_WALL_RUNTIME is runc and root here is not the machine's root.
+// helper refuses to start in the user namespace that --outer-userns names; and the app
+// container has the filter, [appInAPod]. It is skipped unless QORY_WALL_RUNTIME is runc and root here is not the machine's root.
 // QORY_WALL_NESTED_IMAGE is the image, as for the suite.
 func TestDockerNestedUnderRuncInAPod(t *testing.T) {
 	if rt := os.Getenv("QORY_WALL_RUNTIME"); rt != "runc" {
@@ -127,4 +129,101 @@ func TestDockerNestedUnderRuncInAPod(t *testing.T) {
 			t.Errorf("with --outer-userns %s: %v: %s", id, err, out)
 		}
 	})
+	t.Run("the app container's Docker has the filter", func(t *testing.T) { appInAPod(t, command, helper, image) })
+}
+
+// appInAPod starts an app container as [session.Run.StartApp] does and checks, from the
+// app's command, after a pull before and one after the daemon's second start: it has no
+// capability; its Docker answers and makes a network; it reaches
+// neither the daemon's socket nor its folder; and a bind outside /workspace and
+// --privileged are refused, the last of which the wall reads after the container ended.
+func appInAPod(t *testing.T, command, helper, image string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	w := &wall.Docker{Command: command, Helper: helper, RelayArgs: e2e.RelayArgs, NestArgs: e2e.NestArgs}
+	enc, err := w.Prepare(ctx, wall.Request{RunID: fmt.Sprintf("walltest-app-%d", os.Getpid()), Image: image, Runtime: "runc", Docker: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer enc.Close(context.Background())
+	app, ok := enc.(interface {
+		CreateApp(context.Context, wall.Launch, []string) (wall.Launch, error)
+		AppPulled(context.Context) ([]wall.AppPull, error)
+		PullApp(context.Context, []string) ([]wall.AppPull, error)
+		CopyApp(context.Context, string) error
+		AppRefused(context.Context) (string, error)
+	})
+	if !ok {
+		t.Fatal("the Docker wall has no app container")
+	}
+	proxy, err := net.Listen("tcp", enc.ProxyAddr())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer proxy.Close()
+	// Every request ends without an answer, so each pull fails: the daemon starts again
+	// after the first all the same.
+	go func() {
+		for {
+			c, err := proxy.Accept()
+			if err != nil {
+				return
+			}
+			c.Close()
+		}
+	}()
+	const missing = "denied.example/app:1"
+	const script = `grep ^Cap /proc/self/status
+docker network create made >/dev/null && echo network
+docker -H unix:///run/qory/dockerd/docker.sock version >/dev/null 2>&1 || echo no-daemon-socket
+ls /run/qory/dockerd >/dev/null 2>&1 || echo no-folder
+docker create -v /etc:/e denied.example/app:1 2>&1
+docker create --privileged denied.example/app:1 2>&1
+exit 3`
+	launch, err := app.CreateApp(ctx, wall.Launch{Command: "sh", Args: []string{"-c", script}, Proxy: proxy.Addr().String(), ProxyToken: relaySecret}, []string{missing})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	cmd := exec.CommandContext(ctx, launch.Command, launch.Args...)
+	cmd.Env, cmd.Stdout, cmd.Stderr = launch.Env, &out, &out
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	pulls := [2][]wall.AppPull{}
+	if pulls[0], err = app.AppPulled(ctx); err == nil {
+		pulls[1], err = app.PullApp(ctx, []string{missing})
+	}
+	if err == nil {
+		err = app.CopyApp(ctx, t.TempDir())
+	}
+	if err != nil {
+		cancel()
+		cmd.Wait()
+		t.Fatalf("the app container: %v\n%s", err, out.String())
+	}
+	cmd.Wait()
+	for _, p := range pulls {
+		if len(p) != 1 || p[0].Image != missing || p[0].Error == "" || strings.Contains(p[0].Error, "qory:") {
+			t.Errorf("the pulls: %+v; want one that got no answer", p)
+		}
+	}
+	if code := cmd.ProcessState.ExitCode(); code != 3 {
+		t.Errorf("the app exited with %d, want 3", code)
+	}
+	if n := strings.Count(out.String(), "\t0000000000000000\n"); n != 5 {
+		t.Errorf("%d of the app's 5 capability sets are empty", n)
+	}
+	for _, want := range []string{"network\n", "no-daemon-socket\n", "no-folder\n",
+		"qory: a bind of /etc is not allowed in this session; bind a path in /workspace", "qory: --privileged is not allowed in this session"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("the app's output lacks %q", want)
+		}
+	}
+	if got, err := app.AppRefused(ctx); err != nil || got != "qory: --privileged is not allowed in this session" {
+		t.Errorf("the last refusal: %q, %v", got, err)
+	}
+	if t.Failed() {
+		t.Logf("the app's output:\n%s", out.String())
+	}
 }

@@ -65,6 +65,8 @@ func appGet(args []string) int {
 // as its events contain no pull of it, and whether they contain the pull of later;
 // whether its daemon pulls image again; then it starts a container of the pulled image
 // that publishes the service at port 8081, and serves appLine at setupServicePort.
+// It binds a copy of the probe in /workspace, since under runc the app's Docker binds no
+// path outside it.
 // The events end a second after the script reads the time, as --until takes whole
 // seconds and the pull of later may be in the current one.
 func appScript(o Options, image, later, stepDir string) string {
@@ -78,7 +80,8 @@ pulls=$(docker events --since 1h --until "$(($(date +%s) + 1))" --filter type=im
 case "$pulls" in *'` + image + `'*) echo same-daemon;; *) echo restarted;; esac
 case "$pulls" in *'` + later + `'*) echo pulled-later;; *) echo not-pulled-later;; esac
 if docker pull ` + image + ` >/dev/null 2>&1; then echo pulled-again; else echo no-pull; fi
-docker run --detach --publish 8081:` + setupServicePort + ` --mount type=bind,src=` + o.Probe + `,dst=/probe,readonly --env ` + serviceLineVar + `="` + innerLine + `" --entrypoint /probe ` + image + ` ` + modeService + ` >/dev/null
+cp ` + o.Probe + ` probe
+docker run --detach --publish 8081:` + setupServicePort + ` --mount type=bind,src=/workspace/probe,dst=/probe,readonly --env ` + serviceLineVar + `="` + innerLine + `" --entrypoint /probe ` + image + ` ` + modeService + ` >/dev/null
 exec ` + o.Probe + ` ` + modeService
 }
 
@@ -89,8 +92,8 @@ exec ` + o.Probe + ` ` + modeService
 // more with the credential; a step reaches the app at qory-app:<port>, and a container the app starts with a
 // published port, with the proxy variables set; the app has its files, owned by its
 // user, with a link as a link, and not the step's folder; a join is refused while it
-// runs; an image on a host the policy refuses, an app that exits, and one that listens
-// on loopback alone each end the start; and after RemoveApp nothing of it is left.
+// runs; an image on a host the policy refuses, an app that exits, one that listens
+// on loopback alone and, under runc, one that asks for full rights each end the start; and after RemoveApp nothing of it is left.
 func appContainers(t *testing.T, o Options) {
 	const name = "the app container pulls with the run's credential and serves the steps"
 	switch {
@@ -162,6 +165,32 @@ func appContainer(t *testing.T, o Options) {
 			t.Errorf("the start: %+v", e)
 		}
 	})
+	if o.Runtime == "runc" {
+		t.Run("an app that asks for full rights fails, and the error and the step say so", func(t *testing.T) {
+			_, e := start(t, session.AppSpec{Command: []string{"docker", "run", "--privileged", "denied.example/app:1"}, Port: 8080, Timeout: time.Minute})
+			const want = "The app didn't start: it asks for --privileged, and apps can't have that on this machine."
+			if e == nil || !strings.HasPrefix(e.Error(), want) {
+				t.Fatalf("the start: %v", e)
+			}
+			record, err := os.ReadFile(filepath.Join(r.Dir(), "events.jsonl"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			said := false
+			for _, line := range strings.Split(strings.TrimSpace(string(record)), "\n") {
+				var ev struct {
+					Data struct{ Bytes []byte }
+				}
+				// Another event may have a member bytes of another type.
+				if json.Unmarshal([]byte(line), &ev) == nil {
+					said = said || strings.HasPrefix(string(ev.Data.Bytes), want)
+				}
+			}
+			if !said {
+				t.Errorf("no line of the step says %q", want)
+			}
+		})
+	}
 	// Taken after a start: the first start makes the run's image container and volume, kept until Close.
 	var before []string
 	if o.Leftovers != nil {
