@@ -122,7 +122,7 @@ func stepBindsProbe() int {
 // the rename of checks with "device or resource busy", and the step writes other.txt
 // beside them and renames the folder plain, which is no mount. With nested Docker the
 // steps run as well, under the engine's default runtime: runc, whose container has the
-// machine's uid map, where sysbox-runc's maps root to a user that is not root.
+// engine's uid map, where sysbox-runc's maps root to a user that is not root.
 func stepContainer(t *testing.T, o Options, h hosts, outside string) {
 	const name = "a step container gets no credential and no run API"
 	if !o.Setup {
@@ -203,8 +203,14 @@ func stepContainer(t *testing.T, o Options, h hosts, outside string) {
 		if err := json.Unmarshal([]byte(strings.TrimSpace(report)), &p); err != nil {
 			t.Fatalf("the step's report %q: %v", res.Output, err)
 		}
-		if o.Docker && p.UIDMap != "0 0 4294967295" {
-			t.Errorf("the step's uid map is %q; want the machine's, 0 0 4294967295, under runc, not the run's runtime", p.UIDMap)
+		// The engine runs in this process's user namespace, a pod's or a plain server's.
+		// Where this process has no map, as on a Mac, the engine's machine is a plain one.
+		uidMap := "0 0 4294967295"
+		if b, err := os.ReadFile("/proc/self/uid_map"); err == nil {
+			uidMap = strings.Join(strings.Fields(string(b)), " ")
+		}
+		if o.Docker && p.UIDMap != uidMap {
+			t.Errorf("the step's uid map is %q; want the engine's, %s, under runc, not the run's runtime", p.UIDMap, uidMap)
 		}
 		if p.Push != http.StatusForbidden || !strings.Contains(p.PushBody, `"unprivileged"`) {
 			t.Errorf("the step's POST of artifacts: %d %s %s; want 403 unprivileged", p.Push, p.PushBody, p.PushErr)

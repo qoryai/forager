@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -12,7 +13,9 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
+	"unicode"
 
 	"github.com/qoryai/forager/accesskey"
 	"github.com/qoryai/forager/event"
@@ -113,14 +116,26 @@ type AppError struct {
 	port    int
 	timeout time.Duration
 	answer  string
+	// refused is what the person reads about the app's last refused Docker request,
+	// [appRefusal], or "". That request may not be why the start failed.
+	refused string
 	// pulling is true when the time ran out before the pulls' results came, and images
 	// when the pulls of that phase have any image.
 	pulling, images bool
 }
 
 // Error is the fix first: Fix the app's start command: app step 4 exited with 1 before
-// port 8080 opened.
+// port 8080 opened. When Docker in the app container refused a request of the app, a second
+// sentence on the same line says what the app asked for.
 func (e *AppError) Error() string {
+	if e.refused != "" {
+		return e.end() + " " + e.refused
+	}
+	return e.end()
+}
+
+// end is how the start ended.
+func (e *AppError) end() string {
 	switch {
 	case e.PullFailed != "":
 		return fmt.Sprintf("Fix the image's name, or allow its host in the run's policy: %s did not pull.\n%s", e.PullFailed, e.answer)
@@ -134,6 +149,58 @@ func (e *AppError) Error() string {
 		return fmt.Sprintf("Fix the app's start command: app step %d ended on signal %d before port %d opened.", e.Step, e.Signal, e.port)
 	}
 	return fmt.Sprintf("Fix the app's start command: app step %d exited with %d before port %d opened.", e.Step, e.ExitCode, e.port)
+}
+
+// appRefusal is what the person who reads the run gets for text, the wall's last refusal
+// of a Docker request of the app's, such as "qory: --privileged is not allowed in this
+// session", or "" for none.
+func appRefusal(text string) string {
+	text = strings.Map(func(c rune) rune {
+		if unicode.IsControl(c) {
+			return ' '
+		}
+		return c
+	}, accesskey.ShownValue(text, false))
+	text = strings.TrimPrefix(text, "qory: ")
+	if text == "" {
+		return ""
+	}
+	// The last one that no quote follows: a value that the app chose is quoted, and may
+	// have the same words.
+	const refused = " is not allowed in this session"
+	i := strings.LastIndex(text, refused)
+	if i < 0 || strings.Contains(text[i:], `"`) {
+		return fmt.Sprintf("Docker refused a request of the app: %s.", text)
+	}
+	what, why := text[:i], strings.TrimPrefix(text[i+len(refused):], "; ")
+	if why != "" {
+		why = " " + strings.ToUpper(why[:1]) + why[1:] + "."
+	}
+	return fmt.Sprintf("The app asked for %s, and apps can't have that on this machine.%s", what, why)
+}
+
+// appRefuser is an [appContainer] whose Docker refuses some requests of the app:
+// AppRefused is the last refusal's text, or "", also after the container ended. output is
+// the end of the app's output when its command ended, which may hold the refusal of a
+// build.
+type appRefuser interface {
+	AppRefused(ctx context.Context, output string) (string, error)
+}
+
+// lastOutput keeps the last lastOutputLimit bytes written to it.
+type lastOutput struct {
+	mu  sync.Mutex
+	buf []byte
+}
+
+const lastOutputLimit = 4096
+
+func (l *lastOutput) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.buf = append(l.buf, p...)
+	l.buf = l.buf[max(len(l.buf)-lastOutputLimit, 0):]
+	return len(p), nil
 }
 
 // appContainer is an enclosure that runs the app container: the Docker wall's. CreateApp
@@ -185,7 +252,9 @@ var errAppTimeout = errors.New("the app's start ran past its time limit")
 // opens; failed with the exit status when the command exits first; failed with -1 when
 // an image does not pull; cancelled with reason timeout at spec.Timeout; and cancelled
 // when ctx ends. After a failure StartApp removes the container, within the step, and
-// returns an [*AppError] for the first three, and the failure for any other.
+// returns an [*AppError] for the first three, and the failure for any other. When the
+// command exits first or the time runs out, and the container's Docker refused a request
+// of the app, the error says what, and so does a line of the step.
 //
 // An error before the step means nothing is written: the run has no wall, or one with no
 // app container; another call of the run runs; the run is closed; a host step is open;
@@ -272,7 +341,9 @@ func (r *Run) StartApp(ctx context.Context, spec AppSpec) (res *AppResult, err e
 		defer cancel()
 	}
 	out := &limitedBuffer{limit: stepOutputLimit}
-	stdout, stderr := r.stepLines("stdout", step.n, out, nil, nil), r.stepLines("stderr", step.n, out, nil, nil)
+	last := &lastOutput{}
+	both := io.MultiWriter(out, last)
+	stdout, stderr := r.stepLines("stdout", step.n, both, nil, nil), r.stepLines("stderr", step.n, both, nil, nil)
 	var cmd *exec.Cmd
 	exited := make(chan error, 1)
 	// running is true while the docker command attached to the container runs.
@@ -323,6 +394,19 @@ func (r *Run) StartApp(ctx context.Context, spec AppSpec) (res *AppResult, err e
 		}
 		return nil
 	}
+	// refused sets e.refused and writes it as a line of the step, when the app's Docker
+	// refused a request; output is as in [appRefuser]. A refusal that cannot be read
+	// leaves e as it is: the start failed all the same.
+	refused := func(e *AppError, output string) {
+		w, ok := app.(appRefuser)
+		if !ok {
+			return
+		}
+		text, err := w.AppRefused(context.WithoutCancel(ctx), output)
+		if e.refused = appRefusal(text); err == nil && e.refused != "" {
+			r.writeLog("stderr", 0, step.n, failureLine(errors.New(e.refused)))
+		}
+	}
 	// pulled is true once the pulls' results came; images is true when the current
 	// phase of pulls has any image.
 	pulled, images := false, len(first) > 0
@@ -335,6 +419,9 @@ func (r *Run) StartApp(ctx context.Context, spec AppSpec) (res *AppResult, err e
 		case errors.Is(context.Cause(stepCtx), errAppTimeout):
 			e := appError()
 			e.TimedOut, e.pulling, e.images = true, !pulled, images
+			if pulled {
+				refused(e, "")
+			}
 			return end(event.StateCancelled, -1, afterReasonTimeout, e)
 		}
 		return end(event.StateFailed, -1, "", err)
@@ -475,6 +562,7 @@ func (r *Run) StartApp(ctx context.Context, spec AppSpec) (res *AppResult, err e
 		if e.ExitCode > 128 && e.ExitCode <= 128+maxSignal {
 			e.Signal = e.ExitCode - 128
 		}
+		refused(e, string(last.buf))
 		return end(event.StateFailed, e.ExitCode, "", e)
 	}
 	detach()

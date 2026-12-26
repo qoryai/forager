@@ -959,6 +959,11 @@ the port opens:
 | the command exits with N first | `failed`, N | `*AppError` with `ExitCode` N; for N from 129 to 192, `Signal` N-128 |
 | the port does not open in `Timeout` | `cancelled`, reason `timeout` | `*AppError` with `TimedOut` |
 
+Under `runc` in a pod, the app's Docker refuses some requests
+([The app container](wall.md#the-app-container)). When the app did not start after a
+refusal, the error's second sentence says what the app asked for, and the step has it as
+a line. The first sentence says how the start ended, which may have another cause.
+
 After a failure the container is removed. `StartApp` is refused while a setup container
 runs, during a host step, and in a run whose image has no Docker,
 `image_without_docker`. While the app container runs, `Join`, `Setup` without

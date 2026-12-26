@@ -18,6 +18,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -98,8 +99,9 @@ type Docker struct {
 	// them.
 	RelayArgs []string
 	// NestArgs are the arguments that make Helper run [Nest], for an image with a Docker
-	// of the agent's own and for every run under sysbox-runc; --dir and the working
-	// folder, or --no-daemon, then the user and the launch follow them. Without them such
+	// of the agent's own and for every run under a runtime that ignores --cap-drop, such
+	// as sysbox-runc; --dir and the working folder, or --no-daemon, then the user and the
+	// launch follow them. Without them such
 	// a run is refused. A container whose environment has a value with a line break
 	// starts its command through them too, with --env-lines, and without them that
 	// value is refused. Experimental: see contracts/forager/v1/README.md §The wall.
@@ -165,6 +167,10 @@ type system interface {
 	tempDir() (string, error)
 	// ids are this process's user and group.
 	ids() (int, int)
+	// userns is this process's user namespace: its id, [usernsID], and the content of
+	// /proc/self/uid_map, each "" where it cannot be read, as on a Mac.
+	userns() (id, uidMap string)
+	goos() string
 	// socket reports whether the path is a socket, or a directory that holds a
 	// container runtime's.
 	socket(path string) bool
@@ -326,13 +332,22 @@ func (d *Docker) checked(req Request) (system, string, error) {
 		return nil, "", fmt.Errorf("wall docker: %s is not a container runtime's name", accesskey.ShownName(req.Runtime, true))
 	}
 	if req.Docker && req.Runtime == "" {
-		return nil, "", errors.New("wall docker: nested Docker needs a runtime that runs it without privileges, such as sysbox-runc; a privileged container is never an enclosure")
+		return nil, "", errors.New("wall docker: nested Docker needs a runtime that runs it without privileges: sysbox-runc, or runc in a pod with a user namespace; a privileged container is never an enclosure")
 	}
 	if req.Docker && len(d.NestArgs) == 0 {
 		return nil, "", errors.New("wall docker: nested Docker needs the helper's arguments that start it")
 	}
-	if req.Runtime == sysboxRuntime && len(d.NestArgs) == 0 {
-		return nil, "", errors.New("wall docker: a run under sysbox-runc needs the helper's nest arguments, which drop the capabilities that runtime gives")
+	if nestRuntimes[req.Runtime].IgnoresCapDrop && len(d.NestArgs) == 0 {
+		return nil, "", fmt.Errorf("wall docker: a run under %s needs the helper's nest arguments, which drop the capabilities that runtime gives", req.Runtime)
+	}
+	nsID, uidMap := sys.userns()
+	if err := unreadUserns(req.Runtime, sys.goos(), nsID); err != nil {
+		return nil, "", err
+	}
+	if req.Docker && nestRuntimes[req.Runtime].UserNamespace == usernsShared {
+		if err := sharedUserns(req.Runtime, uidMap); err != nil {
+			return nil, "", err
+		}
 	}
 	if d.Helper == "" || len(d.RelayArgs) == 0 {
 		return nil, "", errors.New("wall docker: the helper binary and its relay arguments are required")
@@ -634,16 +649,13 @@ func (e *dockerEnclosure) hardening() []string {
 	return []string{"--user", e.user, "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--init"}
 }
 
-// sysboxRuntime is the runtime that gives a container every capability, the full
-// bounding set included, whatever --cap-drop asks.
-const sysboxRuntime = "sysbox-runc"
+// capsIgnored reports whether the run's runtime ignores --cap-drop, as sysbox-runc does
+// ([nestRuntime].IgnoresCapDrop): the agent's container without [Launch.Nest], After's and
+// the setup container then start through [Nest] with --no-daemon, with [helperHardening].
+func (e *dockerEnclosure) capsIgnored() bool { return nestRuntimes[e.req.Runtime].IgnoresCapDrop }
 
-// capsIgnored reports whether the run's containers run under [sysboxRuntime]: the agent's
-// container without [Launch.Nest], After's and the setup container then start through
-// [Nest] with --no-daemon, with [helperHardening].
-func (e *dockerEnclosure) capsIgnored() bool { return e.req.Runtime == sysboxRuntime }
-
-// helperHardening is what a container under [sysboxRuntime] with no daemon runs with:
+// helperHardening is what a container with no daemon runs with when
+// [dockerEnclosure.capsIgnored]:
 // the enclosure's root, every capability dropped as far as the engine goes, no way to
 // gain any, and an init. The runtime gives the root every capability; [Nest] with
 // --no-daemon drops them all, the bounding set included, and becomes the wall's user
@@ -663,7 +675,7 @@ func (e *dockerEnclosure) throughNest(daemon bool, dir string, command ...string
 	} else {
 		out = append(out, noDaemon)
 	}
-	return append(append(out, "--user", e.user, "--"), command...)
+	return append(append(append(out, e.nestUser()...), "--"), command...)
 }
 
 // helperHome is the --env flag that sets HOME in a container that starts as the
@@ -1444,7 +1456,8 @@ func (e *dockerEnclosure) firstUse(ctx context.Context, ca []byte) (string, erro
 // session's environment file at [SessionEnvPath], [dockerEnclosure.sessionEnv], and,
 // with an authority, the copies of the image's trust stores, [dockerEnclosure.trustMounts]. The
 // session calls it once for each session. With l.Nest the agent's container starts
-// the run's Docker daemon (Request.Docker). Without it, under [sysboxRuntime], the
+// the run's Docker daemon (Request.Docker), with the options the run's runtime needs for
+// it, [dockerEnclosure.nestOptions]. Without it, when [dockerEnclosure.capsIgnored], the
 // container starts through [Nest] with --no-daemon, which drops every capability and
 // becomes the wall's user, with HOME as the wall's user gets it; under any other runtime
 // it starts as the wall's user, with no capability and no daemon.
@@ -1532,11 +1545,12 @@ func (e *dockerEnclosure) Wrap(ctx context.Context, l Launch) (Launch, error) {
 	}
 	if l.Nest {
 		// The enclosure starts as its root, a user of the machine's that is not root,
-		// with the capabilities the runtime gives it inside its user namespace: the
-		// daemon needs them. The helper starts the daemon and then the agent as its
+		// with the capabilities the runtime and [dockerEnclosure.nestOptions] give it
+		// inside its user namespace: the daemon needs them. The helper starts the daemon and then the agent as its
 		// user, with none. The daemon's store is a volume of the run's, removed with the
 		// container.
 		run = append(run, "--user", "0:0", "--security-opt", "no-new-privileges", "--init", "--mount", "type=volume,dst="+nestStore)
+		run = append(run, e.nestOptions()...)
 	} else if helped {
 		run = append(run, helperHardening()...)
 		run = append(run, home...)
@@ -1633,7 +1647,7 @@ func (e *dockerEnclosure) Wrap(ctx context.Context, l Launch) (Launch, error) {
 // password and the agent's address only. The environment, through a file, is l.Env, the
 // proxy variables, the socket's and, with l.CA, the variables that point at the bundle;
 // a value with a line break goes as Wrap's does.
-// Under [sysboxRuntime] it starts as the agent's container without [Launch.Nest] does:
+// When [dockerEnclosure.capsIgnored] it starts as the agent's container without [Launch.Nest] does:
 // through [Nest] with --no-daemon, which drops every capability and becomes the wall's
 // user; otherwise the entrypoint is l.Command. With nested Docker it has no daemon, no
 // store volume and no IPv6 sysctl, as Wrap sets none. It
@@ -1982,8 +1996,8 @@ func (e *dockerEnclosure) StartSetup(ctx context.Context, l Launch) error {
 
 // ExecSetup runs one setup command, args, the program inside and its arguments, in the
 // setup container named name, "" for the first, with docker exec: as the wall's user, in
-// the setup container's working directory, with its environment file and no input. Under
-// [sysboxRuntime] it starts as the enclosure's root through [Nest] with --no-daemon, as
+// the setup container's working directory, with its environment file and no input. When
+// [dockerEnclosure.capsIgnored] it starts as the enclosure's root through [Nest] with --no-daemon, as
 // the setup container does, since the runtime gives a process of docker exec every
 // capability too. The command's standard output and standard error go to stdout and stderr as they come. It
 // returns the command's exit status, as docker exec exits with it. An exit status other
@@ -1997,7 +2011,8 @@ func (e *dockerEnclosure) ExecSetup(ctx context.Context, name string, args []str
 	argv := []string{e.command(), "exec", "--user", e.user, "--workdir", place.dir, "--env-file", place.env, e.setupOf(name)}
 	if e.capsIgnored() {
 		argv[3] = "0:0"
-		argv = append(append(append(argv, HelperPath), e.d.NestArgs...), noDaemon, "--user", e.user, "--")
+		argv = append(append(append(argv, HelperPath), e.d.NestArgs...), noDaemon)
+		argv = append(append(argv, e.nestUser()...), "--")
 	}
 	if len(args) > 0 {
 		// docker exec gives the command the container's environment, not Hold's: the
@@ -3483,6 +3498,16 @@ func (hostSystem) socket(p string) bool {
 }
 
 func (hostSystem) ids() (int, int) { return os.Getuid(), os.Getgid() }
+
+func (hostSystem) goos() string { return runtime.GOOS }
+
+func (hostSystem) userns() (id, uidMap string) {
+	b, err := os.ReadFile("/proc/self/uid_map")
+	if err != nil {
+		return usernsID(), ""
+	}
+	return usernsID(), string(b)
+}
 
 // checkHelper opens the helper as the executable a Linux container needs: ELF, and
 // static, because the container's image may hold no loader.

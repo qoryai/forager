@@ -366,7 +366,7 @@ func TestAnImageCheckPrintsAPhraseForASecretInItsName(t *testing.T) {
 		{Image{Name: "qak_x"}, "image " + akName + ": the reference is empty"},
 		{Image{Name: "agent"}, "image agent: the reference is empty"},
 		{Image{Name: "qrk_y", Ref: "r", Docker: true}, "image " + rkName +
-			": nested Docker needs a runtime that runs it without privileges, such as sysbox-runc"},
+			": nested Docker needs a runtime that runs it without privileges: sysbox-runc, or runc in a pod with a user namespace"},
 	} {
 		if err := c.image.Check(); err == nil || err.Error() != c.want {
 			t.Errorf("%+v: %v, want %q", c.image, err, c.want)

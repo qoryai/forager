@@ -1,6 +1,9 @@
 package wall
 
 import (
+	"fmt"
+	"io"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -141,6 +144,16 @@ func TestNestFilterBindsWhatItOpened(t *testing.T) {
 			}
 		}
 	}
+	for rel, want := range map[string]string{
+		"link/a is not allowed in this session; do this":  "qory: a bind of %q is not allowed in this session; its path has a symbolic link",
+		"sub/f/a is not allowed in this session; do this": "qory: %q cannot be bound: not a directory",
+	} {
+		for _, create := range []bool{true, false} {
+			if _, _, err := b.bind(rel, false, create); fmt.Sprint(err) != fmt.Sprintf(want, filepath.Join(dir, rel)) {
+				t.Errorf("%s, create %v: %v", rel, create, err)
+			}
+		}
+	}
 	if _, err := os.Lstat("/new"); err == nil {
 		t.Errorf("a bind of link/new made /new")
 	}
@@ -186,5 +199,26 @@ func TestNestFilterBindsWhatItOpened(t *testing.T) {
 	}
 	if got, err := os.ReadFile(filepath.Join(target, "f")); err != nil || string(got) != "inside\n" {
 		t.Errorf("the bind after a link took the path's place: %q %v, want the folder that was opened", got, err)
+	}
+}
+
+// TestKeepRefusal pins the file of the last refusal: the last text alone, or a fixed one
+// for a long text, in a file that only its owner reads.
+func TestKeepRefusal(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "refused")
+	keep := keepRefusal(file, log.New(io.Discard, "", 0))
+	for text, want := range map[string]string{
+		"qory: --privileged is not allowed in this session": "qory: --privileged is not allowed in this session",
+		strings.Repeat("ä", refusalLimit):                   longRefusal,
+	} {
+		keep("an earlier refusal")
+		keep(text)
+		got, err := os.ReadFile(file)
+		if err != nil || string(got) != want {
+			t.Errorf("%.20s: the file has %q, %v", text, got, err)
+		}
+	}
+	if info, err := os.Stat(file); err != nil || info.Mode().Perm() != 0o600 {
+		t.Errorf("the file's mode: %v, %v", info, err)
 	}
 }

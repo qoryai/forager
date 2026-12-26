@@ -37,6 +37,9 @@ const (
 	// nestBinds holds the binds the filter makes, one for each bind of a container the
 	// agent creates.
 	nestBinds = nestDaemonDir + "/binds"
+	// nestRefused is the file with the text of the last refusal of the filter, empty
+	// before the first.
+	nestRefused = nestDaemonDir + "/refused"
 )
 
 // nestDaemonSettings is the daemon's configuration: BuildKit grants no build the host's
@@ -56,7 +59,8 @@ type nestRefusal string
 
 func (r nestRefusal) Error() string { return string(r) }
 
-// notAllowed is the refusal of what, one item of a request.
+// notAllowed is the refusal of what, one item of a request. A value of the request's is
+// left out of a refusal's text or quoted, so it cannot read as a sentence of Forager's.
 func notAllowed(what string) nestRefusal {
 	return nestRefusal("qory: " + what + " is not allowed in this session")
 }
@@ -106,7 +110,7 @@ func nestRoute(method, p, raw string, query url.Values, contentType string) (int
 	p = apiPath(p)
 	segment, _, _ := strings.Cut(strings.TrimPrefix(p, "/"), "/")
 	if !nestEndpoints[segment] && p != "/system/df" {
-		return bodyNone, notAllowed(p + " of the Docker API")
+		return bodyNone, notAllowed(strconv.Quote(p) + " of the Docker API")
 	}
 	if !strings.EqualFold(method, http.MethodPost) {
 		return bodyNone, nil
@@ -150,6 +154,8 @@ type nestFilter struct {
 	dir      string
 	bind     func(rel string, readOnly, create bool) (target string, remove func(), err error)
 	handBack func(target string, skip []string)
+	// refused, when set, gets the text of each refusal before its answer is sent.
+	refused func(text string)
 
 	mu sync.Mutex
 	// containers are the containers the filter made binds for, by their ID.
@@ -335,7 +341,7 @@ func checkHost(h hostConfig) error {
 		return notAllowed("--security-opt")
 	}
 	if h.Runtime != "" && h.Runtime != "runc" {
-		return notAllowed("--runtime " + h.Runtime)
+		return notAllowed("--runtime")
 	}
 	// An empty list unmasks /proc, as --security-opt systempaths=unconfined does.
 	for _, p := range []struct {
@@ -380,7 +386,7 @@ func (f *nestFilter) source(src string) (string, error) {
 	if rel, ok := strings.CutPrefix(clean, f.dir+"/"); ok {
 		return rel, nil
 	}
-	return "", nestRefusal(fmt.Sprintf("qory: a bind of %s is not allowed in this session; bind a path in %s", src, f.dir))
+	return "", nestRefusal(fmt.Sprintf("qory: a bind of %q is not allowed in this session; bind a path in %s", src, f.dir))
 }
 
 // bindsMade are the binds a create's check made: their paths in the working folder, the
@@ -540,7 +546,7 @@ func (f *nestFilter) checkMount(raw json.RawMessage, made *bindsMade) (json.RawM
 		return raw, nil
 	case "bind":
 	default:
-		return nil, notAllowed("--mount type=" + spec.Type)
+		return nil, notAllowed("--mount type")
 	}
 	if spec.BindOptions != nil && spec.BindOptions.NonRecursive {
 		return nil, notAllowed("bind-recursive=disabled")
@@ -607,7 +613,7 @@ func checkNetwork(body []byte) ([]byte, error) {
 	var n struct{ Driver string }
 	body, err := checked(body, &n)
 	if err == nil && n.Driver != "" && n.Driver != "bridge" {
-		err = notAllowed("docker network create --driver " + n.Driver)
+		err = notAllowed("docker network create --driver")
 	}
 	return body, err
 }
@@ -1058,6 +1064,9 @@ func (f *nestFilter) handler(daemon string, logger *log.Logger) http.Handler {
 				status, message = http.StatusInternalServerError, "qory: the filter in front of the Docker daemon failed: "+message
 			}
 			logger.Printf("%s %s: %s", r.Method, r.URL.Path, message)
+			if status == http.StatusForbidden && f.refused != nil {
+				f.refused(message)
+			}
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(status)
 			json.NewEncoder(w).Encode(map[string]string{"message": message})
@@ -1140,10 +1149,10 @@ func readOnlyUnder(mounts []mountEntry, target, src string) error {
 			continue
 		}
 		if m.point == target {
-			return nestRefusal(fmt.Sprintf("qory: a read-write bind of %s is not allowed in this session; it is read-only, so bind it read-only", src))
+			return nestRefusal(fmt.Sprintf("qory: a read-write bind of %q is not allowed in this session; it is read-only, so bind it read-only", src))
 		}
 		if strings.HasPrefix(m.point, target+"/") {
-			return nestRefusal(fmt.Sprintf("qory: a read-write bind of %s is not allowed in this session; it holds a read-only path, so bind it read-only", src))
+			return nestRefusal(fmt.Sprintf("qory: a read-write bind of %q is not allowed in this session; it holds a read-only path, so bind it read-only", src))
 		}
 	}
 	return nil

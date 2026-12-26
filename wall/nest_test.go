@@ -34,9 +34,17 @@ func TestNestReadsItsArguments(t *testing.T) {
 	if err != nil || n.daemon || n.dir != "" || n.user != "1000:1000" || !slices.Equal(n.argv, []string{"sh", "-c", "id"}) {
 		t.Errorf("with --no-daemon: got %+v %v", n, err)
 	}
+	n, err = parseNest([]string{"--no-daemon", "--outer-userns", "4026531837", "--user", "1000:1000", "--", "sh"})
+	if err != nil || n.outer != "4026531837" || n.user != "1000:1000" || !slices.Equal(n.argv, []string{"sh"}) {
+		t.Errorf("with --outer-userns: got %+v %v", n, err)
+	}
 	n, err = parseNest([]string{"--user", "1000:1000", "--own", "/workspace", "--hold", "/run/qory/app/start", "--pull", "redis:7", "--pull", "example.com/db@sha256:00", "--", "sh", "-c", "--pull x"})
 	if err != nil || !n.daemon || n.dir != "" || n.own != "/workspace" || n.hold != "/run/qory/app/start" || !slices.Equal(n.pull, []string{"redis:7", "example.com/db@sha256:00"}) || !slices.Equal(n.argv, []string{"sh", "-c", "--pull x"}) {
 		t.Errorf("the app container's: got %+v %v", n, err)
+	}
+	n, err = parseNest([]string{"--dir", "/workspace", "--user", "1000:1000", "--own", "/workspace", "--hold", "/run/qory/app/start", "--", "sh"})
+	if err != nil || !n.daemon || n.dir != "/workspace" || n.own != "/workspace" || n.hold != "/run/qory/app/start" {
+		t.Errorf("the app container's with the filter: got %+v %v", n, err)
 	}
 	if n, err := parseNest([]string{"--wait", "/run/qory/app/pulled"}); err != nil || n.wait != "/run/qory/app/pulled" {
 		t.Errorf("--wait: got %+v %v", n, err)
@@ -66,9 +74,11 @@ func TestNestReadsItsArguments(t *testing.T) {
 		{"--user", "1000", "--pull", "redis", "--", "sh"}, {"--user", "1000", "--pull", "", "--hold", "/f", "--own", "/w", "--", "sh"},
 		{"--wait", ""}, {"--dial", ""}, {"--wait", "/f", "--", "sh"},
 		{"--pull"}, {"--pull", ""}, {"--pull", "redis", "--hold", "/f"}, {"--pull", "redis", "--wait", "/f"},
-		{"--dir", "/w", "--user", "1000", "--own", "/w", "--hold", "/f", "--", "sh"},
+		{"--dir", "/w", "--user", "1000", "--own", "/w", "--", "sh"}, {"--dir", "/w", "--user", "1000", "--pull", "redis", "--", "sh"},
 		{"--no-daemon", "--user", "1000", "--own", "/w", "--hold", "/f", "--", "sh"},
 		{"--no-daemon", "--user", "1000", "--pull", "redis", "--", "sh"},
+		{"--no-daemon", "--outer-userns", "", "--user", "1000", "--", "sh"}, {"--no-daemon", "--outer-userns", "user:[1]", "--user", "1000", "--", "sh"},
+		{"--no-daemon", "--outer-userns", "1", "--outer-userns", "2", "--user", "1000", "--", "sh"}, {"--outer-userns", "1", "--pull", "redis"},
 		{"--dir", "/w", "--pull", "redis"}, {"--no-daemon", "--pull", "redis"}, {"--no-daemon", "--wait", "/f"},
 	} {
 		if n, err := parseNest(args); err == nil {

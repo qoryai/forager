@@ -1412,8 +1412,9 @@ gets none: its agent has no capability, no daemon and no daemon socket. A join w
 whose image has no Docker is refused before its join request with
 `image_without_docker`, and writes nothing.
 
-- The agent's containers run under a runtime that runs a daemon without privileges:
-  `sysbox-runc`, in every session of the run.
+- The agent's containers run under a runtime that runs a daemon without privileges, in
+  every session of the run: `sysbox-runc`, or `runc` in a pod
+  ([Docker under runc in a pod](#docker-under-runc-in-a-pod)).
 - The enclosure's root is then a user of the machine's that is not root.
 - The agent is not root.
 - `wall.Nest` refuses a runtime that maps the enclosure's root to the machine's.
@@ -1456,6 +1457,47 @@ the mounts the run lists as the machine's root. It has not been verified. So:
 
 - the option may change;
 - a run that uses it mounts nothing the machine's root must protect.
+
+### Docker under runc in a pod
+
+In a pod with a user namespace, `runc` runs nested Docker without Sysbox inside the pod:
+
+1. Start the pod with `hostUsers: false`. Its container runs Docker Engine 28 or later
+   and Forager.
+2. Block `binfmt_misc` on the node. From Linux 6.7, a program handler that root in the
+   agent's container registers applies to the pod's processes too. The node then has no
+   handlers at all, such as QEMU's for programs of another processor type, or Python's
+   for compiled files.
+   - Where it is a module, as on Ubuntu, put this line in `/etc/modprobe.d/qory.conf`:
+     `install binfmt_misc /bin/false`. Then restart the node. Ubuntu then lists
+     `systemd-binfmt.service` and `proc-sys-fs-binfmt_misc.mount` as failed and reports
+     `degraded`.
+   - Where it is built into the kernel (`modinfo binfmt_misc` says `(builtin)`), add
+     `initcall_blacklist=init_misc_binfmt` to the kernel's command line instead. Then
+     restart the node.
+   - To check it, run `sudo modprobe binfmt_misc; grep binfmt_misc /proc/filesystems` on
+     the node. It is blocked when `grep` prints nothing; `modprobe` then prints two errors.
+3. When a network policy blocks the cluster's DNS, give the pod `dnsPolicy: None` and
+   `dnsConfig.nameservers: ["127.0.0.1"]`, with no search list. By default, inner
+   containers get the cluster's search list, and their lookups wait for its DNS server.
+   Names then don't resolve in the pod: it reaches the gateway by address, or by an entry
+   in `hostAliases`.
+4. Set the image's runtime to `runc`: `{Name: "with-docker", Ref:
+   "example.com/agent:1-docker", Runtime: "runc", Docker: true}`.
+
+The agent's container of a session with `Docker` and the app container then get the
+capabilities and security options of `runc` in `wall/nest-runtimes.json`. A session
+without `Docker` gets none.
+Outside such a pod, the run is refused before any container starts.
+
+Use it for your own work only. Both containers may share the pod's user namespace, so root
+in one of them can take the run's key and push with it until the run ends. Whoever writes
+the image is root in these containers and can take the run's key. The agent and the app are
+not root there: they would need a security fault first. For other people's work, use a
+server for each run with `sysbox-runc`.
+
+The app has the limits of the agent's Docker there: see
+[The app container](#the-app-container).
 
 ### The filter on the daemon's socket
 
@@ -1543,9 +1585,16 @@ What to know:
 - An image gets the run's credential only when it is in `AppSpec.Pull` and the
   credential lists the image's registry host: `registry-1.docker.io` for a Docker Hub
   name. An image the app pulls later gets none.
-- The app reaches its daemon directly, with no filter: the container holds no place of
-  the machine but the helper, the bundle and the copies of `/etc/passwd`, `/etc/group`
-  and the trust stores.
+- Under `sysbox-runc` the app reaches its daemon directly, with no filter: the container
+  holds no place of the machine but the helper, the bundle and the copies of
+  `/etc/passwd`, `/etc/group` and the trust stores.
+- Under `runc` in a pod the app reaches its daemon through
+  [the agent's filter](#the-filter-on-the-daemons-socket). An app that needs a container
+  with full or added rights, the host's network, or a bind of a folder outside
+  `/workspace`, or a build on the host's network, does not get it. When the app then does
+  not start, the error of `StartApp` and the `app` step say what the app asked for last:
+  `The app asked for --privileged, and apps can't have that on this machine.` The error's
+  first sentence says how the start ended, which may have another cause.
 - A step container has `qory-app` in `NO_PROXY` and `no_proxy` while the app runs.
 - `StartApp` is refused while a setup container runs. While the app runs, `Join`, a
   setup without `Unprivileged` and `SwitchImage` are refused: call `RemoveApp` first.

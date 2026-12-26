@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -126,9 +127,9 @@ func filterRefusesTheWaysPastAReadOnlyBind(t *testing.T, command, helper, image,
 	attack := `--mount type=bind,src="$W/attack.sh",dst=/attack.sh,readonly walltest-inner /bin/sh /attack.sh`
 	refused := func(item string) string { return "qory: " + item + " is not allowed in this session" }
 	cases := []filterCase{
-		{"way 2: a bind of the enclosure's root", run + ` --mount type=bind,src=/,dst=/host ` + attack + ` rename-above`, refused("a bind of /")},
+		{"way 2: a bind of the enclosure's root", run + ` --mount type=bind,src=/,dst=/host ` + attack + ` rename-above`, refused(`a bind of "/"`)},
 		{"way 3: a bind outside the working folder that is not recursive", run + ` --mount type=bind,src=` + outside + `,dst=/h,bind-recursive=disabled ` + attack + ` delete-entry`, refused("bind-recursive=disabled")},
-		{"a bind outside the working folder with -v", run + ` -v ` + outside + `:/h ` + attack + ` delete-entry`, refused("a bind of " + outside)},
+		{"a bind outside the working folder with -v", run + ` -v ` + outside + `:/h ` + attack + ` delete-entry`, refused("a bind of " + strconv.Quote(outside))},
 		{"way 3: the enclosure's root not recursive", run + ` --mount type=bind,src=/,dst=/host,bind-recursive=disabled ` + attack + ` delete-helper`, refused("bind-recursive=disabled")},
 		{"way 4: privileged in the enclosure's PID namespace, unmount", run + ` --privileged --pid=host ` + attack + ` unmount`, refused("--privileged")},
 		{"way 4: the enclosure's PID namespace, mount over", run + ` --pid=host ` + attack + ` mount-over`, refused("--pid=host")},
@@ -140,14 +141,14 @@ func filterRefusesTheWaysPastAReadOnlyBind(t *testing.T, command, helper, image,
 		{"an added capability", run + ` --cap-add SYS_ADMIN walltest-inner true`, refused("--cap-add")},
 		{"a security option", run + ` --security-opt seccomp=unconfined walltest-inner true`, refused("--security-opt")},
 		{"a device", run + ` --device /dev/fuse walltest-inner true`, refused("--device")},
-		{"another runtime", run + ` --runtime sysbox-runc walltest-inner true`, refused("--runtime sysbox-runc")},
+		{"another runtime", run + ` --runtime sysbox-runc walltest-inner true`, refused("--runtime")},
 		{"the enclosure's network", `docker run --rm --network host walltest-inner true`, refused("--network=host")},
 		{"the enclosure's IPC namespace", run + ` --ipc host walltest-inner true`, refused("--ipc=host")},
 		{"the enclosure's UTS namespace", run + ` --uts host walltest-inner true`, refused("--uts=host")},
 		{"the enclosure's user namespace", run + ` --userns host walltest-inner true`, refused("--userns=host")},
 		{"a privileged exec", run + ` -d --name walltest-long walltest-inner sleep 300 >/dev/null && docker exec --privileged walltest-long true; docker rm -f walltest-long >/dev/null`, refused("docker exec --privileged")},
-		{"a macvlan network on the enclosure's link", `docker network create -d macvlan -o parent=eth0 walltest-macvlan`, refused("docker network create --driver macvlan")},
-		{"an ipvlan network on the enclosure's link", `docker network create -d ipvlan -o parent=eth0 walltest-ipvlan`, refused("docker network create --driver ipvlan")},
+		{"a macvlan network on the enclosure's link", `docker network create -d macvlan -o parent=eth0 walltest-macvlan`, refused("docker network create --driver")},
+		{"an ipvlan network on the enclosure's link", `docker network create -d ipvlan -o parent=eth0 walltest-ipvlan`, refused("docker network create --driver")},
 		{"a build on the enclosure's network", `printf 'FROM walltest-inner\nRUN true\n' | docker build --network host -`, "not allowed"},
 		{"a link in the bind's path", `ln -s / "$W/link" && ` + run + ` -v "$W/link/etc":/e walltest-inner true`, "its path has a symbolic link"},
 		{"a link put in the bind's place after the create", `mkdir "$W/d" && echo inside > "$W/d/f" && docker create --name walltest-swap --network none -v "$W/d":/d walltest-inner cat /d/f >/dev/null && mv "$W/d" "$W/d.old" && ln -s / "$W/d" && docker start -a walltest-swap; docker rm -f walltest-swap >/dev/null`, "inside\n"},

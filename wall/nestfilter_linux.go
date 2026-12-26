@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -53,7 +54,7 @@ func nestServe(dir string, agent nestOwner) error {
 		if err := handBack(target, agent, skip); err != nil {
 			logger.Printf("giving the agent what a container left in %s: %v", target, err)
 		}
-	}}
+	}, refused: keepRefusal(nestRefused, logger)}
 	stop := make(chan struct{})
 	defer close(stop)
 	go f.watch(nestDaemonSocket, start, logger, stop)
@@ -73,6 +74,30 @@ func nestServe(dir string, agent nestOwner) error {
 		return nil
 	default:
 		return fmt.Errorf("nest: the filter: %w", err)
+	}
+}
+
+// refusalLimit is the most bytes of a refusal's text that [keepRefusal] writes: the text
+// may have a path as long as a request. It writes longRefusal for a longer one, never a
+// part of it, in which the run's masker might not find a secret.
+const (
+	refusalLimit = 1024
+	longRefusal  = "qory: it has a very long value"
+)
+
+// keepRefusal returns the function that writes the last refusal's text to file, where
+// [dockerEnclosure.AppRefused] reads it.
+func keepRefusal(file string, logger *log.Logger) func(string) {
+	var mu sync.Mutex
+	return func(text string) {
+		if len(text) > refusalLimit {
+			text = longRefusal
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if err := writeRootFile(file, []byte(text)); err != nil {
+			logger.Printf("keeping a refusal: %v", err)
+		}
 	}
 }
 
@@ -98,9 +123,9 @@ func (b *nestBinder) bind(rel string, readOnly, create bool) (string, func(), er
 	if create {
 		if err := mkdirBeneath(b.fd, rel, b.agent); err != nil {
 			if errors.Is(err, unix.ELOOP) {
-				return "", nil, nestRefusal(fmt.Sprintf("qory: a bind of %s is not allowed in this session; its path has a symbolic link", src))
+				return "", nil, nestRefusal(fmt.Sprintf("qory: a bind of %q is not allowed in this session; its path has a symbolic link", src))
 			}
-			return "", nil, nestRefusal(fmt.Sprintf("qory: %s cannot be bound: %v", src, err))
+			return "", nil, nestRefusal(fmt.Sprintf("qory: %q cannot be bound: %v", src, err))
 		}
 	}
 	fd, err := unix.Openat2(b.fd, rel, &unix.OpenHow{
@@ -109,9 +134,9 @@ func (b *nestBinder) bind(rel string, readOnly, create bool) (string, func(), er
 	})
 	switch {
 	case errors.Is(err, unix.ELOOP):
-		return "", nil, nestRefusal(fmt.Sprintf("qory: a bind of %s is not allowed in this session; its path has a symbolic link", src))
+		return "", nil, nestRefusal(fmt.Sprintf("qory: a bind of %q is not allowed in this session; its path has a symbolic link", src))
 	case err != nil:
-		return "", nil, nestRefusal(fmt.Sprintf("qory: %s cannot be bound: %v", src, err))
+		return "", nil, nestRefusal(fmt.Sprintf("qory: %q cannot be bound: %v", src, err))
 	}
 	defer unix.Close(fd)
 	var st unix.Stat_t
