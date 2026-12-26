@@ -125,11 +125,11 @@ type AppError struct {
 }
 
 // Error is the fix first: Fix the app's start command: app step 4 exited with 1 before
-// port 8080 opened. When Docker in the app container refused a request of the app, a line
-// that says what the app asked for comes after it.
+// port 8080 opened. When Docker in the app container refused a request of the app, a second
+// sentence on the same line says what the app asked for.
 func (e *AppError) Error() string {
 	if e.refused != "" {
-		return e.end() + "\n" + e.refused
+		return e.end() + " " + e.refused
 	}
 	return e.end()
 }

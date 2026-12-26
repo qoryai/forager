@@ -961,8 +961,8 @@ the port opens:
 
 Under `runc` in a pod, the app's Docker refuses some requests
 ([The app container](wall.md#the-app-container)). When the app did not start after a
-refusal, the error's second line says what the app asked for, and the step has the same
-line. The first line says how the start ended, which may have another cause.
+refusal, the error's second sentence says what the app asked for, and the step has it as
+a line. The first sentence says how the start ended, which may have another cause.
 
 After a failure the container is removed. `StartApp` is refused while a setup container
 runs, during a host step, and in a run whose image has no Docker,

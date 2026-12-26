@@ -423,12 +423,12 @@ func TestStartAppEndsAsTheAppEnded(t *testing.T) {
 
 // TestStartAppSaysWhatTheAppsDockerRefused pins the message of a start that fails after
 // the app's Docker refused a request, for each form of the wall's refusals: it is the
-// second line of the error, after how the start ended, and a line of the step, masked,
-// and does not say that the refusal ended the app. A refusal that the app survives is
-// neither. The wall gets the end of the output of an app that ended, and none after a
-// timeout.
+// second sentence of the error, on its one line, after how the start ended, and a line of
+// the step, masked, and does not say that the refusal ended the app. A refusal that the
+// app survives is neither. The wall gets the end of the output of an app that ended, and
+// none after a timeout.
 func TestStartAppSaysWhatTheAppsDockerRefused(t *testing.T) {
-	const exited = "Fix the app's start command: app step 1 exited with 3 before port 8080 opened.\n"
+	const exited = "Fix the app's start command: app step 1 exited with 3 before port 8080 opened. "
 	long := strings.Repeat("x", 5000)
 	for _, c := range []struct{ name, refused, then, want string }{
 		{"rights", "qory: --privileged is not allowed in this session", "exit 3",
@@ -446,9 +446,9 @@ func TestStartAppSaysWhatTheAppsDockerRefused(t *testing.T) {
 		{"an unrelated exit", "qory: --privileged is not allowed in this session", "echo " + long + "; echo no database; exit 3",
 			exited + "The app asked for --privileged, and apps can't have that on this machine."},
 		{"a timeout", "qory: --network=host is not allowed in this session", "while :; do sleep 0.01; done",
-			"Make the app listen on all addresses, not on loopback alone, or give it more than 500ms: port 8080 did not open in time.\n" +
+			"Make the app listen on all addresses, not on loopback alone, or give it more than 500ms: port 8080 did not open in time. " +
 				"The app asked for --network=host, and apps can't have that on this machine."},
-		{"none", "", "exit 3", strings.TrimSuffix(exited, "\n")},
+		{"none", "", "exit 3", strings.TrimSuffix(exited, " ")},
 		{"survived", "qory: --privileged is not allowed in this session", "", ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -463,7 +463,7 @@ func TestStartAppSaysWhatTheAppsDockerRefused(t *testing.T) {
 				spec.Timeout = 500 * time.Millisecond
 			}
 			_, err := r.StartApp(context.Background(), spec)
-			if got := fmt.Sprint(err); c.want == "" && err != nil || c.want != "" && got != c.want {
+			if got := fmt.Sprint(err); c.want == "" && err != nil || c.want != "" && got != c.want || strings.Contains(got, "\n") {
 				t.Errorf("the error\n%s\nwant\n%s", got, c.want)
 			}
 			wantOutput := ""
@@ -481,7 +481,10 @@ func TestStartAppSaysWhatTheAppsDockerRefused(t *testing.T) {
 					lines += string(raw)
 				}
 			}
-			_, want, _ := strings.Cut(c.want, "\n")
+			_, want, _ := strings.Cut(c.want, "opened. ")
+			if c.name == "a timeout" {
+				_, want, _ = strings.Cut(c.want, "in time. ")
+			}
 			if c.refused == "" || c.want == "" {
 				want = ""
 			} else {
