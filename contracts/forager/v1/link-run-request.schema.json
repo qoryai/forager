@@ -63,7 +63,7 @@
             "properties": {
               "prefix": {"$ref": "#/$defs/image_prefix"},
               "runtime": {
-                "description": "The container runtime an image under the prefix starts under, one the machine's engine has: sysbox-runc. Absent is the default image's runtime.",
+                "description": "The container runtime an image under the prefix starts under, one the machine's engine has: sysbox-runc, or runc in a pod with a user namespace. Absent is the default image's runtime.",
                 "type": "string",
                 "minLength": 1
               },
@@ -118,7 +118,7 @@
           "minLength": 1
         },
         "runtime": {
-          "description": "The container runtime the wall starts the image under, one the machine's engine has: sysbox-runc. Absent is the engine's default.",
+          "description": "The container runtime the wall starts the image under, one the machine's engine has: sysbox-runc, or runc in a pod with a user namespace. Absent is the engine's default.",
           "type": "string",
           "minLength": 1
         },

@@ -341,7 +341,8 @@ type Image struct {
 	// image every time.
 	Ref string
 	// Runtime is the container runtime the wall starts the image under, one the
-	// machine's engine has: sysbox-runc. Empty is the engine's default.
+	// machine's engine has: sysbox-runc, or runc in a pod with a user namespace. Empty is
+	// the engine's default.
 	Runtime string
 	// Docker gives the agent a Docker daemon of its own, inside the enclosure: the
 	// image holds dockerd, and the wall starts it before the agent. It needs a Runtime
@@ -367,7 +368,7 @@ func (i Image) Check() error {
 		return fmt.Errorf("image %s: the reference is empty", accesskey.ShownName(i.Name, false))
 	}
 	if i.Docker && i.Runtime == "" {
-		return fmt.Errorf("image %s: nested Docker needs a runtime that runs it without privileges, such as sysbox-runc", accesskey.ShownName(i.Name, false))
+		return fmt.Errorf("image %s: nested Docker needs a runtime that runs it without privileges: sysbox-runc, or runc in a pod with a user namespace", accesskey.ShownName(i.Name, false))
 	}
 	return nil
 }
@@ -440,7 +441,7 @@ func (im Images) check() error {
 			return err
 		}
 		if entry.Docker && entry.Runtime == "" {
-			return fmt.Errorf("images.allow holds %s with nested Docker and no runtime: nested Docker needs a runtime that runs it without privileges, such as sysbox-runc", accesskey.ShownValue(entry.Prefix, false))
+			return fmt.Errorf("images.allow holds %s with nested Docker and no runtime: nested Docker needs a runtime that runs it without privileges: sysbox-runc, or runc in a pod with a user namespace", accesskey.ShownValue(entry.Prefix, false))
 		}
 		if listed[entry.Prefix] {
 			return fmt.Errorf("images.allow holds %s twice: list it once", accesskey.ShownValue(entry.Prefix, false))
