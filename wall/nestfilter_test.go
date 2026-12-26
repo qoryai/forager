@@ -161,7 +161,7 @@ func TestNestFilterChecksTheCreate(t *testing.T) {
 		{"no-new-privileges and its false", `{"HostConfig":{"SecurityOpt":["no-new-privileges:true","no-new-privileges=false"]}}`, "--security-opt"},
 		{"security option as a string", `{"HostConfig":{"SecurityOpt":"no-new-privileges"}}`, "--security-opt"},
 		{"security option at the top", `{"Image":"alpine","SecurityOpt":["no-new-privileges","apparmor=unconfined"]}`, "--security-opt"},
-		{"runtime", `{"HostConfig":{"Runtime":"sysbox-runc"}}`, "--runtime sysbox-runc"},
+		{"runtime", `{"HostConfig":{"Runtime":"sysbox-runc"}}`, "qory: --runtime is not allowed in this session"},
 		{"bind of /", `{"HostConfig":{"Binds":["/:/host"]}}`, "qory: a bind of / is not allowed in this session; bind a path in /workspace"},
 		{"bind beside the folder", `{"HostConfig":{"Binds":["/workspace2:/w"]}}`, "a bind of /workspace2 is not allowed"},
 		{"bind out by dots", `{"HostConfig":{"Binds":["/workspace/../etc:/e:ro"]}}`, "a bind of /workspace/../etc is not allowed"},

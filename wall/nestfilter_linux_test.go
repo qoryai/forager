@@ -191,14 +191,14 @@ func TestNestFilterBindsWhatItOpened(t *testing.T) {
 	}
 }
 
-// TestKeepRefusal pins the file of the last refusal: the last text alone, cut when it is
-// long, in a file that only its owner reads.
+// TestKeepRefusal pins the file of the last refusal: the last text alone, or a fixed one
+// for a long text, in a file that only its owner reads.
 func TestKeepRefusal(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "refused")
 	keep := keepRefusal(file, log.New(io.Discard, "", 0))
 	for text, want := range map[string]string{
 		"qory: --privileged is not allowed in this session": "qory: --privileged is not allowed in this session",
-		strings.Repeat("ä", refusalLimit):                   strings.Repeat("ä", refusalLimit/2) + "...",
+		strings.Repeat("ä", refusalLimit):                   longRefusal,
 	} {
 		keep("an earlier refusal")
 		keep(text)

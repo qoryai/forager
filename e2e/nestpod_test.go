@@ -134,7 +134,8 @@ func TestDockerNestedUnderRuncInAPod(t *testing.T) {
 
 // appInAPod starts an app container as [session.Run.StartApp] does and checks, from the
 // app's command, after a pull before and one after the daemon's second start: it has no
-// capability; its Docker answers and makes a network; it reaches
+// capability; its Docker answers and makes a network; it owns the copy of its files, in a
+// mount that no program of the image can be hard-linked into, and may bind it; it reaches
 // neither the daemon's socket nor its folder; and a bind outside /workspace and
 // --privileged are refused, the last of which the wall reads after the container ended.
 func appInAPod(t *testing.T, command, helper, image string) {
@@ -151,7 +152,7 @@ func appInAPod(t *testing.T, command, helper, image string) {
 		AppPulled(context.Context) ([]wall.AppPull, error)
 		PullApp(context.Context, []string) ([]wall.AppPull, error)
 		CopyApp(context.Context, string) error
-		AppRefused(context.Context) (string, error)
+		AppRefused(context.Context, string) (string, error)
 	})
 	if !ok {
 		t.Fatal("the Docker wall has no app container")
@@ -177,6 +178,9 @@ func appInAPod(t *testing.T, command, helper, image string) {
 docker network create made >/dev/null && echo network
 docker -H unix:///run/qory/dockerd/docker.sock version >/dev/null 2>&1 || echo no-daemon-socket
 ls /run/qory/dockerd >/dev/null 2>&1 || echo no-folder
+stat -c 'owner %u' /workspace /workspace/copied && echo more >> /workspace/copied && echo written
+ln /bin/sh /workspace/sh 2>&1 | grep -io 'cross-device link'
+docker create -v /workspace:/w denied.example/app:1 2>&1
 docker create -v /etc:/e denied.example/app:1 2>&1
 docker create --privileged denied.example/app:1 2>&1
 exit 3`
@@ -194,8 +198,12 @@ exit 3`
 	if pulls[0], err = app.AppPulled(ctx); err == nil {
 		pulls[1], err = app.PullApp(ctx, []string{missing})
 	}
+	files := t.TempDir()
 	if err == nil {
-		err = app.CopyApp(ctx, t.TempDir())
+		err = os.WriteFile(filepath.Join(files, "copied"), nil, 0o600)
+	}
+	if err == nil {
+		err = app.CopyApp(ctx, files)
 	}
 	if err != nil {
 		cancel()
@@ -215,12 +223,16 @@ exit 3`
 		t.Errorf("%d of the app's 5 capability sets are empty", n)
 	}
 	for _, want := range []string{"network\n", "no-daemon-socket\n", "no-folder\n",
+		fmt.Sprintf("owner %[1]d\nowner %[1]d\nwritten\n", os.Getuid()), "ross-device link\n",
 		"qory: a bind of /etc is not allowed in this session; bind a path in /workspace", "qory: --privileged is not allowed in this session"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("the app's output lacks %q", want)
 		}
 	}
-	if got, err := app.AppRefused(ctx); err != nil || got != "qory: --privileged is not allowed in this session" {
+	if strings.Contains(out.String(), "a bind of /workspace") {
+		t.Error("the app cannot bind /workspace")
+	}
+	if got, err := app.AppRefused(ctx, ""); err != nil || got != "qory: --privileged is not allowed in this session" {
 		t.Errorf("the last refusal: %q, %v", got, err)
 	}
 	if t.Failed() {

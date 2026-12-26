@@ -78,8 +78,12 @@ func nestServe(dir string, agent nestOwner) error {
 }
 
 // refusalLimit is the most bytes of a refusal's text that [keepRefusal] writes: the text
-// may have a path as long as a request.
-const refusalLimit = 1024
+// may have a path as long as a request. It writes longRefusal for a longer one, never a
+// part of it, in which the run's masker might not find a secret.
+const (
+	refusalLimit = 1024
+	longRefusal  = "qory: it has a very long value"
+)
 
 // keepRefusal returns the function that writes the last refusal's text to file, where
 // [dockerEnclosure.AppRefused] reads it.
@@ -87,7 +91,7 @@ func keepRefusal(file string, logger *log.Logger) func(string) {
 	var mu sync.Mutex
 	return func(text string) {
 		if len(text) > refusalLimit {
-			text = strings.ToValidUTF8(text[:refusalLimit], "") + "..."
+			text = longRefusal
 		}
 		mu.Lock()
 		defer mu.Unlock()

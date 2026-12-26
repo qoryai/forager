@@ -65,15 +65,16 @@ func (e *dockerEnclosure) nestOptions() []string {
 }
 
 // appFilter is what the app container gets under a runtime with usernsShared, both parts
-// or neither: options, [dockerEnclosure.nestOptions], and nest, the arguments that make
+// or neither: options, [dockerEnclosure.nestOptions] and a volume at [appWorkspace], and nest, the arguments that make
 // [Nest] put the filter in front of the container's daemon. With the options and no
 // filter, the app could start a privileged container and be root in the pod's user
-// namespace.
+// namespace. The volume makes the app's folder a separate mount, so the app cannot
+// hard-link a program of root's into it and change that through a bind.
 func (e *dockerEnclosure) appFilter() (options, nest []string) {
 	if nestRuntimes[e.req.Runtime].UserNamespace != usernsShared {
 		return nil, nil
 	}
-	return e.nestOptions(), []string{"--dir", appWorkspace}
+	return append(e.nestOptions(), "--mount", "type=volume,dst="+appWorkspace), []string{"--dir", appWorkspace}
 }
 
 // outerFlag is the argument of [Nest] with the id of the user namespace of Forager's
@@ -82,7 +83,8 @@ const outerFlag = "--outer-userns"
 
 // nestUser are the arguments of [Nest] that name the wall's user and, under a runtime
 // with usernsSeparate, the user namespace that the container must not have. On a machine
-// whose namespace cannot be read, such as a Mac, the second is left out.
+// whose namespace cannot be read, such as a Mac, the second is left out;
+// [unreadUserns] refuses that on Linux.
 func (e *dockerEnclosure) nestUser() []string {
 	var out []string
 	if nestRuntimes[e.req.Runtime].UserNamespace == usernsSeparate {
@@ -107,6 +109,16 @@ func sharedUserns(runtime, uidMap string) error {
 	}
 	return fmt.Errorf("Set the image's runtime to sysbox-runc, or start the run in a pod with hostUsers: false.\n"+
 		"Docker inside a run under %s needs a user namespace whose root is not the machine's root. %s", runtime, why)
+}
+
+// unreadUserns refuses a runtime with usernsSeparate on Linux when id, the one of the user
+// namespace of Forager's process, could not be read: [Nest] could not compare.
+func unreadUserns(runtime, goos, id string) error {
+	if goos != "linux" || id != "" || nestRuntimes[runtime].UserNamespace != usernsSeparate {
+		return nil
+	}
+	return fmt.Errorf("Let Forager read /proc/self/ns/user.\n"+
+		"A run under %s starts only when Forager can compare that file with the container's, and it can't be read here.", runtime)
 }
 
 // usernsID is the id of this process's user namespace, such as 4026531837, or "" where it

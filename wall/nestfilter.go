@@ -340,7 +340,7 @@ func checkHost(h hostConfig) error {
 		return notAllowed("--security-opt")
 	}
 	if h.Runtime != "" && h.Runtime != "runc" {
-		return notAllowed("--runtime " + h.Runtime)
+		return notAllowed("--runtime")
 	}
 	// An empty list unmasks /proc, as --security-opt systempaths=unconfined does.
 	for _, p := range []struct {

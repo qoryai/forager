@@ -308,17 +308,31 @@ func writeTree(w io.Writer, dir string) error {
 
 // AppRefused is the text of the last request of the app's docker command that the filter
 // refused, such as "qory: --privileged is not allowed in this session"; "" when it
-// refused none, or the container has no filter. Call it before RemoveApp, also after the
-// container ended.
-func (e *dockerEnclosure) AppRefused(ctx context.Context) (string, error) {
+// refused none, or the container has no filter. output is the end of the output of an app
+// that ended, "" otherwise: a build's refusal in it comes first, [buildRefused]. Call it
+// before RemoveApp, also after the container ended.
+func (e *dockerEnclosure) AppRefused(ctx context.Context, output string) (string, error) {
 	if _, filter := e.appFilter(); filter == nil {
 		return "", nil
+	}
+	if buildRefused(output) {
+		return "qory: the machine's network is not allowed in this session", nil
 	}
 	b, _, err := e.copyOut(ctx, e.app(), nestRefused)
 	if err != nil {
 		return "", fmt.Errorf("wall docker: what the app's Docker refused: %w", err)
 	}
 	return string(b), nil
+}
+
+// buildRefused reports whether output holds the refusal of a build on the host's network,
+// which does not come from the filter: BuildKit's, under [nestDaemonSettings], in
+// util/entitlements of moby/buildkit v0.33.0, which Docker 29.8.1 has, for docker build
+// --network=host and for RUN --network=host; or, for build.network of docker compose,
+// that of docker buildx bake, in bake/entitlements.go of docker/buildx v0.37.2.
+func buildRefused(output string) bool {
+	return strings.Contains(output, "network.host is not allowed") ||
+		strings.Contains(output, `additional privileges requested: pass "--allow=network.host`)
 }
 
 // AppAddr is the app container's IPv4 address on the inside network, read with docker

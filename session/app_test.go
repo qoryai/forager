@@ -50,8 +50,8 @@ type appWall struct {
 	// credentialHosts, when set, are the hosts of a credential of the run's answer,
 	// beside a model key.
 	credentialHosts []string
-	// refused is what AppRefused returns.
-	refused string
+	// refused is what AppRefused returns, and output what it was given.
+	refused, output string
 	// stuck has the shell never write its pulled file, as when the pulls take longer
 	// than the start's time limit.
 	stuck bool
@@ -149,7 +149,8 @@ func (w *appWall) CopyApp(_ context.Context, dir string) error {
 	return os.WriteFile(filepath.Join(w.files, "start"), nil, 0o600)
 }
 
-func (w *appWall) AppRefused(context.Context) (string, error) {
+func (w *appWall) AppRefused(_ context.Context, output string) (string, error) {
+	w.output = output
 	if w.removes > 0 {
 		return "", errors.New("the app container is gone")
 	}
@@ -422,24 +423,28 @@ func TestStartAppEndsAsTheAppEnded(t *testing.T) {
 
 // TestStartAppSaysWhatTheAppsDockerRefused pins the message of a start that fails after
 // the app's Docker refused a request, for each form of the wall's refusals: it is the
-// first line of the error and a line of the step, masked. A refusal that the app survives
-// is neither.
+// first line of the error and a line of the step, masked, and does not say that the
+// refusal ended the app. A refusal that the app survives is neither. The wall gets the end
+// of the output of an app that ended, and none after a timeout.
 func TestStartAppSaysWhatTheAppsDockerRefused(t *testing.T) {
 	const (
 		limits = " Apps here get no extra rights, no network of the machine and no folders outside the project."
 		exited = "\nFix the app's start command: app step 1 exited with 3 before port 8080 opened."
 	)
+	long := strings.Repeat("x", 5000)
 	for _, c := range []struct{ name, refused, then, want string }{
 		{"rights", "qory: --privileged is not allowed in this session", "exit 3",
-			"The app didn't start: it asks for --privileged, and apps can't have that on this machine." + limits + exited},
+			"The app asked for --privileged, and apps can't have that on this machine." + limits + exited},
 		{"a folder", "qory: a bind of /etc is not allowed in this session; bind a path in /workspace", "exit 3",
-			"The app didn't start: it asks for a bind of /etc, and apps can't have that on this machine. Bind a path in /workspace." + limits + exited},
+			"The app asked for a bind of /etc, and apps can't have that on this machine. Bind a path in /workspace." + limits + exited},
 		{"another refusal", "qory: /workspace/a\nb cannot be bound: no such file or directory", "exit 3",
-			"The app didn't start: Docker refused a request of it: /workspace/a b cannot be bound: no such file or directory." + exited},
+			"Docker refused a request of the app: /workspace/a b cannot be bound: no such file or directory." + exited},
 		{"a secret", "qory: a bind of /not-a-real-secret is not allowed in this session; bind a path in /workspace", "exit 3",
-			"The app didn't start: it asks for a bind of /***, and apps can't have that on this machine. Bind a path in /workspace." + limits + exited},
+			"The app asked for a bind of /***, and apps can't have that on this machine. Bind a path in /workspace." + limits + exited},
+		{"an unrelated exit", "qory: --privileged is not allowed in this session", "echo " + long + "; echo no database; exit 3",
+			"The app asked for --privileged, and apps can't have that on this machine." + limits + exited},
 		{"a timeout", "qory: --network=host is not allowed in this session", "while :; do sleep 0.01; done",
-			"The app didn't start: it asks for --network=host, and apps can't have that on this machine." + limits +
+			"The app asked for --network=host, and apps can't have that on this machine." + limits +
 				"\nMake the app listen on all addresses, not on loopback alone, or give it more than 500ms: port 8080 did not open in time."},
 		{"none", "", "exit 3", strings.TrimPrefix(exited, "\n")},
 		{"survived", "qory: --privileged is not allowed in this session", "", ""},
@@ -459,6 +464,13 @@ func TestStartAppSaysWhatTheAppsDockerRefused(t *testing.T) {
 			if got := fmt.Sprint(err); c.want == "" && err != nil || c.want != "" && got != c.want {
 				t.Errorf("the error\n%s\nwant\n%s", got, c.want)
 			}
+			wantOutput := ""
+			if c.name == "an unrelated exit" {
+				wantOutput = (long + "\nno database\n")[len(long)+13-4096:]
+			}
+			if (c.name == "an unrelated exit" || c.name == "a timeout") && w.output != wantOutput {
+				t.Errorf("the wall got the output %q, want %q", w.output, wantOutput)
+			}
 			var lines string
 			for _, e := range ofType(events(t, &session.Result{Dir: r.Dir()}), event.RunLog) {
 				d := e["data"].(map[string]any)
@@ -468,7 +480,7 @@ func TestStartAppSaysWhatTheAppsDockerRefused(t *testing.T) {
 				}
 			}
 			want, _, _ := strings.Cut(c.want, "\n")
-			if !strings.HasPrefix(want, "The app didn't start") {
+			if c.refused == "" || c.want == "" {
 				want = ""
 			} else {
 				want += "\n"

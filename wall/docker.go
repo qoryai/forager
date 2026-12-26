@@ -18,6 +18,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -169,6 +170,7 @@ type system interface {
 	// userns is this process's user namespace: its id, [usernsID], and the content of
 	// /proc/self/uid_map, each "" where it cannot be read, as on a Mac.
 	userns() (id, uidMap string)
+	goos() string
 	// socket reports whether the path is a socket, or a directory that holds a
 	// container runtime's.
 	socket(path string) bool
@@ -330,7 +332,7 @@ func (d *Docker) checked(req Request) (system, string, error) {
 		return nil, "", fmt.Errorf("wall docker: %s is not a container runtime's name", accesskey.ShownName(req.Runtime, true))
 	}
 	if req.Docker && req.Runtime == "" {
-		return nil, "", errors.New("wall docker: nested Docker needs a runtime that runs it without privileges, such as sysbox-runc; a privileged container is never an enclosure")
+		return nil, "", errors.New("wall docker: nested Docker needs a runtime that runs it without privileges: sysbox-runc, or runc in a pod with a user namespace; a privileged container is never an enclosure")
 	}
 	if req.Docker && len(d.NestArgs) == 0 {
 		return nil, "", errors.New("wall docker: nested Docker needs the helper's arguments that start it")
@@ -338,8 +340,11 @@ func (d *Docker) checked(req Request) (system, string, error) {
 	if nestRuntimes[req.Runtime].IgnoresCapDrop && len(d.NestArgs) == 0 {
 		return nil, "", fmt.Errorf("wall docker: a run under %s needs the helper's nest arguments, which drop the capabilities that runtime gives", req.Runtime)
 	}
+	nsID, uidMap := sys.userns()
+	if err := unreadUserns(req.Runtime, sys.goos(), nsID); err != nil {
+		return nil, "", err
+	}
 	if req.Docker && nestRuntimes[req.Runtime].UserNamespace == usernsShared {
-		_, uidMap := sys.userns()
 		if err := sharedUserns(req.Runtime, uidMap); err != nil {
 			return nil, "", err
 		}
@@ -3493,6 +3498,8 @@ func (hostSystem) socket(p string) bool {
 }
 
 func (hostSystem) ids() (int, int) { return os.Getuid(), os.Getgid() }
+
+func (hostSystem) goos() string { return runtime.GOOS }
 
 func (hostSystem) userns() (id, uidMap string) {
 	b, err := os.ReadFile("/proc/self/uid_map")

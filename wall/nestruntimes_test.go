@@ -87,7 +87,7 @@ func TestNestRuntimeOptions(t *testing.T) {
 		outer, app, filter string
 	}{
 		{"sysbox-runc", daemon + "--no-healthcheck", helped, "--outer-userns 4026532464 ", daemon + "--no-healthcheck", ""},
-		{"runc", daemon + needed + " --no-healthcheck", hardened, "", daemon + needed + " --no-healthcheck", "--dir /workspace "},
+		{"runc", daemon + needed + " --no-healthcheck", hardened, "", daemon + needed + " --mount type=volume,dst=/workspace --no-healthcheck", "--dir /workspace "},
 		{"kata", daemon + "--no-healthcheck", hardened, "", daemon + "--no-healthcheck", ""},
 	} {
 		t.Run(c.runtime, func(t *testing.T) {
@@ -125,7 +125,7 @@ func TestNestRuntimeOptions(t *testing.T) {
 			if filtered != (c.filter != "") || strings.Contains(app, "--rm") == filtered {
 				t.Errorf("the app container has the filter %v, want %v, and --rm only without it:\n%s", filtered, c.filter != "", app)
 			}
-			if !filtered && (strings.Contains(app, "--cap-add") || strings.Contains(app, "unconfined")) {
+			if !filtered && (strings.Contains(app, "--cap-add") || strings.Contains(app, "dst="+appWorkspace) || strings.Contains(app, "unconfined")) {
 				t.Errorf("the app container has options of Docker's and no filter:\n%s", app)
 			}
 			for _, got := range []struct{ name, line, want, nest string }{
@@ -217,28 +217,65 @@ func TestDockerUnderASharedNamespaceNeedsAPod(t *testing.T) {
 	}
 }
 
+// TestDockerNeedsTheUserNamespaceOnLinux pins that a separate runtime is refused on Linux,
+// before any command of the engine's, when Forager's user namespace cannot be read.
+func TestDockerNeedsTheUserNamespaceOnLinux(t *testing.T) {
+	const want = "Let Forager read /proc/self/ns/user.\n" +
+		"A run under sysbox-runc starts only when Forager can compare that file with the container's, and it can't be read here."
+	for _, c := range []struct{ os, id, runtime, want string }{
+		{"linux", "", "sysbox-runc", want},
+		{"linux", "4026532464", "sysbox-runc", ""},
+		{"linux", "", "runc", ""},
+		{"darwin", "", "sysbox-runc", ""},
+	} {
+		rec := &recorder{t: t, gateway: "172.30.0.1", local_: true, uid: 1000, os: c.os, usernsID: c.id}
+		d := &Docker{Helper: "/opt/qory/qory-linux", RelayArgs: []string{"run", "relay"}, NestArgs: []string{"run", "nest"}, sys: rec}
+		e, err := d.Prepare(context.Background(), Request{RunID: runID, Image: "example.com/agent:1", Runtime: c.runtime})
+		if err == nil {
+			e.Close(context.Background())
+		}
+		if c.want == "" && err != nil || c.want != "" && (fmt.Sprint(err) != c.want || len(rec.lines) != 0) {
+			t.Errorf("%+v: %v after %q", c, err, rec.lines)
+		}
+	}
+}
+
 // TestDockerAppRefused pins the read of the filter's last refusal out of the app
-// container: under runc the content of the file, or an error when it is not there, and
-// under sysbox-runc, whose app container has no filter, nothing and no command.
+// container: under runc the content of the file, or an error when it is not there, or
+// before it what the end of the app's output says of a build on the host's network; and
+// under sysbox-runc, whose app container has no filter, nothing. The outputs are what
+// Docker 29.8.1 with buildx v0.37.2 and Compose v5.5.0 printed.
 func TestDockerAppRefused(t *testing.T) {
-	const text = "qory: --privileged is not allowed in this session"
+	const (
+		text    = "qory: --privileged is not allowed in this session"
+		network = "qory: the machine's network is not allowed in this session"
+		build   = "ERROR: failed to build: failed to solve: granting entitlement network.host is not allowed by build daemon configuration\n"
+		run     = "ERROR: failed to build: failed to solve: failed to load LLB: network.host is not allowed\n"
+		compose = "additional privileges requested: pass \"--allow=network.host\" to grant requested privileges\n"
+	)
+	refused := map[string]string{nestRefused: text}
 	for _, c := range []struct {
-		runtime, text string
-		files         map[string]string
-		fails         bool
+		runtime, output, text string
+		files                 map[string]string
+		fails                 bool
 	}{
-		{"runc", text, map[string]string{nestRefused: text}, false},
-		{"runc", "", map[string]string{nestRefused: ""}, false},
-		{"runc", "", nil, true},
-		{"sysbox-runc", "", nil, false},
+		{"runc", "", text, refused, false},
+		{"runc", "no database\n", text, refused, false},
+		{"runc", build, network, refused, false},
+		{"runc", run, network, refused, false},
+		{"runc", compose, network, refused, false},
+		{"runc", "", "", map[string]string{nestRefused: ""}, false},
+		{"runc", "", "", nil, true},
+		{"sysbox-runc", "", "", nil, false},
+		{"sysbox-runc", compose, "", nil, false},
 	} {
 		rec := &recorder{t: t, gateway: "172.30.0.1", local_: true, uid: 1000, files: c.files}
 		e := &dockerEnclosure{d: &Docker{}, sys: rec, base: "qory-" + runID, req: Request{RunID: runID, Runtime: c.runtime, Docker: true}}
-		got, err := e.AppRefused(context.Background())
+		got, err := e.AppRefused(context.Background(), c.output)
 		if got != c.text || (err != nil) != c.fails {
-			t.Errorf("%s with %v: %q, %v", c.runtime, c.files, got, err)
+			t.Errorf("%s with %v and %q: %q, %v", c.runtime, c.files, c.output, got, err)
 		}
-		if n := len(rec.lines); (n > 0) != (c.runtime == "runc") {
+		if n := len(rec.lines); (n > 0) != (c.runtime == "runc" && got != network) {
 			t.Errorf("%s: commands ran: %q", c.runtime, rec.lines)
 		}
 	}
