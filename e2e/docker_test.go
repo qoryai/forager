@@ -57,6 +57,10 @@ func TestDockerConforms(t *testing.T) {
 	t.Run("an enclosure closed and prepared again under its run id runs", preparedAgain)
 }
 
+// nestedImage is the image with dockerd and the docker command that the nested Docker
+// tests run unless QORY_WALL_NESTED_IMAGE names another.
+const nestedImage = "ghcr.io/qoryai/ci-images:docker-dind@sha256:0b6d18a4a222e71c88be6034926b4f6cde2fc33c2218643d03ccfddc65995470"
+
 // TestDockerNestedConforms runs the suite against an image with a Docker of the agent's
 // own, started under the runtime set in QORY_WALL_RUNTIME, such as sysbox-runc, which the
 // engine must have. QORY_WALL_NESTED_IMAGE defines the image, one that contains dockerd
@@ -79,7 +83,7 @@ func TestDockerNestedConforms(t *testing.T) {
 	}
 	image := os.Getenv("QORY_WALL_NESTED_IMAGE")
 	if image == "" {
-		image = "ghcr.io/qoryai/ci-images:docker-dind@sha256:0b6d18a4a222e71c88be6034926b4f6cde2fc33c2218643d03ccfddc65995470"
+		image = nestedImage
 	}
 	conform(t, image, rt, true)
 }
