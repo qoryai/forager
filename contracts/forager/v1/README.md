@@ -7642,7 +7642,7 @@ runtime's program: the wall binds the folder the caller installed it in, read-on
 |---|---|
 | name | what a policy, the machine's start image or its default selects it by, in a credential's grammar |
 | reference | the image, pinned by digest where the machine requires the same image every time |
-| runtime | the container runtime the wall starts it under, one the machine's engine has: `sysbox-runc`. Absent is the engine's default |
+| runtime | the container runtime the wall starts it under, one the machine's engine has: `sysbox-runc`, or `runc` in a pod with a user namespace. Absent is the engine's default |
 | docker | a session that asks for it, `SessionSpec.Docker`, gets nested Docker (§The wall). It needs a runtime that runs a Docker daemon without privileges: `sysbox-runc`, or `runc` in a pod with a user namespace. Experimental |
 
 ```yaml
@@ -8665,16 +8665,18 @@ Docker in Docker with `--privileged`, and the machine's socket, stay refused.
 option, and only the helper's check of the machine's root.
 
 Forager compares the namespaces by their ids, `/proc/self/ns/user`: it passes the id of
-its process to the helper as `--outer-userns`, under a `separate` runtime. On a system
-where it cannot read the id, such as macOS, it passes none. Under a `shared` runtime
+its process to the helper as `--outer-userns`, under a `separate` runtime. On Linux it
+refuses the run when it cannot read the id, before any container starts and with no code.
+On another system, such as macOS, it passes none. Under a `shared` runtime
 Forager refuses a run whose image has Docker, before any container starts, when
 `/proc/self/uid_map` maps root to the machine's root, as on a server with no pod, or
 cannot be read. The refusal has no code.
 
 Root in the agent's container and in the app container is not separated from the pod
-under `runc`: a process that gets to be that root, through a fault in the filter, the
-daemon or `runc`, may reach the other processes of the pod, the gateway with the run's
-key among them.
+under `runc`: it may reach the other processes of the pod, the gateway with the run's key
+among them. Whoever writes the image is root in these containers and can take the run's
+key. The agent and the app are not root there: they would need a fault in the filter, the
+daemon or `runc` first.
 
 *The filter.* The helper starts it before the agent, as the enclosure's root, and it
 passes the agent's requests on to the daemon. It passes the Engine API's `_ping`,
@@ -8788,9 +8790,14 @@ placeholders and `AppSpec.Env`: values from `Run.SetupEnv`, not credentials, ref
 An app that listens on loopback alone does not start: its start ends at the time limit.
 When the command exits before the port opens, or the time runs out after the pulls, and
 the filter refused a request of the app, the error of `StartApp` starts with a line that
-says what the last refused request asked for, such as `The app didn't start: it asks for
---privileged, and apps can't have that on this machine.`, and the `app` step has that line
-on standard error. An app that starts after a refusal has no such line.
+says what the last refused request asked for, such as `The app asked for --privileged, and
+apps can't have that on this machine.`, and the `app` step has that line on standard
+error. The next line of the error says how the start ended, which may have another cause.
+A build on the host's network is refused by BuildKit or `docker buildx bake`, not by the
+filter: when the command exited and the last 4 KiB of its output have that refusal, the
+line says `The app asked for the machine's network`. An app that starts after a refusal
+has no such line. In an app container with the filter, `/workspace` is a volume of the
+container's, which goes with it.
 An image the app pulls later goes through the proxy with no credential. The start is one
 `app` step, whose lines are the container's output until the port opens; nothing after
 it is read. While the app container runs, no session joins (`Call RemoveApp before the

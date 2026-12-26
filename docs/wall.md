@@ -1465,7 +1465,15 @@ In a pod with a user namespace, `runc` runs nested Docker without Sysbox inside 
 1. Start the pod with `hostUsers: false`. Its container runs Docker Engine 28 or later
    and Forager.
 2. Block `binfmt_misc` on the node. From Linux 6.7, a program handler that root in the
-   agent's container registers applies to the pod's processes too.
+   agent's container registers applies to the pod's processes too. A node that blocks it
+   runs no programs of another processor type through QEMU.
+   - Where it is a module, as on Ubuntu, put this line in `/etc/modprobe.d/qory.conf`:
+     `install binfmt_misc /bin/false`. Then restart the node.
+   - Where it is built into the kernel (`modinfo binfmt_misc` says `(builtin)`), add
+     `initcall_blacklist=init_misc_binfmt` to the kernel's command line instead. Then
+     restart the node.
+   - To check it, run `sudo modprobe binfmt_misc; grep binfmt_misc /proc/filesystems` on
+     the node. It is blocked when `grep` prints nothing.
 3. Set the image's runtime to `runc`: `{Name: "with-docker", Ref:
    "example.com/agent:1-docker", Runtime: "runc", Docker: true}`.
 
@@ -1474,10 +1482,11 @@ capabilities and security options of `runc` in `wall/nest-runtimes.json`. A sess
 without `Docker` gets none.
 Outside such a pod, the run is refused before any container starts.
 
-Use it for your own work only. Both containers may share the pod's user namespace, so a
-process that becomes root in one of them, through a security fault, could take the run's key
-and push with it until the run ends. For other people's work, use a server for each run
-with `sysbox-runc`.
+Use it for your own work only. Both containers may share the pod's user namespace, so root
+in one of them can take the run's key and push with it until the run ends. Whoever writes
+the image is root in these containers and can take the run's key. The agent and the app are
+not root there: they would need a security fault first. For other people's work, use a
+server for each run with `sysbox-runc`.
 
 The app has the limits of the agent's Docker there: see
 [The app container](#the-app-container).
@@ -1574,9 +1583,10 @@ What to know:
 - Under `runc` in a pod the app reaches its daemon through
   [the agent's filter](#the-filter-on-the-daemons-socket). An app that needs a container
   with full or added rights, the host's network, or a bind of a folder outside
-  `/workspace` does not start there. The error of `StartApp` and the `app` step then say
-  what the app asked for: `The app didn't start: it asks for --privileged, and apps can't
-  have that on this machine.`
+  `/workspace`, or a build on the host's network, does not get it. When the app then does
+  not start, the error of `StartApp` and the `app` step say what the app asked for last:
+  `The app asked for --privileged, and apps can't have that on this machine.` The error's
+  next line says how the start ended, which may have another cause.
 - A step container has `qory-app` in `NO_PROXY` and `no_proxy` while the app runs.
 - `StartApp` is refused while a setup container runs. While the app runs, `Join`, a
   setup without `Unprivileged` and `SwitchImage` are refused: call `RemoveApp` first.

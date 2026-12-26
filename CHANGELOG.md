@@ -2995,13 +2995,14 @@ release may change what an existing document does, and says so under Upgrading.
   session with Docker and the app container then get `NET_ADMIN`, `SYS_ADMIN` and
   `SYS_PTRACE`, `seccomp=unconfined`, `systempaths=unconfined` and
   `writable-cgroups=true`; no other container gets them. Use it for your own work only:
-  these containers may share the pod's user namespace, so a security fault could give a
-  process the run's key. `docs/wall.md`, Docker under runc in a pod, has the steps.
+  these containers may share the pod's user namespace, and whoever writes the image is
+  root in them and can take the run's key. `docs/wall.md`, Docker under runc in a pod,
+  has the steps.
 - Under `runc` in a pod, the app of `Run.StartApp` reaches its Docker through the agent's
-  filter, with `/workspace` as the working folder. An app that needs full or added
-  rights, the host's network or a folder outside `/workspace` does not start there, and
-  the error and the `app` step say what it asked for. Under `sysbox-runc` nothing
-  changes.
+  filter, with `/workspace` as the working folder. An app that asks for full or added
+  rights, the host's network or a folder outside `/workspace` does not get them there.
+  When it then does not start, the error and the `app` step say what it asked for. Under
+  `sysbox-runc` nothing changes.
 - `wall/nest-runtimes.json`: per runtime, `user_namespace`, `ignores_cap_drop`, `cap_add`
   and `security_opt`. It has `sysbox-runc` and `runc`.
 - `wall.Launch.HomeFiles` and `wall.HomeFile`: files a runtime reads below its home,
@@ -3191,10 +3192,12 @@ release may change what an existing document does, and says so under Upgrading.
 #### Changed
 
 - A run whose image has Docker under `runc` is refused before any container starts where
-  root is the machine's root, or on a Mac. Before, it failed when the agent's container
-  started. Set the image's runtime to `sysbox-runc` there.
+  root is the machine's root, or on a Mac. Before, only a session with Docker and the app
+  failed, when their container started; other sessions of the run worked. Set the image's
+  runtime to `sysbox-runc` there.
 - Under `sysbox-runc`, `wall.Nest` gets the id of the user namespace of Forager's process
-  as `--outer-userns`, and refuses to start in that same namespace.
+  as `--outer-userns`, and refuses to start in that same namespace. On Linux, a run under
+  `sysbox-runc` is refused when Forager cannot read `/proc/self/ns/user`.
 - `wall.Docker` writes a step's `Launch.Env` into the step's environment file after the
   proxy and bundle variables, as for the setup container. Before, `Launch.Env` came
   first.
