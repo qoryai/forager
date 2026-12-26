@@ -126,10 +126,10 @@ type AppError struct {
 
 // Error is the fix first: Fix the app's start command: app step 4 exited with 1 before
 // port 8080 opened. When Docker in the app container refused a request of the app, a line
-// that says what the app asked for comes before it.
+// that says what the app asked for comes after it.
 func (e *AppError) Error() string {
 	if e.refused != "" {
-		return e.refused + "\n" + e.end()
+		return e.end() + "\n" + e.refused
 	}
 	return e.end()
 }
@@ -176,8 +176,7 @@ func appRefusal(text string) string {
 	if why != "" {
 		why = " " + strings.ToUpper(why[:1]) + why[1:] + "."
 	}
-	return fmt.Sprintf("The app asked for %s, and apps can't have that on this machine.%s "+
-		"Apps here get no extra rights, no network of the machine and no folders outside the project.", what, why)
+	return fmt.Sprintf("The app asked for %s, and apps can't have that on this machine.%s", what, why)
 }
 
 // appRefuser is an [appContainer] whose Docker refuses some requests of the app:

@@ -1594,7 +1594,7 @@ What to know:
   `/workspace`, or a build on the host's network, does not get it. When the app then does
   not start, the error of `StartApp` and the `app` step say what the app asked for last:
   `The app asked for --privileged, and apps can't have that on this machine.` The error's
-  next line says how the start ended, which may have another cause.
+  first line says how the start ended, which may have another cause.
 - A step container has `qory-app` in `NO_PROXY` and `no_proxy` while the app runs.
 - `StartApp` is refused while a setup container runs. While the app runs, `Join`, a
   setup without `Unprivileged` and `SwitchImage` are refused: call `RemoveApp` first.

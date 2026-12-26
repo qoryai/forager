@@ -8789,10 +8789,10 @@ placeholders and `AppSpec.Env`: values from `Run.SetupEnv`, not credentials, ref
 
 An app that listens on loopback alone does not start: its start ends at the time limit.
 When the command exits before the port opens, or the time runs out after the pulls, and
-the filter refused a request of the app, the error of `StartApp` starts with a line that
+the filter refused a request of the app, the error of `StartApp` has a second line, which
 says what the last refused request asked for, such as `The app asked for --privileged, and
 apps can't have that on this machine.`, and the `app` step has that line on standard
-error. The next line of the error says how the start ended, which may have another cause.
+error. The first line says how the start ended, which may have another cause.
 A build on the host's network is refused by BuildKit or `docker buildx bake`, not by the
 filter: when the command exited and the last 4 KiB of its output have that refusal, the
 line says `The app asked for the machine's network`. An app that starts after a refusal

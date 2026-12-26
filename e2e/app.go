@@ -169,7 +169,7 @@ func appContainer(t *testing.T, o Options) {
 		t.Run("an app that asks for full rights fails, and the error and the step say so", func(t *testing.T) {
 			_, e := start(t, session.AppSpec{Command: []string{"docker", "run", "--privileged", "denied.example/app:1"}, Port: 8080, Timeout: time.Minute})
 			const want = "The app asked for --privileged, and apps can't have that on this machine."
-			if e == nil || !strings.HasPrefix(e.Error(), want) {
+			if e == nil || !strings.HasSuffix(e.Error(), "\n"+want) {
 				t.Fatalf("the start: %v", e)
 			}
 			// The gateway writes the record, and may do so after the start returned.
