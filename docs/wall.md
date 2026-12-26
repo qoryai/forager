@@ -1465,16 +1465,24 @@ In a pod with a user namespace, `runc` runs nested Docker without Sysbox inside 
 1. Start the pod with `hostUsers: false`. Its container runs Docker Engine 28 or later
    and Forager.
 2. Block `binfmt_misc` on the node. From Linux 6.7, a program handler that root in the
-   agent's container registers applies to the pod's processes too. A node that blocks it
-   runs no programs of another processor type through QEMU.
+   agent's container registers applies to the pod's processes too. The node then has no
+   handlers at all, such as QEMU's for programs of another processor type, or Python's
+   for compiled files.
    - Where it is a module, as on Ubuntu, put this line in `/etc/modprobe.d/qory.conf`:
-     `install binfmt_misc /bin/false`. Then restart the node.
+     `install binfmt_misc /bin/false`. Then restart the node. Ubuntu then lists
+     `systemd-binfmt.service` and `proc-sys-fs-binfmt_misc.mount` as failed and reports
+     `degraded`.
    - Where it is built into the kernel (`modinfo binfmt_misc` says `(builtin)`), add
      `initcall_blacklist=init_misc_binfmt` to the kernel's command line instead. Then
      restart the node.
    - To check it, run `sudo modprobe binfmt_misc; grep binfmt_misc /proc/filesystems` on
-     the node. It is blocked when `grep` prints nothing.
-3. Set the image's runtime to `runc`: `{Name: "with-docker", Ref:
+     the node. It is blocked when `grep` prints nothing; `modprobe` then prints two errors.
+3. When a network policy blocks the cluster's DNS, give the pod `dnsPolicy: None` and
+   `dnsConfig.nameservers: ["127.0.0.1"]`, with no search list. By default, inner
+   containers get the cluster's search list, and their lookups wait for its DNS server.
+   Names then don't resolve in the pod: it reaches the gateway by address, or by an entry
+   in `hostAliases`.
+4. Set the image's runtime to `runc`: `{Name: "with-docker", Ref:
    "example.com/agent:1-docker", Runtime: "runc", Docker: true}`.
 
 The agent's container of a session with `Docker` and the app container then get the
