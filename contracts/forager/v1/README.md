@@ -8657,7 +8657,7 @@ Docker in Docker with `--privileged`, and the machine's socket, stay refused.
 |---|---|
 | `user_namespace` | `separate`: each container has a separate user namespace, and the helper refuses to start in the one of Forager's process. `shared`: the container's user namespace may be the pod's, the one of Forager's process |
 | `ignores_cap_drop` | `true` for a runtime that gives a container every capability whatever `--cap-drop` asks |
-| `cap_add`, `security_opt` | the `--cap-add` and `--security-opt` values of the agent's container of a session with Docker. No other container gets them |
+| `cap_add`, `security_opt` | the `--cap-add` and `--security-opt` values of the agent's container of a session with Docker and, under a `shared` runtime, of the app container, always with the filter. No other container gets them |
 
 `sysbox-runc` is `separate` and ignores `--cap-drop`. `runc` is `shared` and adds
 `NET_ADMIN`, `SYS_ADMIN` and `SYS_PTRACE`, `seccomp=unconfined`,
@@ -8671,10 +8671,10 @@ Forager refuses a run whose image has Docker, before any container starts, when
 `/proc/self/uid_map` maps root to the machine's root, as on a server with no pod, or
 cannot be read. The refusal has no code.
 
-Root in the agent's container is not separated from the pod under `runc`: a process that
-gets to be that root, through a fault in the filter, the daemon or `runc`, may reach the
-other processes of the pod, the gateway with the run's key among them. The app container
-gets none of the options, so its Docker daemon does not start under `runc`.
+Root in the agent's container and in the app container is not separated from the pod
+under `runc`: a process that gets to be that root, through a fault in the filter, the
+daemon or `runc`, may reach the other processes of the pod, the gateway with the run's
+key among them.
 
 *The filter.* The helper starts it before the agent, as the enclosure's root, and it
 passes the agent's requests on to the daemon. It passes the Engine API's `_ping`,
@@ -8744,8 +8744,14 @@ starts the app a pass checks in a container of the run's image, which must have 
 (`image_without_docker` otherwise), between sessions, outside every host step, and with no
 setup container running. The container runs under the image's runtime as the enclosure's
 root, with `no-new-privileges`, an init and a Docker daemon of its own, as the agent's
-container of a session with `SessionSpec.Docker` does, but with no filter: the app reaches
-the daemon's socket, in the wall's user's group with mode 0660, directly. It is on the
+container of a session with `SessionSpec.Docker` does. Under a runtime with
+`user_namespace` `shared` (Nested Docker, The runtimes), the app reaches the daemon only
+through the agent's filter (Nested Docker, The filter), with the same refusals and
+`/workspace` as the working folder: the filter serves `/var/run/docker.sock` before the
+daemon first starts, and the daemon listens on `/run/qory/dockerd/docker.sock` before and
+after step 3. The pulls go through the filter. The container is then kept after it ends,
+until `RemoveApp` or the close. Under any other runtime there is no filter: the app
+reaches the daemon's socket, in the wall's user's group with mode 0660, directly. It is on the
 inside network alone, by the name `qory-app`, with the helper, the bundle and the copies
 of `/etc/passwd`, `/etc/group` and the trust stores, and no other place of the machine. Its environment is
 the relay's proxy variables with no password, the bundle's variables, the run's
@@ -8780,6 +8786,11 @@ placeholders and `AppSpec.Env`: values from `Run.SetupEnv`, not credentials, ref
    container's address on the inside network until the port opens.
 
 An app that listens on loopback alone does not start: its start ends at the time limit.
+When the command exits before the port opens, or the time runs out after the pulls, and
+the filter refused a request of the app, the error of `StartApp` starts with a line that
+says what the last refused request asked for, such as `The app didn't start: it asks for
+--privileged, and apps can't have that on this machine.`, and the `app` step has that line
+on standard error. An app that starts after a refusal has no such line.
 An image the app pulls later goes through the proxy with no credential. The start is one
 `app` step, whose lines are the container's output until the port opens; nothing after
 it is read. While the app container runs, no session joins (`Call RemoveApp before the

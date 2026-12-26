@@ -2992,12 +2992,16 @@ release may change what an existing document does, and says so under Upgrading.
 - Nested Docker under `runc` in a pod with a user namespace, without Sysbox in the pod.
   To set it up, start the pod with `hostUsers: false`, block `binfmt_misc` on the node,
   and give the image `runtime: runc` and `docker: true`. The agent's container of a
-  session with Docker then gets `NET_ADMIN`, `SYS_ADMIN` and `SYS_PTRACE`,
-  `seccomp=unconfined`, `systempaths=unconfined` and `writable-cgroups=true`; no other
-  container gets them, and the app container's Docker daemon does not start there. Use it
-  for your own work only: the agent's container may share the pod's user namespace, so a
-  security fault could give a process the run's key. `docs/wall.md`, Docker under runc in
-  a pod, has the steps.
+  session with Docker and the app container then get `NET_ADMIN`, `SYS_ADMIN` and
+  `SYS_PTRACE`, `seccomp=unconfined`, `systempaths=unconfined` and
+  `writable-cgroups=true`; no other container gets them. Use it for your own work only:
+  these containers may share the pod's user namespace, so a security fault could give a
+  process the run's key. `docs/wall.md`, Docker under runc in a pod, has the steps.
+- Under `runc` in a pod, the app of `Run.StartApp` reaches its Docker through the agent's
+  filter, with `/workspace` as the working folder. An app that needs full or added
+  rights, the host's network or a folder outside `/workspace` does not start there, and
+  the error and the `app` step say what it asked for. Under `sysbox-runc` nothing
+  changes.
 - `wall/nest-runtimes.json`: per runtime, `user_namespace`, `ignores_cap_drop`, `cap_add`
   and `security_opt`. It has `sysbox-runc` and `runc`.
 - `wall.Launch.HomeFiles` and `wall.HomeFile`: files a runtime reads below its home,

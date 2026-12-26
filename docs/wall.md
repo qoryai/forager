@@ -1469,17 +1469,18 @@ In a pod with a user namespace, `runc` runs nested Docker without Sysbox inside 
 3. Set the image's runtime to `runc`: `{Name: "with-docker", Ref:
    "example.com/agent:1-docker", Runtime: "runc", Docker: true}`.
 
-The agent's container of a session with `Docker` then gets the capabilities and security
-options of `runc` in `wall/nest-runtimes.json`. A session without `Docker` gets none.
+The agent's container of a session with `Docker` and the app container then get the
+capabilities and security options of `runc` in `wall/nest-runtimes.json`. A session
+without `Docker` gets none.
 Outside such a pod, the run is refused before any container starts.
 
-Use it for your own work only. The agent's container may share the pod's user namespace,
-so a process that becomes root there, through a security fault, could take the run's key
+Use it for your own work only. Both containers may share the pod's user namespace, so a
+process that becomes root in one of them, through a security fault, could take the run's key
 and push with it until the run ends. For other people's work, use a server for each run
 with `sysbox-runc`.
 
-The app container's Docker daemon does not start under `runc`, so `Run.StartApp` fails
-there.
+The app has the limits of the agent's Docker there: see
+[The app container](#the-app-container).
 
 ### The filter on the daemon's socket
 
@@ -1567,9 +1568,15 @@ What to know:
 - An image gets the run's credential only when it is in `AppSpec.Pull` and the
   credential lists the image's registry host: `registry-1.docker.io` for a Docker Hub
   name. An image the app pulls later gets none.
-- The app reaches its daemon directly, with no filter: the container holds no place of
-  the machine but the helper, the bundle and the copies of `/etc/passwd`, `/etc/group`
-  and the trust stores.
+- Under `sysbox-runc` the app reaches its daemon directly, with no filter: the container
+  holds no place of the machine but the helper, the bundle and the copies of
+  `/etc/passwd`, `/etc/group` and the trust stores.
+- Under `runc` in a pod the app reaches its daemon through
+  [the agent's filter](#the-filter-on-the-daemons-socket). An app that needs a container
+  with full or added rights, the host's network, or a bind of a folder outside
+  `/workspace` does not start there. The error of `StartApp` and the `app` step then say
+  what the app asked for: `The app didn't start: it asks for --privileged, and apps can't
+  have that on this machine.`
 - A step container has `qory-app` in `NO_PROXY` and `no_proxy` while the app runs.
 - `StartApp` is refused while a setup container runs. While the app runs, `Join`, a
   setup without `Unprivileged` and `SwitchImage` are refused: call `RemoveApp` first.
