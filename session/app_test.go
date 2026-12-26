@@ -2,6 +2,7 @@ package session_test
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"net/http"
@@ -49,6 +50,8 @@ type appWall struct {
 	// credentialHosts, when set, are the hosts of a credential of the run's answer,
 	// beside a model key.
 	credentialHosts []string
+	// refused is what AppRefused returns.
+	refused string
 	// stuck has the shell never write its pulled file, as when the pulls take longer
 	// than the start's time limit.
 	stuck bool
@@ -144,6 +147,13 @@ func (w *appWall) CopyApp(_ context.Context, dir string) error {
 	w.note("copy")
 	w.copied = dir
 	return os.WriteFile(filepath.Join(w.files, "start"), nil, 0o600)
+}
+
+func (w *appWall) AppRefused(context.Context) (string, error) {
+	if w.removes > 0 {
+		return "", errors.New("the app container is gone")
+	}
+	return w.refused, nil
 }
 
 func (w *appWall) AppAddr(context.Context) (string, error) { return "10.89.0.5", nil }
@@ -405,6 +415,66 @@ func TestStartAppEndsAsTheAppEnded(t *testing.T) {
 			}
 			if _, err := r.Join(ctx, sp.SessionSpec); err != nil {
 				t.Errorf("the join after the failed start: %v", err)
+			}
+		})
+	}
+}
+
+// TestStartAppSaysWhatTheAppsDockerRefused pins the message of a start that fails after
+// the app's Docker refused a request, for each form of the wall's refusals: it is the
+// first line of the error and a line of the step, masked. A refusal that the app survives
+// is neither.
+func TestStartAppSaysWhatTheAppsDockerRefused(t *testing.T) {
+	const (
+		limits = " Apps here get no extra rights, no network of the machine and no folders outside the project."
+		exited = "\nFix the app's start command: app step 1 exited with 3 before port 8080 opened."
+	)
+	for _, c := range []struct{ name, refused, then, want string }{
+		{"rights", "qory: --privileged is not allowed in this session", "exit 3",
+			"The app didn't start: it asks for --privileged, and apps can't have that on this machine." + limits + exited},
+		{"a folder", "qory: a bind of /etc is not allowed in this session; bind a path in /workspace", "exit 3",
+			"The app didn't start: it asks for a bind of /etc, and apps can't have that on this machine. Bind a path in /workspace." + limits + exited},
+		{"another refusal", "qory: /workspace/a\nb cannot be bound: no such file or directory", "exit 3",
+			"The app didn't start: Docker refused a request of it: /workspace/a b cannot be bound: no such file or directory." + exited},
+		{"a secret", "qory: a bind of /not-a-real-secret is not allowed in this session; bind a path in /workspace", "exit 3",
+			"The app didn't start: it asks for a bind of /***, and apps can't have that on this machine. Bind a path in /workspace." + limits + exited},
+		{"a timeout", "qory: --network=host is not allowed in this session", "while :; do sleep 0.01; done",
+			"The app didn't start: it asks for --network=host, and apps can't have that on this machine." + limits +
+				"\nMake the app listen on all addresses, not on loopback alone, or give it more than 500ms: port 8080 did not open in time."},
+		{"none", "", "exit 3", strings.TrimPrefix(exited, "\n")},
+		{"survived", "qory: --privileged is not allowed in this session", "", ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			w := newAppWall(t)
+			w.refused = c.refused
+			if c.then != "" {
+				w.then = c.then
+			}
+			_, r := openAppRun(t, w, "not-a-real-secret")
+			spec := appSpec(t)
+			if c.name == "a timeout" {
+				spec.Timeout = 500 * time.Millisecond
+			}
+			_, err := r.StartApp(context.Background(), spec)
+			if got := fmt.Sprint(err); c.want == "" && err != nil || c.want != "" && got != c.want {
+				t.Errorf("the error\n%s\nwant\n%s", got, c.want)
+			}
+			var lines string
+			for _, e := range ofType(events(t, &session.Result{Dir: r.Dir()}), event.RunLog) {
+				d := e["data"].(map[string]any)
+				if b, ok := d["bytes"].(string); ok && d["stream"] == "stderr" {
+					raw, _ := base64.StdEncoding.DecodeString(b)
+					lines += string(raw)
+				}
+			}
+			want, _, _ := strings.Cut(c.want, "\n")
+			if !strings.HasPrefix(want, "The app didn't start") {
+				want = ""
+			} else {
+				want += "\n"
+			}
+			if lines != want {
+				t.Errorf("the step's lines on stderr %q, want %q", lines, want)
 			}
 		})
 	}
