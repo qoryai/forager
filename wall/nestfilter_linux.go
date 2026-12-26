@@ -123,9 +123,9 @@ func (b *nestBinder) bind(rel string, readOnly, create bool) (string, func(), er
 	if create {
 		if err := mkdirBeneath(b.fd, rel, b.agent); err != nil {
 			if errors.Is(err, unix.ELOOP) {
-				return "", nil, nestRefusal(fmt.Sprintf("qory: a bind of %s is not allowed in this session; its path has a symbolic link", src))
+				return "", nil, nestRefusal(fmt.Sprintf("qory: a bind of %q is not allowed in this session; its path has a symbolic link", src))
 			}
-			return "", nil, nestRefusal(fmt.Sprintf("qory: %s cannot be bound: %v", src, err))
+			return "", nil, nestRefusal(fmt.Sprintf("qory: %q cannot be bound: %v", src, err))
 		}
 	}
 	fd, err := unix.Openat2(b.fd, rel, &unix.OpenHow{
@@ -134,9 +134,9 @@ func (b *nestBinder) bind(rel string, readOnly, create bool) (string, func(), er
 	})
 	switch {
 	case errors.Is(err, unix.ELOOP):
-		return "", nil, nestRefusal(fmt.Sprintf("qory: a bind of %s is not allowed in this session; its path has a symbolic link", src))
+		return "", nil, nestRefusal(fmt.Sprintf("qory: a bind of %q is not allowed in this session; its path has a symbolic link", src))
 	case err != nil:
-		return "", nil, nestRefusal(fmt.Sprintf("qory: %s cannot be bound: %v", src, err))
+		return "", nil, nestRefusal(fmt.Sprintf("qory: %q cannot be bound: %v", src, err))
 	}
 	defer unix.Close(fd)
 	var st unix.Stat_t

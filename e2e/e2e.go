@@ -643,7 +643,7 @@ func Run(t *testing.T, o Options) {
 			name, refused string
 			w             innerWritten
 		}{
-			{"a container the agent starts", "qory: a bind of " + runtimeFolder + " is not allowed in this session", n.Runtime},
+			{"a container the agent starts", "qory: a bind of " + strconv.Quote(runtimeFolder) + " is not allowed in this session", n.Runtime},
 			{"a privileged container the agent starts", "qory: --privileged is not allowed in this session", n.Privileged},
 		} {
 			check(c.name+" cannot bind the runtime's installed folder",

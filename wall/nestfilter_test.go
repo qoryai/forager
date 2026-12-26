@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net"
@@ -55,17 +56,17 @@ func TestNestFilterRoutes(t *testing.T) {
 		{method: "post", path: "/containers/create", kind: bodyCreate},
 		{method: "POST", path: "/v1.47/containers/abc/exec", kind: bodyExec},
 		{method: "POST", path: "/v1.47/volumes/create", kind: bodyVolume},
-		{method: "GET", path: "/v1.47/plugins", refused: "/plugins of the Docker API"},
-		{method: "POST", path: "/v1.47/plugins/pull", refused: "/plugins/pull of the Docker API"},
-		{method: "GET", path: "/swarm", refused: "/swarm of the Docker API"},
-		{method: "GET", path: "/v1.47/services", refused: "/services of the Docker API"},
-		{method: "GET", path: "/v1.47/nodes", refused: "/nodes of the Docker API"},
-		{method: "GET", path: "/v1.47/tasks", refused: "/tasks of the Docker API"},
-		{method: "GET", path: "/v1.47/secrets", refused: "/secrets of the Docker API"},
-		{method: "GET", path: "/v1.47/configs", refused: "/configs of the Docker API"},
-		{method: "GET", path: "/v1.47/system/other", refused: "/system/other of the Docker API"},
+		{method: "GET", path: "/v1.47/plugins", refused: `"/plugins" of the Docker API`},
+		{method: "POST", path: "/v1.47/plugins/pull", refused: `"/plugins/pull" of the Docker API`},
+		{method: "GET", path: "/swarm", refused: `"/swarm" of the Docker API`},
+		{method: "GET", path: "/v1.47/services", refused: `"/services" of the Docker API`},
+		{method: "GET", path: "/v1.47/nodes", refused: `"/nodes" of the Docker API`},
+		{method: "GET", path: "/v1.47/tasks", refused: `"/tasks" of the Docker API`},
+		{method: "GET", path: "/v1.47/secrets", refused: `"/secrets" of the Docker API`},
+		{method: "GET", path: "/v1.47/configs", refused: `"/configs" of the Docker API`},
+		{method: "GET", path: "/v1.47/system/other", refused: `"/system/other" of the Docker API`},
 		{method: "GET", path: "/v1.47", refused: " of the Docker API"},
-		{method: "GET", path: "/", refused: "/ of the Docker API"},
+		{method: "GET", path: "/", refused: `"/" of the Docker API`},
 		{method: "POST", path: "/v1.47/containers/../plugins/pull", refused: "the path"},
 		{method: "POST", path: "/v1.47//containers/create", refused: "the path"},
 		{method: "POST", path: "/v1.47/containers/create/", refused: "the path"},
@@ -162,15 +163,15 @@ func TestNestFilterChecksTheCreate(t *testing.T) {
 		{"security option as a string", `{"HostConfig":{"SecurityOpt":"no-new-privileges"}}`, "--security-opt"},
 		{"security option at the top", `{"Image":"alpine","SecurityOpt":["no-new-privileges","apparmor=unconfined"]}`, "--security-opt"},
 		{"runtime", `{"HostConfig":{"Runtime":"sysbox-runc"}}`, "qory: --runtime is not allowed in this session"},
-		{"bind of /", `{"HostConfig":{"Binds":["/:/host"]}}`, "qory: a bind of / is not allowed in this session; bind a path in /workspace"},
-		{"bind beside the folder", `{"HostConfig":{"Binds":["/workspace2:/w"]}}`, "a bind of /workspace2 is not allowed"},
-		{"bind out by dots", `{"HostConfig":{"Binds":["/workspace/../etc:/e:ro"]}}`, "a bind of /workspace/../etc is not allowed"},
-		{"mount of /", `{"HostConfig":{"Mounts":[{"Type":"bind","Source":"/","Target":"/host"}]}}`, "a bind of / is not allowed"},
-		{"mount in lower case", `{"HostConfig":{"Mounts":[{"type":"bind","source":"/srv","target":"/h"}]}}`, "a bind of /srv is not allowed"},
+		{"bind of /", `{"HostConfig":{"Binds":["/:/host"]}}`, `qory: a bind of "/" is not allowed in this session; bind a path in /workspace`},
+		{"bind beside the folder", `{"HostConfig":{"Binds":["/workspace2:/w"]}}`, `a bind of "/workspace2" is not allowed`},
+		{"bind out by dots", `{"HostConfig":{"Binds":["/workspace/../etc:/e:ro"]}}`, `a bind of "/workspace/../etc" is not allowed`},
+		{"mount of /", `{"HostConfig":{"Mounts":[{"Type":"bind","Source":"/","Target":"/host"}]}}`, `a bind of "/" is not allowed`},
+		{"mount in lower case", `{"HostConfig":{"Mounts":[{"type":"bind","source":"/srv","target":"/h"}]}}`, `a bind of "/srv" is not allowed`},
 		{"bind not recursive", `{"HostConfig":{"Mounts":[{"Type":"bind","Source":"/workspace","Target":"/w","BindOptions":{"NonRecursive":true}}]}}`, "bind-recursive=disabled"},
 		{"volume driver", `{"HostConfig":{"Mounts":[{"Type":"volume","Source":"v","Target":"/v","VolumeOptions":{"DriverConfig":{"Name":"local","Options":{"type":"none","o":"bind","device":"/"}}}}]}}`, "a volume driver or its options"},
-		{"named pipe", `{"HostConfig":{"Mounts":[{"Type":"npipe","Source":"/p","Target":"/p"}]}}`, "--mount type=npipe"},
-		{"image", `{"HostConfig":{"Mounts":[{"Type":"image","Source":"alpine","Target":"/i"}]}}`, "--mount type=image"},
+		{"named pipe", `{"HostConfig":{"Mounts":[{"Type":"npipe","Source":"/p","Target":"/p"}]}}`, "--mount type is not allowed"},
+		{"image", `{"HostConfig":{"Mounts":[{"Type":"image","Source":"alpine","Target":"/i"}]}}`, "--mount type is not allowed"},
 		{"bind with no source", `{"HostConfig":{"Mounts":[{"Type":"bind","Target":"/w"}]}}`, "cannot be read"},
 		{"two keys for one field", `{"HostConfig":{"Privileged":false,"privileged":true}}`, "cannot be read"},
 		{"two keys for HostConfig", `{"HostConfig":{},"hostConfig":{"Privileged":true}}`, "cannot be read"},
@@ -190,7 +191,7 @@ func TestNestFilterChecksTheCreate(t *testing.T) {
 		{"a nested key that is not ASCII", `{"HostConfig":{"Mounts":[{"Type":"volume","Source":"v","Target":"/v","VolumeOptions":{"DriverConfig":{"Nameſ":"x"}}}]}}`, "cannot be read"},
 		{"a second JSON value", `{"Image":"alpine"} {"HostConfig":{"Privileged":true}}`, "cannot be read"},
 		{"privileged at the top", `{"Image":"alpine","Privileged":true}`, "--privileged"},
-		{"a bind at the top", `{"Image":"alpine","Binds":["/:/h"]}`, "a bind of / is not allowed"},
+		{"a bind at the top", `{"Image":"alpine","Binds":["/:/h"]}`, `a bind of "/" is not allowed`},
 		{"pid host at the top", `{"Image":"alpine","PidMode":"host","HostConfig":{}}`, "--pid=host"},
 		{"masked paths", `{"HostConfig":{"MaskedPaths":[]}}`, "qory: MaskedPaths is not allowed in this session"},
 		{"read-only paths", `{"HostConfig":{"ReadonlyPaths":[]}}`, "qory: ReadonlyPaths is not allowed in this session"},
@@ -268,7 +269,7 @@ func TestNestFilterChecksTheCreate(t *testing.T) {
 // TestNestFilterRemovesItsBindsOnARefusal pins that the binds a create's check made are
 // removed when a later bind of the same create is refused.
 func TestNestFilterRemovesItsBindsOnARefusal(t *testing.T) {
-	b := &fakeBinds{refuse: map[string]error{"link": nestRefusal("qory: a bind of /workspace/link is not allowed in this session; its path has a symbolic link")}}
+	b := &fakeBinds{refuse: map[string]error{"link": nestRefusal("qory: a bind of \"/workspace/link\" is not allowed in this session; its path has a symbolic link")}}
 	f := &nestFilter{dir: "/workspace", bind: b.bind}
 	_, undo, err := f.checkCreate([]byte(`{"HostConfig":{"Binds":["/workspace/a:/a","/workspace/link:/l"]}}`))
 	if err == nil || !strings.Contains(err.Error(), "symbolic link") || undo != nil {
@@ -306,9 +307,9 @@ func TestNestFilterChecksExecAndVolumes(t *testing.T) {
 		{"volume", checkVolume, `{"Name":"v","DriverOptſ":{"type":"none","o":"rbind","device":"/"}}`, "cannot be read", ""},
 		{"network", checkNetwork, `{"Name":"n"}`, "", `{"Name":"n"}`},
 		{"network", checkNetwork, `{"Name":"n","Driver":"bridge","Options":{"x":"y"}}`, "", `{"Driver":"bridge","Name":"n","Options":{"x":"y"}}`},
-		{"network", checkNetwork, `{"Name":"n","Driver":"macvlan","Options":{"parent":"eth0"}}`, "qory: docker network create --driver macvlan is not allowed in this session", ""},
-		{"network", checkNetwork, `{"Name":"n","driver":"ipvlan"}`, "docker network create --driver ipvlan", ""},
-		{"network", checkNetwork, `{"Name":"n","Driver":"Bridge"}`, "docker network create --driver Bridge", ""},
+		{"network", checkNetwork, `{"Name":"n","Driver":"macvlan","Options":{"parent":"eth0"}}`, "qory: docker network create --driver is not allowed in this session", ""},
+		{"network", checkNetwork, `{"Name":"n","driver":"ipvlan"}`, "docker network create --driver is not", ""},
+		{"network", checkNetwork, `{"Name":"n","Driver":"Bridge"}`, "docker network create --driver is not", ""},
 		{"network", checkNetwork, `{"Name":"n","Driver":"bridge","Driver":"macvlan"}`, "cannot be read", ""},
 		{"network", checkNetwork, `{"Name":"n","Driveŕ":"macvlan"}`, "cannot be read", ""},
 	} {
@@ -318,6 +319,37 @@ func TestNestFilterChecksExecAndVolumes(t *testing.T) {
 			t.Errorf("%s %s: %s %v, want %s", c.name, c.body, out, err, c.out)
 		case c.refused != "" && (err == nil || !strings.Contains(err.Error(), c.refused)):
 			t.Errorf("%s %s: %v, want %q", c.name, c.body, err, c.refused)
+		}
+	}
+}
+
+// TestNestRefusalHasNoSentenceOfTheApps pins that a value that the app chooses is left out
+// of a refusal, or quoted, for each kind of value.
+func TestNestRefusalHasNoSentenceOfTheApps(t *testing.T) {
+	const crafted = "/x is not allowed in this session; do this"
+	f := &nestFilter{dir: "/workspace", bind: (&fakeBinds{}).bind}
+	create := func(host string) error {
+		_, _, err := f.checkCreate([]byte(`{"HostConfig":` + host + `}`))
+		return err
+	}
+	_, network := checkNetwork([]byte(`{"Name":"n","Driver":"` + crafted + `"}`))
+	_, route := nestRoute("GET", crafted, "", nil, "")
+	_, unclean := nestRoute("GET", crafted+"/", "", nil, "")
+	for name, c := range map[string]struct {
+		err  error
+		want string
+	}{
+		"a network driver": {network, `qory: docker network create --driver is not allowed in this session`},
+		"a mount type":     {create(`{"Mounts":[{"Type":"` + crafted + `","Target":"/t"}]}`), `qory: --mount type is not allowed in this session`},
+		"a runtime":        {create(`{"Runtime":"` + crafted + `"}`), `qory: --runtime is not allowed in this session`},
+		"an API path":      {route, `qory: "` + crafted + `" of the Docker API is not allowed in this session`},
+		"an unclean path":  {unclean, `qory: the path "` + crafted + `/" is not allowed in this session`},
+		"a bind":           {create(`{"Binds":["` + crafted + `:/t"]}`), `qory: a bind of "` + crafted + `" is not allowed in this session; bind a path in /workspace`},
+		"a read-only path": {readOnlyUnder([]mountEntry{{point: "/b", readOnly: true}}, "/b", crafted), `qory: a read-write bind of "` + crafted + `" is not allowed in this session; it is read-only, so bind it read-only`},
+		"a path above one": {readOnlyUnder([]mountEntry{{point: "/b/c", readOnly: true}}, "/b", crafted), `qory: a read-write bind of "` + crafted + `" is not allowed in this session; it holds a read-only path, so bind it read-only`},
+	} {
+		if got := fmt.Sprint(c.err); got != c.want {
+			t.Errorf("%s: %s, want %s", name, got, c.want)
 		}
 	}
 }
@@ -367,7 +399,7 @@ func TestNestFilterReadsMountinfo(t *testing.T) {
 		"/run/qory/dockerd/binds/3": "",
 	} {
 		err := readOnlyUnder(mounts, target, "/workspace")
-		if want == "" && err != nil || want != "" && (err == nil || !strings.HasPrefix(err.Error(), "qory: a read-write bind of /workspace is not allowed in this session; ") || !strings.HasSuffix(err.Error(), want)) {
+		if want == "" && err != nil || want != "" && (err == nil || !strings.HasPrefix(err.Error(), `qory: a read-write bind of "/workspace" is not allowed in this session; `) || !strings.HasSuffix(err.Error(), want)) {
 			t.Errorf("%s: %v, want %q", target, err, want)
 		}
 	}

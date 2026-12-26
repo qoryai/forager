@@ -59,7 +59,8 @@ type nestRefusal string
 
 func (r nestRefusal) Error() string { return string(r) }
 
-// notAllowed is the refusal of what, one item of a request.
+// notAllowed is the refusal of what, one item of a request. A value of the request's is
+// left out of a refusal's text or quoted, so it cannot read as a sentence of Forager's.
 func notAllowed(what string) nestRefusal {
 	return nestRefusal("qory: " + what + " is not allowed in this session")
 }
@@ -109,7 +110,7 @@ func nestRoute(method, p, raw string, query url.Values, contentType string) (int
 	p = apiPath(p)
 	segment, _, _ := strings.Cut(strings.TrimPrefix(p, "/"), "/")
 	if !nestEndpoints[segment] && p != "/system/df" {
-		return bodyNone, notAllowed(p + " of the Docker API")
+		return bodyNone, notAllowed(strconv.Quote(p) + " of the Docker API")
 	}
 	if !strings.EqualFold(method, http.MethodPost) {
 		return bodyNone, nil
@@ -385,7 +386,7 @@ func (f *nestFilter) source(src string) (string, error) {
 	if rel, ok := strings.CutPrefix(clean, f.dir+"/"); ok {
 		return rel, nil
 	}
-	return "", nestRefusal(fmt.Sprintf("qory: a bind of %s is not allowed in this session; bind a path in %s", src, f.dir))
+	return "", nestRefusal(fmt.Sprintf("qory: a bind of %q is not allowed in this session; bind a path in %s", src, f.dir))
 }
 
 // bindsMade are the binds a create's check made: their paths in the working folder, the
@@ -545,7 +546,7 @@ func (f *nestFilter) checkMount(raw json.RawMessage, made *bindsMade) (json.RawM
 		return raw, nil
 	case "bind":
 	default:
-		return nil, notAllowed("--mount type=" + spec.Type)
+		return nil, notAllowed("--mount type")
 	}
 	if spec.BindOptions != nil && spec.BindOptions.NonRecursive {
 		return nil, notAllowed("bind-recursive=disabled")
@@ -612,7 +613,7 @@ func checkNetwork(body []byte) ([]byte, error) {
 	var n struct{ Driver string }
 	body, err := checked(body, &n)
 	if err == nil && n.Driver != "" && n.Driver != "bridge" {
-		err = notAllowed("docker network create --driver " + n.Driver)
+		err = notAllowed("docker network create --driver")
 	}
 	return body, err
 }
@@ -1148,10 +1149,10 @@ func readOnlyUnder(mounts []mountEntry, target, src string) error {
 			continue
 		}
 		if m.point == target {
-			return nestRefusal(fmt.Sprintf("qory: a read-write bind of %s is not allowed in this session; it is read-only, so bind it read-only", src))
+			return nestRefusal(fmt.Sprintf("qory: a read-write bind of %q is not allowed in this session; it is read-only, so bind it read-only", src))
 		}
 		if strings.HasPrefix(m.point, target+"/") {
-			return nestRefusal(fmt.Sprintf("qory: a read-write bind of %s is not allowed in this session; it holds a read-only path, so bind it read-only", src))
+			return nestRefusal(fmt.Sprintf("qory: a read-write bind of %q is not allowed in this session; it holds a read-only path, so bind it read-only", src))
 		}
 	}
 	return nil

@@ -1,6 +1,7 @@
 package wall
 
 import (
+	"fmt"
 	"io"
 	"log"
 	"os"
@@ -140,6 +141,16 @@ func TestNestFilterBindsWhatItOpened(t *testing.T) {
 			t.Errorf("%s: %s %v, want %q", rel, target, err, want)
 			if remove != nil {
 				remove()
+			}
+		}
+	}
+	for rel, want := range map[string]string{
+		"link/a is not allowed in this session; do this":  "qory: a bind of %q is not allowed in this session; its path has a symbolic link",
+		"sub/f/a is not allowed in this session; do this": "qory: %q cannot be bound: not a directory",
+	} {
+		for _, create := range []bool{true, false} {
+			if _, _, err := b.bind(rel, false, create); fmt.Sprint(err) != fmt.Sprintf(want, filepath.Join(dir, rel)) {
+				t.Errorf("%s, create %v: %v", rel, create, err)
 			}
 		}
 	}

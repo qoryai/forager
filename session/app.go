@@ -165,11 +165,15 @@ func appRefusal(text string) string {
 	if text == "" {
 		return ""
 	}
-	what, why, ok := strings.Cut(text, " is not allowed in this session")
-	if !ok {
+	// The last one that no quote follows: a value that the app chose is quoted, and may
+	// have the same words.
+	const refused = " is not allowed in this session"
+	i := strings.LastIndex(text, refused)
+	if i < 0 || strings.Contains(text[i:], `"`) {
 		return fmt.Sprintf("Docker refused a request of the app: %s.", text)
 	}
-	if why = strings.TrimPrefix(why, "; "); why != "" {
+	what, why := text[:i], strings.TrimPrefix(text[i+len(refused):], "; ")
+	if why != "" {
 		why = " " + strings.ToUpper(why[:1]) + why[1:] + "."
 	}
 	return fmt.Sprintf("The app asked for %s, and apps can't have that on this machine.%s "+

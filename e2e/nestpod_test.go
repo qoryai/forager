@@ -224,12 +224,12 @@ exit 3`
 	}
 	for _, want := range []string{"network\n", "no-daemon-socket\n", "no-folder\n",
 		fmt.Sprintf("owner %[1]d\nowner %[1]d\nwritten\n", os.Getuid()), "ross-device link\n",
-		"qory: a bind of /etc is not allowed in this session; bind a path in /workspace", "qory: --privileged is not allowed in this session"} {
+		`qory: a bind of "/etc" is not allowed in this session; bind a path in /workspace`, "qory: --privileged is not allowed in this session"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("the app's output lacks %q", want)
 		}
 	}
-	if strings.Contains(out.String(), "a bind of /workspace") {
+	if strings.Contains(out.String(), `a bind of "/workspace"`) {
 		t.Error("the app cannot bind /workspace")
 	}
 	if got, err := app.AppRefused(ctx, ""); err != nil || got != "qory: --privileged is not allowed in this session" {
