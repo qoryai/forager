@@ -1528,7 +1528,9 @@ var builtInFacts = map[string]string{
 			"source": {"kind": "npm", "package": "@anthropic-ai/claude-code", "dist_tag": "latest"},
 			"platforms": [
 				{"os": "linux", "arch": "amd64", "package": "@anthropic-ai/claude-code-linux-x64", "suffix": ""},
-				{"os": "linux", "arch": "arm64", "package": "@anthropic-ai/claude-code-linux-arm64", "suffix": ""}
+				{"os": "linux", "arch": "arm64", "package": "@anthropic-ai/claude-code-linux-arm64", "suffix": ""},
+				{"os": "darwin", "arch": "arm64", "package": "@anthropic-ai/claude-code-darwin-arm64", "suffix": ""},
+				{"os": "darwin", "arch": "amd64", "package": "@anthropic-ai/claude-code-darwin-x64", "suffix": ""}
 			],
 			"layout": {"program": "package/claude"}
 		},
@@ -1543,15 +1545,23 @@ var builtInFacts = map[string]string{
 			"source": {"kind": "npm", "package": "@openai/codex", "dist_tag": "latest"},
 			"platforms": [
 				{"os": "linux", "arch": "amd64", "package": "@openai/codex", "suffix": "-linux-x64"},
-				{"os": "linux", "arch": "arm64", "package": "@openai/codex", "suffix": "-linux-arm64"}
+				{"os": "linux", "arch": "arm64", "package": "@openai/codex", "suffix": "-linux-arm64"},
+				{"os": "darwin", "arch": "arm64", "package": "@openai/codex", "suffix": "-darwin-arm64"},
+				{"os": "darwin", "arch": "amd64", "package": "@openai/codex", "suffix": "-darwin-x64"}
 			],
 			"layout": {
 				"folder": {
 					"linux/amd64": "package/vendor/x86_64-unknown-linux-musl/",
-					"linux/arm64": "package/vendor/aarch64-unknown-linux-musl/"
+					"linux/arm64": "package/vendor/aarch64-unknown-linux-musl/",
+					"darwin/arm64": "package/vendor/aarch64-apple-darwin/",
+					"darwin/amd64": "package/vendor/x86_64-apple-darwin/"
 				},
 				"program": "bin/codex",
-				"files": ["codex-resources/bwrap", "codex-path/rg", "bin/codex-code-mode-host"]
+				"files": ["codex-resources/bwrap", "codex-path/rg", "bin/codex-code-mode-host"],
+				"platform_files": {
+					"darwin/arm64": ["codex-path/rg", "bin/codex-code-mode-host"],
+					"darwin/amd64": ["codex-path/rg", "bin/codex-code-mode-host"]
+				}
 			}
 		},
 		"system_config": ["/etc/codex"],
@@ -1561,8 +1571,9 @@ var builtInFacts = map[string]string{
 	}`,
 }
 
-// facts checks the runtime rt of runtimes.json against [builtInFacts]: the platform
-// order is the registry's runtime bridge's, which sets the digest of its image index.
+// facts checks the runtime rt of runtimes.json against [builtInFacts]: the Linux
+// platforms come first, in the order of the registry's runtime bridge, which sets the
+// digest of its image index.
 func facts(t *testing.T, rt map[string]any) {
 	t.Helper()
 	name, _ := rt["name"].(string)
@@ -1598,7 +1609,8 @@ func TestRuntimeFactsAreListed(t *testing.T) {
 		"  layout:\n" +
 		"    folder: {linux/arm64: package/arm64/, linux/amd64: package/x64/}\n" +
 		"    program: bin/amp\n" +
-		"    files: [lib/helper]\n"
+		"    files: [lib/helper]\n" +
+		"    platform_files: {linux/arm64: []}\n"
 	const rest = "system_config: [/etc/amp]\nprotected_folders: [.amp]\nenv_prefixes: [AMP_]\n" +
 		"limits: {shell_call_max_ms: 600000, shell_call_setting: AMP_SHELL_MS, background_calls: false}\n"
 	listed := func(doc string) map[string]json.RawMessage {
@@ -1639,7 +1651,7 @@ func TestRuntimeFactsAreListed(t *testing.T) {
 		"install": `{"source":{"kind":"npm","package":"@amp/cli","dist_tag":"latest"},` +
 			`"platforms":[{"os":"linux","arch":"arm64","package":"@amp/cli","suffix":"-linux-arm64"},` +
 			`{"os":"linux","arch":"amd64","package":"@amp/cli","suffix":"-linux-x64"}],` +
-			`"layout":{"program":"bin/amp","folder":{"linux/amd64":"package/x64/","linux/arm64":"package/arm64/"},"files":["lib/helper"]}}`,
+			`"layout":{"program":"bin/amp","folder":{"linux/amd64":"package/x64/","linux/arm64":"package/arm64/"},"files":["lib/helper"],"platform_files":{"linux/arm64":[]}}}`,
 		"system_config":     `["/etc/amp"]`,
 		"protected_folders": `[".amp"]`,
 		"env_prefixes":      `["AMP_"]`,
@@ -1667,6 +1679,10 @@ func TestRuntimeFactsAreListed(t *testing.T) {
 	if _, err := descriptor.Parse("amp.yaml", []byte(head+extra)); err == nil || !strings.Contains(err.Error(), "linux/arm64, which install.platforms does not list") {
 		t.Errorf("a folder of a platform not listed: %v; want the error that names it", err)
 	}
+	extra = strings.Replace(program, "program: package/amp}", "program: amp, folder: {linux/amd64: package/}, platform_files: {darwin/arm64: [lib/x]}}", 1)
+	if _, err := descriptor.Parse("amp.yaml", []byte(head+extra)); err == nil || !strings.Contains(err.Error(), "platform_files has darwin/arm64, which install.platforms does not list") {
+		t.Errorf("files of a platform not listed: %v; want the error that names it", err)
+	}
 	for name, doc := range map[string]string{
 		"a kind other than npm":           strings.Replace(program, "kind: npm", "kind: pip", 1),
 		"a package in upper case":         strings.Replace(program, "package: amp,", "package: Amp,", 1),
@@ -1676,6 +1692,7 @@ func TestRuntimeFactsAreListed(t *testing.T) {
 		"an absolute program":             strings.Replace(program, "program: package/amp", "program: /package/amp", 1),
 		"a program with ..":               strings.Replace(program, "program: package/amp", "program: package/../amp", 1),
 		"files without a folder":          strings.Replace(program, "program: package/amp}", "program: package/amp, files: [lib/x]}", 1),
+		"platform files without a folder": strings.Replace(program, "program: package/amp}", "program: package/amp, platform_files: {linux/amd64: [lib/x]}}", 1),
 		"a folder without its slash":      strings.Replace(program, "program: package/amp}", "program: amp, folder: {linux/amd64: package}}", 1),
 		"a folder for another arch":       strings.Replace(program, "program: package/amp}", "program: amp, folder: {linux/arm64: package/}}", 1),
 		"a platform twice":                strings.Replace(program, "[{os: linux, arch: amd64, package: amp-linux-x64}]", "[{os: linux, arch: amd64, package: a}, {os: linux, arch: amd64, package: b}]", 1),

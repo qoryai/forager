@@ -7356,18 +7356,36 @@ Forager code installs a runtime; a composer and a registry read it from
 - `layout` is where the program is in a build's tarball: `program`, its path in the
   tarball, or in the folder when `folder` is set; `folder`, optional, by platform as
   `<os>/<arch>`, the folder of the tarball an installer extracts whole, ending in `/`,
-  one for each platform; and `files`, optional with `folder`, the other files that the
-  folder must contain. Each path is relative, and no name in it starts with `.`.
+  one for each platform; `files`, optional with `folder`, the other files that the
+  folder must contain; and `platform_files`, optional with `folder`, by platform as
+  `<os>/<arch>`, the list for a platform whose folder has other files. An installer
+  reads a platform's list there in place of `files`, `[]` for none. Each path is
+  relative, and no name in it starts with `.`.
 
 The Claude Code descriptor has `@anthropic-ai/claude-code` with dist-tag `latest`, the
-builds `@anthropic-ai/claude-code-linux-x64` for `linux/amd64` and
-`@anthropic-ai/claude-code-linux-arm64` for `linux/arm64`, and the program
-`package/claude`. The Codex descriptor has `@openai/codex` with dist-tag `latest`, the
-builds `@openai/codex` with suffix `-linux-x64` for `linux/amd64` and `-linux-arm64` for
-`linux/arm64`, the folders `package/vendor/x86_64-unknown-linux-musl/` and
-`package/vendor/aarch64-unknown-linux-musl/`, the program `bin/codex`, and the files
-`codex-resources/bwrap`, `codex-path/rg` and `bin/codex-code-mode-host`. Both list the
-platforms in the order of the registry's runtime bridge.
+program `package/claude` and these builds:
+
+| Platform | Package |
+|---|---|
+| `linux/amd64` | `@anthropic-ai/claude-code-linux-x64` |
+| `linux/arm64` | `@anthropic-ai/claude-code-linux-arm64` |
+| `darwin/arm64` | `@anthropic-ai/claude-code-darwin-arm64` |
+| `darwin/amd64` | `@anthropic-ai/claude-code-darwin-x64` |
+
+The Codex descriptor has `@openai/codex` with dist-tag `latest`, the program `bin/codex`
+and these builds, each a version of `@openai/codex`:
+
+| Platform | Suffix | Folder |
+|---|---|---|
+| `linux/amd64` | `-linux-x64` | `package/vendor/x86_64-unknown-linux-musl/` |
+| `linux/arm64` | `-linux-arm64` | `package/vendor/aarch64-unknown-linux-musl/` |
+| `darwin/arm64` | `-darwin-arm64` | `package/vendor/aarch64-apple-darwin/` |
+| `darwin/amd64` | `-darwin-x64` | `package/vendor/x86_64-apple-darwin/` |
+
+Its `files` are `codex-resources/bwrap`, `codex-path/rg` and `bin/codex-code-mode-host`,
+and its `platform_files` lists the last two for each `darwin` platform: Codex uses
+`bwrap` on Linux alone. Both descriptors list the Linux platforms first, in the order of
+the registry's runtime bridge.
 
 **System config, protected folders and variable prefixes**, each optional, each 1 to 16
 entries, each once. No Forager code reads them; a composer reads them from
