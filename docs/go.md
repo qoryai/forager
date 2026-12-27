@@ -1156,7 +1156,8 @@ resp, err := client.Get(base + "/work-item")
 Call `RunAPI` at any time from `Open` to `Close`, from any goroutine, while a `Join` runs
 too. The client works in this process alone: it needs no port and no password, and it
 dials the run's proxy for each request, on one machine and behind a separate gateway. It
-follows no redirect.
+follows no redirect. While a separate gateway cannot be reached, a request waits for it for
+up to 120 seconds, with nothing sent, unless its context ends first.
 
 `RunAPI` returns an error that starts with the fix in a closed run and in a run without
 Qory Apiary. A request of the client fails once the run is closed.

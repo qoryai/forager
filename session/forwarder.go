@@ -26,7 +26,7 @@ import (
 	"github.com/qoryai/forager/link"
 )
 
-// dialWait is how long the forwarder has to reach the gateway's proxy in one try.
+// dialWait is how long one try to reach the gateway's proxy has.
 const dialWait = 10 * time.Second
 
 // gatewayHold is how long a forwarder that reaches a separate gateway through the link
@@ -36,7 +36,7 @@ const dialWait = 10 * time.Second
 // and Codex rust-v0.166.0 at least 1,800 s (test of 2026-11-12), so both still wait
 // when the 120 s hold ends. A gateway back within the hold serves the connection and
 // the turn goes on; after the hold, the forwarder closes the connection and the agent
-// tries the request again.
+// tries the request again. A request of [Run.RunAPI]'s client waits as long.
 const gatewayHold = 120 * time.Second
 
 // agentWait is how long the forwarder reads the agent's connection, after a dial that
@@ -623,24 +623,29 @@ func (f *forwarder) serve(c net.Conn, hop string, marked bool) {
 	pipe(c, up, src, up, way.password != "" || way.check != nil || way.route != nil || way.sessions != nil)
 }
 
-// dialUp opens the connection to the proxy with way's dial, each try for [dialWait] at
-// most. With way's hold, it tries again after every failed try until the hold ends,
-// waiting [holdFirstWait] first, then twice as long each time up to [holdMaxWait]; the
-// error is the last try's, and held is true when the connection opened at a try after
-// the first. It stops at once when the forwarder is closed.
+// dialUp opens the connection to the proxy with way's dial and hold, [dialHeld]. It
+// stops at once when the forwarder is closed.
 func (f *forwarder) dialUp(way forwarding) (up net.Conn, held bool, err error) {
-	ctx := f.ctx
-	if way.hold > 0 {
+	return dialHeld(f.ctx, way.hold, way.dial)
+}
+
+// dialHeld opens a connection with dial, each try for [dialWait] at most. With a hold,
+// it tries again after every failed try until the hold ends, waiting [holdFirstWait]
+// first, then twice as long each time up to [holdMaxWait]; the error is the last try's,
+// and held is true when the connection opened at a try after the first. A hold of 0
+// tries once. It stops at once when ctx ends.
+func dialHeld(ctx context.Context, hold time.Duration, dial func(context.Context) (net.Conn, error)) (up net.Conn, held bool, err error) {
+	if hold > 0 {
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(f.ctx, way.hold)
+		ctx, cancel = context.WithTimeout(ctx, hold)
 		defer cancel()
 	}
 	wait := holdFirstWait
 	for i := 0; ; i++ {
 		try, cancel := context.WithTimeout(ctx, dialWait)
-		up, err = way.dial(try)
+		up, err = dial(try)
 		cancel()
-		if err == nil || way.hold == 0 {
+		if err == nil || hold == 0 {
 			return up, i > 0, err
 		}
 		t := time.NewTimer(wait)

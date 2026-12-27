@@ -3,6 +3,7 @@ package session_test
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -300,6 +301,80 @@ func TestARunGoesOnThroughAGatewayRestart(t *testing.T) {
 			}
 			g = nil
 		})
+	}
+}
+
+// TestRunAPIGoesOnThroughAGatewayRestart pins [session.Run.RunAPI] between two sessions
+// while the separate gateway is down: a GET and a POST sent then wait, pass once a gateway
+// starts on the same address and directory, and reach Qory Apiary once each.
+func TestRunAPIGoesOnThroughAGatewayRestart(t *testing.T) {
+	a := newApiary(t)
+	certFile, keyFile, caFile := separateCertificate(t)
+	dir := t.TempDir()
+	g := separateAt(t, a, dir, "127.0.0.1:0", certFile, keyFile)
+	addr := g.Addr()
+	defer func() {
+		if g != nil {
+			closeSeparate(t, g)
+		}
+	}()
+	sp := spec(t)
+	sp.RunID = event.NewRunID()
+	sp.Gateway = session.RemoteGateway{RunKey: a.runKey(t, sp.RunID, "https://"+addr, a.key), TLS: server.RemoteTLS{CAFile: caFile}}
+	ctx := context.Background()
+	r, err := session.Open(ctx, opened(sp))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close(ctx, session.Outcome{State: event.StateCancelled})
+	client, base, err := r.RunAPI()
+	if err != nil {
+		t.Fatal(err)
+	}
+	closeSeparate(t, g)
+	g = nil
+
+	type answer struct {
+		what   string
+		status int
+		err    error
+	}
+	answers := make(chan answer, 2)
+	send := func(method, path, body string) {
+		req, err := http.NewRequest(method, base+path, strings.NewReader(body))
+		if err != nil {
+			answers <- answer{method, 0, err}
+			return
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			answers <- answer{method, 0, err}
+			return
+		}
+		resp.Body.Close()
+		answers <- answer{method, resp.StatusCode, nil}
+	}
+	go send(http.MethodGet, "/work-item", "")
+	go send(http.MethodPost, "/artifacts", "{}")
+	select {
+	case got := <-answers:
+		t.Fatalf("%s ended while the gateway was down: %d, %v", got.what, got.status, got.err)
+	case <-time.After(time.Second):
+	}
+	g = separateAt(t, a, dir, addr, certFile, keyFile)
+	want := map[string]int{http.MethodGet: http.StatusOK, http.MethodPost: http.StatusCreated}
+	for range want {
+		select {
+		case got := <-answers:
+			if got.err != nil || got.status != want[got.what] {
+				t.Errorf("%s: %d, %v; want %d", got.what, got.status, got.err, want[got.what])
+			}
+		case <-time.After(30 * time.Second):
+			t.Fatal("a request did not end after the gateway's restart")
+		}
+	}
+	if got := runAPISessionsOf(sp.RunID); len(got) != 2 {
+		t.Errorf("Qory Apiary got %d requests, want 2", len(got))
 	}
 }
 
