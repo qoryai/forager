@@ -4171,7 +4171,8 @@ is no credential's name is `400` `invalid_request`. The gateway waits 30 seconds
 answer to a secrets request (`server.SecretsTimeout`), and 10 seconds for every other
 request to the server. As a run opens, it sends the request again after a failure that
 may pass, each time with a new `timestamp` (§The gateway's link, Tries as a run opens).
-A member the schema does not define is refused, and so is a member name twice in one object; the body is at most 32 KiB. After
+A member the schema does not define is refused, and so is a member name twice in one
+object; the body is at most 32 KiB. After
 the shared order of refusals (§The server, Coded refusals), in which a body the schema refuses
 is `400` `invalid_request` and a `timestamp` more than 300 seconds from the server's
 clock, either way, is `401`, the server refuses, in order: an access key not allowed

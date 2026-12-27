@@ -1242,7 +1242,8 @@ For a registry that asks for a token, the session gets a fresh token through the
 proxy right before each pull, as the check of the manifest does: from the realm of the
 registry's challenge, with the challenge's `service` and the scope
 `repository:<repository>:pull`. It repeats the request as it repeats the check, for up to
-120 seconds. The Docker wall writes the token into `config.json` (mode 0600) as the `registrytoken` of the image's registry. The file is in a private
+120 seconds. The Docker wall writes the token into `config.json` (mode 0600) as the
+`registrytoken` of the image's registry. The file is in a private
 `qory-wall-*` directory, and `docker pull` runs with `DOCKER_CONFIG` set to it. The
 engine sends the token to the registry and asks no token endpoint. So the token
 endpoint needs no `certs.d` file. This matters because Docker Engine's containerd image
