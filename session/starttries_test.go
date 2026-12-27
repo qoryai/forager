@@ -2,9 +2,12 @@ package session_test
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -73,14 +76,14 @@ func TestADiscoveryIsNotSentAgainAfterARefusal(t *testing.T) {
 // start, with no wait for another try.
 func TestACertificateOfAnotherAuthorityEndsTheDiscovery(t *testing.T) {
 	t.Cleanup(session.SetJoinRetry(time.Minute, 20*time.Second))
-	for name, tls := range map[string]func(g *linktest.Fake) server.RemoteTLS{
+	for name, trust := range map[string]func(g *linktest.Fake) server.RemoteTLS{
 		"another authority": func(*linktest.Fake) server.RemoteTLS { return server.RemoteTLS{} },
 		"another pin": func(g *linktest.Fake) server.RemoteTLS {
 			return server.RemoteTLS{CAFile: g.CAFile(), CertificateSHA256: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}
 		},
 	} {
 		sp, g, _ := remoteSpec(t, 0)
-		sp.Gateway = session.RemoteGateway{RunKey: g.RunKey(t, event.NewRunID()), TLS: tls(g)}
+		sp.Gateway = session.RemoteGateway{RunKey: g.RunKey(t, event.NewRunID()), TLS: trust(g)}
 		begin := time.Now()
 		if _, err := session.Open(context.Background(), opened(sp)); err == nil {
 			t.Errorf("%s: the run opened", name)
@@ -88,6 +91,28 @@ func TestACertificateOfAnotherAuthorityEndsTheDiscovery(t *testing.T) {
 		if took := time.Since(begin); took > 15*time.Second {
 			t.Errorf("%s: the open took %v", name, took)
 		}
+	}
+}
+
+// TestATLSAlertEndsTheDiscovery pins a separate gateway that ends the TLS handshake with
+// an alert: the run does not start, after one handshake.
+func TestATLSAlertEndsTheDiscovery(t *testing.T) {
+	t.Cleanup(session.SetJoinRetry(5*time.Second, 10*time.Millisecond))
+	var n atomic.Int32
+	alerting := httptest.NewUnstartedServer(http.NotFoundHandler())
+	alerting.TLS = &tls.Config{GetConfigForClient: func(*tls.ClientHelloInfo) (*tls.Config, error) {
+		n.Add(1)
+		return nil, errors.New("no configuration")
+	}}
+	alerting.StartTLS()
+	defer alerting.Close()
+	sp, g, _ := remoteSpec(t, 0)
+	sp.Gateway = remoteGateway(g, g.RunKeyAt(t, event.NewRunID(), alerting.URL))
+	if _, err := session.Open(context.Background(), opened(sp)); err == nil || !strings.Contains(err.Error(), "remote error: tls: internal error") {
+		t.Errorf("the open: %v, want the alert", err)
+	}
+	if got := n.Load(); got != 1 {
+		t.Errorf("%d handshakes, want 1", got)
 	}
 }
 
@@ -199,4 +224,98 @@ func TestAnImageCheckEndsWithItsWindow(t *testing.T) {
 	if got := n.Load(); got < 2 {
 		t.Errorf("%d requests at the registry, want 2 or more", got)
 	}
+}
+
+// TestAnImageCheckEndsWithItsRun pins a run the gateway ends while its image's registry
+// is away: the image step ends cancelled well before the window, whether the check
+// waits for its next try or a try waits for its answer, and the error says the run was
+// closed.
+func TestAnImageCheckEndsWithItsRun(t *testing.T) {
+	for name, answer := range map[string]http.HandlerFunc{
+		"between two tries": func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(503) },
+		"during a try":      func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Cleanup(session.SetJoinRetry(time.Minute, 20*time.Second))
+			reg := startRegistry(answer)
+			defer reg.Close()
+			defer session.SetManifestRoots(session.SetManifestRoots(reg.ca))
+			sp, g := specGateway(t, "FAKE_EXIT=0")
+			g.OnConnect(func(string) string { return reg.addr() })
+			byReference(g)
+			w := &pullingWall{}
+			sp.Wall, sp.Image, sp.ImagesAllow = w, "example.com/agent:1", []string{"registry.example/"}
+			ctx := context.Background()
+			r, err := session.Open(ctx, opened(sp))
+			if err != nil {
+				t.Fatal(err)
+			}
+			g.OnBatch(func([]map[string]any) linktest.Reply {
+				return linktest.Reply{Status: 410, Body: linktest.Refusal("run_cancelled", "apiary")}
+			})
+			begin := time.Now()
+			err = r.FetchImage(ctx)
+			if took := time.Since(begin); err == nil || err.Error() != "the run was closed" || took > 15*time.Second || len(w.pulls) != 0 {
+				t.Errorf("the fetch: %v after %v, want the run closed", err, took)
+			}
+			closed, err := r.Close(ctx, session.Outcome{State: event.StateFailed, ExitCode: -1})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := stepOrder(events(t, &session.Result{Dir: closed.Dir})); !slices.Contains(got, "step 1 cancelled -1") {
+				t.Errorf("the steps %q, want the image step cancelled", got)
+			}
+		})
+	}
+}
+
+// TestThePullsTokenIsRequestedAgain pins the request for the token of the engine's
+// pull: after a connection closed with no answer, a 503 and a 429 of the realm it is
+// sent again and the pull gets the token; a 401 and a 403 end it at once.
+func TestThePullsTokenIsRequestedAgain(t *testing.T) {
+	t.Cleanup(session.SetJoinRetry(5*time.Second, 10*time.Millisecond))
+	if n, err := pullToken(t, 0, 503, 429); err != nil || n != 4 {
+		t.Errorf("away, then back: %v after %d requests, want the token after 4", err, n)
+	}
+	for _, status := range []int{401, 403} {
+		var ref *session.Refusal
+		if n, err := pullToken(t, status); !errors.As(err, &ref) || ref.Code != refusals.ImageAccessDenied || n != 1 {
+			t.Errorf("%d: %v after %d requests, want %s after 1", status, err, n, refusals.ImageAccessDenied)
+		}
+	}
+}
+
+// pullToken fetches a run's image from a registry that asks for a token, with a wall
+// whose pull requests its token once: the realm gives the check its token, then answers
+// with statuses in turn, then gives a token. It returns the number of requests for the
+// pull's token.
+func pullToken(t *testing.T, statuses ...int) (int, error) {
+	t.Helper()
+	reg := &scripted{status: 401, withToken: 200, challenge: bearer, later: statuses}
+	registry := startRegistry(reg)
+	defer registry.Close()
+	defer session.SetManifestRoots(session.SetManifestRoots(registry.ca))
+	sp, g := specGateway(t, "FAKE_EXIT=0")
+	g.OnConnect(func(string) string { return registry.addr() })
+	byReference(g)
+	w := &pullingWall{}
+	w.during = func(ctx context.Context) error {
+		token, err := w.tokens[0](ctx)
+		if err == nil && token != registryToken {
+			t.Errorf("the pull's token %q, want %q", token, registryToken)
+		}
+		return err
+	}
+	sp.Wall, sp.Image, sp.ImagesAllow = w, "example.com/agent:1", []string{"registry.example/"}
+	sp.EngineProxy = &session.EngineProxy{Addr: freeLoopback(t), Password: enginePassword}
+	ctx := context.Background()
+	r, err := session.Open(ctx, opened(sp))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close(ctx, session.Outcome{State: event.StateFailed, ExitCode: -1})
+	err = r.FetchImage(ctx)
+	reg.mu.Lock()
+	defer reg.mu.Unlock()
+	return len(reg.realm) - 1, err
 }

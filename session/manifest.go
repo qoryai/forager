@@ -29,7 +29,8 @@ import (
 )
 
 // manifestWait is how long one try of the check of the run's image at its registry may
-// take, the request for a token included; a test sets it shorter.
+// take, the request for a token included, and how long one try of the request for the
+// pull's token; a test sets it shorter.
 var manifestWait = 30 * time.Second
 
 // manifestTypes is the Accept of the check: an OCI index or manifest, a Docker manifest
@@ -50,11 +51,10 @@ var manifestHook func(ctx context.Context, image string) error
 
 // checkManifest requests the manifest of the run's image by reference from its registry
 // through the run's proxy before the wall's pull, again while the registry, its token
-// realm or the gateway is away ([awayError]), each try under [manifestWait], for up to
-// joinWindow, with joinWaits between the tries. The engine may hold the image by its
-// digest and answer a pull from what it holds, so the request stands for the run's
-// right to the image. The gateway's proxy sets the run's credentials on it, as on every
-// request of the run's host work.
+// realm or the gateway is away ([Run.whileAway]), each try under [manifestWait]. The
+// engine may hold the image by its digest and answer a pull from what it holds, so the
+// request stands for the run's right to the image. The gateway's proxy sets the run's
+// credentials on it, as on every request of the run's host work.
 //
 // The request is a HEAD of /v2/<repository>/manifests/<digest> over https, or over
 // http for a registry on loopback, which the engine reaches without TLS. A 401 with a
@@ -83,17 +83,10 @@ func (r *Run) checkManifest(ctx context.Context) (func(context.Context) (string,
 	c := manifestCheck{client: r.manifestClient(), image: accesskey.ShownName(ref, false), ended: ctx.Err}
 	c.host, c.repository, c.digest = wall.RegistryManifest(ref)
 	c.held = r.realmCredentials
-	window, cancel := context.WithTimeout(ctx, joinWindow)
-	defer cancel()
 	var challenges []string
-	err := tries(ctx, window, pauseTry, func() (bool, error) {
-		var err error
+	err := r.whileAway(ctx, func(ctx context.Context) (err error) {
 		challenges, err = c.check(ctx)
-		var away *awayError
-		if errors.As(err, &away) {
-			return true, away.error
-		}
-		return false, err
+		return err
 	})
 	if err != nil || challenges == nil {
 		return nil, err
@@ -101,10 +94,34 @@ func (r *Run) checkManifest(ctx context.Context) (func(context.Context) (string,
 	return func(ctx context.Context) (string, error) { return r.pullToken(ctx, c, challenges) }, nil
 }
 
-// awayError is the failure of a try of the check that may pass, after which the check
-// is tried again: a request with no answer, [noAnswer], a CONNECT the run's proxy
-// returned 429 or a 5xx to, and a 429 or a 5xx of the registry or its token realm. It
-// has the text of the error it wraps.
+// whileAway sends a request of the image step with send, again after an [awayError],
+// for up to joinWindow, with joinWaits between the tries. When the gateway closes the
+// run, the try and the wait end, and the error is errRunClosed.
+func (r *Run) whileAway(ctx context.Context, send func(ctx context.Context) error) error {
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	defer context.AfterFunc(r.closing, func() { cancel(errRunClosed) })()
+	window, stop := context.WithTimeout(ctx, joinWindow)
+	defer stop()
+	err := tries(ctx, window, pauseTry, func() (bool, error) {
+		err := send(ctx)
+		var away *awayError
+		if errors.As(err, &away) {
+			return true, away.error
+		}
+		return false, err
+	})
+	if err != nil && errors.Is(context.Cause(ctx), errRunClosed) {
+		return errRunClosed
+	}
+	return err
+}
+
+// awayError is the failure of a try of the check, or of the request for the pull's
+// token, that may pass, after which it is tried again ([Run.whileAway]): a request
+// with no answer, [noAnswer], a CONNECT the run's proxy returned 429 or a 5xx to, and a
+// 429 or a 5xx of the registry or its token realm. It has the text of the error it
+// wraps.
 type awayError struct{ error }
 
 func (e *awayError) Unwrap() error { return e.error }
@@ -122,7 +139,8 @@ const minToken = 16
 var bearerToken = regexp.MustCompile(`^[A-Za-z0-9._~+/-]+=*$`)
 
 // pullToken gets a fresh token from the realm of the registry's Bearer challenges, as
-// the check does ([manifestCheck.token]), under [manifestWait]: the realm's service as
+// the check does ([manifestCheck.token]), again while the realm or the gateway is away
+// ([Run.whileAway]), each try under [manifestWait]: the realm's service as
 // the challenge gives it, the scope repository:<repository>:pull, and the run's
 // credentials, which the run's proxy sets. A token shorter than minToken or not of the
 // shape of [bearerToken] is an error, since the masker would replace that text in every
@@ -131,10 +149,14 @@ var bearerToken = regexp.MustCompile(`^[A-Za-z0-9._~+/-]+=*$`)
 // refuses, over mask.MaxSecretSize bytes or past mask.MaxSecrets values, is a Report
 // line, and the pull goes on, since the wall leaves the token out of its own errors.
 func (r *Run) pullToken(ctx context.Context, c manifestCheck, challenges []string) (string, error) {
-	getting, cancel := context.WithTimeout(ctx, manifestWait)
-	defer cancel()
-	getting = context.WithValue(getting, proxyDialsKey{}, &proxyDials{})
-	token, realm, err := c.token(getting, challenges, pullAct)
+	var token, realm string
+	err := r.whileAway(ctx, func(ctx context.Context) (err error) {
+		getting, cancel := context.WithTimeout(ctx, manifestWait)
+		defer cancel()
+		getting = context.WithValue(getting, proxyDialsKey{}, &proxyDials{})
+		token, realm, err = c.token(getting, challenges, pullAct)
+		return err
+	})
 	if err != nil {
 		return "", err
 	}

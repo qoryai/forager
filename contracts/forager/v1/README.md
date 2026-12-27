@@ -4950,8 +4950,8 @@ lists another, and sends no request to a URL off the link. After a try of the di
 that gets no answer (the connection does not open, is cut or times out) or a `503` with
 no code, the session sends it again for up to 120 seconds, with waits of 1, 2, 4 and 8
 seconds, then 8 seconds each: the gateway may be restarting. Every other result ends the
-tries, such as a certificate that does not verify, a gateway key the run key does not
-name, or a `400`. A run request behind a
+tries, such as a certificate that does not verify, a TLS alert from the gateway, a
+gateway key the run key does not name, or a `400`. A run request behind a
 separate gateway carries no `labels` and no `about`, which are the run's registration's:
 the session leaves them out, and its link refuses a request with either, "the run
 request: a separate gateway takes no labels or about".
@@ -7871,8 +7871,10 @@ with waits of 1, 2, 4 and 8 seconds, then 8 seconds each; each try has 30 second
 failure is a request with no answer (a host name that does not resolve, or a connection
 that is refused, reset, closed or times out), a `429` and a `5xx`, from the registry,
 the realm or the run's proxy. The session does not read `Retry-After` for these waits.
-Every other failure ends the check at once, a certificate that does not verify among
-them. When the 120 seconds are over, the step fails with the last try's error.
+Every other failure ends the check at once, such as a certificate that does not verify
+or a TLS alert from the registry or the realm. When the 120 seconds are over, the step
+fails with the last try's error. When the gateway closes the run, the check ends at
+once, and the step ends `cancelled`.
 
 The token is held in memory alone. The engine may answer
 a pull of an image it holds from its cache, as the classic image store does, so the
@@ -7898,7 +7900,9 @@ pull, from the realm of the registry's challenge with its `service` and the scop
 `repository:<repository>:pull`, and the Docker wall hands it to the engine as the
 registry's bearer token, so the engine asks no token realm. A pull whose output says
 `unauthorized`, `not authorized` or `authentication required` gets a fresh token and
-runs once more. A pull that fails is refused with the image code the check would give:
+runs once more. The session repeats the request for the token as it repeats the check,
+for up to 120 seconds each time. A pull that fails is refused with the image code the
+check would give:
 `image_access_denied` for a denied pull, `image_rate_limited` for a rate limit, and
 `image_registry_unreachable` for a registry the engine does not reach, also when the
 run's proxy answers 502. A host the run's proxy denies, such as a layer host the policy

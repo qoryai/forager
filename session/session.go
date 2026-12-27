@@ -109,10 +109,10 @@ var finalWait = 180 * time.Second
 
 // joinWindow is how long a join request behind a separate gateway is sent again after
 // a try with no answer or a 503 with no code: the 120 seconds a separate gateway's
-// restart may take. The link's discovery ([Run.discover]) and the check of the run's
-// image at its registry ([Run.checkManifest]) have the same window, each from its first
-// try. joinWaits are the waits between the tries, the last one repeated.
-// Tests set both shorter.
+// restart may take. The link's discovery ([Run.discover]), the check of the run's
+// image at its registry ([Run.checkManifest]) and the request for the pull's token
+// ([Run.pullToken]) have the same window, each from its first try. joinWaits are the
+// waits between the tries, the last one repeated. Tests set both shorter.
 var (
 	joinWindow = 120 * time.Second
 	joinWaits  = []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second}

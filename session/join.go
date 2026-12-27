@@ -1040,6 +1040,11 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 				open = r.startStep(event.StepImage, r.imageShown())
 			}
 			if err := r.pullImage(runCtx, puller); err != nil {
+				// pullImage may see the run's close before runCtx does, which the join's
+				// refusal reads.
+				if errors.Is(err, errRunClosed) {
+					<-runCtx.Done()
+				}
 				return refused(err)
 			}
 			r.imageStep = open.n

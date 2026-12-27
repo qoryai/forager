@@ -199,7 +199,8 @@ func TestAFailureAfterTheCallersEndHasNoCode(t *testing.T) {
 // TestAwayIsWhatMayPass pins which failures of a try of the check are an [awayError]: a
 // connection to the run's proxy that fails or is reset, a CONNECT it returns 429, 502 or
 // 503 to, with the client's text for the status, and a reset on the tunnel. A CONNECT it
-// returns 403 or 407 to and a certificate the check does not trust are not.
+// returns 403 or 407 to, a certificate the check does not trust and a TLS alert of the
+// registry are not.
 func TestAwayIsWhatMayPass(t *testing.T) {
 	answer := func(status string) string {
 		return fakeProxy(t, func(c *net.TCPConn) { io.WriteString(c, "HTTP/1.1 "+status+"\r\nContent-Length: 0\r\n\r\n") })
@@ -210,19 +211,24 @@ func TestAwayIsWhatMayPass(t *testing.T) {
 	}
 	closed := ln.Addr().String()
 	ln.Close()
-	untrusted := httptest.NewUnstartedServer(http.NotFoundHandler())
-	untrusted.StartTLS()
-	defer untrusted.Close()
-	tunnel := fakeProxy(t, func(c *net.TCPConn) {
-		up, err := net.Dial("tcp", untrusted.Listener.Addr().String())
-		if err != nil {
-			return
-		}
-		defer up.Close()
-		io.WriteString(c, "HTTP/1.1 200 Connection established\r\n\r\n")
-		go io.Copy(up, c)
-		io.Copy(c, up)
-	})
+	// tunnel is the run's proxy tunnelling to a registry whose TLS configuration is cfg.
+	tunnel := func(cfg *tls.Config) string {
+		registry := httptest.NewUnstartedServer(http.NotFoundHandler())
+		registry.TLS = cfg
+		registry.StartTLS()
+		t.Cleanup(registry.Close)
+		return fakeProxy(t, func(c *net.TCPConn) {
+			up, err := net.Dial("tcp", registry.Listener.Addr().String())
+			if err != nil {
+				return
+			}
+			defer up.Close()
+			io.WriteString(c, "HTTP/1.1 200 Connection established\r\n\r\n")
+			go io.Copy(up, c)
+			io.Copy(c, up)
+		})
+	}
+	noName := func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return nil, errors.New("no certificate") }
 	for name, c := range map[string]struct {
 		proxy, text string
 		away        bool
@@ -234,9 +240,16 @@ func TestAwayIsWhatMayPass(t *testing.T) {
 		"a CONNECT answered 503":           {answer("503 Service Unavailable"), ": Service Unavailable).", true},
 		"a CONNECT answered 403":           {answer("403 Forbidden"), "denied", false},
 		"a CONNECT answered 407":           {answer("407 Proxy Authentication Required"), ": Proxy Authentication Required).", false},
-		"an untrusted certificate":         {tunnel, "failed to verify certificate", false},
+		"an untrusted certificate":         {tunnel(nil), "failed to verify certificate", false},
+		"an alert: a client certificate":   {tunnel(&tls.Config{ClientAuth: tls.RequireAnyClientCert}), "remote error: tls: certificate required", false},
+		"an alert: no certificate":         {tunnel(&tls.Config{GetCertificate: noName}), "remote error: tls: internal error", false},
+		"an alert: an old TLS version":     {tunnel(&tls.Config{MinVersion: tls.VersionTLS10, MaxVersion: tls.VersionTLS11}), "remote error: tls: protocol version not supported", false},
 	} {
-		_, err := testCheck(dialTo(c.proxy)).check(context.Background())
+		check := testCheck(dialTo(c.proxy))
+		if strings.HasPrefix(name, "an alert") {
+			check.client.Transport.(*http.Transport).TLSClientConfig.InsecureSkipVerify = true
+		}
+		_, err := check.check(context.Background())
 		var away *awayError
 		if err == nil || errors.As(err, &away) != c.away || !strings.Contains(err.Error(), c.text) {
 			t.Errorf("%s: %v; want %q, away %v", name, err, c.text, c.away)

@@ -41,7 +41,8 @@ import (
 // join and its image is not switched yet ([Run.SwitchImage]), a step fetched the image
 // already, or EngineProxy is not a loopback host:port with a password of the shape a
 // forwarder checks. A failure of the fetch writes its line in the step and ends the
-// step failed, or cancelled when ctx ended, with -1; an image whose user is root is a
+// step failed, or cancelled when ctx ended or the gateway closed the run during the
+// requests to the image's registry, with -1; an image whose user is root is a
 // [*Refusal], image_user_root, and an image its registry does not have is a [*Refusal],
 // image_missing. When the pull panics, the step ends failed and the panic continues.
 // The run's masker replaces the run's secrets in the error, as in Open's.
@@ -81,7 +82,7 @@ func (r *Run) FetchImage(ctx context.Context) (err error) {
 	if err := r.pullImage(ctx, puller); err != nil {
 		r.writeLog("stderr", 0, step.n, failureLine(err))
 		state := event.StateFailed
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || errors.Is(err, errRunClosed) {
 			state = event.StateCancelled
 		}
 		step.end(state, -1)

@@ -3976,8 +3976,9 @@ release may change what an existing document does, and says so under Upgrading.
   again for up to 120 seconds. Before, it sent it once.
 - The check of a run's image at its registry is made again for up to 120 seconds after a
   request with no answer, a `429` or a `5xx`. Before, it was made once, within 30
-  seconds. A registry host name that does not resolve now fails the step after 120
-  seconds.
+  seconds. The request for the token of the engine's pull is repeated in the same way.
+  A registry host name that does not resolve now fails the step after 120 seconds. When
+  the gateway closes the run, the tries end, and the step ends `cancelled`.
 - A session secret saved with a line break at its end is masked, and found by
   `mask.Masker.HasSecret`, also in a text that has it without that line break, when 8
   characters or more are left. Before, only the value with the line break was.

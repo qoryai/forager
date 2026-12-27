@@ -44,8 +44,9 @@ func pauseTry(window context.Context, i int) (int, bool) {
 // discover fetches the link's discovery. Behind a separate gateway, which may be
 // restarting, it sends the request again while the gateway is away, a try with no
 // answer ([noAnswer]) or a 503 with no code, for up to joinWindow, with joinWaits
-// between the tries. A certificate or a gateway key that does not match ends the tries.
-// On the local link the gateway runs in qory's process, so the request is sent once.
+// between the tries. Every other failure ends the tries, such as a certificate or a
+// gateway key that does not match, or a TLS alert. On the local link the gateway runs
+// in qory's process, so the request is sent once.
 func (r *Run) discover(ctx context.Context) (*server.LinkDiscovery, error) {
 	window, cancel := context.WithTimeout(ctx, joinWindow)
 	defer cancel()
@@ -60,12 +61,12 @@ func (r *Run) discover(ctx context.Context) (*server.LinkDiscovery, error) {
 
 // noAnswer reports whether err is a request that got no answer from the other side: a
 // host name that does not resolve, a connection refused, reset or closed, or a timeout.
-// Each is read from the error's type. A certificate that does not verify is none of
-// them.
+// Each is read from the error's type. A certificate that does not verify and a TLS
+// alert of the other side, which net reports as a "remote error", are none of them.
 func noAnswer(err error) bool {
 	var op *net.OpError
 	var timeout net.Error
-	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.As(err, &op) ||
+	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.As(err, &op) && op.Op != "remote error" ||
 		errors.As(err, &timeout) && timeout.Timeout()
 }
 
