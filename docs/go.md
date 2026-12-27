@@ -966,8 +966,8 @@ a line. The first sentence says how the start ended, which may have another caus
 
 After a failure the container is removed. `StartApp` is refused while a setup container
 runs, during a host step, and in a run whose image has no Docker,
-`image_without_docker`. While the app container runs, `Join`, `Setup` without
-`Unprivileged` and `SwitchImage` are refused: call `(*session.Run).RemoveApp(ctx)` first.
+`image_without_docker`. From `StartApp` until `(*session.Run).RemoveApp(ctx)`, `Join`,
+`Setup` without `Unprivileged` and `SwitchImage` are refused, also after the app ended.
 `RunStep` runs beside it.
 
 After a step, ask whether the app still runs:

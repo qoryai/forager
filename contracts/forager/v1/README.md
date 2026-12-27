@@ -8800,7 +8800,7 @@ has no such line. In an app container with the filter, `/workspace` is a volume 
 container's, which goes with it.
 An image the app pulls later goes through the proxy with no credential. The start is one
 `app` step, whose lines are the container's output until the port opens; nothing after
-it is read. While the app container runs, no session joins (`Call RemoveApp before the
+it is read. From `StartApp` until `RemoveApp`, no session joins (`Call RemoveApp before the
 join`), no setup without `Unprivileged` starts, and the image is not switched. A step
 container reaches the app at `qory-app:<port>`, with `qory-app` in its `NO_PROXY` and
 `no_proxy`, since the gateway's proxy does not reach the inside network.

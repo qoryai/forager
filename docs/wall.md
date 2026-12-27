@@ -1598,8 +1598,9 @@ What to know:
 - The app container stays after the app ends, so `Run.AppEnded` can read how it ended.
   `RemoveApp`, the end of a failed start, `Close` and `Reap` remove it with its volumes.
 - A step container has `qory-app` in `NO_PROXY` and `no_proxy` while the app runs.
-- `StartApp` is refused while a setup container runs. While the app runs, `Join`, a
-  setup without `Unprivileged` and `SwitchImage` are refused: call `RemoveApp` first.
+- `StartApp` is refused while a setup container runs. From `StartApp` until
+  `RemoveApp`, `Join`, a setup without `Unprivileged` and `SwitchImage` are refused, also
+  after the app ended.
 
 ## The details
 
