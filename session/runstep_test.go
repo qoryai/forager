@@ -243,7 +243,7 @@ func TestRunStepEndsAsTheContainerEnded(t *testing.T) {
 			if time.Since(begin) > 10*time.Second {
 				t.Errorf("the step took %s", time.Since(begin))
 			}
-			if res.ExitCode != c.exit.ExitCode || res.OOMKilled != c.exit.OOMKilled || res.TimedOut != (c.timeout > 0) || res.Signal != c.signal {
+			if res.ExitCode != c.exit.ExitCode || res.OOMKilled != c.exit.OOMKilled || res.TimedOut != (c.timeout > 0) || res.OutOfDisk || res.Signal != c.signal {
 				t.Errorf("the result %+v", res)
 			}
 			d := stepExited(t, r, 1)
@@ -1115,7 +1115,7 @@ func TestRunStepRefusesAnImageWithARuntime(t *testing.T) {
 
 // TestADiskCapStopsTheStep pins the disk cap of a step: once the writable layer that
 // StepSize reports and the files the step added to its writable places pass 10 GiB, the
-// step is stopped as by its time limit, ends cancelled with reason timeout, and RunStep
+// step is stopped as by its time limit, ends cancelled with reason out_of_disk, and RunStep
 // returns the fix with the step's time and folder, which the step's lines have too. A
 // size that stays under the cap, with or without files in Dir from before the step, or
 // that the wall cannot read, lets the step end with its command.
@@ -1164,16 +1164,16 @@ func TestADiskCapStopsTheStep(t *testing.T) {
 			}
 			d := stepExited(t, r, 1)
 			if c.cause == "" {
-				if err != nil || res.TimedOut || d["state"] != event.StateSucceeded {
+				if err != nil || res.TimedOut || res.OutOfDisk || d["state"] != event.StateSucceeded {
 					t.Errorf("RunStep: %v, %+v, step_exited %v", err, res, d)
 				}
 				return
 			}
 			want := c.cause + "\nThe step was stopped after 0 s; its files stay in " + sp.Dir + "."
-			if err == nil || err.Error() != want || !res.TimedOut {
+			if err == nil || err.Error() != want || !res.OutOfDisk || res.TimedOut || res.ExitCode != 143 {
 				t.Errorf("RunStep: %v, %+v; want %q", err, res, want)
 			}
-			if d["state"] != event.StateCancelled || d["reason"] != "timeout" {
+			if d["state"] != event.StateCancelled || d["exit_code"] != float64(143) || d["reason"] != "out_of_disk" {
 				t.Errorf("step_exited %v", d)
 			}
 			if got := stepOrder(events(t, &session.Result{Dir: r.Dir()})); !slices.ContainsFunc(got, func(l string) bool {
@@ -1204,8 +1204,11 @@ func TestTheFreeSpaceFloorChecksTheEnginesFolder(t *testing.T) {
 	res, err := r.RunStep(context.Background(), session.StepSpec{Name: "x", Dir: sp.Dir, Command: []string{"sleep", "30"}})
 	want := "Free disk space on the machine, or make the step write less: under 1 GiB was left.\n" +
 		"The step was stopped after 0 s; its files stay in " + sp.Dir + "."
-	if err == nil || err.Error() != want || !res.TimedOut {
+	if err == nil || err.Error() != want || !res.OutOfDisk || res.TimedOut {
 		t.Errorf("RunStep: %v, %+v; want %q", err, res, want)
+	}
+	if d := stepExited(t, r, 1); d["reason"] != "out_of_disk" {
+		t.Errorf("step_exited %v", d)
 	}
 }
 
@@ -1227,7 +1230,7 @@ func TestADiskCapReadsPastAnUnreadableFolder(t *testing.T) {
 	}
 	t.Cleanup(func() { os.Chmod(hidden, 0o755) })
 	res, err := r.RunStep(context.Background(), session.StepSpec{Name: "x", Dir: sp.Dir, Command: []string{"sleep", "0.3"}})
-	if err != nil || res.TimedOut {
+	if err != nil || res.TimedOut || res.OutOfDisk {
 		t.Errorf("RunStep: %v, %+v", err, res)
 	}
 }

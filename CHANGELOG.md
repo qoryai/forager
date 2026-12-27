@@ -202,6 +202,12 @@ release may change what an existing document does, and says so under Upgrading.
   path with one matches no request.
 - Read `after` as a step kind, and `reason` on `dev.qory.run.step_exited`: a gateway
   built before this change answers a batch that has them with `400`.
+- Update a separate gateway before the sessions: a container step stopped for disk space
+  ends with the new `reason` `out_of_disk` on `dev.qory.run.step_exited`, where before it
+  was `timeout`. An older gateway answers that batch with `400` and ends the run `failed`
+  with `batch_refused`. Then copy the updated
+  `contracts/forager/v1/events/run.step_exited.schema.json`. In Go, read
+  `StepResult.OutOfDisk` for such a stop: `StepResult.TimedOut` is now false there.
 - Read `merge` as a step kind: a gateway built before this change answers a batch that
   has a `merge` step with `400` and ends the run `failed` with `batch_refused`, so
   update a separate gateway first.
@@ -1672,8 +1678,8 @@ release may change what an existing document does, and says so under Upgrading.
   container's writable layer, as its time limit stops it. It checks every 2 seconds,
   from the disk space that the places took before the step started, so files already
   there, such as a clone, do not count. A file counts its blocks, once for all its
-  names. The step ends `cancelled` with reason `timeout`, `StepResult.TimedOut` is true,
-  and `RunStep` returns `Make the step write less: it wrote more than 10 GiB.` with the
+  names. The step ends `cancelled` with reason `out_of_disk`, `StepResult.OutOfDisk` is
+  true, and `RunStep` returns `Make the step write less: it wrote more than 10 GiB.` with the
   step's time and folder on a second line, also written as the step's last line. The
   same check stops a step when the file system of a writable place has under 1 GiB free
   (`Free disk space on the machine, or make the step write less: under 1 GiB was

@@ -175,6 +175,12 @@ const (
 // has ReasonTimeout there.
 const ReasonOutOfMemory = "out_of_memory"
 
+// ReasonOutOfDisk is why a container step was cancelled: the step added more than
+// 10 GiB, or a disk it can fill had under 1 GiB free. It is the reason of
+// dev.qory.run.step_exited alone, on a container step alone; a container step that ran
+// past session.StepSpec.Timeout has ReasonTimeout there.
+const ReasonOutOfDisk = "out_of_disk"
+
 // ReasonWorkflowNotInHarness is the reason qory gives the close of a run with no join
 // whose workflow is not in the harness, failed with exit code -1. It is a caller's
 // code, not one of Forager's reserved codes; the close and the gateway accept it only

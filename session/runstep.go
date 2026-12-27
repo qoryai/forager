@@ -116,10 +116,13 @@ type StepResult struct {
 	// exits with 128+N itself, so an ExitCode from 129 to 192 sets Signal from 1 to 64,
 	// the Linux signals. Any other ExitCode leaves Signal 0.
 	Signal int
-	// TimedOut is true when StepSpec.Timeout or the disk cap ended the command.
+	// TimedOut is true when StepSpec.Timeout ended the command.
 	TimedOut bool
 	// OOMKilled is true when the engine ended the command at the memory limit.
 	OOMKilled bool
+	// OutOfDisk is true when RunStep stopped the command for disk space: the step added
+	// more than 10 GiB, or a disk it can fill had under 1 GiB free.
+	OutOfDisk bool
 	// Output is the first 1 MiB of the command's standard output and standard error,
 	// in the order they arrived, with the run's secrets masked and, in a run with a
 	// hidden harness, the text of StepSpec.HarnessHome's files. The step's log lines have
@@ -175,8 +178,8 @@ type runningStep struct {
 // disk space of the files in its writable places to the bytes in the step container's
 // writable layer, less what the places took before the step started. When free space is
 // under 1 GiB, or the step added more than 10 GiB, it stops the step as spec.Timeout
-// does, with reason timeout, writes the cause as the step's last line and returns it as
-// the error, with the result. A command that the image does not have
+// does, cancelled with reason out_of_disk, writes the cause as the step's last line and
+// returns it as the error, with the result. A command that the image does not have
 // is the command's failure: the init of the Docker wall's step container exits 127.
 // A step container in which the engine started nothing ends the step failed with -1
 // and is an error, with the engine's message in the step's lines. A stopped step
@@ -403,7 +406,7 @@ func (r *Run) RunStep(ctx context.Context, spec StepSpec) (res *StepResult, err 
 		defer t.Stop()
 		limit = t.C
 	}
-	// The disk cap stops the step as its time limit does.
+	// The disk watch stops the step as its time limit does, with reason out_of_disk.
 	watchCtx, stopWatch := context.WithCancel(runCtx)
 	diskStopped, watched := watchStepDisk(watchCtx, stepper, places, baseline)
 	stopped := false
@@ -416,7 +419,7 @@ func (r *Run) RunStep(ctx context.Context, spec StepSpec) (res *StepResult, err 
 	case <-limit:
 		res.TimedOut = true
 	case low := <-diskStopped:
-		res.TimedOut = true
+		res.OutOfDisk = true
 		diskErr = stepDiskError(low, time.Since(step.start), spec.Dir)
 	case <-runCtx.Done():
 		stopped = true
@@ -446,7 +449,7 @@ func (r *Run) RunStep(ctx context.Context, spec StepSpec) (res *StepResult, err 
 		return res, context.Cause(runCtx)
 	case diskErr != nil:
 		r.stepFailure(step.n, diskErr, values, hidden)
-		step.endWith(event.StateCancelled, res.ExitCode, afterReasonTimeout)
+		step.endWith(event.StateCancelled, res.ExitCode, event.ReasonOutOfDisk)
 		return res, diskErr
 	case res.TimedOut:
 		step.endWith(event.StateCancelled, res.ExitCode, afterReasonTimeout)
