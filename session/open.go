@@ -121,9 +121,10 @@ type Run struct {
 	// stack proxy then, and [Run.StackProxy] starts none from then on. It is read
 	// without the joining lock too, by a StackProxy that finds the lock taken.
 	joinAsked atomic.Bool
-	// ending is true once Close began: [Run.RunAPI] reads it without the joining lock,
-	// which a Join holds.
-	ending atomic.Bool
+	// ending ends once Close began or closing ended: [Run.RunAPI] and its client's
+	// dials read it without the joining lock, which a Join holds.
+	ending     context.Context
+	markEnding context.CancelFunc
 	// checkMu orders [Run.SetRunAPICheck] against Setup, Join, SwitchImage and Close
 	// without the joining lock, which a Join holds while its session runs. Each of
 	// Setup, Join and Close but the build join sets checkShut under it as it begins;
@@ -330,6 +331,7 @@ func open(ctx context.Context, spec OpenSpec, masker *mask.Masker, made bool) (*
 	spec.Report = func(line string) { report(masker.Replace(line)) }
 	r := &Run{open: spec, local: local, remote: remote, id: runID, dir: filepath.Join(spec.RunsDir, runID), lastExit: -1, masker: masker, madeMasker: made, passwords: &mask.Masker{}}
 	r.closing, r.markClosed = context.WithCancelCause(context.Background())
+	r.ending, r.markEnding = context.WithCancel(r.closing)
 	r.sessions = newSessionTable(r.closing, spec.Report)
 	r.sessions.record = r.writeRouteEgress
 	if spec.QoryRoute != nil {
@@ -1151,7 +1153,7 @@ func (r *Run) close(ctx context.Context, out Outcome, outputs []string, fault *F
 		os.Remove(filepath.Join(r.dir, SessionEnvFile))
 	}
 	r.shutCheck(errCheckClosedRun, true)
-	r.ending.Store(true)
+	r.markEnding()
 	r.hosts.closeAll()
 	r.pushes.closeAll()
 	r.closeEngine()

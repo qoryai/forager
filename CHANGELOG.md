@@ -3981,6 +3981,10 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Fixed
 
+- A request of `Run.RunAPI`'s client waits for up to 120 seconds while a separate gateway
+  cannot be reached, with nothing sent before the connection opens. The end of the
+  request's context, or of the run, ends the wait. Before, the client dialled once, for up
+  to 10 seconds, so a gateway restart between two sessions failed the request.
 - A run starts when a separate gateway is away for a short time as the session fetches
   its discovery: after no answer, or a `503` with no code, the session sends the request
   again for up to 120 seconds. Before, it sent it once.
