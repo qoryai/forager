@@ -73,7 +73,8 @@ release may change what an existing document does, and says so under Upgrading.
   As in a run with a check, this touches only plain HTTP
   through the forwarder: keep-alive ends, the head limits apply, and a sender that ends
   its side of the connection before the reply gets no reply. HTTPS goes through
-  `CONNECT` and does not change.
+  `CONNECT` and does not change. `fixtures/known-answers/signatures.json` has a new
+  known answer, a run API `POST` that session 3 sent.
 - Read `mask.Shape.Name` as the shape's id, such as `github-personal-access-token`, and
   `mask.Shape.Alphabet` as ranges and single characters, such as `A-Za-z0-9`: before,
   `Name` was a phrase and `Alphabet` listed each character. `Shape` has the JSON tags of

@@ -564,7 +564,9 @@ func TestAnUnwalledRuntimeIsListedAmongTheWalledRuns(t *testing.T) {
 	}()
 	entry := filepath.Join(os.Getenv("XDG_STATE_HOME"), "qory-forager", "walled", sp.RunID)
 	for end := time.Now().Add(30 * time.Second); ; time.Sleep(20 * time.Millisecond) {
-		if _, err := os.Stat(entry); err == nil {
+		// The entry is there before its text: until the whole of it is written, it is no
+		// JSON.
+		if b, err := os.ReadFile(entry); err == nil && json.Valid(b) {
 			break
 		}
 		select {
