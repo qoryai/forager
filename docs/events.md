@@ -456,8 +456,8 @@ records come from outside. A **descriptor** maps those reports to events:
 | `dev.qory.runtime.ended`             | The runtime closed its session        |
 | `dev.qory.runtime.result`            | A headless session printed its result, or a launch of a runtime with `result: exit` ended |
 
-Forager ships the descriptor for Claude Code. A runtime that nothing describes still
-runs: its run, its log and its egress are recorded, with no runtime events. See
+Forager ships descriptors for Claude Code and Codex. A runtime that nothing describes
+still runs: its run, its log and its egress are recorded, with no runtime events. See
 [the runtime](go.md#the-runtime).
 
 ## Following a run
