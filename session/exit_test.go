@@ -153,8 +153,11 @@ func TestAResendOfARunAReloadEndedSendsNothing(t *testing.T) {
 			sp.StopGrace = time.Second
 			g.SetInterval(1)
 			g.SetRunDigest("sha256=" + strings.Repeat("1", 64))
-			g.OnBatch(func([]map[string]any) linktest.Reply {
-				g.SetRunDigest("sha256=" + strings.Repeat("2", 64))
+			g.OnBatch(func(evs []map[string]any) linktest.Reply {
+				// Only a session that started can be ended by the reload.
+				if len(ofType(evs, "dev.qory.session.started")) > 0 {
+					g.SetRunDigest("sha256=" + strings.Repeat("2", 64))
+				}
 				return linktest.Reply{Status: 200}
 			})
 			g.OnReload(func(string) linktest.Reply { return *end })
