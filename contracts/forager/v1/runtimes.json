@@ -157,6 +157,18 @@
             "arch": "arm64",
             "package": "@anthropic-ai/claude-code-linux-arm64",
             "suffix": ""
+          },
+          {
+            "os": "darwin",
+            "arch": "arm64",
+            "package": "@anthropic-ai/claude-code-darwin-arm64",
+            "suffix": ""
+          },
+          {
+            "os": "darwin",
+            "arch": "amd64",
+            "package": "@anthropic-ai/claude-code-darwin-x64",
+            "suffix": ""
           }
         ],
         "layout": {
@@ -319,11 +331,25 @@
             "arch": "arm64",
             "package": "@openai/codex",
             "suffix": "-linux-arm64"
+          },
+          {
+            "os": "darwin",
+            "arch": "arm64",
+            "package": "@openai/codex",
+            "suffix": "-darwin-arm64"
+          },
+          {
+            "os": "darwin",
+            "arch": "amd64",
+            "package": "@openai/codex",
+            "suffix": "-darwin-x64"
           }
         ],
         "layout": {
           "program": "bin/codex",
           "folder": {
+            "darwin/amd64": "package/vendor/x86_64-apple-darwin/",
+            "darwin/arm64": "package/vendor/aarch64-apple-darwin/",
             "linux/amd64": "package/vendor/x86_64-unknown-linux-musl/",
             "linux/arm64": "package/vendor/aarch64-unknown-linux-musl/"
           },
@@ -331,7 +357,17 @@
             "codex-resources/bwrap",
             "codex-path/rg",
             "bin/codex-code-mode-host"
-          ]
+          ],
+          "platform_files": {
+            "darwin/amd64": [
+              "codex-path/rg",
+              "bin/codex-code-mode-host"
+            ],
+            "darwin/arm64": [
+              "codex-path/rg",
+              "bin/codex-code-mode-host"
+            ]
+          }
         }
       },
       "system_config": [

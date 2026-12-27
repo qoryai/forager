@@ -1121,10 +1121,13 @@ release may change what an existing document does, and says so under Upgrading.
 - Runtime facts that other programs read, in a runtime descriptor and in
   `runtimes.json`. No Forager code uses them.
   - `install`: the runtime's npm package and dist-tag, the package of each platform's
-    build in the registry's order, and where the program is in a build. Claude Code:
-    `@anthropic-ai/claude-code-linux-x64` and `-arm64`, program `package/claude`. Codex:
-    `@openai/codex` with suffix `-linux-x64` and `-linux-arm64`, the folder
-    `package/vendor/<target>/`, program `bin/codex`.
+    build, the Linux ones first and in the registry's order, and where the program is in
+    a build. Claude Code: `@anthropic-ai/claude-code-linux-x64`, `-linux-arm64`,
+    `-darwin-arm64` and `-darwin-x64`, program `package/claude`. Codex: `@openai/codex`
+    with suffix `-linux-x64`, `-linux-arm64`, `-darwin-arm64` and `-darwin-x64`, the
+    folder `package/vendor/<target>/`, program `bin/codex`. `layout.platform_files` lists
+    the files of a platform whose folder has other files than `layout.files`: Codex's Mac
+    builds have no `codex-resources/bwrap`.
   - `system_config`, `protected_folders` and `env_prefixes`: `/etc/claude-code`,
     `.claude`, `CLAUDE_` and `ANTHROPIC_` for Claude Code; `/etc/codex`, `.codex` and
     `CODEX_` for Codex. In Go, `runtimes.SystemConfigPaths`, `runtimes.ProtectedFolders`

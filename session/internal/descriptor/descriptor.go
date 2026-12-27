@@ -150,12 +150,14 @@ type Platform struct {
 
 // Layout is where the program is in a platform's package: Program, its path in the
 // tarball, or in the folder when Folder is set; Folder, by platform as <os>/<arch>,
-// the folder of the tarball an installer extracts whole; and Files, the other files
-// that folder must contain.
+// the folder of the tarball an installer extracts whole; Files, the other files that
+// folder must contain; and PlatformFiles, by platform, that list for a platform whose
+// folder has other files, in place of Files.
 type Layout struct {
-	Program string            `yaml:"program" json:"program"`
-	Folder  map[string]string `yaml:"folder" json:"folder,omitempty"`
-	Files   []string          `yaml:"files" json:"files,omitempty"`
+	Program       string              `yaml:"program" json:"program"`
+	Folder        map[string]string   `yaml:"folder" json:"folder,omitempty"`
+	Files         []string            `yaml:"files" json:"files,omitempty"`
+	PlatformFiles map[string][]string `yaml:"platform_files" json:"platform_files,omitempty"`
 }
 
 // Limits is a runtime's limits on the agent's shell calls: ShellCallMaxMS, the most
@@ -169,8 +171,9 @@ type Limits struct {
 	BackgroundCalls  *bool  `yaml:"background_calls" json:"background_calls,omitempty"`
 }
 
-// check returns an error for an install with a platform listed twice, or with a
-// folder whose platforms are not those of the list. The schema checks the rest.
+// check returns an error for an install with a platform listed twice, with a folder
+// whose platforms are not those of the list, or with platform files of a platform not in
+// the list. The schema checks the rest.
 func (in *Install) check() error {
 	if in == nil {
 		return nil
@@ -194,6 +197,11 @@ func (in *Install) check() error {
 	for key := range in.Layout.Folder {
 		if !seen[key] {
 			return fmt.Errorf("install.layout.folder has %s, which install.platforms does not list", key)
+		}
+	}
+	for key := range in.Layout.PlatformFiles {
+		if !seen[key] {
+			return fmt.Errorf("install.layout.platform_files has %s, which install.platforms does not list", key)
 		}
 	}
 	return nil

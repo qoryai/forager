@@ -183,13 +183,15 @@ agent_variables:
 # and Join returns an error for a session of it without one.
 install_required: true
 # npm publishes each platform's build of Claude Code as a separate package at the
-# runtime's version, with the program at package/claude. The platform order is the
-# registry's runtime bridge's, which sets the digest of its image index.
+# runtime's version, with the program at package/claude. The Linux platforms come first,
+# in the order of the registry's runtime bridge, which sets the digest of its image index.
 install:
   source: {kind: npm, package: "@anthropic-ai/claude-code", dist_tag: latest}
   platforms:
     - {os: linux, arch: amd64, package: "@anthropic-ai/claude-code-linux-x64"}
     - {os: linux, arch: arm64, package: "@anthropic-ai/claude-code-linux-arm64"}
+    - {os: darwin, arch: arm64, package: "@anthropic-ai/claude-code-darwin-arm64"}
+    - {os: darwin, arch: amd64, package: "@anthropic-ai/claude-code-darwin-x64"}
   layout:
     program: package/claude
 # Claude Code reads managed settings, which apply over every other settings file, from

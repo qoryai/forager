@@ -361,11 +361,11 @@
           }
         },
         "layout": {
-          "description": "Where the program is in a platform's package: program, its path in the package's tarball, such as package/claude, or in the folder when folder is set, such as bin/codex; folder, optional, by platform as <os>/<arch>, the folder of the tarball an installer extracts whole, ending in /, such as package/vendor/x86_64-unknown-linux-musl/, one for each platform; files, optional with folder, the other files the folder must contain, such as codex-path/rg.",
+          "description": "Where the program is in a platform's package: program, its path in the package's tarball, such as package/claude, or in the folder when folder is set, such as bin/codex; folder, optional, by platform as <os>/<arch>, the folder of the tarball an installer extracts whole, ending in /, such as package/vendor/x86_64-unknown-linux-musl/, one for each platform; files, optional with folder, the other files the folder must contain, such as codex-path/rg; platform_files, optional with folder, by platform as <os>/<arch>, that list for a platform whose folder has other files than files, in place of files, [] for none.",
           "type": "object",
           "additionalProperties": false,
           "required": ["program"],
-          "dependentRequired": {"files": ["folder"]},
+          "dependentRequired": {"files": ["folder"], "platform_files": ["folder"]},
           "properties": {
             "program": {"$ref": "#/$defs/package_path"},
             "folder": {
@@ -375,7 +375,14 @@
               "propertyNames": {"pattern": "^[a-z][a-z0-9]{0,31}/[a-z][a-z0-9]{0,31}$"},
               "additionalProperties": {"type": "string", "maxLength": 1024, "pattern": "^([A-Za-z0-9_@+-][A-Za-z0-9._@+-]*/)+$"}
             },
-            "files": {"type": "array", "minItems": 1, "maxItems": 32, "uniqueItems": true, "items": {"$ref": "#/$defs/package_path"}}
+            "files": {"type": "array", "minItems": 1, "maxItems": 32, "uniqueItems": true, "items": {"$ref": "#/$defs/package_path"}},
+            "platform_files": {
+              "type": "object",
+              "minProperties": 1,
+              "maxProperties": 16,
+              "propertyNames": {"pattern": "^[a-z][a-z0-9]{0,31}/[a-z][a-z0-9]{0,31}$"},
+              "additionalProperties": {"type": "array", "maxItems": 32, "uniqueItems": true, "items": {"$ref": "#/$defs/package_path"}}
+            }
           }
         }
       }
