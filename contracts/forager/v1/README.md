@@ -8364,8 +8364,9 @@ standard error as the step's lines, with no `session`, and its exit status as th
 step's `exit_code`. The setup container runs as the agent's container of a session
 without Docker does: its commands run as the wall's user, with no capability and none
 to gain, under `--init`,
-with no health check of the image's and no IPv6 address but loopback's, and with the
-limit flags the agent's container gets, for `SetupSpec.Limits`. It gets the working
+with no health check of the image's, and with the limit flags the agent's container
+gets, for `SetupSpec.Limits`. It has no IPv6 address but loopback's, or, in a run whose
+image has Docker, an address in the internal network's IPv6 subnet. It gets the working
 folder, writable, at `/workspace` for an image by reference (§Images), with a
 join's checks of its places, and the helper at `/qory/qory` and, with an authority, the
 bundle at `/qory/ca-bundle.pem`, both read-only: no home, run directory, hook socket or

@@ -1942,9 +1942,8 @@ func (e *dockerEnclosure) StartSetup(ctx context.Context, l Launch) error {
 		run = append(run, "--runtime", e.req.Runtime)
 	}
 	// The setup container runs as the agent's container of a session without Docker:
-	// its processes run as the wall's user with no capability and none to gain, with no
-	// health check of the image's, and with no IPv6 address but loopback's. It has no
-	// Docker daemon.
+	// its processes run as the wall's user with no capability and none to gain, and with
+	// no health check of the image's. It has no Docker daemon.
 	if e.capsIgnored() {
 		home, err := e.helperHome(ctx, append(slices.Clone(env), l.Env...))
 		if err != nil {
@@ -1955,7 +1954,12 @@ func (e *dockerEnclosure) StartSetup(ctx context.Context, l Launch) error {
 	} else {
 		run = append(run, e.hardening()...)
 	}
-	run = append(run, "--no-healthcheck", "--sysctl", "net.ipv6.conf.default.disable_ipv6=1")
+	run = append(run, "--no-healthcheck")
+	if !e.req.Docker {
+		// As the agent's container: it has no IPv6 address but loopback's. In a run whose
+		// image has Docker it has an address in the inside network's IPv6 subnet.
+		run = append(run, "--sysctl", "net.ipv6.conf.default.disable_ipv6=1")
+	}
 	run = append(run, limits...)
 	run = append(run, "--env-file", envFile, "--workdir", l.Dir, "--mount", helper)
 	for _, m := range mounts {
