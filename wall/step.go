@@ -58,7 +58,7 @@ type KeptContainer struct {
 	Remove string
 }
 
-// StepExit is how a step container ended, as the engine reports it.
+// StepExit is how a step container, or the app container, ended, as the engine reports it.
 type StepExit struct {
 	// Started is true when the container's command started.
 	Started bool
@@ -199,13 +199,13 @@ func (e *dockerEnclosure) UnwrapStep(ctx context.Context, grace time.Duration) (
 		readErr = err
 	}
 	if readErr == nil {
-		out, err := e.docker(stop, "inspect", "--type", "container", "--format", "{{.State.Status}} {{.State.ExitCode}} {{.State.OOMKilled}}", e.step())
+		out, err := e.docker(stop, "inspect", "--type", "container", "--format", exitFormat, e.step())
 		switch {
 		case err != nil && noSuchContainer(string(out)):
 		case err != nil:
 			readErr = err
 		default:
-			exit, readErr = stepExit(string(out))
+			exit, readErr = stepExit("step", string(out))
 		}
 	}
 	if err := e.removeContainer(ctx, e.step(), noSuchContainer); err != nil {
@@ -228,15 +228,19 @@ func (e *dockerEnclosure) StepSize(ctx context.Context) (int64, error) {
 	return n, nil
 }
 
-// stepExit reads docker inspect's status, exit code and OOMKilled of the step container.
-func stepExit(out string) (StepExit, error) {
+// exitFormat is docker inspect's --format for [stepExit].
+const exitFormat = "{{.State.Status}} {{.State.ExitCode}} {{.State.OOMKilled}}"
+
+// stepExit reads out, what docker inspect prints for [exitFormat], of the step or the app
+// container: container is "step" or "app".
+func stepExit(container, out string) (StepExit, error) {
 	f := strings.Fields(out)
 	if len(f) != 3 {
-		return StepExit{}, fmt.Errorf("wall docker: the step container's state %s", accesskey.ShownValue(strings.TrimSpace(out), false))
+		return StepExit{}, fmt.Errorf("wall docker: the %s container's state %s", container, accesskey.ShownValue(strings.TrimSpace(out), false))
 	}
 	code, err := strconv.Atoi(f[1])
 	if err != nil {
-		return StepExit{}, fmt.Errorf("wall docker: the step container's exit code %s", accesskey.ShownValue(f[1], false))
+		return StepExit{}, fmt.Errorf("wall docker: the %s container's exit code %s", container, accesskey.ShownValue(f[1], false))
 	}
 	return StepExit{Started: f[0] != "created", ExitCode: code, OOMKilled: f[2] == "true"}, nil
 }

@@ -279,6 +279,8 @@ func (r *recorder) run(_ context.Context, argv, env []string) ([]byte, error) {
 			return []byte("false\n"), nil
 		}
 		return []byte("true\n"), nil
+	case strings.Contains(line, " ps --all --quiet "):
+		return []byte(r.containers), nil
 	case strings.Contains(line, "{{.State.Status}}") && strings.HasSuffix(line, "-app"):
 		state := "running"
 		if len(r.appStates) > 0 {

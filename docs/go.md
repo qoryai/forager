@@ -968,8 +968,29 @@ After a failure the container is removed. `StartApp` is refused while a setup co
 runs, during a host step, and in a run whose image has no Docker,
 `image_without_docker`. While the app container runs, `Join`, `Setup` without
 `Unprivileged` and `SwitchImage` are refused: call `(*session.Run).RemoveApp(ctx)` first.
-`RunStep` runs beside it. `RemoveApp` writes a `wall` step, `remove the app container`;
-after a removal that fails, joins stay refused until a `RemoveApp` succeeds.
+`RunStep` runs beside it.
+
+After a step, ask whether the app still runs:
+
+```go
+end, err := run.AppEnded(ctx)
+if err != nil {
+	return err
+}
+if end != nil {
+	fmt.Printf("the app ended: exit status %d, signal %q, out of memory %t\n", end.ExitCode, end.Signal, end.OOMKilled)
+}
+```
+
+`end` is nil while the app runs. `ExitCode` and `OOMKilled` are as in `StepResult`.
+`Signal` is the name of the signal that `StepResult` has as a number, such as `SEGV`, and
+`""` for none; a signal above 15 is its number. Check `OOMKilled` first: an app that ran
+out of memory can exit with 0. `AppEnded` writes nothing and stops nothing. It returns an
+error when no app was started, during another call of the run, after the close, and when
+the state cannot be read.
+
+`RemoveApp` removes the app, also one that ended. It writes a `wall` step, `remove the
+app container`; after a removal that fails, joins stay refused until a `RemoveApp` succeeds.
 
 ### The push proxy
 

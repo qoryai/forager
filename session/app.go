@@ -220,6 +220,12 @@ type appContainer interface {
 	RemoveApp(ctx context.Context) error
 }
 
+// appEnder is an [appContainer] that can report later whether the app ended: AppEnded is
+// nil while the app runs.
+type appEnder interface {
+	AppEnded(ctx context.Context) (*wall.StepExit, error)
+}
+
 // errAppTimeout is the cause of the context of an app start that ran past its time
 // limit.
 var errAppTimeout = errors.New("the app's start ran past its time limit")
@@ -559,9 +565,7 @@ func (r *Run) StartApp(ctx context.Context, spec AppSpec) (res *AppResult, err e
 	case ended:
 		e := appError()
 		e.ExitCode = exitCode()
-		if e.ExitCode > 128 && e.ExitCode <= 128+maxSignal {
-			e.Signal = e.ExitCode - 128
-		}
+		e.Signal = exitSignal(e.ExitCode)
 		refused(e, string(last.buf))
 		return end(event.StateFailed, e.ExitCode, "", e)
 	}
@@ -658,4 +662,66 @@ func (r *Run) RemoveApp(ctx context.Context) (err error) {
 	r.appUp = nil
 	step.end(event.StateSucceeded, -1)
 	return nil
+}
+
+// AppEnd is how the app of [Run.StartApp] ended after its port opened.
+type AppEnd struct {
+	// ExitCode is the exit status of the app's command.
+	ExitCode int
+	// Signal is the name of the signal that may have ended the app, such as KILL or
+	// SEGV, and "" for none. It is read from ExitCode as [StepResult.Signal] is. A signal
+	// above 15 is its number, such as "31".
+	Signal string
+	// OOMKilled is true when a process of the app was ended at the memory limit, whatever
+	// ExitCode is: an app that ran out of memory can exit with 0.
+	OOMKilled bool
+}
+
+// linuxSignals are the names of the Linux signals from 1, in order. The app runs on
+// Linux, and the numbers of this machine's system may differ.
+var linuxSignals = [...]string{"HUP", "INT", "QUIT", "ILL", "TRAP", "ABRT", "BUS", "FPE", "KILL", "USR1", "SEGV", "USR2", "PIPE", "ALRM", "TERM"}
+
+// linuxSignal is the name of the Linux signal n, its number when linuxSignals has none,
+// and "" for 0.
+func linuxSignal(n int) string {
+	switch {
+	case n == 0:
+		return ""
+	case n <= len(linuxSignals):
+		return linuxSignals[n-1]
+	}
+	return strconv.Itoa(n)
+}
+
+// AppEnded returns how the app of [Run.StartApp] ended, and nil with no error while the
+// app runs. Call it between steps, after StartApp and before [Run.RemoveApp]. It stops
+// nothing and writes nothing, and an app that ended stays until RemoveApp.
+//
+// An error means the state is not known: no app was started or it was removed, another
+// call of the run is running, the run is closed, or the state could not be read. The
+// run's masker replaces the run's secrets in the error, as in Open's.
+func (r *Run) AppEnded(ctx context.Context) (end *AppEnd, err error) {
+	defer func() { err = maskError(r.masker, err) }()
+	if !r.joining.TryLock() {
+		return nil, errors.New("Call AppEnded after the run's other call returns: another call of the run is running.")
+	}
+	defer r.joining.Unlock()
+	switch {
+	case r.closed:
+		return nil, errors.New("Call AppEnded before the close: the run is closed.")
+	case r.appUp == nil:
+		return nil, errors.New("Call StartApp before AppEnded: the run has no app.")
+	}
+	app, ok := r.appUp.(appEnder)
+	if !ok {
+		return nil, fmt.Errorf("Start the app behind the Docker wall: the %s wall does not report how an app ended.", accesskey.ShownName(r.open.Wall.Name(), false))
+	}
+	exit, err := app.AppEnded(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("Call AppEnded again, or remove the app: Forager could not read whether the app runs.\n%w", accesskey.ShownError(err))
+	}
+	if exit == nil {
+		return nil, nil
+	}
+	return &AppEnd{ExitCode: exit.ExitCode, Signal: linuxSignal(exitSignal(exit.ExitCode)), OOMKilled: exit.OOMKilled}, nil
 }

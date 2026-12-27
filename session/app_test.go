@@ -50,6 +50,11 @@ type appWall struct {
 	// credentialHosts, when set, are the hosts of a credential of the run's answer,
 	// beside a model key.
 	credentialHosts []string
+	// ended and endErr are what AppEnded returns, and removeCtx the state of the context
+	// that RemoveApp got.
+	ended     *wall.StepExit
+	endErr    error
+	removeCtx error
 	// refused is what AppRefused returns, and output what it was given.
 	refused, output string
 	// stuck has the shell never write its pulled file, as when the pulls take longer
@@ -164,9 +169,15 @@ func (w *appWall) DialApp(ctx context.Context, addr string, port int) error {
 	return w.await(ctx, "listening")
 }
 
-func (w *appWall) RemoveApp(context.Context) error {
+func (w *appWall) AppEnded(context.Context) (*wall.StepExit, error) {
+	w.note("ended")
+	return w.ended, w.endErr
+}
+
+func (w *appWall) RemoveApp(ctx context.Context) error {
 	w.note("remove")
 	w.removes++
+	w.removeCtx = ctx.Err()
 	os.WriteFile(filepath.Join(w.files, "stop"), nil, 0o600)
 	return w.removeErr
 }
@@ -655,5 +666,97 @@ func TestAFailedRemovalOfTheAppKeepsTheJoinOut(t *testing.T) {
 	}
 	if _, err := r.Join(ctx, sp.SessionSpec); err != nil {
 		t.Errorf("the join after the removal: %v", err)
+	}
+}
+
+// TestAppEnded pins what AppEnded returns after a step beside the app: nil while the app
+// runs, else its exit status, the name of the signal and the memory kill, also one with
+// exit status 0. It writes nothing, and the app stays the run's until RemoveApp.
+func TestAppEnded(t *testing.T) {
+	ctx := context.Background()
+	w := newAppWall(t)
+	w.exit = wall.StepExit{Started: true}
+	sp, r := openAppRun(t, w)
+	if _, err := r.StartApp(ctx, appSpec(t)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.RunStep(ctx, session.StepSpec{Name: "x", Command: []string{"true"}, Dir: sp.Dir}); err != nil {
+		t.Fatal(err)
+	}
+	calls, lines := len(w.called()), len(events(t, &session.Result{Dir: r.Dir()}))
+	for _, c := range []struct {
+		name  string
+		ended *wall.StepExit
+		want  *session.AppEnd
+	}{
+		{"running", nil, nil},
+		{"exit 0", &wall.StepExit{Started: true}, &session.AppEnd{}},
+		{"exit 3", &wall.StepExit{Started: true, ExitCode: 3}, &session.AppEnd{ExitCode: 3}},
+		{"a signal", &wall.StepExit{Started: true, ExitCode: 139}, &session.AppEnd{ExitCode: 139, Signal: "SEGV"}},
+		{"a signal with no name", &wall.StepExit{Started: true, ExitCode: 159}, &session.AppEnd{ExitCode: 159, Signal: "31"}},
+		{"193 is an exit", &wall.StepExit{Started: true, ExitCode: 193}, &session.AppEnd{ExitCode: 193}},
+		{"a memory kill", &wall.StepExit{Started: true, ExitCode: 137, OOMKilled: true}, &session.AppEnd{ExitCode: 137, Signal: "KILL", OOMKilled: true}},
+		{"a memory kill with exit status 0", &wall.StepExit{Started: true, OOMKilled: true}, &session.AppEnd{OOMKilled: true}},
+	} {
+		w.ended = c.ended
+		got, err := r.AppEnded(ctx)
+		if err != nil || (got == nil) != (c.want == nil) || got != nil && *got != *c.want {
+			t.Errorf("%s: got %+v, %v; want %+v", c.name, got, err, c.want)
+		}
+	}
+	if got := w.called()[calls:]; slices.ContainsFunc(got, func(c string) bool { return c != "ended" }) || len(got) != 8 {
+		t.Errorf("AppEnded called the wall with %q", got)
+	}
+	if n := len(events(t, &session.Result{Dir: r.Dir()})); n != lines {
+		t.Errorf("AppEnded wrote %d events", n-lines)
+	}
+	if err := r.RemoveApp(ctx); err != nil || w.removes != 1 {
+		t.Errorf("the removal of the app that ended: %v, %d removals", err, w.removes)
+	}
+}
+
+// TestAppEndedWithNoState pins the errors of AppEnded: no app was started, a state that
+// the wall cannot read, with the run's secrets masked, an app that was removed, and a
+// closed run.
+func TestAppEndedWithNoState(t *testing.T) {
+	ctx := context.Background()
+	w := newAppWall(t)
+	_, r := openAppRun(t, w, "not-a-real-secret")
+	check := func(name, want string) {
+		t.Helper()
+		if end, err := r.AppEnded(ctx); end != nil || err == nil || err.Error() != want {
+			t.Errorf("%s: got %+v, %v; want %q", name, end, err, want)
+		}
+	}
+	const none = "Call StartApp before AppEnded: the run has no app."
+	check("no app", none)
+	if _, err := r.StartApp(ctx, appSpec(t)); err != nil {
+		t.Fatal(err)
+	}
+	w.endErr = errors.New("told to fail: not-a-real-secret")
+	check("an unreadable state", "Call AppEnded again, or remove the app: Forager could not read whether the app runs.\ntold to fail: ***")
+	if err := r.RemoveApp(ctx); err != nil {
+		t.Fatal(err)
+	}
+	check("a removed app", none)
+	if _, err := r.Close(ctx, session.Outcome{State: event.StateSucceeded}); err != nil {
+		t.Fatal(err)
+	}
+	check("a closed run", "Call AppEnded before the close: the run is closed.")
+}
+
+// TestACancelledStartRemovesTheApp pins that StartApp removes the app container when ctx
+// ends during the start, with a context that has not ended.
+func TestACancelledStartRemovesTheApp(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	w := newAppWall(t)
+	w.then = "while :; do sleep 0.01; done"
+	_, r := openAppRun(t, w)
+	time.AfterFunc(300*time.Millisecond, cancel)
+	if _, err := r.StartApp(ctx, appSpec(t)); !errors.Is(err, context.Canceled) {
+		t.Errorf("the start: %v", err)
+	}
+	if w.removes != 1 || w.removeCtx != nil {
+		t.Errorf("the container was removed %d times, with a context that ended: %v", w.removes, w.removeCtx)
 	}
 }

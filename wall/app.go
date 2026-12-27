@@ -32,11 +32,12 @@ const appWorkspace = "/workspace"
 // app is the name of the run's app container.
 func (e *dockerEnclosure) app() string { return e.base + "-app" }
 
-// CreateApp creates the app container with docker create --rm, or without --rm when it
-// has the filter, whose last refusal [dockerEnclosure.AppRefused] reads after the
-// container ended, and returns the docker start --attach that starts it, on the pipes of whoever starts it, with no input. The
-// container is of the run's image, which must have Docker: under the run's runtime, as
-// the enclosure's root with no new privileges and an init, the daemon's store a volume of
+// CreateApp creates the app container with docker create and returns the docker start
+// --attach that starts it, on the pipes of whoever starts it, with no input. It has no
+// --rm: docker start --attach would end only after the engine removed the container and
+// its volumes, and [dockerEnclosure.AppEnded] and [dockerEnclosure.AppRefused] read the
+// container after it ended. The container is of the run's image, which must have Docker:
+// under the run's runtime, as the enclosure's root with no new privileges and an init, the daemon's store a volume of
 // the run's, on the inside network alone with the alias [AppAlias], with the helper, with l.CA the
 // bundle and the copies of the trust stores, [dockerEnclosure.appTrustMounts],
 // and the copies of /etc/passwd and /etc/group; no other place of this machine. Its environment, through a file, is l.Env, then the relay's proxy
@@ -90,11 +91,7 @@ func (e *dockerEnclosure) CreateApp(ctx context.Context, l Launch, pull []string
 		return Launch{}, err
 	}
 	options, filter := e.appFilter()
-	create := []string{"create"}
-	if filter == nil {
-		create = append(create, "--rm")
-	}
-	create = append(create, "--name", e.app(), "--label", e.label(), "--network", e.inside(), "--network-alias", AppAlias)
+	create := []string{"create", "--name", e.app(), "--label", e.label(), "--network", e.inside(), "--network-alias", AppAlias}
 	if e.req.Runtime != "" {
 		create = append(create, "--runtime", e.req.Runtime)
 	}
@@ -356,6 +353,28 @@ func (e *dockerEnclosure) DialApp(ctx context.Context, addr string, port int) er
 	argv := append([]string{"exec", "--user", e.user, e.app(), HelperPath}, e.d.NestArgs...)
 	_, err := e.docker(ctx, append(argv, "--dial", net.JoinHostPort(addr, strconv.Itoa(port)))...)
 	return err
+}
+
+// AppEnded reads the app container's state with one docker inspect: nil while it runs,
+// else how it ended. A container that is neither running nor ended is an error, and so
+// is one that is gone.
+func (e *dockerEnclosure) AppEnded(ctx context.Context) (*StepExit, error) {
+	out, err := e.docker(ctx, "inspect", "--type", "container", "--format", exitFormat, e.app())
+	if err != nil {
+		return nil, err
+	}
+	exit, err := stepExit("app", string(out))
+	if err != nil {
+		return nil, err
+	}
+	switch state, _, _ := strings.Cut(strings.TrimSpace(string(out)), " "); state {
+	case "running":
+		return nil, nil
+	case "exited", "dead":
+		return &exit, nil
+	default:
+		return nil, fmt.Errorf("wall docker: the app container is %s, neither running nor ended", accesskey.ShownValue(state, false))
+	}
 }
 
 // RemoveApp removes the app container, within closeWait, as RemoveSetup removes the
