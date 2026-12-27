@@ -978,16 +978,14 @@ if err != nil {
 	return err
 }
 if end != nil {
-	fmt.Printf("the app ended: exit status %d, signal %q, out of memory %t\n", end.ExitCode, end.Signal, end.OOMKilled)
+	fmt.Printf("the app ended: exit status %d, signal %d, out of memory %t\n", end.ExitCode, end.Signal, end.OOMKilled)
 }
 ```
 
-`end` is nil while the app runs. `ExitCode` and `OOMKilled` are as in `StepResult`.
-`Signal` is the name of the signal that `StepResult` has as a number, such as `SEGV`, and
-`""` for none; a signal above 15 is its number. Check `OOMKilled` first: an app that ran
-out of memory can exit with 0. `AppEnded` writes nothing and stops nothing. It returns an
-error when no app was started, during another call of the run, after the close, and when
-the state cannot be read.
+`end` is nil while the app runs. `ExitCode`, `Signal` and `OOMKilled` are as in
+`StepResult`. Check `OOMKilled` first: an app that ran out of memory can exit with 0.
+`AppEnded` writes nothing and stops nothing. It returns an error when no app was started,
+during another call of the run, after the close, and when the state cannot be read.
 
 `RemoveApp` removes the app, also one that ended. It writes a `wall` step, `remove the
 app container`; after a removal that fails, joins stay refused until a `RemoveApp` succeeds.

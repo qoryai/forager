@@ -670,7 +670,7 @@ func TestAFailedRemovalOfTheAppKeepsTheJoinOut(t *testing.T) {
 }
 
 // TestAppEnded pins what AppEnded returns after a step beside the app: nil while the app
-// runs, else its exit status, the name of the signal and the memory kill, also one with
+// runs, else its exit status, the signal and the memory kill, also one with
 // exit status 0. It writes nothing, and the app stays the run's until RemoveApp.
 func TestAppEnded(t *testing.T) {
 	ctx := context.Background()
@@ -692,10 +692,9 @@ func TestAppEnded(t *testing.T) {
 		{"running", nil, nil},
 		{"exit 0", &wall.StepExit{Started: true}, &session.AppEnd{}},
 		{"exit 3", &wall.StepExit{Started: true, ExitCode: 3}, &session.AppEnd{ExitCode: 3}},
-		{"a signal", &wall.StepExit{Started: true, ExitCode: 139}, &session.AppEnd{ExitCode: 139, Signal: "SEGV"}},
-		{"a signal with no name", &wall.StepExit{Started: true, ExitCode: 159}, &session.AppEnd{ExitCode: 159, Signal: "31"}},
+		{"a signal", &wall.StepExit{Started: true, ExitCode: 139}, &session.AppEnd{ExitCode: 139, Signal: 11}},
 		{"193 is an exit", &wall.StepExit{Started: true, ExitCode: 193}, &session.AppEnd{ExitCode: 193}},
-		{"a memory kill", &wall.StepExit{Started: true, ExitCode: 137, OOMKilled: true}, &session.AppEnd{ExitCode: 137, Signal: "KILL", OOMKilled: true}},
+		{"a memory kill", &wall.StepExit{Started: true, ExitCode: 137, OOMKilled: true}, &session.AppEnd{ExitCode: 137, Signal: 9, OOMKilled: true}},
 		{"a memory kill with exit status 0", &wall.StepExit{Started: true, OOMKilled: true}, &session.AppEnd{OOMKilled: true}},
 	} {
 		w.ended = c.ended
@@ -704,7 +703,7 @@ func TestAppEnded(t *testing.T) {
 			t.Errorf("%s: got %+v, %v; want %+v", c.name, got, err, c.want)
 		}
 	}
-	if got := w.called()[calls:]; slices.ContainsFunc(got, func(c string) bool { return c != "ended" }) || len(got) != 8 {
+	if got := w.called()[calls:]; slices.ContainsFunc(got, func(c string) bool { return c != "ended" }) || len(got) != 7 {
 		t.Errorf("AppEnded called the wall with %q", got)
 	}
 	if n := len(events(t, &session.Result{Dir: r.Dir()})); n != lines {

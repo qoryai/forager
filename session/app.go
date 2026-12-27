@@ -668,29 +668,12 @@ func (r *Run) RemoveApp(ctx context.Context) (err error) {
 type AppEnd struct {
 	// ExitCode is the exit status of the app's command.
 	ExitCode int
-	// Signal is the name of the signal that may have ended the app, such as KILL or
-	// SEGV, and "" for none. It is read from ExitCode as [StepResult.Signal] is. A signal
-	// above 15 is its number, such as "31".
-	Signal string
+	// Signal is the number of the signal that may have ended the app's command, read from
+	// ExitCode as [StepResult.Signal] is, and 0 otherwise.
+	Signal int
 	// OOMKilled is true when a process of the app was ended at the memory limit, whatever
 	// ExitCode is: an app that ran out of memory can exit with 0.
 	OOMKilled bool
-}
-
-// linuxSignals are the names of the Linux signals from 1, in order. The app runs on
-// Linux, and the numbers of this machine's system may differ.
-var linuxSignals = [...]string{"HUP", "INT", "QUIT", "ILL", "TRAP", "ABRT", "BUS", "FPE", "KILL", "USR1", "SEGV", "USR2", "PIPE", "ALRM", "TERM"}
-
-// linuxSignal is the name of the Linux signal n, its number when linuxSignals has none,
-// and "" for 0.
-func linuxSignal(n int) string {
-	switch {
-	case n == 0:
-		return ""
-	case n <= len(linuxSignals):
-		return linuxSignals[n-1]
-	}
-	return strconv.Itoa(n)
 }
 
 // AppEnded returns how the app of [Run.StartApp] ended, and nil with no error while the
@@ -723,5 +706,5 @@ func (r *Run) AppEnded(ctx context.Context) (end *AppEnd, err error) {
 	if exit == nil {
 		return nil, nil
 	}
-	return &AppEnd{ExitCode: exit.ExitCode, Signal: linuxSignal(exitSignal(exit.ExitCode)), OOMKilled: exit.OOMKilled}, nil
+	return &AppEnd{ExitCode: exit.ExitCode, Signal: exitSignal(exit.ExitCode), OOMKilled: exit.OOMKilled}, nil
 }
