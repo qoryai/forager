@@ -474,6 +474,10 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Added
 
+- `Run.AppEnded`: whether the app of `Run.StartApp` ended after its port opened, and
+  how. It returns nil while the app runs, else an `AppEnd` with `ExitCode`, `Signal` and
+  `OOMKilled`. Call it between steps. An app that is still ending counts as running:
+  after a step that failed, run the step again, then call `AppEnded` again.
 - The run's certificate in the image's trust stores: behind `docker`, for a run with an
   authority, the wall binds a copy of each trust store's file in the image, with the
   run's certificate added, read-only over the file, in the agent's, After's, the setup,
@@ -3217,6 +3221,13 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Fixed
 
+- `Run.StartApp` returns an `*AppError` when the app exits before its port opens, also
+  when the app wrote many files. Before this change `docker create --rm` made `docker
+  start --attach` wait until the engine had removed the container and its volumes. When
+  the removal took over 1 second, `StartApp` returned `docker exec --user: exit status
+  137` in place of the app's exit status. The app container now has no `--rm`: it stays
+  after its end until `RemoveApp`, the end of a failed start, `Close` or `Reap` removes
+  it with its volumes.
 - With an engine proxy, the Docker wall now pulls a run's image from a registry whose
   token endpoint the run's proxy answers with the run's certificate. Before, the pull
   failed with `x509: certificate signed by unknown authority`: Docker Engine's

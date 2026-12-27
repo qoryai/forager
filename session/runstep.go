@@ -543,6 +543,14 @@ func besideSetup(setup, step []bindSource) error {
 // is a plain exit, never a signal.
 const maxSignal = 64
 
+// exitSignal is the signal that [StepResult.Signal] has for the exit status code.
+func exitSignal(code int) int {
+	if code > 128 && code <= 128+maxSignal {
+		return code - 128
+	}
+	return 0
+}
+
 // unwrapStep stops, reads and removes the step container within the stop's 5 seconds
 // and the removal's limit, whatever ctx's state, fills res from its exit, and reports
 // whether its command started. A removal that failed lists the run among the walled
@@ -552,9 +560,7 @@ func (r *Run) unwrapStep(ctx context.Context, stepper wall.StepWrapper, res *Ste
 	exit, err := stepper.UnwrapStep(context.WithoutCancel(ctx), afterKillWait)
 	if exit.Started {
 		res.ExitCode, res.OOMKilled = exit.ExitCode, exit.OOMKilled
-		if exit.ExitCode > 128 && exit.ExitCode <= 128+maxSignal {
-			res.Signal = exit.ExitCode - 128
-		}
+		res.Signal = exitSignal(exit.ExitCode)
 	}
 	if err == nil {
 		return exit.Started, nil

@@ -72,7 +72,7 @@ func TestNestRuntimesFile(t *testing.T) {
 // TestNestRuntimeOptions pins the options of each container of a run under each kind of
 // runtime: only the agent's container of a session with Docker and the app container get
 // those of nest-runtimes.json, and a runtime the file does not name gets none. The app
-// container gets them only with the filter, and is kept after its end only then.
+// container gets them only with the filter, and has no --rm with or without it.
 func TestNestRuntimeOptions(t *testing.T) {
 	const (
 		needed   = "--cap-add NET_ADMIN --cap-add SYS_ADMIN --cap-add SYS_PTRACE --security-opt seccomp=unconfined --security-opt systempaths=unconfined --security-opt writable-cgroups=true"
@@ -122,8 +122,8 @@ func TestNestRuntimeOptions(t *testing.T) {
 			}
 			app := rec.lines[i]
 			filtered := strings.Contains(app, "--dir "+appWorkspace)
-			if filtered != (c.filter != "") || strings.Contains(app, "--rm") == filtered {
-				t.Errorf("the app container has the filter %v, want %v, and --rm only without it:\n%s", filtered, c.filter != "", app)
+			if filtered != (c.filter != "") || strings.Contains(app, "--rm") {
+				t.Errorf("the app container has the filter %v, want %v, and never --rm:\n%s", filtered, c.filter != "", app)
 			}
 			if !filtered && (strings.Contains(app, "--cap-add") || strings.Contains(app, "dst="+appWorkspace) || strings.Contains(app, "unconfined")) {
 				t.Errorf("the app container has options of Docker's and no filter:\n%s", app)

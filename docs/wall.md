@@ -1595,9 +1595,12 @@ What to know:
   not start, the error of `StartApp` and the `app` step say what the app asked for last:
   `The app asked for --privileged, and apps can't have that on this machine.` The error's
   first sentence says how the start ended, which may have another cause.
+- The app container stays after the app ends, so `Run.AppEnded` can read how it ended.
+  `RemoveApp`, the end of a failed start, `Close` and `Reap` remove it with its volumes.
 - A step container has `qory-app` in `NO_PROXY` and `no_proxy` while the app runs.
-- `StartApp` is refused while a setup container runs. While the app runs, `Join`, a
-  setup without `Unprivileged` and `SwitchImage` are refused: call `RemoveApp` first.
+- `StartApp` is refused while a setup container runs. From `StartApp` until
+  `RemoveApp`, `Join`, a setup without `Unprivileged` and `SwitchImage` are refused, also
+  after the app ended.
 
 ## The details
 

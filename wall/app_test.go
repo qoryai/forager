@@ -34,8 +34,8 @@ func appLaunch() Launch {
 	}
 }
 
-// TestDockerAppCommandLines pins the app container: docker create --rm under the run's
-// runtime as the enclosure's root with the store volume, on the inside network with the
+// TestDockerAppCommandLines pins the app container: docker create with no --rm
+// under the run's runtime as the enclosure's root with the store volume, on the inside network with the
 // alias qory-app, with the helper, the bundle and the copies of /etc/passwd and
 // /etc/group and no other place of this machine; nest's --own, --hold and one --pull per
 // image; the launch is docker start --attach. The pulls' results come from a docker exec
@@ -142,7 +142,7 @@ func TestDockerAppCommandLines(t *testing.T) {
 		if strings.Contains(l, "-app") {
 			app = append(app, l)
 		}
-		if strings.HasPrefix(l, "docker create --rm --name qory-"+runID+"-app ") {
+		if strings.HasPrefix(l, "docker create --name qory-"+runID+"-app ") {
 			create = l
 		}
 	}
@@ -256,5 +256,83 @@ func TestDockerAppCopyStartsNothingAfterAFailure(t *testing.T) {
 	}
 	if slices.ContainsFunc(rec.lines, func(l string) bool { return strings.Contains(l, "--copy /run/qory/app") }) {
 		t.Error("the start file went after a folder that is gone")
+	}
+}
+
+// TestDockerAppEnded pins how the app container's state is read, with one docker inspect
+// and nothing else: nil while it runs, else its exit status and memory kill, a kill with
+// exit status 0 included. A container that is neither running nor ended, one whose state
+// is not in that form, and one that is gone are errors.
+func TestDockerAppEnded(t *testing.T) {
+	ctx := context.Background()
+	for _, c := range []struct {
+		state string
+		want  *StepExit
+		err   string
+	}{
+		{"running 0 false", nil, ""},
+		{"running 0 true", nil, ""},
+		{"exited 3 false", &StepExit{Started: true, ExitCode: 3}, ""},
+		{"exited 139 false", &StepExit{Started: true, ExitCode: 139}, ""},
+		{"exited 0 true", &StepExit{Started: true, OOMKilled: true}, ""},
+		{"created 0 false", nil, "the app container is created, neither running nor ended"},
+		{"exited", nil, "the app container's state exited"},
+		{"", nil, "wall docker: docker inspect --type"},
+	} {
+		rec := &recorder{t: t, gateway: "172.30.0.1", local_: true, uid: 1000, appStates: []string{c.state}}
+		e := appRun(t, rec)
+		if _, err := e.CreateApp(ctx, appLaunch(), nil); err != nil {
+			t.Fatal(err)
+		}
+		if c.state == "" {
+			rec.fail = "{{.State.Status}}"
+		}
+		n := len(rec.lines)
+		got, err := e.AppEnded(ctx)
+		if (err != nil) != (c.err != "") || err != nil && !strings.Contains(err.Error(), c.err) {
+			t.Errorf("%q: the error %v, want %q", c.state, err, c.err)
+		}
+		if (got == nil) != (c.want == nil) || got != nil && *got != *c.want {
+			t.Errorf("%q: got %+v, want %+v", c.state, got, c.want)
+		}
+		if ran := rec.lines[n:]; len(ran) != 1 || !strings.HasPrefix(ran[0], "docker inspect --type container ") || !strings.HasSuffix(ran[0], " qory-"+runID+"-app") {
+			t.Errorf("%q: AppEnded ran %q, want one docker inspect", c.state, ran)
+		}
+	}
+}
+
+// TestDockerRemovesAnAppThatEnded pins that an app container that ended by itself, which
+// the engine keeps, is removed with its volumes by RemoveApp, by Close, and by Reap after
+// the run's process died, whose list has the containers that do not run too.
+func TestDockerRemovesAnAppThatEnded(t *testing.T) {
+	ctx := context.Background()
+	const app = "qory-" + runID + "-app"
+	for _, c := range []struct {
+		name   string
+		remove func(*dockerEnclosure) error
+		want   []string
+	}{
+		{"RemoveApp", func(e *dockerEnclosure) error { return e.RemoveApp(ctx) }, []string{"docker rm --force --volumes " + app}},
+		{"Close", func(e *dockerEnclosure) error { return e.Close(ctx) }, []string{"docker rm --force --volumes " + app}},
+		{"Reap", func(e *dockerEnclosure) error { _, err := e.d.Reap(ctx, runID); return err },
+			[]string{"docker ps --all --quiet --filter label=dev.qory.run=" + runID, "docker rm --force --volumes 3f2a9c1b7d4e"}},
+	} {
+		rec := &recorder{t: t, gateway: "172.30.0.1", local_: true, uid: 1000, appStates: []string{"exited 3 false"}, containers: "3f2a9c1b7d4e\n"}
+		e := appRun(t, rec)
+		if _, err := e.CreateApp(ctx, appLaunch(), nil); err != nil {
+			t.Fatal(err)
+		}
+		if create := rec.lines[len(rec.lines)-1]; !strings.HasPrefix(create, "docker create ") || !strings.Contains(create, " --label dev.qory.run="+runID+" ") || strings.Contains(create, "--rm") {
+			t.Fatalf("the docker create has no label of the run, or has --rm:\n%s", create)
+		}
+		n := len(rec.lines)
+		if err := c.remove(e); err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		for _, want := range c.want {
+			if !slices.Contains(rec.lines[n:], want) {
+				t.Errorf("%s ran %q, want %q among them", c.name, rec.lines[n:], want)
+			}
+		}
 	}
 }

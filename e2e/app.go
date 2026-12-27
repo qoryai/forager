@@ -93,7 +93,9 @@ exec ` + o.Probe + ` ` + modeService
 // published port, with the proxy variables set; the app has its files, owned by its
 // user, with a link as a link, and not the step's folder; a join is refused while it
 // runs; an image on a host the policy refuses, an app that exits, one that listens
-// on loopback alone and, under runc, one that asks for full rights each end the start; and after RemoveApp nothing of it is left.
+// on loopback alone and, under runc, one that asks for full rights each end the start;
+// AppEnded returns nil beside the app that runs, and the exit status of one that exits
+// after its port opened; and after RemoveApp nothing of either is left.
 func appContainers(t *testing.T, o Options) {
 	const name = "the app container pulls with the run's credential and serves the steps"
 	switch {
@@ -246,13 +248,20 @@ func appContainer(t *testing.T, o Options) {
 		lines[2] != appLine || lines[3] != innerLine {
 		t.Errorf("the step got:\n%s\nwant the proxy set, %s in NO_PROXY, %q and %q", step.Output, wall.AppAlias, appLine, innerLine)
 	}
-	if err := r.RemoveApp(ctx); err != nil {
-		t.Fatal(err)
+	if end, err := r.AppEnded(ctx); end != nil || err != nil {
+		t.Errorf("AppEnded while the app runs: %+v, %v", end, err)
 	}
 	// The relay starts again after the pulls, and with it its anonymous volume: the
 	// suite's dind image declares VOLUME /var/lib/docker. So volumes are compared by
 	// count, and the rest by name.
-	if o.Leftovers != nil {
+	remove := func() {
+		t.Helper()
+		if err := r.RemoveApp(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if o.Leftovers == nil {
+			return
+		}
 		after, err := o.Leftovers(runID)
 		isVolume := func(s string) bool { return strings.HasPrefix(s, "volume ") }
 		named := func(l []string) []string {
@@ -263,6 +272,19 @@ func appContainer(t *testing.T, o Options) {
 			t.Errorf("before the app the run had %q, and after its removal %q; want the same containers and networks, and as many volumes (%v)", before, after, err)
 		}
 	}
+	remove()
+	// The app exits by itself 5 seconds after it starts the service.
+	if _, e := start(t, session.AppSpec{Command: []string{"sh", "-c", o.Probe + " " + modeService + " & sleep 5; exit 3"}, Port: 8080, Timeout: time.Minute}); e != nil {
+		t.Fatalf("the app that exits later did not start: %+v\n%s", e, e.Output)
+	}
+	var end *session.AppEnd
+	for deadline := time.Now().Add(time.Minute); end == nil && err == nil && time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+		end, err = r.AppEnded(ctx)
+	}
+	if err != nil || end == nil || *end != (session.AppEnd{ExitCode: 3}) {
+		t.Errorf("AppEnded after the app exited with 3: %+v, %v", end, err)
+	}
+	remove()
 	if _, err := r.Join(ctx, session.SessionSpec{Command: "sh", Args: []string{"-c", "true"}, Dir: dir, Exec: o.Exec, Stdin: strings.NewReader("")}); err != nil {
 		t.Errorf("the join after RemoveApp: %v", err)
 	}

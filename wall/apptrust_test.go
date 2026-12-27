@@ -19,7 +19,7 @@ func TestAppTrustMounts(t *testing.T) {
 	}
 	seen := false
 	for _, line := range rec.lines {
-		if strings.HasPrefix(line, "docker create --rm --name qory-"+runID+"-app ") {
+		if strings.HasPrefix(line, "docker create --name qory-"+runID+"-app ") {
 			seen = true
 			if !strings.Contains(line, ",dst=/etc/ssl/certs/ca-certificates.crt,readonly") {
 				t.Errorf("the app container has no bind of the store:\n%s", line)

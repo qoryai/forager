@@ -8751,10 +8751,9 @@ container of a session with `SessionSpec.Docker` does. Under a runtime with
 through the agent's filter (Nested Docker, The filter), with the same refusals and
 `/workspace` as the working folder: the filter serves `/var/run/docker.sock` before the
 daemon first starts, and the daemon listens on `/run/qory/dockerd/docker.sock` before and
-after step 3. The pulls go through the filter. The container is then kept after it ends,
-until `RemoveApp` or the close. Under any other runtime there is no filter: the app
-reaches the daemon's socket, in the wall's user's group with mode 0660, directly. It is on the
-inside network alone, by the name `qory-app`, with the helper, the bundle and the copies
+after step 3. The pulls go through the filter. Under any other runtime there is no
+filter: the app reaches the daemon's socket, in the wall's user's group with mode 0660,
+directly. It is on the inside network alone, by the name `qory-app`, with the helper, the bundle and the copies
 of `/etc/passwd`, `/etc/group` and the trust stores, and no other place of the machine. Its environment is
 the relay's proxy variables with no password, the bundle's variables, the run's
 placeholders and `AppSpec.Env`: values from `Run.SetupEnv`, not credentials, refused as
@@ -8801,10 +8800,13 @@ has no such line. In an app container with the filter, `/workspace` is a volume 
 container's, which goes with it.
 An image the app pulls later goes through the proxy with no credential. The start is one
 `app` step, whose lines are the container's output until the port opens; nothing after
-it is read. While the app container runs, no session joins (`Call RemoveApp before the
+it is read. From `StartApp` until `RemoveApp`, no session joins (`Call RemoveApp before the
 join`), no setup without `Unprivileged` starts, and the image is not switched. A step
 container reaches the app at `qory-app:<port>`, with `qory-app` in its `NO_PROXY` and
 `no_proxy`, since the gateway's proxy does not reach the inside network.
+Under every runtime the container is kept after it ends, until `RemoveApp`, the end of a
+failed start or the close. `(*session.Run).AppEnded`, between steps, reads whether the app
+ended, and its exit status, signal and memory kill; it writes no event.
 `(*session.Run).RemoveApp` removes it with a `wall` step, `remove the app container`; a
 removal that fails keeps the joins out until one succeeds, and the close removes it.
 

@@ -181,12 +181,12 @@ func TestStepExit(t *testing.T) {
 		"exited 143 false\n": {Started: true, ExitCode: 143},
 		"created 0 false\n":  {},
 	} {
-		if got, err := stepExit(out); err != nil || got != want {
+		if got, err := stepExit("step", out); err != nil || got != want {
 			t.Errorf("%q: %+v, %v; want %+v", out, got, err, want)
 		}
 	}
 	for _, out := range []string{"", "exited", "exited x false"} {
-		if _, err := stepExit(out); err == nil {
+		if _, err := stepExit("step", out); err == nil {
 			t.Errorf("%q is no error", out)
 		}
 	}
