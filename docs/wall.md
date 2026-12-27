@@ -124,7 +124,7 @@ In `qory`, turn it on with a `wall` section, or with
 wall:
   adapter: docker
   image: example.com/agent:1            # yours: your toolchain; the runtime is the node's
-  env: [ANTHROPIC_API_KEY]              # names; nothing else of your environment goes in
+  env: [AGENT_LOG_LEVEL]                # names; the agent gets this one as LOG_LEVEL
 ```
 
 ## Start a walled run
@@ -148,11 +148,40 @@ RUN apt-get update && apt-get install -y --no-install-recommends git ca-certific
 ENV HOME=/tmp
 ```
 
+The model key stays outside the container: the proxy sets it on the requests to the
+endpoint. Define it in `~/.config/qory/forager.yaml`:
+
+```yaml
+apiVersion: qory.dev/v1alpha1
+gateway:
+  credentials:
+    model:
+      env: ANTHROPIC_API_KEY
+      format: anthropic-messages
+      endpoint: https://api.anthropic.com
+      auth: {scheme: header, header: x-api-key}
+```
+
+For a token from `claude setup-token`, set `env: CLAUDE_CODE_OAUTH_TOKEN` and
+`auth: {scheme: bearer, oauth: true}`. See [model keys](credentials.md#model-keys).
+
+The run's policy selects the key. Keep it outside the checkout:
+
+```yaml
+# ~/pong-policy.yaml
+version: 1
+egress:
+  mode: enforce
+  allow: [api.anthropic.com]
+credentials:
+  - name: model
+```
+
 ```sh
 docker build -t agent:1 .
 cd your-checkout && qory harness compose
-export ANTHROPIC_API_KEY=...            # a key, or CLAUDE_CODE_OAUTH_TOKEN from `claude setup-token`
-qory run --wall docker --image agent:1 --env ANTHROPIC_API_KEY claude -- -p "Reply pong"
+export ANTHROPIC_API_KEY=...
+qory run --wall docker --image agent:1 --policy ~/pong-policy.yaml claude -- -p "Reply pong"
 ```
 
 The run is recorded in its run directory, as without a wall: `events.jsonl` and
@@ -193,7 +222,7 @@ gateway:
 wall:
   adapter: docker
   image: agent:1                # or --image
-  env: [ANTHROPIC_API_KEY]      # names; the values come from qory run's environment
+  env: [AGENT_LOG_LEVEL]        # names; the values come from qory run's environment
   user: "1000:1000"             # only where qory runs as root, which a wall refuses
   helper: /opt/qory/qory-linux  # only where qory is not a Linux build
   command: podman               # only for another command than docker
@@ -203,8 +232,10 @@ wall:
   it narrows the server's when it holds one. See [the policy](policy.md).
 - `gateway.server` defines Qory Apiary. See [the server](server.md).
 - `wall.env` is the whole of the node's environment that goes in, by name: the
-  machine's variables. A server's value of the same name wins over one, and `--env`
-  does too. See [variables](server.md#variables) and [credentials](credentials.md).
+  machine's variables. The agent gets only a name that starts with `AGENT_`, without
+  that prefix. A server's value of the same name wins over one, and `--env` does too.
+  A model key goes in `gateway.credentials`, not here. See
+  [variables](server.md#variables) and [credentials](credentials.md).
 
 With `mode: observe`, and with no `gateway.egress`, [the guard](#the-guard) still
 applies. The proxy denies a connection to the node itself, such as `localhost`, or to a
