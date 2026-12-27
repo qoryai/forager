@@ -28,8 +28,8 @@ import (
 	"github.com/qoryai/forager/wall"
 )
 
-// manifestWait is how long the check of the run's image at its registry may take, the
-// request for a token included; a test sets it shorter.
+// manifestWait is how long one try of the check of the run's image at its registry may
+// take, the request for a token included; a test sets it shorter.
 var manifestWait = 30 * time.Second
 
 // manifestTypes is the Accept of the check: an OCI index or manifest, a Docker manifest
@@ -49,10 +49,12 @@ var manifestRoots []byte
 var manifestHook func(ctx context.Context, image string) error
 
 // checkManifest requests the manifest of the run's image by reference from its registry
-// through the run's proxy, under [manifestWait], before the wall's pull: the engine may
-// hold the image by its digest and answer a pull from what it holds, so the request
-// stands for the run's right to the image. The gateway's proxy sets the run's
-// credentials on it, as on every request of the run's host work.
+// through the run's proxy before the wall's pull, again while the registry, its token
+// realm or the gateway is away ([awayError]), each try under [manifestWait], for up to
+// joinWindow, with joinWaits between the tries. The engine may hold the image by its
+// digest and answer a pull from what it holds, so the request stands for the run's
+// right to the image. The gateway's proxy sets the run's credentials on it, as on every
+// request of the run's host work.
 //
 // The request is a HEAD of /v2/<repository>/manifests/<digest> over https, or over
 // http for a registry on loopback, which the engine reaches without TLS. A 401 with a
@@ -81,11 +83,35 @@ func (r *Run) checkManifest(ctx context.Context) (func(context.Context) (string,
 	c := manifestCheck{client: r.manifestClient(), image: accesskey.ShownName(ref, false), ended: ctx.Err}
 	c.host, c.repository, c.digest = wall.RegistryManifest(ref)
 	c.held = r.realmCredentials
-	challenges, err := c.check(ctx)
+	window, cancel := context.WithTimeout(ctx, joinWindow)
+	defer cancel()
+	var challenges []string
+	err := tries(ctx, window, pauseTry, func() (bool, error) {
+		var err error
+		challenges, err = c.check(ctx)
+		var away *awayError
+		if errors.As(err, &away) {
+			return true, away.error
+		}
+		return false, err
+	})
 	if err != nil || challenges == nil {
 		return nil, err
 	}
 	return func(ctx context.Context) (string, error) { return r.pullToken(ctx, c, challenges) }, nil
+}
+
+// awayError is the failure of a try of the check that may pass, after which the check
+// is tried again: a request with no answer, [noAnswer], a CONNECT the run's proxy
+// returned 429 or a 5xx to, and a 429 or a 5xx of the registry or its token realm. It
+// has the text of the error it wraps.
+type awayError struct{ error }
+
+func (e *awayError) Unwrap() error { return e.error }
+
+// mayPass reports whether a status is one an [awayError] is made for.
+func mayPass(status int) bool {
+	return status == http.StatusTooManyRequests || status >= http.StatusInternalServerError
 }
 
 // minToken is the fewest bytes of a token that [Run.pullToken] passes on.
@@ -138,8 +164,8 @@ func (c manifestCheck) check(ctx context.Context) ([]string, error) {
 	challenges, err := c.run(checking)
 	var conn *proxyConnError
 	if err != nil && ctx.Err() == nil && errors.Is(checking.Err(), context.DeadlineExceeded) && !errors.As(err, &conn) && !proxyDialHung(checking) {
-		return nil, c.refuse(refusal.ImageRegistryUnreachable, "Check that the run's proxy reaches %s within %s: the check of the image %s at its registry timed out",
-			accesskey.ShownValue(c.host, false), manifestWait, c.image)
+		return nil, &awayError{c.refuse(refusal.ImageRegistryUnreachable, "Check that the run's proxy reaches %s within %s: the check of the image %s at its registry timed out",
+			accesskey.ShownValue(c.host, false), manifestWait, c.image)}
 	}
 	return challenges, err
 }
@@ -295,14 +321,24 @@ func (u *unreachedHost) Error() string {
 	return "the run's proxy did not reach " + u.hostport + ": " + u.said
 }
 
+// busyProxy is a CONNECT the run's proxy returned 429 or a 5xx other than 502 to, such
+// as at gateway.run_limits or while the gateway stops. text is the error of the client
+// for such an answer, the status's text.
+type busyProxy struct{ text string }
+
+func (b *busyProxy) Error() string { return b.text }
+
 // connectFailure is a [deniedHost] for a CONNECT the run's proxy returns 403 to, an
-// [unreachedHost] for one it returns 502 to, and nil for any other status. A 200 opens
-// the request's [tunnel].
+// [unreachedHost] for one it returns 502 to, a [busyProxy] for one it returns 429 or
+// another 5xx to, and nil for any other status. A 200 opens the request's [tunnel].
 func connectFailure(ctx context.Context, _ *url.URL, req *http.Request, resp *http.Response) error {
 	if t, _ := ctx.Value(tunnelKey{}).(*tunnel); t != nil && resp.StatusCode == http.StatusOK {
 		t.open.Store(true)
 	}
 	if resp.StatusCode != http.StatusForbidden && resp.StatusCode != http.StatusBadGateway {
+		if _, text, ok := strings.Cut(resp.Status, " "); ok && mayPass(resp.StatusCode) {
+			return &busyProxy{text: text}
+		}
 		return nil
 	}
 	line, _ := bufio.NewReader(io.LimitReader(resp.Body, 512)).ReadString('\n')
@@ -532,10 +568,14 @@ func (c manifestCheck) run(ctx context.Context) ([]string, error) {
 			c.image, accesskey.ShownValue(c.repository, false), accesskey.ShownValue(c.host, false))
 	case http.StatusTooManyRequests:
 		// The run's proxy returns 429 too, at gateway.run_limits on a host it terminates.
-		return nil, c.refuse(refusal.ImageRateLimited, "Run again once the rate limit of the registry at %s resets, give the run a credential with a higher limit, or raise gateway.run_limits of the gateway: "+
-			"the check of the image %s got 429 from its registry or from the run's proxy%s", accesskey.ShownValue(c.host, false), c.image, retryAfter(header))
+		return nil, &awayError{c.refuse(refusal.ImageRateLimited, "Run again once the rate limit of the registry at %s resets, give the run a credential with a higher limit, or raise gateway.run_limits of the gateway: "+
+			"the check of the image %s got 429 from its registry or from the run's proxy%s", accesskey.ShownValue(c.host, false), c.image, retryAfter(header))}
 	}
-	return nil, fmt.Errorf("Check the registry at %s: it answered %d to the check of the image %s.", accesskey.ShownValue(c.host, false), status, c.image)
+	err = fmt.Errorf("Check the registry at %s: it answered %d to the check of the image %s.", accesskey.ShownValue(c.host, false), status, c.image)
+	if mayPass(status) {
+		return nil, &awayError{err}
+	}
+	return nil, err
 }
 
 // head sends the HEAD of the manifest, with token as its Bearer when set.
@@ -605,10 +645,14 @@ func (c manifestCheck) token(ctx context.Context, challenges []string, act strin
 		return "", "", c.refuse(refusal.ImageAccessDenied, "Give the run a credential for %s that may pull %s: the token realm returned 401 to %s",
 			shownRealm, c.image, act)
 	case http.StatusTooManyRequests:
-		return "", "", c.refuse(refusal.ImageRateLimited, "Run again once the rate limit of the token realm at %s resets, give the run a credential for %s with a higher limit, or raise gateway.run_limits of the gateway: "+
-			"the token request for the image %s got 429 from the realm or from the run's proxy%s", shownRealm, shownRealm, c.image, retryAfter(resp.Header))
+		return "", "", &awayError{c.refuse(refusal.ImageRateLimited, "Run again once the rate limit of the token realm at %s resets, give the run a credential for %s with a higher limit, or raise gateway.run_limits of the gateway: "+
+			"the token request for the image %s got 429 from the realm or from the run's proxy%s", shownRealm, shownRealm, c.image, retryAfter(resp.Header))}
 	default:
-		return "", "", fmt.Errorf("%s %s got %d from the token realm %s", act, c.image, resp.StatusCode, shownRealm)
+		err := fmt.Errorf("%s %s got %d from the token realm %s", act, c.image, resp.StatusCode, shownRealm)
+		if mayPass(resp.StatusCode) {
+			return "", "", &awayError{err}
+		}
+		return "", "", err
 	}
 	var answer struct {
 		Token       string `json:"token"`
@@ -628,7 +672,7 @@ func (c manifestCheck) token(ctx context.Context, challenges []string, act strin
 // node's and, for a run from a server, the server's (docs/policy.md); a host the check
 // does not reach, [unreachable], is image_registry_unreachable with the request's
 // error, unless a dial of the run's proxy hung, [proxyDialHung]; any other failure is
-// the request's error with no code.
+// the request's error with no code. A failure that may pass is an [awayError].
 func (c manifestCheck) failed(ctx context.Context, host string, err error, act string) error {
 	var d *deniedHost
 	if errors.As(err, &d) {
@@ -638,11 +682,17 @@ func (c manifestCheck) failed(ctx context.Context, host string, err error, act s
 		}
 		return fmt.Errorf("Allow %s in the node's policy, and in the server's policy for a run from a server.\nThe run's proxy denied %s %s at its registry%s.", accesskey.ShownValue(d.host, false), act, c.image, said)
 	}
+	failure := fmt.Errorf("Check that %s answers through the run's proxy: %s %s at its registry failed (%s).", accesskey.ShownValue(host, false), act, c.image, accesskey.ShownError(err))
 	if (c.ended == nil || c.ended() == nil) && !proxyDialHung(ctx) && unreachable(err) {
-		return c.refuse(refusal.ImageRegistryUnreachable, "Check that the run's proxy reaches %s: %s %s at its registry failed (%s)",
+		failure = c.refuse(refusal.ImageRegistryUnreachable, "Check that the run's proxy reaches %s: %s %s at its registry failed (%s)",
 			accesskey.ShownValue(host, false), act, c.image, accesskey.ShownError(err))
 	}
-	return fmt.Errorf("Check that %s answers through the run's proxy: %s %s at its registry failed (%s).", accesskey.ShownValue(host, false), act, c.image, accesskey.ShownError(err))
+	var unreached *unreachedHost
+	var busy *busyProxy
+	if noAnswer(err) || errors.As(err, &unreached) || errors.As(err, &busy) {
+		return &awayError{failure}
+	}
+	return failure
 }
 
 // unreachable reports whether err is a request of the check that did not reach the

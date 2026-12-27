@@ -1160,8 +1160,9 @@ image starts, the session requests the image's manifest from its registry throug
 run's proxy, with the run's credentials, with or without an engine proxy. A registry
 that does not return 200 for that digest fails the step. A 404 is `image_missing`; a 401
 or 403 is `image_access_denied`; a 429 is `image_rate_limited`; and a registry the check
-does not reach, by DNS, connection, TLS or time, is `image_registry_unreachable`. The
-contract's §Images, An image pulled through the gateway, lists the cases.
+does not reach, by DNS, connection, TLS or time, is `image_registry_unreachable`. After
+a request with no answer, a 429 or a 5xx, the session makes the check again for up to 120
+seconds. The contract's §Images, An image pulled through the gateway, lists the cases.
 Then the wall pulls the image, also when the engine holds it by that digest, and the
 engine fetches the layers it lacks: through the run's proxy with an engine proxy,
 otherwise over the machine's network with the engine's credentials. A pull that fails

@@ -551,9 +551,10 @@ func canceled() context.Context {
 // than the tries of the registration or the attach take: the window, the last try's
 // time for its answer, and 10 seconds for the rest of the open. The wait does not cover
 // a run with credentials whose attach ends late, behind a separate gateway: its reload
-// and its secrets request take up to server.Timeout each after that, about 150 seconds
-// and the start of its tools. Nor does it cover a run on the local link that requests
-// its secrets after a late registration: 140 seconds and the start of its tools.
+// takes up to server.Timeout and its secrets request up to server.SecretsTimeout after
+// that, about 170 seconds and the start of its tools. Nor does it cover a run on the
+// local link that requests its secrets after a late registration: 160 seconds and the
+// start of its tools.
 func TestTheSessionWaitsForTheTries(t *testing.T) {
 	_, window := gateway.OpenTries()
 	if server.OpenWait < window+server.Timeout+10*time.Second {

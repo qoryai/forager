@@ -112,7 +112,9 @@ with the tests.
 For each run the session, over the gateway's link, at `Open`:
 
 1. asks the gateway's discovery where the run request, the events and the proxy are,
-   and the heartbeat interval;
+   and the heartbeat interval. Behind a separate gateway, after a try that gets no
+   answer, or a `503` with no code, it asks again for up to 120 seconds: the gateway may
+   be restarting;
 2. sends the run request: the run id, whether the run is walled, on the local link its
    labels and what it is about, and, behind a wall, the machine's images;
 3. applies the run answer: on the local link the proxy secret goes to the session's

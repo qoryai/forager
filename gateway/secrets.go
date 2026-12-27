@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -88,6 +89,32 @@ func (g *Gateway) secretsRequest(runID string) func(ctx context.Context, digest 
 		}
 		return values, nil
 	}
+}
+
+// trySecrets calls fetch, the secrets request of a run that opens, with the tries of
+// the run's attach or registration ([Gateway.tries]) and until the same deadline, so
+// the two waits do not add up. Each try is a new request with a new timestamp. A try
+// after the first ends [server.Timeout] after the deadline at the latest, so the
+// repeats end within the session's wait, [server.OpenWait].
+func (g *Gateway) trySecrets(ctx context.Context, deadline time.Time, fetch func(context.Context) error) error {
+	again := false
+	return g.tries(ctx, deadline, secretsAway, func() error {
+		if !again {
+			again = true
+			return fetch(ctx)
+		}
+		ctx, cancel := context.WithDeadline(ctx, deadline.Add(server.Timeout))
+		defer cancel()
+		return fetch(ctx)
+	})
+}
+
+// secretsAway reports whether a failed secrets request is sent again as a run opens:
+// after each failure that may pass ([passing]), except a certificate that does not
+// verify.
+func secretsAway(err error) bool {
+	var certificate *tls.CertificateVerificationError
+	return passing(err) && !errors.As(err, &certificate)
 }
 
 // sealedCode is the refusal code of an error of [sealed.Open]: answer_unsigned for an

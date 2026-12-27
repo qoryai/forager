@@ -479,7 +479,7 @@ func (r *Run) start(ctx context.Context) (err error) {
 		defer answeredMu.Unlock()
 		return answered.RunConfiguration
 	}
-	disc, err := r.link.Discover(ctx)
+	disc, err := r.discover(ctx)
 	if err == nil && disc.Proxy == nil {
 		err = errors.New("the link's discovery names no proxy")
 	}

@@ -266,6 +266,8 @@ func byReferenceHolding(g *linktest.Fake, creds []held) {
 // image_registry_unreachable, each with the image as its name and in its detail; a 500
 // has no code. The token is in no error, no file of the run directory and no report.
 func TestTheImageIsCheckedAtItsRegistryBeforeThePull(t *testing.T) {
+	// One try of the check: TestAnImageIsFetchedOnceItsRegistryAnswers has the others.
+	defer session.SetJoinRetry(time.Nanosecond, time.Second)()
 	accept := "application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, " +
 		"application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.docker.distribution.manifest.v2+json"
 	head := "HEAD /v2/agents/app/manifests/" + pinnedDigest + " " + accept + " "
@@ -515,6 +517,7 @@ func TestACheckThatTimesOutFailsTheStep(t *testing.T) {
 	defer reg.Close()
 	defer session.SetManifestRoots(session.SetManifestRoots(reg.ca))
 	defer session.SetManifestWait(session.SetManifestWait(time.Second))
+	defer session.SetJoinRetry(time.Nanosecond, time.Second)()
 	sp, g := specGateway(t, "FAKE_EXIT=0")
 	g.OnConnect(func(string) string { return reg.addr() })
 	byReference(g)

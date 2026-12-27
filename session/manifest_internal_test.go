@@ -195,3 +195,51 @@ func TestAFailureAfterTheCallersEndHasNoCode(t *testing.T) {
 		t.Errorf("after the caller's end: %v\nwant %s with no code", err, want)
 	}
 }
+
+// TestAwayIsWhatMayPass pins which failures of a try of the check are an [awayError]: a
+// connection to the run's proxy that fails or is reset, a CONNECT it returns 429, 502 or
+// 503 to, with the client's text for the status, and a reset on the tunnel. A CONNECT it
+// returns 403 or 407 to and a certificate the check does not trust are not.
+func TestAwayIsWhatMayPass(t *testing.T) {
+	answer := func(status string) string {
+		return fakeProxy(t, func(c *net.TCPConn) { io.WriteString(c, "HTTP/1.1 "+status+"\r\nContent-Length: 0\r\n\r\n") })
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed := ln.Addr().String()
+	ln.Close()
+	untrusted := httptest.NewUnstartedServer(http.NotFoundHandler())
+	untrusted.StartTLS()
+	defer untrusted.Close()
+	tunnel := fakeProxy(t, func(c *net.TCPConn) {
+		up, err := net.Dial("tcp", untrusted.Listener.Addr().String())
+		if err != nil {
+			return
+		}
+		defer up.Close()
+		io.WriteString(c, "HTTP/1.1 200 Connection established\r\n\r\n")
+		go io.Copy(up, c)
+		io.Copy(c, up)
+	})
+	for name, c := range map[string]struct {
+		proxy, text string
+		away        bool
+	}{
+		"the proxy refuses the connection": {closed, "connection refused", true},
+		"the proxy resets the connection":  {fakeProxy(t, resetConn), "connection reset", true},
+		"a CONNECT answered 429":           {answer("429 Too Many Requests"), ": Too Many Requests).", true},
+		"a CONNECT answered 502":           {answer("502 Bad Gateway"), "did not reach registry.example:443", true},
+		"a CONNECT answered 503":           {answer("503 Service Unavailable"), ": Service Unavailable).", true},
+		"a CONNECT answered 403":           {answer("403 Forbidden"), "denied", false},
+		"a CONNECT answered 407":           {answer("407 Proxy Authentication Required"), ": Proxy Authentication Required).", false},
+		"an untrusted certificate":         {tunnel, "failed to verify certificate", false},
+	} {
+		_, err := testCheck(dialTo(c.proxy)).check(context.Background())
+		var away *awayError
+		if err == nil || errors.As(err, &away) != c.away || !strings.Contains(err.Error(), c.text) {
+			t.Errorf("%s: %v; want %q, away %v", name, err, c.text, c.away)
+		}
+	}
+}
