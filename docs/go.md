@@ -984,8 +984,10 @@ if end != nil {
 
 `end` is nil while the app runs. `ExitCode`, `Signal` and `OOMKilled` are as in
 `StepResult`. Check `OOMKilled` first: an app that ran out of memory can exit with 0.
-`AppEnded` writes nothing and stops nothing. It returns an error when no app was started,
-during another call of the run, after the close, and when the state cannot be read.
+An app that is still ending counts as running: after a step that failed, run the step
+again, then call `AppEnded` again. `AppEnded` writes nothing and stops nothing. It
+returns an error when no app was started, during another call of the run, after the
+close, and when the state cannot be read.
 
 `RemoveApp` removes the app, also one that ended. It writes a `wall` step, `remove the
 app container`; after a removal that fails, joins stay refused until a `RemoveApp` succeeds.

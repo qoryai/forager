@@ -678,7 +678,9 @@ type AppEnd struct {
 
 // AppEnded returns how the app of [Run.StartApp] ended, and nil with no error while the
 // app runs. Call it between steps, after StartApp and before [Run.RemoveApp]. It stops
-// nothing and writes nothing, and an app that ended stays until RemoveApp.
+// nothing and writes nothing, and an app that ended stays until RemoveApp. An app that is
+// still ending counts as running: after a step that failed, run the step again, then call
+// AppEnded again.
 //
 // An error means the state is not known: no app was started or it was removed, another
 // call of the run is running, the run is closed, or the state could not be read. The

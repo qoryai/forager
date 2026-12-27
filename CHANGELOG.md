@@ -476,8 +476,8 @@ release may change what an existing document does, and says so under Upgrading.
 
 - `Run.AppEnded`: whether the app of `Run.StartApp` ended after its port opened, and
   how. It returns nil while the app runs, else an `AppEnd` with `ExitCode`, `Signal` and
-  `OOMKilled`. Call it between steps, so a check that failed because the app was gone
-  can be told from a check that found a fault.
+  `OOMKilled`. Call it between steps. An app that is still ending counts as running:
+  after a step that failed, run the step again, then call `AppEnded` again.
 - The run's certificate in the image's trust stores: behind `docker`, for a run with an
   authority, the wall binds a copy of each trust store's file in the image, with the
   run's certificate added, read-only over the file, in the agent's, After's, the setup,
