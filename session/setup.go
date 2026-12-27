@@ -301,7 +301,8 @@ func eachNoContainerKept(err error) bool {
 // are refused, Dir fails a check, the run's wall does not implement the setup
 // container's calls, or, after a step, the relay did not start again. A setup command that exits otherwise
 // than 0 ends its step failed with its exit status and returns a [*SetupError]. Any
-// other failure in a step ends the step failed, or cancelled when ctx ended, with -1,
+// other failure in a step ends the step failed, or cancelled when ctx ended or the
+// gateway closed the run during the image step's requests to the registry, with -1,
 // after its line, and is the error. After a step that fails no later step starts, and
 // no session joins the run; after a step of a setup with a Name that fails, no join
 // that names it.
@@ -461,7 +462,7 @@ func (r *Run) Setup(ctx context.Context, spec SetupSpec) (err error) {
 			return errors.Join(timeout, r.removeSetupContainer(context.WithoutCancel(ctx), name))
 		}
 		state := event.StateFailed
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || errors.Is(err, errRunClosed) {
 			state = event.StateCancelled
 		}
 		end(state, -1)

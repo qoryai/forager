@@ -269,8 +269,8 @@ type opening struct {
 	// request, when not nil, is the context of the session's run request: once it ends,
 	// the session no longer waits for its answer, and the run does not open.
 	request context.Context
-	// deadline is the latest a try of the run's registration with Qory Apiary may start
-	// again: [openWindow] after the run request came.
+	// deadline is the latest a try of the run's registration with Qory Apiary, or of its
+	// secrets request, may start again: [openWindow] after the run request came.
 	deadline time.Time
 	// retry reports whether a failed try of the attach is tried again; nil is
 	// [passing]. A reopen sets [reopenRetried].
@@ -283,13 +283,14 @@ type opening struct {
 // request's arrival. A Qory Apiary that restarts within those 120 seconds therefore
 // registers the run once it is back. The last try may start just before the window
 // ends and has [server.Timeout] for its answer, which leaves 10 seconds of
-// [server.OpenWait] for the rest of the open. Those 10 seconds do not cover every open.
-// Behind a separate gateway, a run with credentials after a late attach makes its
-// reload, which shares the window and then gets one try, and its secrets request, up
-// to [server.Timeout] each, so its open may take about 150 seconds and the start of
-// its tools. On the local link, a run that requests its secrets after a late
-// registration may take 140 seconds and the start of its tools. Either passes the
-// session's wait.
+// [server.OpenWait] for the rest of the open. The reload after an attach and the
+// secrets request ([Gateway.trySecrets]) share the window: once it is over, each gets
+// one try. The 10 seconds do not cover every open. Behind a separate gateway, a run
+// with credentials after a late attach makes its reload, up to [server.Timeout], and
+// its secrets request, up to [server.SecretsTimeout], so its open may take about 170
+// seconds and the start of its tools. On the local link, a run that requests its
+// secrets after a late registration may take 160 seconds and the start of its tools.
+// Either passes the session's wait.
 var (
 	openWaits  = []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second, 15 * time.Second}
 	openWindow = 120 * time.Second
@@ -587,12 +588,16 @@ func (g *Gateway) open(req *server.LinkRunRequest, how opening) (lr *linkRun, re
 		return fail(how.request.Err())
 	}
 	// The steps past the attach end when Close starts, as the tries do: a run Close cuts
-	// does not open, and its run request gets a 503.
+	// does not open, and its run request gets a 503. They end too once the session's run
+	// request goes, so its secrets request is not sent again.
 	steps, stopSteps := context.WithCancel(ctx)
 	defer stopSteps()
 	defer context.AfterFunc(g.openCtx, stopSteps)()
+	if how.request != nil {
+		defer context.AfterFunc(how.request, stopSteps)()
+	}
 	var ca *proxy.CA
-	ca, err = lr.decide(ctx, steps, decision{wall: req.Wall, narrowing: req.Narrowing, images: req.Images, fetched: fetched, labels: decideLabels}, func(*run.Run) (*proxy.CA, error) {
+	ca, err = lr.decide(ctx, steps, decision{wall: req.Wall, narrowing: req.Narrowing, images: req.Images, fetched: fetched, labels: decideLabels, deadline: how.deadline}, func(*run.Run) (*proxy.CA, error) {
 		ca, err := proxy.NewCA(req.RunID)
 		if err != nil || !remote {
 			return ca, err
@@ -684,6 +689,9 @@ type decision struct {
 	// reopened says a gateway that started again reopens the run: its session secrets
 	// are not fetched again ([run.Config.Reopened]).
 	reopened bool
+	// deadline is the latest the secrets request may be sent again ([opening]). Zero for
+	// a reopen, which sends it once: the session's next request starts the reopen again.
+	deadline time.Time
 }
 
 // holdError is a failure of [run.Run.Hold] that may pass: a fetch of the run's values
@@ -713,10 +721,13 @@ func (lr *linkRun) decide(ctx, steps context.Context, d decision, authority func
 	if g.client != nil {
 		secrets, sessionSecrets = g.secrets(lr.id), g.sessionSecrets(lr.id)
 	}
+	tries := func(ctx context.Context, fetch func(context.Context) error) error {
+		return g.trySecrets(ctx, d.deadline, fetch)
+	}
 	r, err := run.Decide(run.Config{
 		RunID: lr.id, Node: g.cfg.Policy, Server: g.client != nil, Fetched: d.fetched, Labels: d.labels, Wall: d.wall,
 		Credentials: g.cfg.Credentials, Tools: g.cfg.Tools, Selects: selects, Images: images(d.images), Passes: lr.passing, Report: g.report,
-		Narrowing: narrowingOf(d.narrowing), Secrets: secrets, SessionSecrets: sessionSecrets, Reopened: d.reopened, Log: lr.logLine, Clock: g.cfg.renewClock, StackHosts: g.cfg.StackHosts,
+		Narrowing: narrowingOf(d.narrowing), Secrets: secrets, SessionSecrets: sessionSecrets, Tries: tries, Reopened: d.reopened, Log: lr.logLine, Clock: g.cfg.renewClock, StackHosts: g.cfg.StackHosts,
 		Revoked: d.revoked, Pending: d.pending, MaskShapes: g.shapes, Switched: d.switched, BuildOver: d.buildOver,
 	})
 	if err != nil {

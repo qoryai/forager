@@ -1908,6 +1908,8 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Fixed
 
+- The contract says that a retry of a run code's redemption by the same public key needs
+  a newer `timestamp` than the last accepted redemption's, else it is `401`.
 - A subagent's `dev.qory.runtime.text` from Claude Code has `agent_type`: the descriptor's
   text rules read `subagent_type`, the member Claude Code writes on a subagent's output
   line. Before, they read `agent_type`, which that line does not have.
@@ -2687,6 +2689,11 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Fixed
 
+- A run starts when Qory Apiary is away for a short time as the gateway requests the
+  run's secrets. The gateway sends the request again, each time with a new `timestamp`,
+  after no answer, a `5xx` or a signed `429` `rate_limited`, within the 120 seconds that
+  the registration or the attach has. Before, it sent the request once and waited 30
+  seconds for the answer.
 - A separate gateway in `Close` closes each new connection to its one address before
   the TLS handshake, as when nothing listens. A session's forwarder then holds the
   agent's connection and dials again within its 120-second hold, so a CONNECT the agent
@@ -3964,6 +3971,14 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Fixed
 
+- A run starts when a separate gateway is away for a short time as the session fetches
+  its discovery: after no answer, or a `503` with no code, the session sends the request
+  again for up to 120 seconds. Before, it sent it once.
+- The check of a run's image at its registry is made again for up to 120 seconds after a
+  request with no answer, a `429` or a `5xx`. Before, it was made once, within 30
+  seconds. The request for the token of the engine's pull is repeated in the same way.
+  A registry host name that does not resolve now fails the step after 120 seconds. When
+  the gateway closes the run, the tries end, and the step ends `cancelled`.
 - A session secret saved with a line break at its end is masked, and found by
   `mask.Masker.HasSecret`, also in a text that has it without that line break, when 8
   characters or more are left. Before, only the value with the line break was.

@@ -125,10 +125,10 @@ type scripted struct {
 	// numbered has the realm give registryToken with the number of its answer after it,
 	// so each token differs, and the manifest take each as registryToken.
 	numbered bool
-	// laterStatus, when set, is the realm's answer after its first; laterToken, when
-	// set, the token of each such answer.
-	laterStatus int
-	laterToken  string
+	// later are the statuses of the realm's answers after its first, in turn: 0 closes
+	// the connection. laterToken, when set, is the token of each answer after those.
+	later      []int
+	laterToken string
 	// heads are the HEADs, each with its Authorization; realm the realm's queries, each
 	// with its Authorization.
 	heads, realm []string
@@ -139,8 +139,11 @@ func (s *scripted) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer s.mu.Unlock()
 	if r.URL.Path == "/token" {
 		s.realm = append(s.realm, r.URL.RawQuery+" "+r.Header.Get("Authorization"))
-		if len(s.realm) > 1 && s.laterStatus != 0 {
-			w.WriteHeader(s.laterStatus)
+		if i := len(s.realm) - 2; i >= 0 && i < len(s.later) {
+			if s.later[i] == 0 {
+				panic(http.ErrAbortHandler)
+			}
+			w.WriteHeader(s.later[i])
 			return
 		}
 		if len(s.realm) > 1 && s.laterToken != "" {
@@ -266,6 +269,8 @@ func byReferenceHolding(g *linktest.Fake, creds []held) {
 // image_registry_unreachable, each with the image as its name and in its detail; a 500
 // has no code. The token is in no error, no file of the run directory and no report.
 func TestTheImageIsCheckedAtItsRegistryBeforeThePull(t *testing.T) {
+	// One try of the check: TestAnImageIsFetchedOnceItsRegistryAnswers has the others.
+	defer session.SetJoinRetry(time.Nanosecond, time.Second)()
 	accept := "application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, " +
 		"application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.docker.distribution.manifest.v2+json"
 	head := "HEAD /v2/agents/app/manifests/" + pinnedDigest + " " + accept + " "
@@ -515,6 +520,7 @@ func TestACheckThatTimesOutFailsTheStep(t *testing.T) {
 	defer reg.Close()
 	defer session.SetManifestRoots(session.SetManifestRoots(reg.ca))
 	defer session.SetManifestWait(session.SetManifestWait(time.Second))
+	defer session.SetJoinRetry(time.Nanosecond, time.Second)()
 	sp, g := specGateway(t, "FAKE_EXIT=0")
 	g.OnConnect(func(string) string { return reg.addr() })
 	byReference(g)

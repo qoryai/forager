@@ -103,11 +103,15 @@ type Config struct {
 	// SessionSecrets is [Config.Secrets] for the start's request of a run configuration
 	// with session secrets: it fetches and opens the values of credentials and of
 	// session, the run configuration's session secrets, in the document's order, with one
-	// secrets request. The run sends it once, when it starts; a reopened run sends none
+	// secrets request. The run sends it only when it starts; a reopened run sends none
 	// for its session secrets, whose values its sessions hold already. Nil when the
 	// server's discovery lists no secrets endpoint; a run configuration with session
 	// secrets is then refused.
 	SessionSecrets func(ctx context.Context, digest string, credentials, session []string) (sealed.Values, error)
+	// Tries calls fetch, the start's call of Secrets or SessionSecrets, again while the
+	// server is away. Nil calls it once. A renewal does not use it: the renewer requests
+	// the value again [credential.RetryWait] later.
+	Tries func(ctx context.Context, fetch func(context.Context) error) error
 	// Reopened says the run is reopened by a gateway that started again: its session
 	// secrets are not fetched again.
 	Reopened bool
@@ -537,12 +541,20 @@ func (r *Run) open(ctx context.Context) error {
 	// reopened run whose every credential is left out sends none, and gets its values
 	// from their renewals.
 	var values sealed.Values
+	fetch := func(ctx context.Context) (err error) {
+		switch {
+		case len(session) > 0:
+			values, err = r.cfg.SessionSecrets(ctx, digest, names, session)
+		case len(names) > 0:
+			values, err = r.cfg.Secrets(ctx, digest, names, nil)
+		}
+		return err
+	}
 	var err error
-	switch {
-	case len(session) > 0:
-		values, err = r.cfg.SessionSecrets(ctx, digest, names, session)
-	case len(names) > 0:
-		values, err = r.cfg.Secrets(ctx, digest, names, nil)
+	if r.cfg.Tries != nil {
+		err = r.cfg.Tries(ctx, fetch)
+	} else {
+		err = fetch(ctx)
 	}
 	if err != nil {
 		return err

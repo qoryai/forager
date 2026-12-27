@@ -615,7 +615,7 @@ func TestThePullsTokenIsChecked(t *testing.T) {
 	}{
 		{name: "a short token", reg: &scripted{status: 401, withToken: 200, challenge: bearer, laterToken: "unauthorized"}, want: notBearer},
 		{name: "a token with a space", reg: &scripted{status: 401, withToken: 200, challenge: bearer, laterToken: "manifest unknown to registry"}, want: notBearer},
-		{name: "a realm that returns 401 at the pull", reg: &scripted{status: 401, withToken: 200, challenge: bearer, laterStatus: 401}, code: refusals.ImageAccessDenied,
+		{name: "a realm that returns 401 at the pull", reg: &scripted{status: 401, withToken: 200, challenge: bearer, later: []int{401}}, code: refusals.ImageAccessDenied,
 			want: "Give the run a credential for auth.registry.example that may pull " + pinned + ": the token realm returned 401 to the pull of the image"},
 	} {
 		t.Run(c.name, func(t *testing.T) {

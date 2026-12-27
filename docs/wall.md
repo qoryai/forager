@@ -1160,8 +1160,9 @@ image starts, the session requests the image's manifest from its registry throug
 run's proxy, with the run's credentials, with or without an engine proxy. A registry
 that does not return 200 for that digest fails the step. A 404 is `image_missing`; a 401
 or 403 is `image_access_denied`; a 429 is `image_rate_limited`; and a registry the check
-does not reach, by DNS, connection, TLS or time, is `image_registry_unreachable`. The
-contract's §Images, An image pulled through the gateway, lists the cases.
+does not reach, by DNS, connection, TLS or time, is `image_registry_unreachable`. After
+a request with no answer, a 429 or a 5xx, the session makes the check again for up to 120
+seconds. The contract's §Images, An image pulled through the gateway, lists the cases.
 Then the wall pulls the image, also when the engine holds it by that digest, and the
 engine fetches the layers it lacks: through the run's proxy with an engine proxy,
 otherwise over the machine's network with the engine's credentials. A pull that fails
@@ -1240,8 +1241,9 @@ fails.
 For a registry that asks for a token, the session gets a fresh token through the run's
 proxy right before each pull, as the check of the manifest does: from the realm of the
 registry's challenge, with the challenge's `service` and the scope
-`repository:<repository>:pull`. The Docker wall writes the token into `config.json`
-(mode 0600) as the `registrytoken` of the image's registry. The file is in a private
+`repository:<repository>:pull`. It repeats the request as it repeats the check, for up to
+120 seconds. The Docker wall writes the token into `config.json` (mode 0600) as the
+`registrytoken` of the image's registry. The file is in a private
 `qory-wall-*` directory, and `docker pull` runs with `DOCKER_CONFIG` set to it. The
 engine sends the token to the registry and asks no token endpoint. So the token
 endpoint needs no `certs.d` file. This matters because Docker Engine's containerd image

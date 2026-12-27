@@ -97,10 +97,13 @@ type Fake struct {
 	proxyAddr string
 	runDigest string
 	digests   []string
-	onRun     func(server.LinkRunRequest) Reply
-	onReload  func(runID string) Reply
-	onBatch   func([]map[string]any) Reply
-	onJoin    func(Join) Reply
+	// onDiscovery answers a request of the discovery; a Reply with no Status and no Drop
+	// leaves the answer to the fake.
+	onDiscovery func() Reply
+	onRun       func(server.LinkRunRequest) Reply
+	onReload    func(runID string) Reply
+	onBatch     func([]map[string]any) Reply
+	onJoin      func(Join) Reply
 	// onSwitch serves POST <run.url>/<run_id>/image; switches are the requests.
 	onSwitch func(Switch) Reply
 	switches []Switch
@@ -207,6 +210,10 @@ func (f *Fake) SetRunDigest(d string) {
 	f.runDigest = d
 	f.mu.Unlock()
 }
+
+// OnDiscovery sets the answer to a request of the discovery; a Reply with no Status and
+// no Drop is the fake's default answer.
+func (f *Fake) OnDiscovery(h func() Reply) { f.mu.Lock(); f.onDiscovery = h; f.mu.Unlock() }
 
 // OnRun replaces the answer to a run request, [Fake.RunAnswer] by default.
 func (f *Fake) OnRun(h func(server.LinkRunRequest) Reply) { f.mu.Lock(); f.onRun = h; f.mu.Unlock() }
@@ -499,6 +506,13 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 			"run":     map[string]any{"url": origin + runPath},
 			"proxy":   map[string]any{"address": proxy},
 		}}
+		if h := f.onDiscovery; h != nil {
+			f.mu.Unlock()
+			if r := h(); r.Status != 0 || r.Drop {
+				reply = r
+			}
+			f.mu.Lock()
+		}
 	case r.Method == http.MethodPost && r.URL.Path == runPath:
 		var req server.LinkRunRequest
 		json.Unmarshal(body, &req)

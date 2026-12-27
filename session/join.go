@@ -406,23 +406,18 @@ func (r *Run) tryJoin(ctx context.Context, req server.LinkJoinRequest) (*server.
 		r.unflushed = false
 	}
 	unanswered := false
-	for i := 0; ; i++ {
-		answer, err := r.link.Join(ctx, r.disc.Run.URL, r.id, req)
-		if err == nil {
-			return answer, unanswered, nil
-		}
-		none := joinUnanswered(err)
+	var answer *server.LinkJoinAnswer
+	err := tries(ctx, window, r.pauseJoin, func() (bool, error) {
+		var err error
+		answer, err = r.link.Join(ctx, r.disc.Run.URL, r.id, req)
+		none := err != nil && joinUnanswered(err)
 		unanswered = unanswered || none
-		var status *server.StatusError
-		busy := errors.As(err, &status) && status.Status == http.StatusServiceUnavailable && status.Code == ""
-		if r.remote == nil || ctx.Err() != nil || !none && !busy {
-			return nil, unanswered, err
-		}
-		var ok bool
-		if i, ok = r.pauseJoin(window, i); !ok {
-			return nil, unanswered, err
-		}
+		return r.remote != nil && (none || restarting(err)), err
+	})
+	if err != nil {
+		return nil, unanswered, err
 	}
+	return answer, unanswered, nil
 }
 
 // pauseJoin waits the i-th of joinWaits, then flushes the session's batches
@@ -430,11 +425,7 @@ func (r *Run) tryJoin(ctx context.Context, req server.LinkJoinRequest) (*server.
 // dev.qory.session.exited reaches the gateway before the join. It returns the index of
 // the wait before the last flush's, and false when the window ends first.
 func (r *Run) pauseJoin(window context.Context, i int) (int, bool) {
-	t := time.NewTimer(joinWait(i))
-	defer t.Stop()
-	select {
-	case <-t.C:
-	case <-window.Done():
+	if _, ok := pauseTry(window, i); !ok {
 		return i, false
 	}
 	j, ok := r.flushJoin(window, i+1)
@@ -1049,6 +1040,11 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 				open = r.startStep(event.StepImage, r.imageShown())
 			}
 			if err := r.pullImage(runCtx, puller); err != nil {
+				// pullImage may see the run's close before runCtx does, which the join's
+				// refusal reads.
+				if errors.Is(err, errRunClosed) {
+					<-runCtx.Done()
+				}
 				return refused(err)
 			}
 			r.imageStep = open.n

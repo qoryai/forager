@@ -1090,7 +1090,8 @@ and opens the answer with `sealed.Open` under the pinned `apiary_public_key` and
 machine's clock. It sends the request again for the values that expire (Renewal,
 below). A pin or an access key that is a published fixture key is
 `run_configuration_invalid`: the registration or the attach has been sent, and the
-secrets request is not. A value with a control character other
+secrets request is not. While Qory Apiary is away as the run starts, the gateway sends
+the request again (§The gateway's link, Tries as a run opens). A value with a control character other
 than tab, or a space or tab at its start or end, is `run_configuration_invalid`, and so
 is a model key's value that starts with none of its `key_prefixes`, `run configuration
 https://apiary.example/v1/run-configuration: store in Qory Apiary a value of the
@@ -1846,7 +1847,7 @@ so the container gets it:
 `session_secrets` has 1 to 128 names, none twice, each a variable's name, `^[A-Za-z_][A-Za-z0-9_]{0,127}$`.
 Variables and session secrets together have 128 names at most. Only a walled run takes
 them: a run without a wall is `wall_required` with `session_secrets` in `names`, before
-any secrets request. The gateway asks for the values once, when the run starts, in the
+any secrets request. The gateway asks for the values only when the run starts, in the
 secrets request with the credentials, or alone when the run has no credential
 (§Credentials, From the server); a renewal and a reopen's request list none. A value
 has 1 to 16384 bytes of UTF-8, may have line breaks, and has no NUL. The run answer
@@ -3957,7 +3958,10 @@ unsigned, `answer_unsigned`.
 
 A retry by the same public key within the 15 minutes, while the run's dispatch lives,
 gets the same members, the same `run_id`, `run_key`, `apiary_public_key` and
-`documents`, signed over the retry's proof.
+`documents`, signed over the retry's proof. Its proof needs a newer `timestamp` than the
+last redemption the server accepted: a retry with the same or an older `timestamp` is
+`401`. So make each retry a new request with a new `timestamp` and `proof`, at least 1
+second after the one before.
 A redemption by another public key after the first is `401`, as is a code that is used,
 has expired or was cancelled, and a run code, `qecr_`, that does not come through the
 relay of the gateway the code is bound to, signed under a live access key of that
@@ -4165,8 +4169,10 @@ the name were absent: a credential can leave the run configuration between the
 gateway's fetch of the run configuration and the secrets request. More than 6 names, a name twice or a value that
 is no credential's name is `400` `invalid_request`. The gateway waits 30 seconds for the
 answer to a secrets request (`server.SecretsTimeout`), and 10 seconds for every other
-request to the server. A member the schema does not define is
-refused, and so is a member name twice in one object; the body is at most 32 KiB. After
+request to the server. As a run opens, it sends the request again after a failure that
+may pass, each time with a new `timestamp` (§The gateway's link, Tries as a run opens).
+A member the schema does not define is refused, and so is a member name twice in one
+object; the body is at most 32 KiB. After
 the shared order of refusals (§The server, Coded refusals), in which a body the schema refuses
 is `400` `invalid_request` and a `timestamp` more than 300 seconds from the server's
 clock, either way, is `401`, the server refuses, in order: an access key not allowed
@@ -4941,7 +4947,12 @@ Every path of a separate gateway's link begins with `/qory-link/`, so none is a 
 gateway relays to the server: its discovery is `GET /qory-link/configuration`, every URL
 it lists has the origin of `gateway_url` and a path under `/qory-link/`, and its
 `proxy.address` is the gateway's one address. The session refuses a discovery that
-lists another, and sends no request to a URL off the link. A run request behind a
+lists another, and sends no request to a URL off the link. After a try of the discovery
+that gets no answer (the connection does not open, is cut or times out) or a `503` with
+no code, the session sends it again for up to 120 seconds, with waits of 1, 2, 4 and 8
+seconds, then 8 seconds each: the gateway may be restarting. Every other result ends the
+tries, such as a certificate that does not verify, a TLS alert from the gateway, a
+gateway key the run key does not name, or a `400`. A run request behind a
 separate gateway carries no `labels` and no `about`, which are the run's registration's:
 the session leaves them out, and its link refuses a request with either, "the run
 request: a separate gateway takes no labels or about".
@@ -5304,7 +5315,7 @@ its answer, which leaves 10 seconds for the rest of the open. Those 10 seconds d
 cover every open: behind a separate gateway, a run with credentials reloads its run
 configuration after the attach, with 10 seconds for its answer, and then requests its
 secrets, with 30 seconds for that answer (`server.SecretsTimeout`), so after a late
-attach its open may take about 170 seconds and the start of its tools, and on the local
+attach, with one try of each, its open may take about 170 seconds and the start of its tools, and on the local
 link a run that requests its secrets after a late registration may take 160 seconds and
 the start of its tools. Such a session stops
 waiting before the run opens.
@@ -5342,7 +5353,14 @@ arrival. A server that restarts within those 120 seconds therefore registers the
 once it is back. The attach behind a separate gateway has the same tries, and so does
 the reload of its run configuration when it has credentials, within the same 120
 seconds: when the attach ends less than a second before they end, or after them, the
-reload gets one try. The gateway tries again after no answer, a transport failure or a
+reload gets one try. The run's secrets request has the same tries within the same 120
+seconds too, and one try when they are over. Each try of it is a new request with a new
+`timestamp`. The first has 30 seconds for its answer, and a later one the same but at
+most until 130 seconds after the run request's arrival, so the session still waits for
+the result. A certificate that does not verify ends the tries of the secrets request. A
+reopen sends the secrets request once, since the session's next request starts the
+reopen again, and a renewal waits at least 30 seconds between two requests (§Credentials,
+Renewal). The gateway tries again after no answer, a transport failure or a
 timeout, a `5xx`, signed or not, and a signed `429` `rate_limited`; it ignores
 `Retry-After`. Every other answer is final: a `401`, any other coded refusal,
 `not_found` among them, a signed answer other than a `5xx` with no code, and a document
@@ -7838,8 +7856,8 @@ the status or the cause:
   connection to the registry or the realm failed, such as a host name that does not
   resolve or a port that refuses; or the session's TLS handshake or the certificate
   check fails; or the tunnel is reset after the proxy returned 200 to the CONNECT; or
-  the check takes longer than 30 seconds. The session reads each from the error's type,
-  not from its text.
+  a try of the check takes longer than 30 seconds. The session reads each from the
+  error's type, not from its text.
 
 A host the run's proxy denies is a failure with no code whose error contains the host
 to allow. A failure on the connection to the run's proxy itself is a failure with no
@@ -7847,8 +7865,19 @@ code too: a dial of the proxy that fails or does not open within the 30 seconds,
 read or write that fails, such as a reset, before the proxy returned 200 to the
 CONNECT. Any other status, such as a
 500, and any other failure, such as a 502 from the registry or from the run's proxy on a
-host it terminates, fail the step with no code. The token is held in memory
-alone. The engine may answer
+host it terminates, fail the step with no code.
+
+The session makes the check again after a failure that may pass, for up to 120 seconds,
+with waits of 1, 2, 4 and 8 seconds, then 8 seconds each; each try has 30 seconds. Such a
+failure is a request with no answer (a host name that does not resolve, or a connection
+that is refused, reset, closed or times out), a `429` and a `5xx`, from the registry,
+the realm or the run's proxy. The session does not read `Retry-After` for these waits.
+Every other failure ends the check at once, such as a certificate that does not verify
+or a TLS alert from the registry or the realm. When the 120 seconds are over, the step
+fails with the last try's error. When the gateway closes the run, the check ends at
+once, and the step ends `cancelled`.
+
+The token is held in memory alone. The engine may answer
 a pull of an image it holds from its cache, as the classic image store does, so the
 check, not the pull, is what checks the run's right to the image. The machine's
 container engine then pulls the image, also when it holds it by that digest, and
@@ -7872,7 +7901,9 @@ pull, from the realm of the registry's challenge with its `service` and the scop
 `repository:<repository>:pull`, and the Docker wall hands it to the engine as the
 registry's bearer token, so the engine asks no token realm. A pull whose output says
 `unauthorized`, `not authorized` or `authentication required` gets a fresh token and
-runs once more. A pull that fails is refused with the image code the check would give:
+runs once more. The session repeats the request for the token as it repeats the check,
+for up to 120 seconds each time. A pull that fails is refused with the image code the
+check would give:
 `image_access_denied` for a denied pull, `image_rate_limited` for a rate limit, and
 `image_registry_unreachable` for a registry the engine does not reach, also when the
 run's proxy answers 502. A host the run's proxy denies, such as a layer host the policy
