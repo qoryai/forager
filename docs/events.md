@@ -465,9 +465,12 @@ only behind a wall; its start, its turns and its texts come from its output, wit
 without one. Behind a wall, a failed shell command, a failed MCP call and a patch that
 could not be written have a `tool_failed`, which the session reads from Codex's session
 file. A command that ends with exit code 1 and prints nothing, as a search that finds
-nothing does, has a `tool_finished`. These calls have a `tool_started` and no end: a refused
-call, a patch that does not fit its file, a missing image, a shell command that ran
-`apply_patch` and did not fail, and a command that still ran when its turn ended.
+nothing does, has a `tool_finished`. These calls have a `tool_started` and no end: a
+refused call, a patch that does not fit its file, a missing image, and a command that
+still ran when its turn ended. A shell command that runs `apply_patch` has no end when the
+patch was written, and a `tool_failed` when it could not be written. Codex 0.180.0 reports
+the patch as a call beside the command: then the patch that was written has an end, and
+the one that could not be written has none.
 
 Forager ships descriptors for Claude Code and Codex. A runtime that nothing describes
 still runs: its run, its log and its egress are recorded, with no runtime events. See

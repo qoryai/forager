@@ -26,13 +26,15 @@
 # hook starts. A command with exit code 1 and no output, as a search that found nothing,
 # stays a tool_finished.
 #
-# These calls have a tool_started and no end: a call that a hook or Codex refused, a patch
-# that does not fit its file, an image that is not there, a shell command that ran
-# apply_patch without a failure, whose patch is a call with an end, and a command that
-# still ran when its turn ended, whose line in the rollout comes after the turn's end. For
-# a refused call, a patch that does not fit and a missing image the rollout has no line
-# with the call's id with newer models, and only the text for the model with gpt-5.5. The
-# rules of the rollout were checked on runs of 0.167.2 and 0.180.0.
+# These calls have a tool_started and no end: a call that a hook or Codex refused, a
+# patch that does not fit its file, an image that is not there, and a command that still
+# ran when its turn ended, whose line in the rollout comes after the turn's end. For the
+# first three the rollout has no line with the call's id with newer models, and only the
+# text for the model with gpt-5.5. A shell command that runs apply_patch has no end when
+# the patch was written, and a tool_failed when it could not be written. 0.180.0 reports
+# the patch as a call beside the command: it has an end when it was written, and none
+# when it could not be, since the failed line has the command's id. The rules of the
+# rollout were checked on runs of 0.167.2 and 0.180.0.
 version: 1
 runtime: codex
 title: Codex
