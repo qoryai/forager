@@ -3998,6 +3998,9 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Fixed
 
+- `RunAfter` and `RunStep` return once the gateway has the step's events, or after 15
+  seconds with a line to `Report`, as `Join` does. Before, a caller that read the step's
+  lines from the gateway's `events.jsonl` right after the return could miss them.
 - A stop of an after step that comes before the engine made its container ends the step.
   The session removes the container again every 200 ms until the command ends. Before,
   the one removal found no container, and the command ran to its end or its time limit.

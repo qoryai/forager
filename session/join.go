@@ -222,12 +222,25 @@ func (r *Run) join(ctx context.Context, spec SessionSpec) (*Result, error) {
 	}
 	// The next join may follow only once the gateway accepted this session's
 	// dev.qory.session.exited, or the run ended.
-	flushCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), closeWait)
-	defer cancel()
-	if r.unflushed = r.posts.Flush(flushCtx) != nil; r.unflushed {
-		r.open.Report(fmt.Sprintf("the gateway did not accept the session's last events within %s; the next join may be refused", closeWait))
-	}
+	r.flushEnd(ctx, "the session's", "the next join may be refused")
 	return res, err
+}
+
+// flushEnd waits, at the end of a join or a step, until the gateway accepted the events
+// written so far, or the run ended there: for closeWait at most, also once ctx ended. When
+// the wait ends first it sets unflushed and reports whose events are late and what follows.
+// The caller holds r.joining.
+func (r *Run) flushEnd(ctx context.Context, whose, follows string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), closeWait)
+	defer cancel()
+	if r.unflushed = r.posts.Flush(ctx) != nil; r.unflushed {
+		r.open.Report(fmt.Sprintf("the gateway did not accept %s last events within %s; %s", whose, closeWait, follows))
+	}
+}
+
+// flushStep is flushEnd at the end of step n of [Run.RunAfter] or [Run.RunStep].
+func (r *Run) flushStep(ctx context.Context, n int) {
+	r.flushEnd(ctx, fmt.Sprintf("step %d's", n), "its record may not have them yet")
 }
 
 // checkSession is the spec of a session of the run with its defaults filled, and its
@@ -387,7 +400,7 @@ func (r *Run) joinRequest(ctx context.Context, s runSpec, step *Step) (*server.L
 // The same answer may also come to a join that is no repeat: a join request equal to
 // the last one, sent before the gateway accepted the last session's
 // dev.qory.session.exited. So behind a separate gateway, when the flush at the end of
-// the last join returned before the gateway accepted the session's last events, the
+// the last join or step returned before the gateway accepted the last events, the
 // first try waits until a flush returns, for up to joinWindow ([Run.flushJoin]); when
 // the window ends first, the join fails with nothing sent.
 //

@@ -185,7 +185,8 @@ type runningStep struct {
 // and is an error, with the engine's message in the step's lines. A stopped step
 // returns its result and the stop's cause as the error. RunStep removes the step
 // container before it returns; [Run.Close] during a step stops it, waits for RunStep to
-// return, and closes the run.
+// return, and closes the run. When RunStep returns a result, the gateway has the step's
+// events, as when RunAfter does.
 //
 // A step runs between joins and outside every host step, before the first join or
 // after the last one, and beside the setup container only when the setup started with
@@ -304,6 +305,8 @@ func (r *Run) RunStep(ctx context.Context, spec StepSpec) (res *StepResult, err 
 
 	step := r.startStep(event.StepContainer, spec.Name)
 	res = &StepResult{Step: step.n, ExitCode: -1, Started: step.start}
+	// This runs after every end of the step below.
+	defer r.flushStep(ctx, step.n)
 	// A panic that a caller recovers leaves no step open.
 	defer step.end(event.StateFailed, -1)
 	fail := func(err error) (*StepResult, error) {

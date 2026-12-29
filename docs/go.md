@@ -823,7 +823,9 @@ machine's, and is missing here: the check skips it, and the daemon's disk has no
 `Output` is the first 1 MiB of the masked output of both streams, in the order the bytes
 arrived. `OutputCut` is true when the command wrote more. A stop sends `SIGTERM`, then
 `SIGKILL` 5 seconds later. `RunStep` removes the step container before it returns.
-`Close` during a step stops it, waits for `RunStep` to return, and closes the run.
+`Close` during a step stops it, waits for `RunStep` to return, and closes the run. When
+`RunStep` returns a result, the gateway has the step's events, as with
+[`RunAfter`](#the-after-step-outside-a-session).
 
 Each error before the step starts with the fix and writes nothing. A step container that
 could not be removed may still run and write the run's binds: the step ends `failed`
@@ -957,6 +959,9 @@ removed: check that `ContainerKept()` is false before you push. The end of `ctx`
 and the run's end at the gateway remove the container as soon as the engine has made it:
 the step ends `cancelled` with `-1`, or as the command ended if that came first. `Close`
 waits for `RunAfter` to return.
+
+When `RunAfter` returns a result, the gateway has the step's events, unless the run ended
+there or `Report` got a line that it did not accept them within 15 seconds.
 
 ### The app container
 
