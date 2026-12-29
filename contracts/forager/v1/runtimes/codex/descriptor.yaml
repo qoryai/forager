@@ -66,10 +66,18 @@ sources:
 # SIGTERM, which ends it at once (exec/src/lib.rs:1190-1196, 1308-1320).
 stop:
   signal: SIGINT
-# The tool input member each tool's summary is copied from. Codex starts a subagent with
-# spawn_agent or, for newer models, collaborationspawn_agent. The whole input of
+# A hook names some of Codex's tools with their namespace before the name and nothing
+# between: collaborationwait_agent for newer models, multi_agent_v1wait_agent for gpt-5.5
+# and other models, and clocksleep. These three are the namespaces of the tools that
+# 0.167.2 and 0.180.0 give the models they list. The name of an MCP tool starts with
+# mcp__, and that of every other tool has no namespace.
+#
+# summary names the tool input member each tool's summary is copied from. Codex starts a
+# subagent with spawn_agent or, for newer models, collaborationspawn_agent, whose message
+# Codex asks the API to encrypt, so its summary is task_name. The whole input of
 # apply_patch is the patch, so it has no summary.
 tools:
+  drop_prefixes: [collaboration, multi_agent_v1, clock]
   summary:
     Bash: command
     view_image: path

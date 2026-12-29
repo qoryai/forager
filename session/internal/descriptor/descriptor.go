@@ -269,9 +269,12 @@ const PlaceBeforeLast = "before_last"
 // at the end of each launch.
 const ResultExit = "exit"
 
-// Tools is what the session copies from a tool's input onto the runtime's tool events.
-// Nil when the descriptor has no tools member.
+// Tools is what the session copies from a tool's input onto the runtime's tool events,
+// and what it drops from the tool's name. Nil when the descriptor has no tools member.
 type Tools struct {
+	// DropPrefixes is the prefixes that the runtime puts before the names of its tools
+	// with nothing between, and that no event's tool has.
+	DropPrefixes []string `yaml:"drop_prefixes" json:"drop_prefixes,omitempty"`
 	// Summary maps a tool's name, as the runtime reports it in tool, to the dotted path
 	// of the input member the session copies as the event's summary.
 	Summary map[string]string `yaml:"summary" json:"summary"`
@@ -279,18 +282,40 @@ type Tools struct {
 
 // Summary is the member of input at the path tools.summary gives for tool, when it is
 // a string, and true; "" and false when the descriptor lists no such tool or input has
-// no string there. The value is copied, not cut: the session cuts it.
+// no string there. An event's tool has no prefix of tools.drop_prefixes, so a name that
+// the table lists with one counts first. The value is copied, not cut: the session cuts
+// it.
 func (d *Descriptor) Summary(tool string, input map[string]any) (string, bool) {
 	if d.Tools == nil {
 		return "", false
 	}
-	path, ok := d.Tools.Summary[tool]
-	if !ok {
-		return "", false
+	for _, prefix := range append(slices.Clone(d.Tools.DropPrefixes), "") {
+		if path, ok := d.Tools.Summary[prefix+tool]; ok {
+			v, _ := lookup(input, path)
+			if s, ok := v.(string); ok {
+				return s, true
+			}
+		}
 	}
-	v, _ := lookup(input, path)
-	s, ok := v.(string)
-	return s, ok
+	return "", false
+}
+
+// dropPrefix drops from data's tool, when it is a string, the longest prefix of
+// tools.drop_prefixes that it starts with. A name that is only a prefix stays.
+func (d *Descriptor) dropPrefix(data map[string]any) {
+	name, _ := data["tool"].(string)
+	if d.Tools == nil || slices.Contains(d.Tools.DropPrefixes, name) {
+		return
+	}
+	longest := ""
+	for _, p := range d.Tools.DropPrefixes {
+		if len(p) > len(longest) && strings.HasPrefix(name, p) {
+			longest = p
+		}
+	}
+	if longest != "" {
+		data["tool"] = name[len(longest):]
+	}
 }
 
 // Parent is where the runtime reports which tool call started a subagent: a record of
@@ -1210,7 +1235,7 @@ func (d *Descriptor) Map(r Record) []Event {
 		}
 		if rule.Each == "" {
 			if len(done) == 0 && rule.matches(r.Record, nil) {
-				return []Event{rule.event(r.Record, nil)}
+				return []Event{d.event(rule, r.Record, nil)}
 			}
 			continue
 		}
@@ -1224,7 +1249,7 @@ func (d *Descriptor) Map(r Record) []Event {
 			for j := i; j < len(d.Rules); j++ {
 				other := &d.Rules[j]
 				if other.Source == r.Source && other.Each == rule.Each && other.matches(r.Record, element) {
-					events = append(events, other.event(r.Record, element))
+					events = append(events, d.event(other, r.Record, element))
 					break
 				}
 			}
@@ -1262,6 +1287,7 @@ func (d *Descriptor) CallFields(r Record) []CallFields {
 					fields[field] = v
 				}
 			}
+			d.dropPrefix(fields)
 			out = append(out, CallFields{ToolUseID: id, Fields: fields, Opens: k == 0, Ends: k == len(d.Calls)-1})
 		}
 		if c.Each == "" {
@@ -1311,7 +1337,7 @@ const eachPrefix = "each."
 // event is the rule's event for the record, or for the element when it is not nil:
 // the fields of Data whose path exists, with their values, each field of Sum that has a
 // sum, and the fields of Text and Set.
-func (rule *Rule) event(record map[string]any, element *any) Event {
+func (d *Descriptor) event(rule *Rule, record map[string]any, element *any) Event {
 	data := rule.data(record, element)
 	for field, text := range rule.Text {
 		if v, ok := filled(text, record, element); ok {
@@ -1321,6 +1347,7 @@ func (rule *Rule) event(record map[string]any, element *any) Event {
 	for field, v := range rule.Set {
 		data[field] = v
 	}
+	d.dropPrefix(data)
 	return Event{Type: rule.Type, Data: data, FromStarted: slices.Clone(rule.FromStarted), FromCall: slices.Clone(rule.FromCall)}
 }
 

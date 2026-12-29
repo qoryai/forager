@@ -126,6 +126,27 @@ func TestADeniedCallHasNoFailure(t *testing.T) {
 	}
 }
 
+// TestEachEventOfACallHasTheToolWithoutItsPrefix pins tools.drop_prefixes on a call's
+// start, end, failure and denial.
+func TestEachEventOfACallHasTheToolWithoutItsPrefix(t *testing.T) {
+	c := newCodexCalls(t)
+	hook := func(event, id string) {
+		c.m.Handle(descriptor.Record{Source: "hooks", Record: map[string]any{"hook_event_name": event, "session_id": "s1",
+			"tool_name": "collaborationwait_agent", "tool_use_id": id, "tool_input": map[string]any{}, "reason": "no"}})
+		if c.last.Data["tool"] != "wait_agent" {
+			t.Errorf("%s has the tool %v; want wait_agent", c.last.Type, c.last.Data["tool"])
+		}
+	}
+	hook("PreToolUse", "t1")
+	hook("PostToolUse", "t1")
+	hook("PreToolUse", "t2")
+	c.failed("t2", 3, "")
+	if c.last.Type != "dev.qory.runtime.tool_failed" || c.last.Data["tool"] != "wait_agent" {
+		t.Errorf("the failure is %v; want a tool_failed of wait_agent", c.last)
+	}
+	hook("ToolDenied", "t3")
+}
+
 // TestTheMapperKeepsCallsUpToItsLimits pins the limits of the starts and of the early
 // failures the mapper keeps, 1024 of each and 16 MiB together: the failure of a call
 // past one gives nothing, and the call finishes as its hook says. The end or the

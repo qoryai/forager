@@ -9,7 +9,7 @@
   "properties": {
     "session_id": {"description": "The runtime's session identifier.", "type": "string", "minLength": 1},
     "session": {"description": "The number of the session whose runtime wrote the record, from 1: the session of its dev.qory.session.started.", "type": "integer", "minimum": 1},
-    "tool": {"type": "string", "minLength": 1},
+    "tool": {"description": "The tool's name, as the runtime reports it, without a prefix that the descriptor's tools.drop_prefixes has.", "type": "string", "minLength": 1},
     "tool_use_id": {"description": "The id of the tool call, as in its dev.qory.runtime.tool_started.", "type": "string", "minLength": 1},
     "message": {"description": "Why, as the runtime gave it to the model as the call's result, or as the hook that refused the call reports it; display text, not a stable format.", "type": "string"},
     "agent_id": {"description": "The subagent this happened in, when it did not happen in the main conversation.", "type": "string", "minLength": 1},

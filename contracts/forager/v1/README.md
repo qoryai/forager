@@ -7111,14 +7111,22 @@ field in two of `data`, `text`, `set`, `from_started` and `from_call`, or in one
 and in `sum`, is refused, and so is a field of one of the six whose member another of
 them sets, such as `usage` in `set` beside `usage.input` in `sum`.
 
-**Tools**, optional: `summary`, a map of a tool's name, as the runtime reports it in
-`tool`, to one dotted path inside the tool's `input`, such as `Bash: command`. The session
-sets `summary` on each `dev.qory.runtime.tool_started`, `dev.qory.runtime.tool_finished`
-and `dev.qory.runtime.tool_failed` of a listed tool to the member of `input` at that
-path, when it is a string: one input member, copied as `tools.summary` selects it, not
+**Tools**, optional: `drop_prefixes` and `summary`. `drop_prefixes`, optional, is the
+prefixes that the runtime puts before the names of its tools with nothing between, such
+as `collaboration` in `collaborationwait_agent`. The `tool` of every event is the name
+without the longest of them that it starts with: `wait_agent`. A name that is only a
+prefix stays. A rule's `match` sees the runtime's record as it is.
+
+`summary` is a map of a tool's name, as the runtime reports it, to one dotted path
+inside the tool's `input`, such as `Bash: command`. The session sets `summary` on each
+`dev.qory.runtime.tool_started`, `dev.qory.runtime.tool_finished` and
+`dev.qory.runtime.tool_failed` of a listed tool to the member of `input` at that path,
+when it is a string: one input member, copied as `tools.summary` selects it, not
 computed. The 1 KiB limit applies to each summary value, not to the tools.summary table:
-the session cuts each summary at 1 KiB (1024 bytes) of UTF-8, at a character boundary.
-A reader shows it beside the tool's name, as `Bash(make test)`.
+the session cuts each summary at 1 KiB (1024 bytes) of UTF-8, at a character boundary. A
+reader shows it beside the tool's name, as `Bash(make test)`. A name can have a prefix
+of `drop_prefixes`: for a `tool` that two names of the table give, the one with the
+prefix counts first, when `input` has a string at its path.
 
 **Parent**, optional: where the runtime reports which tool call started a subagent.
 `source`, `match` as in a rule, and two paths, `agent_id` and `tool_use_id`. A record
