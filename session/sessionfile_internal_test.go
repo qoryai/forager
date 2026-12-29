@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -132,7 +133,7 @@ func TestASessionFileThatChangesIsReadNoMore(t *testing.T) {
 	for name, change := range map[string]func(p string) error{
 		"shorter": func(p string) error { return os.WriteFile(p, []byte(numbered(2)), 0o644) },
 		"replaced": func(p string) error {
-			check(os.WriteFile(p+".new", []byte(numbered(1)+numbered(2)+numbered(3)), 0o644))
+			check(os.WriteFile(p+".new", []byte(numbered(1)+turnStarts+numbered(2)+numbered(3)), 0o644))
 			return os.Rename(p+".new", p)
 		},
 		"too large": func(p string) error { return os.Truncate(p, maxTranscript+1) },
@@ -156,6 +157,35 @@ func TestASessionFileThatChangesIsReadNoMore(t *testing.T) {
 			r.want("after")
 		})
 	}
+}
+
+// TestASessionFileOfNewlinesAndHalfLinesIsCheap pins what a read costs: a million empty
+// lines take no allocation each, and a half line is not read again until the file has
+// grown, and is then passed on whole.
+func TestASessionFileOfNewlinesAndHalfLinesIsCheap(t *testing.T) {
+	r := newRolloutReads(t, true)
+	rel := rolloutAt("newlines")
+	r.write(rel, numbered(1))
+	r.named(rel)
+	r.want("the first line", 1)
+	r.write(rel, strings.Repeat("\n", 1<<20)+`{"pad":"`+strings.Repeat("x", 4<<20))
+	cost := func() (allocs, size uint64) {
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		r.read()
+		runtime.ReadMemStats(&after)
+		return after.Mallocs - before.Mallocs, after.TotalAlloc - before.TotalAlloc
+	}
+	if n, _ := cost(); n > 1<<16 {
+		t.Errorf("%d allocations for a million empty lines", n)
+	}
+	if _, n := cost(); n > 1<<20 {
+		t.Errorf("%d bytes for a read of a file that did not grow", n)
+	}
+	r.want("a half line")
+	r.write(rel, `","n":2}`+"\n")
+	r.read()
+	r.want("the line's end", 2)
 }
 
 // TestASessionFileIsOneThatTheDescriptorNames pins the paths a hook can name: one of

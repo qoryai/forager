@@ -35,15 +35,14 @@ type sessionFiles struct {
 	files map[string]*sessionFile
 }
 
-// sessionFile is one session file: its state at the first read, the bytes read so far,
-// those after the last newline, whether the agent's turn ended, and whether the session
-// reads no more of it.
+// sessionFile is one session file: its state at the last read, the bytes read up to its
+// last newline, whether the agent's turn ended, and whether the session reads no more of
+// it.
 type sessionFile struct {
-	state   runtimes.FileState
-	read    int64
-	partial []byte
-	idle    bool
-	ended   bool
+	state runtimes.FileState
+	read  int64
+	idle  bool
+	ended bool
 }
 
 func newSessionFiles(t *transcript, source runtimes.SessionFile, handle func(runtimes.Record)) *sessionFiles {
@@ -85,8 +84,9 @@ func (s *sessionFiles) read() {
 	}
 }
 
-// readFile passes on the whole lines appended to f, at rel, since the last read. A file
-// that does not open is tried again at the next read. Call it with mu locked.
+// readFile passes on the whole lines appended to f, at rel, since the last read, and
+// reads a line without its newline again once the file has grown. A file that does not
+// open is tried again at the next read. Call it with mu locked.
 func (s *sessionFiles) readFile(rel string, f *sessionFile) {
 	if f.ended {
 		return
@@ -100,31 +100,36 @@ func (s *sessionFiles) readFile(rel string, f *sessionFile) {
 	}
 	defer opened.Close()
 	file, state := opened.(*launchFile), opened.State()
-	if f.state == (runtimes.FileState{}) {
+	first := f.state == (runtimes.FileState{})
+	if first {
 		f.state = state
 		if before.Dev == state.Dev && before.Ino == state.Ino && before.Size <= state.Size {
 			f.read = before.Size
 		}
 	}
-	if file.Check() != nil || state.Dev != f.state.Dev || state.Ino != f.state.Ino || state.Size < f.read {
-		f.ended, f.partial = true, nil
+	if file.Check() != nil || state.Dev != f.state.Dev || state.Ino != f.state.Ino || state.Size < f.state.Size {
+		f.ended = true
 		return
 	}
-	b, err := io.ReadAll(io.NewSectionReader(file.f, f.read, state.Size-f.read))
-	if err != nil {
+	if !first && state.Size == f.state.Size {
 		return
 	}
-	f.read += int64(len(b))
-	lines := bytes.Split(append(f.partial, b...), []byte("\n"))
-	f.partial = bytes.Clone(lines[len(lines)-1])
-	for _, l := range lines {
+	b := make([]byte, state.Size-f.read)
+	if _, err := io.ReadFull(io.NewSectionReader(file.f, f.read, state.Size-f.read), b); err != nil {
+		return
+	}
+	f.state = state
+	end := bytes.LastIndexByte(b, '\n') + 1
+	f.read += int64(end)
+	f.ended = len(b)-end > maxTranscriptLine
+	for l := range bytes.SplitSeq(b[:end], []byte("\n")) {
 		if len(l) > maxTranscriptLine {
-			f.ended, f.partial = true, nil
+			f.ended = true
 			return
 		}
-	}
-	for _, l := range lines[:len(lines)-1] {
-		s.line(f, l)
+		if len(l) > 0 {
+			s.line(f, l)
+		}
 	}
 }
 

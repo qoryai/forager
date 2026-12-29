@@ -8,13 +8,16 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/qoryai/forager/internal/linktest"
+	"github.com/qoryai/forager/session"
 )
 
-// failuresScript stands in for a run of Codex with four commands: for each it sends the
-// PreToolUse, appends the command's line to its rollout, and sends the PostToolUse when
-// done says so. The commands print a secret at the event's cut, nothing with exit code
-// 1, and nothing with 0; the fourth ends after its turn.
-const failuresScript = `#!/bin/sh
+// failuresHead starts a script that stands in for a run of Codex: hook sends the hook $1
+// of the call $2, and line appends the end of a command to the rollout: its id, status,
+// exit code and output.
+const failuresHead = `#!/bin/sh
 f="$CODEX_HOME/sessions/2026/11/13/rollout-t-` + rolloutID + `.jsonl"
 mkdir -p "${f%/*}"
 hook() {
@@ -23,7 +26,12 @@ hook() {
 line() {
   echo '{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","id":"'$1'","status":"'$2'","exit_code":'$3',"aggregated_output":"'$4'"}}}' >> "$f"
 }
-echo '{"type":"thread.started","thread_id":"` + rolloutID + `"}'
+`
+
+// failuresScript is a run with five commands. t1 fails and prints a secret at the event's
+// cut, t2 has exit code 1 and prints nothing, t3 succeeds, t4 ends after its turn, and
+// t5 fails with no hook after it.
+const failuresScript = failuresHead + `echo '{"type":"thread.started","thread_id":"` + rolloutID + `"}'
 hook PreToolUse t1; line t1 failed 3 "$OUTPUT"; hook PostToolUse t1
 hook PreToolUse t2; line t2 failed 1 ""; hook PostToolUse t2
 hook PreToolUse t3; line t3 completed 0 ""; hook PostToolUse t3
@@ -79,5 +87,44 @@ func TestAFailedCommandOfCodexIsAToolFailed(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("events\n %q\nwant\n %q", got, want)
+	}
+}
+
+// TestAFailureIsReadWithNoHookAfterIt pins the two reads that no hook starts: the read of
+// each tick, while the runtime runs on until the gateway has the failure, and the last
+// one after the runtime's end, when no tick comes. In each the failed command has its
+// dev.qory.runtime.tool_failed.
+func TestAFailureIsReadWithNoHookAfterIt(t *testing.T) {
+	for name, c := range map[string]struct {
+		poll time.Duration
+		wait string
+	}{
+		"a tick":            {50 * time.Millisecond, `i=0; until [ -e "$SEEN" ]; do i=$((i+1)); [ $i -lt 400 ] || exit 7; sleep 0.05; done`},
+		"the runtime's end": {time.Hour, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			sp, g := codexSpecGateway(t, false, filepath.Join(t.TempDir(), "codex-home"), "")
+			script := failuresHead + "hook PreToolUse t1; line t1 failed 3 oops\n" + c.wait + "\n"
+			if err := os.WriteFile(sp.Command, []byte(script), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			seen := filepath.Join(t.TempDir(), "seen")
+			sp.Env = append(sp.Env, "TEST_BINARY="+os.Args[0], "SEEN="+seen)
+			session.SetTranscriptPoll(&sp.SessionSpec, c.poll)
+			g.OnBatch(func(evs []map[string]any) linktest.Reply {
+				if len(ofType(evs, "dev.qory.runtime.tool_failed")) > 0 {
+					_ = os.WriteFile(seen, nil, 0o644)
+				}
+				return linktest.Reply{Status: 200}
+			})
+			res, err := run(context.Background(), sp)
+			if err != nil {
+				t.Fatal(err)
+			}
+			failed := ofType(events(t, res), "dev.qory.runtime.tool_failed")
+			if res.ExitCode != 0 || len(failed) != 1 || data(failed[0])["error"] != "Exit code 3\noops" {
+				t.Errorf("exit %d, failures %v; want exit 0 and one failure", res.ExitCode, failed)
+			}
+		})
 	}
 }
