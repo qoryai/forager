@@ -539,6 +539,8 @@ type keysSession struct {
 	codex string
 	// codexArgs, when set, replaces [codexArgs] for Codex.
 	codexArgs []string
+	// codexSystem, when set, is a folder the launch mounts read-only at /etc/codex.
+	codexSystem string
 }
 
 // run opens the run, joins one session of Claude Code, or of Codex, and closes the run
@@ -592,6 +594,9 @@ func (s keysSession) run(t *testing.T) keysOutcome {
 		}
 		join.Args = slices.Concat(launch, s.args, []string{s.prompt})
 		join.Mounts = append(join.Mounts, wall.Mount{Path: s.codex, ReadOnly: true})
+		if s.codexSystem != "" {
+			join.Mounts = append(join.Mounts, wall.Mount{Path: s.codexSystem, Target: "/etc/codex", ReadOnly: true})
+		}
 		join.LaunchFixed = []string{"CODEX_HOME=" + codexHome}
 	} else {
 		join.RuntimeInstall = claudeInstall(t)

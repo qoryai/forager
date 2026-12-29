@@ -7006,19 +7006,27 @@ another way needs an installer in Forager before a descriptor can select it.
 passes with its first `--settings`, leaving the groups already there; a launch that
 passes `--settings` more than once is handled as §Sequence step 6 says.
 `settings-file` needs no installer in a runtime's module: it adds a hook per event to the
-runtime's JSON hook file below its home, as four more members of `hooks` say. `file`
-is `{home: <path>}`, `~/` or `${<resume.home_var>}/` and a path with no `.` or `..`
-name, such as `~/.agent/hooks.json`. `format` is `json`. `at` is the dotted path of one
-event's list of hooks, with `{event}` as one name, such as `hooks.{event}`; an object on
-the way that is missing or no object becomes `{}`, and a list that is missing or no
-list becomes `[]`. `entry` is the hook added to each listed event's list, an object in
-which the string `{command}` becomes the forwarder's command line and the string
-`{timeout}` the number 5; it must hold `{command}`. Behind a wall the session reads the
-image's file at that place, keeps every member of it, adds the entries, writes the
-result in the session's directory, and the wall binds it read-only at the place
-(docs/wall.md, A runtime's hook file below its home). An image's file that is no JSON
-object fails the launch. Without a wall the session changes no file and writes one
-line on its standard error: "Run <runtime> behind a wall to record its hook events."
+runtime's JSON hook file, as four more members of `hooks` say. `file` is one of two:
+
+- `{home: <path>}`, `~/` or `${<resume.home_var>}/` and a path with no `.` or `..` name,
+  such as `~/.agent/hooks.json`.
+- `{system: <path>}`, an absolute path in a folder of `system_config`, such as
+  `/etc/agent/hooks.json`, for a runtime that trusts only the hooks there. When a
+  read-only mount of the session with a target holds the place, the session reads the
+  file from that mount, which must have a regular file there.
+
+`format` is `json`. `at` is the dotted path of one event's list of hooks, with `{event}`
+as one name, such as `hooks.{event}`; an object on the way that is missing becomes `{}`,
+and a list that is missing `[]`. `entry` is the hook added at the end of each listed
+event's list, an object in which the string `{command}` becomes the forwarder's command
+line and the string `{timeout}` the number 5; it must hold `{command}`. Behind a wall the
+session reads the file at that place, the image's or the mount's, keeps every member of
+it and the order of its hooks, adds the entries, writes the result in the session's
+directory, and the wall binds it read-only at the place (docs/wall.md, A runtime's hook
+file). A file that is no JSON object, or that has something other than an object or a
+list where `at` needs one, fails the launch. Without a wall the session changes no file
+and writes one line on its standard error: "Run <runtime> behind a wall to record its
+hook events."
 Only `settings-file` takes `file`,
 `format`, `at` and `entry`, and it needs all four. The forwarder
 writes the JSON it reads on its standard input to the local socket, as one record. A
@@ -8134,10 +8142,11 @@ up in its parent, so two binds of one root are allowed:
   `mount_target_conflict`. So the agent cannot change a read-only file through a
   writable directory of the machine. A walled Codex run's system settings folder is
   such a mount, read-only at `/etc/codex` and holding `hooks.json` alone, which Codex
-  0.170.0 reads as managed hooks because of that path; the folder and its file have
-  the owner and mode they have on the machine, and the agent cannot change, rename or
-  replace the file, add a file beside it, or rename `/etc/codex` (docs/wall.md, Codex's
-  hooks file).
+  0.170.0 reads as managed hooks because of that path; the folder has the owner and mode
+  it has on the machine. Over its `hooks.json` the wall binds the session's copy, which
+  has the file's hooks and then the session's (§The descriptor, `settings-file`), and
+  Codex reads that copy. The agent cannot change, rename or replace the file, add a file
+  beside it, or rename `/etc/codex` (docs/wall.md, Codex's hooks file).
   Inside, places are nested by their places inside, when one of them has a target: a
   read-only place may lie one name inside a writable one, such as a read-only
   `/var/lib/agent-home/hooks.json` in a writable `/var/lib/agent-home`, or deeper when

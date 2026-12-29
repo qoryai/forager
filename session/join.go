@@ -1290,9 +1290,9 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 	}
 	var boundHome []wall.HomeFile
 	if enclosure != nil {
-		// The runtime's files below its home are written from the image's, now that
-		// the image is there.
-		if boundHome, err = writeHomeFiles(runCtx, enclosure, wrapEnv, spec.Docker, homeFiles); err != nil {
+		// The runtime's hook files are written from the image's or a mount's, now that the
+		// image is there.
+		if boundHome, err = writeHomeFiles(runCtx, enclosure, wrapEnv, spec.Docker, shown.Mounts, homeFiles); err != nil {
 			return fail(accesskey.ShownError(err))
 		}
 		// The places again, just before the enclosure binds them, and the wall's binds,

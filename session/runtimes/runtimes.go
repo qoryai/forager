@@ -62,9 +62,10 @@ type Launch struct {
 	// whose values reach the program's environment, such as the env object of Claude
 	// Code's --settings, sorted; the session reports a forge token's or a model key's.
 	LeftOut []string
-	// HomeFiles are the files below the runtime's home that a walled launch gets in
-	// place of the image's: the session has each written from the image's file and
-	// bound read-only inside. Empty without a wall.
+	// HomeFiles are the files below the runtime's home or in a system folder that a
+	// walled launch gets in place of the file there, the image's or a read-only mount's:
+	// the session has each written from that file and bound read-only inside. Empty
+	// without a wall.
 	HomeFiles []HomeFile
 	// Lines are for the person who runs the session: the session writes each on the
 	// session's standard error once it starts.

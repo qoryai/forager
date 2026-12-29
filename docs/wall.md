@@ -1028,24 +1028,33 @@ is `/qory/runtime/claude/bin/claude` inside. Claude Code's descriptor sets
   which Sysbox in shiftfs mode adds. And it exits 125 when the program lies below
   `/qory/runtime/<runtime>` and no mount lies there.
 
-### A runtime's hook file below its home
+### A runtime's hook file
 
 A runtime whose descriptor names the hook installer `settings-file` reads its hooks from
-a JSON file below its home, `hooks.file.home` (the contract's README, The descriptor).
-Behind a wall the session reads the image's file at that place, adds the forwarder for
-each event the descriptor lists, and writes the result in the session's directory. The
-wall binds that file read-only at the place, in place of the image's file, so the
-agent cannot write it. An agent that can write the folder around the file can rename
-that folder and put a file of its making there; it gains nothing by it, since it can
-write records to the hook socket anyway. The home is the one the transcript directory is bound below:
-the launch's `HOME`, else the image's, else the home of the wall's user in the image's
-`/etc/passwd`; or the value of `resume.home_var` for a path that starts with it.
+a JSON file below its home, `hooks.file.home`, or in a system folder,
+`hooks.file.system` (the contract's README, The descriptor). Behind a wall the session
+reads the file at that place, adds the forwarder for each event the descriptor lists
+after the hooks that are there, and writes the result in the session's directory. The
+wall binds that file read-only at the place, in place of the file there, so the agent
+cannot write it. A file that the session cannot merge, such as one that is no JSON
+object, stops the launch: a start without its hooks could allow what they refuse.
+
+The agent cannot move the folder of a system hook file that a read-only mount holds, or
+that the image does not have. When the image gives the agent's user the folder around the
+file, below the home or in the system, the agent can rename that folder and put another
+file there. So give a folder with hooks that refuse to root.
+
+The home is the one the transcript directory is bound below: the launch's `HOME`, else
+the image's, else the home of the wall's user in the image's `/etc/passwd`; or the value
+of `resume.home_var` for a path that starts with it.
 
 The wall refuses the launch when a name on the way to the place is a symbolic link in
 the image, when a name above it is no folder, when the image has something other than a
 regular file there, when the place lies in `/qory`, and when it is, contains or lies in
-another mount's place. A folder between the home and the place that the image does not
-have is made, owned by the agent's user, mode `0700`.
+another mount's place. The one exception is a system hook file in a read-only mount with a
+target: the wall binds the merged file over the mount's, which must be a regular file. A
+folder between the home and the place that the image does not have is made, owned by the
+agent's user, mode `0700`.
 
 Without a wall, Forager changes no file of your home, and the session writes one line
 on its standard error: "Run <runtime> behind a wall to record its hook events."
@@ -1055,7 +1064,10 @@ on its standard error: "Run <runtime> behind a wall to record its hook events."
 `qory` passes a walled Codex run's system settings folder as a read-only mount in
 `SessionSpec.Mounts`, with `Target: /etc/codex`. The folder holds `hooks.json` alone.
 The wall binds the folder as it is on the node. It copies nothing, and the folder and
-its file keep the owner and mode they have on the node.
+its file keep the owner and mode they have on the node. Over `hooks.json` the wall binds
+the session's copy, which has every hook of the folder's file, then the session's
+([A runtime's hook file](#a-runtimes-hook-file)). So `hooks.json` must be there, with
+`{"hooks": {}}` when the harness has no hooks.
 
 - Codex 0.170.0 reads `hooks.json` and `config.toml` in `/etc/codex`, and runs that
   folder's hooks as managed hooks, with no check against a stored hash

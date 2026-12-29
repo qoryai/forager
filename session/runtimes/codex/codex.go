@@ -1,6 +1,7 @@
 // Package codex is Codex as a runtime of Forager: the contract's descriptor for it, and
-// the check of its launch arguments. Codex takes no hook: the session reads its
-// standard output and passes the descriptor's config as --config pairs. The join fails
+// the check of its launch arguments. The session reads its standard output, adds its
+// hooks to Codex's system hook file behind a wall, and passes the descriptor's config as
+// --config pairs. The join fails
 // when the launch's arguments change those settings, or the other settings below,
 // through a flag of Codex's.
 package codex

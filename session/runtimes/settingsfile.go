@@ -13,26 +13,27 @@ import (
 )
 
 // SettingsFileInstaller is the hooks.install of the installer that every described
-// runtime may name with no module: it adds the forwarder to the runtime's hook file
-// below its home, as the descriptor's hooks.file, format, at and entry say.
+// runtime may name with no module: it adds the forwarder to the runtime's hook file, as
+// the descriptor's hooks.file, format, at and entry say.
 const SettingsFileInstaller = descriptor.InstallSettingsFile
 
 // HookTimeout is the seconds a runtime gives the forwarder before it cancels it.
 const HookTimeout = 5
 
-// HomeFile is a file a runtime reads below its home, which a walled launch gets in
-// place of the image's file there: the session has the wall bind Path read-only at
-// Under below the home inside.
+// HomeFile is a file a runtime reads below its home or in a system folder, which a
+// walled launch gets in place of the file there: the session has the wall bind Path
+// read-only at Under inside.
 type HomeFile struct {
-	// Under is the file's path below the home, such as .agent/hooks.json.
+	// Under is the file's path below the home, such as .agent/hooks.json, or its absolute
+	// path in a system folder, such as /etc/agent/hooks.json.
 	Under string
 	// HomeVar is the variable of the launch's environment whose value is the home; empty
 	// for the home of the agent's user inside.
 	HomeVar string
 	// Path is the file in the session's directory that Write writes.
 	Path string
-	// Write writes Path from base, the content of the image's file at the place inside,
-	// nil when the image has none.
+	// Write writes Path from base, the content of the file at the place inside, nil when
+	// there is none.
 	Write func(base []byte) error
 }
 
@@ -42,9 +43,9 @@ const homeHookFile = "home-hooks.json"
 
 // settingsFile is the installer of settings-file for the runtime name with the hook
 // source h: behind a wall, a launch with a [HomeFile] that adds a hook per event to
-// the image's hook file, h.Entry with the forwarder's command and [HookTimeout], at the
-// list h.At names; without one, the launch as it is and one line, since Forager writes
-// no file of the home of the person who runs it.
+// the hook file inside, h.Entry with the forwarder's command and [HookTimeout], at the
+// end of the list h.At names; without one, the launch as it is and one line, since
+// Forager writes no file of the person who runs it.
 func settingsFile(name string, h *descriptor.Hooks, homeVar string) Installer {
 	return func(events []string, a Attach) (Launch, error) {
 		launch := a.Launch
@@ -54,21 +55,29 @@ func settingsFile(name string, h *descriptor.Hooks, homeVar string) Installer {
 			return launch, nil
 		}
 		f := HomeFile{Path: filepath.Join(a.SessionDir, homeHookFile)}
-		var ok bool
-		if f.Under, ok = strings.CutPrefix(h.File.Home, "~/"); !ok {
-			f.HomeVar = homeVar
-			f.Under = strings.TrimPrefix(h.File.Home, "${"+homeVar+"}/")
+		place := h.File.System
+		if place != "" {
+			f.Under = place
+		} else {
+			place = h.File.Home
+			var ok bool
+			if f.Under, ok = strings.CutPrefix(place, "~/"); !ok {
+				f.HomeVar = homeVar
+				f.Under = strings.TrimPrefix(place, "${"+homeVar+"}/")
+			}
 		}
 		entry := h.HookEntry(ShellLine(a.Forwarder), HookTimeout)
 		f.Write = func(base []byte) error {
 			doc := map[string]any{}
 			if len(bytes.TrimSpace(base)) > 0 {
 				if err := json.Unmarshal(base, &doc); err != nil || doc == nil {
-					return fmt.Errorf("Make %s in the image a JSON object.", accesskey.ShownValue(h.File.Home, true))
+					return notMergeable(place, "", "a JSON object")
 				}
 			}
 			for _, ev := range events {
-				addAt(doc, strings.Split(h.At, "."), ev, entry)
+				if at, want := addAt(doc, strings.Split(h.At, "."), ev, entry); at != "" {
+					return notMergeable(place, at, want)
+				}
 			}
 			out, err := json.MarshalIndent(doc, "", "  ")
 			if err != nil {
@@ -81,27 +90,48 @@ func settingsFile(name string, h *descriptor.Hooks, homeVar string) Installer {
 	}
 }
 
+// notMergeable is the error of a hook file at place whose member at, "" for the whole
+// file, is not want. The launch stops, since without the file its hooks would not run.
+func notMergeable(place, at, want string) error {
+	what := accesskey.ShownValue(place, true)
+	if at != "" {
+		what = accesskey.ShownValue(at, true) + " in " + what
+	}
+	return fmt.Errorf("Make %s %s.\nThe session keeps the hooks of that file and adds its hooks to them.", what, want)
+}
+
 // addAt appends entry to the list at the names of at in doc, with event in place of the
-// name {event}. Each object on the way that is missing, or is no object, becomes an
-// empty one, and a list that is missing, or is no list, an empty one.
-func addAt(doc map[string]any, at []string, event string, entry any) {
+// name {event}. An object on the way that is missing becomes an empty one, and a list
+// that is missing an empty one. A member there that is no object, or no list, is left as
+// it is: addAt returns its dotted path and what it must be.
+func addAt(doc map[string]any, at []string, event string, entry any) (string, string) {
 	m := doc
+	var path []string
 	for i, n := range at {
 		if n == "{event}" {
 			n = event
 		}
+		path = append(path, n)
+		old, there := m[n]
 		if i == len(at)-1 {
-			list, _ := m[n].([]any)
+			list, ok := old.([]any)
+			if there && !ok {
+				return strings.Join(path, "."), "a list"
+			}
 			m[n] = append(list, entry)
-			return
+			return "", ""
 		}
-		next, ok := m[n].(map[string]any)
+		next, ok := old.(map[string]any)
 		if !ok {
+			if there {
+				return strings.Join(path, "."), "an object"
+			}
 			next = map[string]any{}
 			m[n] = next
 		}
 		m = next
 	}
+	return "", ""
 }
 
 // ShellLine quotes a command for a shell, since a command hook runs under sh -c.

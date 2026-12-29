@@ -83,7 +83,8 @@ Forager writes its events: the start, the policy, each connection, each chunk of
 a heartbeat every 30 seconds, and the exit. The agent's hooks and output add the
 runtime's events: prompts, tool calls, subagents, turns, as the runtime reports them
 from inside, which an image a repository built can change. A **descriptor** maps them.
-Forager ships one for Claude Code and one for Codex.
+Forager ships one for Claude Code and one for Codex. A Codex run has its prompts, tool
+calls and subagents only behind a wall.
 
 More: [docs/events.md](docs/events.md).
 

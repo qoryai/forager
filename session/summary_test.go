@@ -7,6 +7,9 @@ import (
 	"strings"
 	"testing"
 	"unicode/utf8"
+
+	"github.com/qoryai/forager/session/runtimes"
+	"github.com/qoryai/forager/session/runtimes/catalog"
 )
 
 // TestAToolsSummaryIsSetFromTheTableCutAndMasked pins summary end to end: the fake
@@ -71,5 +74,34 @@ func TestAToolsSummaryIsSetFromTheTableCutAndMasked(t *testing.T) {
 	}
 	if strings.Contains(string(b), secret) {
 		t.Error("session.jsonl contains the run secret")
+	}
+}
+
+// TestCodexsToolsHaveASummary pins tools.summary of Codex's descriptor on each tool's
+// input, in the shape the hooks of Codex 0.180.0 report: the command, the image's path,
+// and a subagent's task under both names of the tool that starts one. A patch has none.
+func TestCodexsToolsHaveASummary(t *testing.T) {
+	rt, err := catalog.Lookup("codex", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum, ok := rt.(runtimes.Summaries)
+	if !ok {
+		t.Fatal("Codex has no summaries")
+	}
+	for _, c := range []struct{ tool, input, want string }{
+		{"Bash", `{"command": "ls -la"}`, "ls -la"},
+		{"view_image", `{"path": "/workspace/logo.png"}`, "/workspace/logo.png"},
+		{"spawn_agent", `{"agent_type": "reader", "message": "Read the notes."}`, "Read the notes."},
+		{"collaborationspawn_agent", `{"agent_type": "reader", "fork_turns": "none", "message": "Read the notes.", "task_name": "notes"}`, "notes"},
+		{"apply_patch", `{"command": "*** Begin Patch\n*** End Patch\n"}`, ""},
+	} {
+		var input map[string]any
+		if err := json.Unmarshal([]byte(c.input), &input); err != nil {
+			t.Fatal(err)
+		}
+		if got, ok := sum.Summary(c.tool, input); got != c.want || ok != (c.want != "") {
+			t.Errorf("%s: summary %q, %t; want %q", c.tool, got, ok, c.want)
+		}
 	}
 }

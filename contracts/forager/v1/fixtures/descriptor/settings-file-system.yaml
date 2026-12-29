@@ -1,0 +1,19 @@
+# A runtime that trusts only the hooks of a file in its system settings folder. The
+# settings-file installer adds the forwarder to that file for each listed event.
+version: 1
+runtime: agent
+sources:
+  hooks:
+    install: settings-file
+    events: [Stop]
+    file: {system: /etc/agent/hooks.json}
+    format: json
+    at: hooks.{event}
+    entry: {type: command, command: "{command}", timeout: "{timeout}"}
+system_config: [/etc/agent]
+rules:
+  - source: hooks
+    match: {hook_event_name: Stop}
+    type: dev.qory.runtime.ended
+    data:
+      reason: reason

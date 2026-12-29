@@ -311,7 +311,8 @@
       ],
       "install_required": false,
       "sources": [
-        "output"
+        "output",
+        "hooks"
       ],
       "install": {
         "source": {

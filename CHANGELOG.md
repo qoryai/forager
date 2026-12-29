@@ -10,6 +10,9 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Upgrading
 
+- Put a `hooks.json` in the folder that you mount read-only at `/etc/codex` for a walled
+  run of Codex, `{"hooks": {}}` when there are no hooks. Without it the session does not
+  start: it adds its hooks to that file.
 - Expect `wall.Nest` to take `--dir` and the working folder before `--user` when it
   starts the daemon, or `--no-daemon` when it does not: `wall.Docker` passes `Launch.Dir`
   there, and `wall.Nest` refuses its arguments without either. A binary that runs
@@ -860,21 +863,32 @@ release may change what an existing document does, and says so under Upgrading.
   and its lines stay as they were. A machine's `codex.yaml` needs `result: exit` for
   a result: the session no longer writes one for every runtime named `codex`.
 - The hook installer `settings-file`, which any descriptor may name with no module of
-  Forager's: `hooks.file.home`, the runtime's hook file below its home, `~/` or
-  `${<resume.home_var>}/` and a path; `hooks.format: json`; `hooks.at`, the dotted path
+  Forager's: `hooks.file`, the runtime's hook file, as `home`, `~/` or
+  `${<resume.home_var>}/` and a path, or as `system`, an absolute path in a folder of
+  `system_config`; `hooks.format: json`; `hooks.at`, the dotted path
   of one event's list of hooks with `{event}` as one name, such as `hooks.{event}`; and
   `hooks.entry`, the hook to add, an object whose string `{command}` becomes the
   forwarder's command line and whose string `{timeout}` becomes 5. Behind a wall the
-  session reads the image's file at that place, adds the hook to each listed event's
-  list, keeps every other member, writes the result in the session's directory and has
-  the wall bind it read-only there. Without a wall it changes no file and writes one
+  session reads the file at that place, the image's or, for `system`, that of the
+  read-only mount with a target that holds it, adds the hook at the end of each listed
+  event's list, keeps every other member, writes the result in the session's directory
+  and has the wall bind it read-only there. A file that it cannot merge stops the launch.
+  Without a wall it changes no file and writes one
   line on the session's standard error: "Run <runtime> behind a wall to record its
   hook events." Added with it:
   `runtimes.SettingsFileInstaller`, `runtimes.HookTimeout`, `runtimes.ShellLine`,
   `runtimes.HomeFile`, `runtimes.Launch.HomeFiles` and `runtimes.Launch.Lines`. The
   schema refuses `file`, `format`, `at` and `entry` for `claude-settings`, and needs
-  them for `settings-file`. Claude Code and Codex are unchanged: Codex has no hooks
-  source, and Forager installs nothing for it.
+  them for `settings-file`. Claude Code is unchanged.
+- The steps of a Codex run. Behind a wall, `dev.qory.runtime.prompt_submitted`,
+  `tool_started`, `tool_finished`, `subagent_started` and `subagent_finished` come from
+  Codex's hooks, for its subagents too: the session adds its hooks to
+  `/etc/codex/hooks.json`, after the harness's. `dev.qory.runtime.text` comes from the
+  output, for the main agent's texts. Codex's hooks do not report a failure: a shell
+  command that failed has a `tool_finished` like any other. A refused call, a failed call
+  of a tool other than the shell, a shell command that ran `apply_patch` and a command
+  that still ran when its turn ended have no end. Without a wall the session has the texts
+  and writes "Run codex behind a wall to record its hook events."
 - A launch of Codex has a `dev.qory.runtime.result`, which the session writes right
   before `dev.qory.session.exited`, since Codex 0.167.2 prints no result line:
   `success` with `is_error` false for a session that ended `succeeded`,
@@ -3031,7 +3045,8 @@ release may change what an existing document does, and says so under Upgrading.
   transcript directory is bound below, or at an absolute place. Each name on the way
   must be no symbolic link in the image, each above the place a directory, and the
   place, when the image has it, a regular file; a place inside `/qory` or at, around or
-  inside another mount's place is refused. A folder between the home and the place
+  inside another mount's place is refused, unless `HomeFile.In` is the target of the
+  read-only mount whose file it replaces. A folder between the home and the place
   that the image lacks is made owned by the agent's user, as for the transcript
   directory. `wall.HomeFileReader`, which `wall.Docker`'s enclosure is, reads the
   image's file at that place before `Wrap`.

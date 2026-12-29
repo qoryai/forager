@@ -6,21 +6,54 @@
 # and the source of codex-rs at 17a0e6f63f (2026-10-21). The fixtures beside this file
 # are written by hand in that shape.
 #
-# Codex has no hook a forwarder can be installed as, so the standard output is the only
-# source. codex exec --json prints thread.started first, with the thread's id, the id
-# codex exec resume takes. The lines of a turn, turn.started, item.*, turn.completed,
-# turn.failed and error, contain no thread id, so the rules of the turn take session_id
-# from the session's dev.qory.runtime.started (from_started).
+# The hooks report the prompts, the tool calls and the subagents, those of the subagents
+# too, each call under one id in the whole run. Behind a wall alone: Codex runs a hook
+# without a stored hash only from /etc/codex, so without a wall the standard output is
+# the only source. The hook rules were checked on runs of 0.167.2 and 0.180.0.
+#
+# The standard output reports the start, the turns and the main agent's texts. codex
+# exec --json prints thread.started first, with the thread's id, the id codex exec
+# resume takes. The lines of a turn, turn.started, item.*, turn.completed, turn.failed
+# and error, contain no thread id, so the rules of the turn take session_id from the
+# session's dev.qory.runtime.started (from_started). It prints the main agent's items
+# alone, and numbers them from item_0 in each launch, a resumed one too. So no rule
+# copies an item's id, and no rule maps an item of a tool.
+#
+# Codex runs no PostToolUse hook for a call that a hook refused, for a tool other than
+# the shell that failed, for a shell command that ran apply_patch, whose patch is a call
+# with an end, and for a command that outlived its turn. Such a call has a tool_started
+# and no end. For any other shell command it runs one whatever the exit code, which the
+# input does not contain. So tool_finished of Bash does not say whether the command
+# succeeded.
 version: 1
 runtime: codex
 title: Codex
 sources:
   output:
     format: jsonl
+  # No SessionEnd and no Interrupt: Codex 0.180.0 cuts their timeout to 3 seconds and
+  # prints an error item in the run's output for each hook with a longer one.
+  hooks:
+    install: settings-file
+    file: {system: /etc/codex/hooks.json}
+    format: json
+    at: hooks.{event}
+    entry:
+      hooks: [{type: command, command: "{command}", timeout: "{timeout}"}]
+    events: [UserPromptSubmit, PreToolUse, PostToolUse, SubagentStart, SubagentStop]
 # On SIGINT, codex exec interrupts its turn before it exits; it has no handler for
 # SIGTERM, which ends it at once (exec/src/lib.rs:1190-1196, 1308-1320).
 stop:
   signal: SIGINT
+# The tool input member each tool's summary is copied from. Codex starts a subagent with
+# spawn_agent or, for newer models, collaborationspawn_agent. The whole input of
+# apply_patch is the patch, so it has no summary.
+tools:
+  summary:
+    Bash: command
+    view_image: path
+    spawn_agent: message
+    collaborationspawn_agent: task_name
 # Codex reads its model key from the variable of model.keys, below. The denied variables
 # move where requests go (OPENAI_BASE_URL, the *_BASE_URL and *_URL_OVERRIDE variables,
 # CODEX_OSS_PORT, and CODEX_EXEC_SERVER_URL and the CODEX_EXEC_SERVER_NOISE_* variables,
@@ -191,6 +224,69 @@ rules:
     set:
       error: unknown
     from_started: [session_id]
+  - source: output
+    match: {type: item.completed, item.type: agent_message}
+    type: dev.qory.runtime.text
+    data:
+      text: item.text
+    set:
+      kind: text
+      role: assistant
+    from_started: [session_id]
+  - source: output
+    match: {type: item.completed, item.type: reasoning}
+    type: dev.qory.runtime.text
+    data:
+      text: item.text
+    set:
+      kind: thinking
+      role: assistant
+    from_started: [session_id]
   # No rule maps an error line: Codex 0.167.2 prints one for each retry of a request,
   # "Reconnecting... 1/5", in a turn that may still finish, and prints turn.failed for
   # every turn that fails.
+  - source: hooks
+    match: {hook_event_name: UserPromptSubmit}
+    type: dev.qory.runtime.prompt_submitted
+    data:
+      session_id: session_id
+      prompt: prompt
+      agent_id: agent_id
+      agent_type: agent_type
+  - source: hooks
+    match: {hook_event_name: PreToolUse}
+    type: dev.qory.runtime.tool_started
+    data:
+      session_id: session_id
+      tool: tool_name
+      tool_use_id: tool_use_id
+      input: tool_input
+      agent_id: agent_id
+      agent_type: agent_type
+  - source: hooks
+    match: {hook_event_name: PostToolUse}
+    type: dev.qory.runtime.tool_finished
+    data:
+      session_id: session_id
+      tool: tool_name
+      tool_use_id: tool_use_id
+      input: tool_input
+      response: tool_response
+      agent_id: agent_id
+      agent_type: agent_type
+  # agent_id is the subagent's thread id. No hook has the id of the agent that started it.
+  - source: hooks
+    match: {hook_event_name: SubagentStart}
+    type: dev.qory.runtime.subagent_started
+    data:
+      session_id: session_id
+      agent_id: agent_id
+      agent_type: agent_type
+  - source: hooks
+    match: {hook_event_name: SubagentStop}
+    type: dev.qory.runtime.subagent_finished
+    data:
+      session_id: session_id
+      agent_id: agent_id
+      agent_type: agent_type
+      message: last_assistant_message

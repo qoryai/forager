@@ -1,0 +1,14 @@
+# A hook file at an absolute path lies in a folder of system_config.
+version: 1
+runtime: agent
+sources:
+  hooks:
+    install: settings-file
+    events: [Stop]
+    file: {system: /etc/other/hooks.json}
+    format: json
+    at: hooks.{event}
+    entry: {command: "{command}"}
+system_config: [/etc/agent]
+rules:
+  - {source: hooks, match: {hook_event_name: Stop}, type: dev.qory.runtime.ended, data: {reason: reason}}
