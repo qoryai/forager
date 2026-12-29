@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/qoryai/forager/event"
+	"github.com/qoryai/forager/wall"
 )
 
 // The tests of Codex run Codex 0.167.2 itself behind the wall against a stub of the
@@ -342,17 +343,19 @@ func codexSpawnAnswer(w http.ResponseWriter, body []byte, n int) {
 	}
 }
 
-// The commands of [codexHooksAnswer], each writing a file in the workspace. The hook of
-// [codexRefusingHook] refuses the second.
+// The commands of [codexHooksAnswer]. The first two write a file in the workspace, and
+// the hook of [codexRefusingHook] refuses the second; the third fails.
 const (
 	codexAllowedCommand = "echo e2e-allowed | tee allowed.txt"
 	codexRefusedCommand = "echo e2e-refused | tee refused.txt"
+	codexFailingCommand = "echo e2e-failed; exit 3"
+	codexRefusal        = "e2e: the harness refuses"
 )
 
 // codexHooksAnswer streams the answer to request n of the mark -HOOK-, whose body is
 // body: a shell call of [codexAllowedCommand], after its output one of
-// [codexRefusedCommand], and after that call's a message. The calls' ids are call_e2e_0
-// and call_e2e_1.
+// [codexRefusedCommand], then one of [codexFailingCommand], and after that call's a
+// message. The calls' ids are call_e2e_0 to call_e2e_2.
 func codexHooksAnswer(w http.ResponseWriter, body []byte, n int) {
 	var req codexSpawnRequest
 	_ = json.Unmarshal(body, &req)
@@ -362,7 +365,7 @@ func codexHooksAnswer(w http.ResponseWriter, body []byte, n int) {
 			done++
 		}
 	}
-	commands := []string{codexAllowedCommand, codexRefusedCommand}
+	commands := []string{codexAllowedCommand, codexRefusedCommand, codexFailingCommand}
 	if done == len(commands) {
 		codexAnswer(w, n)
 		return
@@ -979,12 +982,16 @@ func TestDockerCodexCountsItsChildAgentsInTheResult(t *testing.T) {
 }
 
 // codexRefusingHook makes a folder in t.TempDir() with the hooks.json of a harness: a
-// hook before each shell command that refuses [codexRefusedCommand].
+// hook before each shell command that refuses [codexRefusedCommand] with
+// [codexRefusal], then reports the call as a ToolDenied through Forager's helper.
 func codexRefusingHook(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
+	hook := `call=$(cat); case "$call" in *e2e-refused*) echo '` + codexRefusal + `' >&2; printf %s "$call" |` +
+		` sed 's/"hook_event_name": *"PreToolUse"/"hook_event_name":"ToolDenied","reason":"` + codexRefusal + `"/' |` +
+		` ` + wall.HelperPath + ` forward; exit 2;; esac; exit 0`
 	b, err := json.Marshal(map[string]any{"hooks": map[string]any{"PreToolUse": []any{map[string]any{"matcher": "^Bash$",
-		"hooks": []any{map[string]any{"type": "command", "command": "grep -q e2e-refused && { echo 'e2e: the harness refuses' >&2; exit 2; }; exit 0"}}}}}})
+		"hooks": []any{map[string]any{"type": "command", "command": hook}}}}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -999,11 +1006,13 @@ func codexRefusingHook(t *testing.T) string {
 
 // TestDockerCodexHooksReachTheSessionBehindTheWall runs Codex 0.167.2 behind the wall
 // with a harness's hooks.json in a read-only mount at /etc/codex, as qory mounts it, on
-// the stub's turn with two commands (the mark -HOOK-). The session's hooks and the
+// the stub's turn with three commands (the mark -HOOK-). The session's hooks and the
 // harness's hook run in the same launch: the run's events have the prompt, the first
 // command's start and end and the second's start, each from Codex's hooks through the
 // socket the wall binds into the agent's container, and the harness's hook refuses the
-// second command, which writes no file and has no end. The final text comes from the
+// second command, which writes no file, and reports it: its end is one
+// dev.qory.runtime.tool_denied with the hook's reason. The third command fails: its end is
+// one dev.qory.runtime.tool_failed, from Codex's rollout. The final text comes from the
 // output. The harness's file on this machine stays as it is.
 func TestDockerCodexHooksReachTheSessionBehindTheWall(t *testing.T) {
 	if runtime.GOOS != "linux" {
@@ -1017,8 +1026,8 @@ func TestDockerCodexHooksReachTheSessionBehindTheWall(t *testing.T) {
 		t.Fatal(err)
 	}
 	o, log, s := k.run(t, false, [2]string{"model", codexKey(codexHooks)})
-	if o.res.State != event.StateSucceeded || len(log) != 3 {
-		t.Fatalf("the session ended %s, exit %d, after the requests%s\nwant succeeded after 3\nstderr:\n%s\nstdout:\n%s",
+	if o.res.State != event.StateSucceeded || len(log) != 4 {
+		t.Fatalf("the session ended %s, exit %d, after the requests%s\nwant succeeded after 4\nstderr:\n%s\nstdout:\n%s",
 			o.res.State, o.res.ExitCode, codexEntries(log), tail(o.errs, 4000), tail(o.out, 4000))
 	}
 	started := o.of("dev.qory.runtime.started")
@@ -1033,13 +1042,21 @@ func TestDockerCodexHooksReachTheSessionBehindTheWall(t *testing.T) {
 		return map[string]any{"session_id": id, "session": 1.0, "tool": "Bash", "tool_use_id": fmt.Sprintf("call_e2e_%d", n),
 			"input": map[string]any{"command": command}, "summary": command}
 	}
-	allowed, refused := call(0, codexAllowedCommand), call(1, codexRefusedCommand)
-	if got := o.of("dev.qory.runtime.tool_started"); !reflect.DeepEqual(got, []map[string]any{allowed, refused}) {
-		t.Errorf("dev.qory.runtime.tool_started is %v; want %v", got, []map[string]any{allowed, refused})
+	allowed, refused, failing := call(0, codexAllowedCommand), call(1, codexRefusedCommand), call(2, codexFailingCommand)
+	if got := o.of("dev.qory.runtime.tool_started"); !reflect.DeepEqual(got, []map[string]any{allowed, refused, failing}) {
+		t.Errorf("dev.qory.runtime.tool_started is %v; want %v", got, []map[string]any{allowed, refused, failing})
 	}
 	allowed["response"] = "e2e-allowed\n"
 	if got := o.of("dev.qory.runtime.tool_finished"); !reflect.DeepEqual(got, []map[string]any{allowed}) {
 		t.Errorf("dev.qory.runtime.tool_finished is %v; want %v", got, allowed)
+	}
+	denied := map[string]any{"session_id": id, "session": 1.0, "tool": "Bash", "tool_use_id": "call_e2e_1", "message": codexRefusal}
+	if got := o.of("dev.qory.runtime.tool_denied"); !reflect.DeepEqual(got, []map[string]any{denied}) {
+		t.Errorf("dev.qory.runtime.tool_denied is %v; want %v", got, denied)
+	}
+	failing["error"] = "Exit code 3\ne2e-failed"
+	if got := o.of("dev.qory.runtime.tool_failed"); !reflect.DeepEqual(got, []map[string]any{failing}) {
+		t.Errorf("dev.qory.runtime.tool_failed is %v; want %v", got, failing)
 	}
 	if texts := o.of("dev.qory.runtime.text"); len(texts) != 1 || texts[0]["text"] != "Hi" || texts[0]["session_id"] != id {
 		t.Errorf("dev.qory.runtime.text is %v; want the stub's text once, with session_id %v", texts, id)

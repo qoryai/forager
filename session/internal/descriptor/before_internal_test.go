@@ -21,14 +21,14 @@ func (d *Descriptor) mapBefore(r Record) []Event {
 			continue
 		}
 		if rule.Each == "" {
-			if matches(rule.Match, r.Record, nil) {
+			if rule.matches(r.Record, nil) {
 				return []Event{rule.event(r.Record, nil)}
 			}
 			continue
 		}
 		list, _ := lookup(r.Record, rule.Each)
 		elements, _ := list.([]any)
-		if !slices.ContainsFunc(elements, func(e any) bool { return matches(rule.Match, r.Record, &e) }) {
+		if !slices.ContainsFunc(elements, func(e any) bool { return rule.matches(r.Record, &e) }) {
 			continue
 		}
 		var events []Event
@@ -36,7 +36,7 @@ func (d *Descriptor) mapBefore(r Record) []Event {
 			element := &elements[k]
 			for j := i; j < len(d.Rules); j++ {
 				other := &d.Rules[j]
-				if other.Source == r.Source && other.Each == rule.Each && matches(other.Match, r.Record, element) {
+				if other.Source == r.Source && other.Each == rule.Each && other.matches(r.Record, element) {
 					events = append(events, other.event(r.Record, element))
 					break
 				}

@@ -129,6 +129,9 @@ type transcript struct {
 	quiet      func() bool
 	uncapped   bool
 	watchWrote bool
+	// sessionFiles, when not nil, reads the session files of the launch's agents on
+	// each tick too. It is set before start.
+	sessionFiles *sessionFiles
 }
 
 // maxTranscriptLine is the longest line of a transcript the session sends, 8 MiB: the
@@ -397,6 +400,7 @@ func (t *transcript) run(stop <-chan struct{}, interval time.Duration) {
 			return
 		case <-tick.C:
 			t.poll(false)
+			t.sessionFiles.read()
 			if t.progress != nil {
 				t.watch()
 			}

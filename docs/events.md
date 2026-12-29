@@ -462,10 +462,17 @@ records come from outside. A **descriptor** maps those reports to events:
 
 Codex reports its prompts, tool calls and subagents through hooks, which the session adds
 only behind a wall; its start, its turns and its texts come from its output, with a wall or
-without one. Its hooks do not report a failure: a shell command that failed has a
-`tool_finished` like any other. These calls have a `tool_started` and no end: a refused
-call, a failed call of a tool other than the shell, a shell command that ran
-`apply_patch`, and a command that still ran when its turn ended.
+without one. Behind a wall, a failed shell command, a failed MCP call and a patch that
+could not be written have a `tool_failed`, which the session reads from Codex's session
+file. A command that ends with exit code 1 and prints nothing, as a search that finds
+nothing does, has a `tool_finished`. A call that a guard of Qory refuses has a
+`tool_denied` with the reason, before its `tool_started` or after it, and two when two
+guards refuse it. These calls have a `tool_started` and no end: a call that Codex refuses,
+or a hook that does not report it, a patch that does not fit its file, a missing image,
+and a command that still ran when its turn ended. A shell command that runs `apply_patch`
+has no end when the patch was written, and a `tool_failed` when it could not be written.
+Codex 0.180.0 reports the patch as a call beside the command: then the patch that was
+written has an end, and the one that could not be written has none.
 
 Forager ships descriptors for Claude Code and Codex. A runtime that nothing describes
 still runs: its run, its log and its egress are recorded, with no runtime events. See

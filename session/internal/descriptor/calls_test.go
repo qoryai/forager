@@ -194,7 +194,7 @@ func TestFromCallIsChecked(t *testing.T) {
 	}{
 		{"data: {session_id: session_id, tool_use_id: each.id}", "data: {session_id: session_id}", "add tool_use_id to data"},
 		{"from_call: [tool, agent_type, message]", "from_call: [tool, kind]", "add kind to the data of an entry of calls"},
-		{"data: {session_id: session_id, tool_use_id: each.id}", "data: {session_id: session_id, tool_use_id: each.id, tool: each.name}", "set the field tool in one of data, sum, set, from_started or from_call, not in data and from_call"},
+		{"data: {session_id: session_id, tool_use_id: each.id}", "data: {session_id: session_id, tool_use_id: each.id, tool: each.name}", "set the field tool in one of data, sum, text, set, from_started or from_call, not in data and from_call"},
 		{"from_call: [tool, agent_type, message]", "from_call: [tool_use_id]", "from_call"},
 		{"data: {message: each.content}", "data: {session: each.content}", "invalid propertyName 'session'"},
 		{"data: {message: each.content}", "data: {message.text: each.content}", "invalid propertyName 'message.text'"},

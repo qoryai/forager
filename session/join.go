@@ -1226,6 +1226,7 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 		}
 		if t := shared.Load(); t != nil {
 			t.record(rec)
+			t.sessionFiles.hook(rec)
 		}
 		mapper.Handle(rec)
 		return nil
@@ -1406,6 +1407,11 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 	if tr != nil && writesResult && results != nil {
 		tr.baseline(results)
 	}
+	if s, ok := rt.(runtimes.SessionFiles); ok && tr != nil {
+		if source, ok := s.SessionFile(); ok {
+			tr.sessionFiles = newSessionFiles(tr, source, mapper.Handle)
+		}
+	}
 	// The transcript's reads end before the join returns, on every path: the end of
 	// the runtime below, and a panic in between.
 	endTranscript := func() {}
@@ -1494,8 +1500,11 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 	closed := errors.Is(context.Cause(runCtx), errRunClosed)
 	cancelLimit()
 	closeSocket()
-	// The events the mapper still keeps back come before the session's exit, and so
-	// does the end of the runtime's transcript.
+	// The failures at the end of the session files, the events the mapper still keeps
+	// back and the end of the runtime's transcript come before the session's exit.
+	if tr != nil {
+		tr.sessionFiles.read()
+	}
 	mapper.Close()
 	endTranscript()
 	if tr != nil && !closed {

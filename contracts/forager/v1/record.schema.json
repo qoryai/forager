@@ -22,11 +22,12 @@
   ],
   "properties": {
     "source": {
-      "description": "output for a JSON line the runtime printed on its standard output, which the session reads from that output only: the local socket skips a record of this source; hooks for the JSON a hook command received on its standard input; setup for a report of a setup command, which the session writes as the command's setup step and no descriptor's rule maps; measure for the enclosure's peak memory and CPU time, which the helper's exec reads inside the enclosure once the runtime exits, and which the session puts on the session's dev.qory.session.exited and no descriptor's rule maps; after for a report of SessionSpec.After's command, which the helper's exec runs once the runtime exits and the session writes as the session's after step, or of the command of (*session.Run).RunAfter, which the run writes as an after step outside every session, and no descriptor's rule maps.",
+      "description": "output for a JSON line the runtime printed on its standard output, which the session reads from that output only: the local socket skips a record of this source; hooks for the JSON a hook command received on its standard input; session_file for a line of an agent's session file, which the session reads from that file only; setup for a report of a setup command, which the session writes as the command's setup step and no descriptor's rule maps; measure for the enclosure's peak memory and CPU time, which the helper's exec reads inside the enclosure once the runtime exits, and which the session puts on the session's dev.qory.session.exited and no descriptor's rule maps; after for a report of SessionSpec.After's command, which the helper's exec runs once the runtime exits and the session writes as the session's after step, or of the command of (*session.Run).RunAfter, which the run writes as an after step outside every session, and no descriptor's rule maps.",
       "type": "string",
       "enum": [
         "output",
         "hooks",
+        "session_file",
         "setup",
         "measure",
         "after"

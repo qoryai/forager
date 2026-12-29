@@ -356,16 +356,31 @@ type Summaries interface {
 	Summary(tool string, input map[string]any) (string, bool)
 }
 
-// The sources of a record. A runtime maps records of SourceOutput and SourceHooks;
-// the session reads the records of SourceSetup, a setup command's, and of
-// SourceMeasure, the helper's measure of the enclosure, and of SourceAfter,
+// SessionFile is a descriptor's sources.session_file: PathFrom, the member of a hook's
+// input that contains the path of the agent's session file, and the lines that end and
+// start a turn there.
+type SessionFile = descriptor.SessionFile
+
+// SessionFiles is implemented by a runtime whose session files report the calls that
+// failed. It is optional and checked by type assertion, so [Runtime] keeps its methods:
+// the session maps no session file of a runtime without it.
+type SessionFiles interface {
+	// SessionFile is the runtime's session file source and true; the zero SessionFile
+	// and false when it has none.
+	SessionFile() (SessionFile, bool)
+}
+
+// The sources of a record. A runtime maps records of SourceOutput, SourceHooks and
+// SourceSessionFile; the session reads the records of SourceSetup, a setup command's,
+// and of SourceMeasure, the helper's measure of the enclosure, and of SourceAfter,
 // SessionSpec.After's, and passes none of them to a runtime.
 const (
-	SourceOutput  = descriptor.SourceOutput
-	SourceHooks   = descriptor.SourceHooks
-	SourceSetup   = descriptor.SourceSetup
-	SourceMeasure = descriptor.SourceMeasure
-	SourceAfter   = descriptor.SourceAfter
+	SourceOutput      = descriptor.SourceOutput
+	SourceHooks       = descriptor.SourceHooks
+	SourceSessionFile = descriptor.SourceSessionFile
+	SourceSetup       = descriptor.SourceSetup
+	SourceMeasure     = descriptor.SourceMeasure
+	SourceAfter       = descriptor.SourceAfter
 )
 
 // Stop is how a program is asked to leave: Signal, one [CheckStopSignal] passes, and
@@ -614,6 +629,10 @@ func (r *described) Resume() (Resume, bool) {
 	out.Args = slices.Clone(out.Args)
 	return out, true
 }
+
+// SessionFile is the descriptor's session file source and true; the zero SessionFile and
+// false when it has none.
+func (r *described) SessionFile() (SessionFile, bool) { return r.d.SessionFile() }
 
 // Config is the descriptor's config, a copy, and true; the zero Config and false when
 // it has none.

@@ -1,0 +1,21 @@
+# No hook gives the path of the session file. Only the session's reader checks it.
+version: 1
+runtime: example
+sources:
+  output: {format: jsonl}
+  session_file:
+    format: jsonl
+    path_from: transcript_path
+    turn_ends: [{type: done}]
+    turn_starts: [{type: started}]
+resume:
+  home_var: EXAMPLE_HOME
+  args: [resume, "{session_id}"]
+  path: ${EXAMPLE_HOME}/sessions/*/{session_id}.jsonl
+  prefix: ${EXAMPLE_HOME}/sessions/
+  subagent_path: ${EXAMPLE_HOME}/sessions/*/*.jsonl
+rules:
+  - source: session_file
+    match: {type: failed}
+    type: dev.qory.runtime.tool_failed
+    data: {tool_use_id: id, error: message}
