@@ -82,8 +82,7 @@ type AfterSpec struct {
 // as the step's line. The end of ctx, [Run.Close] and the run's end at the gateway remove
 // the container as soon as the engine has made it: the step ends cancelled with -1, or as
 // the command ended if that came first. Close waits for RunAfter to return. When the
-// container cannot be removed, ContainerKept is true from then on, and no
-// session joins.
+// container cannot be removed, ContainerKept is true from then on, and no session joins.
 //
 // The run's masker replaces the run's secrets in the error, as in Open's.
 func (r *Run) RunAfter(ctx context.Context, spec AfterSpec) (res *AfterResult, err error) {

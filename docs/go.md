@@ -944,8 +944,8 @@ starts the relay again after a step or an app, so that the command gets the run'
 credentials, and removes the setup container. Open the proxies you need after it.
 
 The command can write the workspace, its `.git` too. Record the commit before `RunAfter`,
-and push that commit, not what `HEAD` or a branch names afterwards. Before you
-run git there on this machine, check `.git/config` again and turn hooks off with
+and push that commit, not what `HEAD` or a branch names afterwards. Before you run git
+there on this machine, check `.git/config` again and turn hooks off with
 `git -c core.hooksPath=/dev/null`, since the command can write `.git/hooks`. Do not commit
 what the command left.
 
@@ -953,10 +953,10 @@ An error means that no step was written and no container started, such as during
 step, while the app container, a further setup or an unprivileged setup container is up,
 or after the run's end. Every failure after the step's start is in the result, an
 `AfterResult`, with a nil error. The error is also nil when the container could not be
-removed: check that `ContainerKept()` is false before you push. The end of `ctx`, `Close` and the run's end at the
-gateway remove the container as soon as the engine has made it: the step ends `cancelled`
-with `-1`, or as the command ended if that came first. `Close` waits for `RunAfter` to
-return.
+removed: check that `ContainerKept()` is false before you push. The end of `ctx`, `Close`
+and the run's end at the gateway remove the container as soon as the engine has made it:
+the step ends `cancelled` with `-1`, or as the command ended if that came first. `Close`
+waits for `RunAfter` to return.
 
 ### The app container
 
