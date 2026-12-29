@@ -225,7 +225,6 @@ func (m *Mapper) Handle(rec descriptor.Record) {
 		if m.files && e.Type == toolDenied {
 			m.denied[id] = true
 			m.take(m.open, id)
-			m.take(m.early, id)
 		}
 		k := &kept{event: e}
 		switch e.Type {
@@ -278,7 +277,7 @@ func (m *Mapper) Handle(rec descriptor.Record) {
 // the first of a call that has not started yet.
 func (m *Mapper) fail(e descriptor.Event) {
 	id, _ := e.Data[fieldToolUseID].(string)
-	if _, ok := e.Data[fieldError].(string); !ok || id == "" || m.failed[id] || m.denied[id] {
+	if _, ok := e.Data[fieldError].(string); !ok || id == "" || m.failed[id] {
 		return
 	}
 	start, ok := m.take(m.open, id)
