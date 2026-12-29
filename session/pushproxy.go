@@ -19,9 +19,10 @@ import (
 // which the sessions, the setup step, After and [Run.HostProxy] go through, never sets
 // a push credential. Env and CABundle are as [Run.HostProxy] sets them.
 //
-// It ends at [HostProxy.Close], at the next [Run.Join], at [Run.Setup], before the setup
-// container starts, and at [Run.Close]; the gateway keeps the run's push proxy open until the run closes, so a
-// PushProxy after a session reaches it again. An error means no push proxy started:
+// It ends at [HostProxy.Close], at the next [Run.Join], at [Run.Setup], [Run.RunStep] and
+// [Run.RunAfter], before the container starts, and at [Run.Close]; the gateway keeps the
+// run's push proxy open until the run closes, so a PushProxy after a session reaches it
+// again. An error means no push proxy started:
 // the run has no push credential (on one machine, the run answer has no
 // push_proxy_secret; behind a separate gateway, the open's policy_applied lists no
 // credential with purpose push), a session of the run is running, the run is closed, a

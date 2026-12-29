@@ -288,7 +288,12 @@ func TestAfterRunsAfterACancelledContext(t *testing.T) {
 			if (c.state == event.StateSucceeded) != (err == nil) {
 				t.Errorf("after-ran: %v", err)
 			}
-			if got := w.calls(); !slices.Equal(got, []string{"unwrap", "wrap after", "unwrap after"}) && !(c.state != event.StateSucceeded && slices.Equal(got, []string{"unwrap", "wrap after", "unwrap after", "unwrap after"})) {
+			// A stop removes After's container until its command ended.
+			got := w.calls()
+			if c.state != event.StateSucceeded {
+				got = slices.Compact(got)
+			}
+			if !slices.Equal(got, []string{"unwrap", "wrap after", "unwrap after"}) {
 				t.Errorf("the wall's calls %q", got)
 			}
 		})

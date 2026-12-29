@@ -26,6 +26,10 @@ const afterKillWait = 5 * time.Second
 // past AfterTimeout, before it cuts the step off.
 const afterStartWait = time.Minute
 
+// afterRemovalPoll is how often the session removes the After container again, after a
+// stop, until the docker command ends.
+const afterRemovalPoll = 200 * time.Millisecond
+
 // afterOutputLimit is how many bytes of the docker command's output the session keeps,
 // to show when the container ends with no exit record.
 const afterOutputLimit = 4096
@@ -41,26 +45,34 @@ var afterWindow = func(timeout time.Duration) time.Duration {
 	return timeout + afterKillWait + afterStartWait + setupOutputGrace
 }
 
-// afterRun is what the session passes [Run.runAfter].
+// afterRun is what a session or [Run.RunAfter] passes [Run.runAfter].
 type afterRun struct {
 	ctx, runCtx context.Context
 	spec        runSpec
 	enclosure   wall.Enclosure
-	// unwrapAgent removes the agent's container of the session.
+	// unwrapAgent removes the agent's container of the session; nil for RunAfter, which
+	// runs outside every session.
 	unwrapAgent func(context.Context) error
-	steps       *setupSteps
+	// places checks and lists the places again, once the setup container is gone; nil
+	// for a session, whose wall step did it.
+	places func(context.Context) error
+	steps  *setupSteps
 	// dir and mounts are the launch's, as the enclosure shows them.
 	dir    string
 	mounts []wall.Mount
 	proxy  string
-	// words are SessionSpec.After as the enclosure has them.
+	// words are the command, SessionSpec.After or AfterSpec.Command, as the enclosure
+	// has them.
 	words []string
+	// again is what the caller runs again after a failure, in the failure's line.
+	again string
 	// grace is the stop grace, which bounds After after a stop from outside.
-	grace   time.Duration
+	grace time.Duration
+	// session is the session's number, 0 for RunAfter.
 	session int
 }
 
-// runAfter runs the session's After in a new container, once the runtime exited: it
+// runAfter runs After in a new container, once the runtime exited or for RunAfter: it
 // removes the setup container, when the run has one, and the agent's container, starts
 // the After container, reads the step's records and removes the container. Every failure
 // ends the after step failed, with a line. A failed removal of the setup container also
@@ -111,9 +123,17 @@ func (r *Run) runAfter(a afterRun) {
 		fail(fmt.Sprintf("Close the run to remove the setup container, which may still run.\nAfter did not run: the removal failed: %v.", errors.Unwrap(setupErr)))
 		return
 	}
-	if err := a.unwrapAgent(ctx); err != nil {
-		fail(fmt.Sprintf("Close the run to remove the agent's container, which may still run.\nAfter did not run: the removal failed: %v.", accesskey.ShownError(err)))
-		return
+	if a.unwrapAgent != nil {
+		if err := a.unwrapAgent(ctx); err != nil {
+			fail(fmt.Sprintf("Close the run to remove the agent's container, which may still run.\nAfter did not run: the removal failed: %v.", accesskey.ShownError(err)))
+			return
+		}
+	}
+	if a.places != nil {
+		if err := a.places(ctx); err != nil {
+			fail(fmt.Sprintf("%v\nAfter did not run: the second check of its places, right before its container, failed.", accesskey.ShownError(err)))
+			return
+		}
 	}
 	sock, err := socket.ListenAfter(a.spec.SocketGrace)
 	if err != nil {
@@ -142,7 +162,11 @@ func (r *Run) runAfter(a afterRun) {
 		if err := wrapper.UnwrapAfter(context.WithoutCancel(a.ctx)); err != nil {
 			r.open.Report("removing the wall: " + accesskey.ShownError(err).Error())
 			r.listed.keep()
-			r.keptBy = a.session
+			if a.session > 0 {
+				r.keptBy = a.session
+			} else {
+				r.stepKept = true
+			}
 			r.wallFailed.Store(true)
 		}
 	}()
@@ -150,7 +174,7 @@ func (r *Run) runAfter(a afterRun) {
 	cmd := exec.Command(launch.Command, launch.Args...)
 	cmd.Env, cmd.Dir, cmd.Stdout, cmd.Stderr = launch.Env, launch.Dir, out, out
 	if err := cmd.Start(); err != nil {
-		fail(fmt.Sprintf("Check that the docker command runs on this machine, then run the session again.\nAfter did not run: its container could not be started: %v.", accesskey.ShownError(err)))
+		fail(fmt.Sprintf("Check that the docker command runs on this machine, then run %s again.\nAfter did not run: its container could not be started: %v.", a.again, accesskey.ShownError(err)))
 		return
 	}
 	done := make(chan error, 1)
@@ -160,9 +184,16 @@ func (r *Run) runAfter(a afterRun) {
 	case waitErr = <-done:
 	case <-ctx.Done():
 		// The window ended, or the run was closed: removing the container ends the
-		// docker command.
-		wrapper.UnwrapAfter(context.WithoutCancel(a.ctx))
-		waitErr = <-done
+		// docker command. A removal before the engine made the container finds none and
+		// is no error, so it runs again until the command ends.
+		for running := true; running; {
+			wrapper.UnwrapAfter(context.WithoutCancel(a.ctx))
+			select {
+			case waitErr = <-done:
+				running = false
+			case <-time.After(afterRemovalPoll):
+			}
+		}
 	}
 	sock.Close()
 	cause := context.Cause(ctx)
@@ -173,7 +204,7 @@ func (r *Run) runAfter(a afterRun) {
 			if waitErr != nil {
 				text = fmt.Sprintf("%v: %s", waitErr, text)
 			}
-			fail(fmt.Sprintf("Read the container's output on the second line, then run the session again.\nAfter did not run to its end: the container ended with no exit status for After: %s.", accesskey.ShownValue(text, false)))
+			fail(fmt.Sprintf("Read the container's output on the second line, then run %s again.\nAfter did not run to its end: the container ended with no exit status for After: %s.", a.again, accesskey.ShownValue(text, false)))
 		}
 	case steps.running():
 		reason := ""

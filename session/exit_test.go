@@ -149,13 +149,14 @@ func TestAResendOfARunAReloadEndedSendsNothing(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			sp, g, _ := remoteSpec(t, 0)
-			sp.Args = []string{"-c", "sleep 30"}
+			sp.Args = []string{"-c", "echo working; exec sleep 30"}
 			sp.StopGrace = time.Second
 			g.SetInterval(1)
 			g.SetRunDigest("sha256=" + strings.Repeat("1", 64))
 			g.OnBatch(func(evs []map[string]any) linktest.Reply {
-				// Only a session that started can be ended by the reload.
-				if len(ofType(evs, "dev.qory.session.started")) > 0 {
+				// The runtime's output shows that it started. dev.qory.session.started comes
+				// before that, and a reload in between ends a session that never ran.
+				if hasLog(evs, "working") {
 					g.SetRunDigest("sha256=" + strings.Repeat("2", 64))
 				}
 				return linktest.Reply{Status: 200}

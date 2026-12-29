@@ -24,6 +24,9 @@ func Marking(r *Run) bool {
 	return f.marking
 }
 
+// Ended says whether the run ended at the gateway.
+func Ended(r *Run) bool { return r.closing.Err() != nil }
+
 // SetExecHooks sets what [Exec] calls just before it starts the program and once it
 // has reaped it; nil for nothing.
 func SetExecHooks(before, after func()) { beforeStart, afterWait = before, after }

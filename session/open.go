@@ -213,9 +213,10 @@ type Run struct {
 	// apart from those setups' folders.
 	further map[string]*furtherSetup
 	wrote   []bindSource
-	// stepping is the step that [Run.RunStep] runs, nil for none, which stepMu guards:
-	// Close reads it while RunStep holds the joining lock. stepKept is true once the
-	// removal of a step container failed: it may still run, and no session joins.
+	// stepping is the step that [Run.RunStep] or [Run.RunAfter] runs, nil for none, which
+	// stepMu guards: Close reads it while the call holds the joining lock. stepKept is
+	// true once the removal of a step container, or of RunAfter's, failed: it may still
+	// run, and no session joins.
 	stepMu   sync.Mutex
 	stepping *runningStep
 	stepKept bool
@@ -1088,8 +1089,8 @@ func (r *Run) setApplied(m map[string]any) {
 }
 
 // Close writes the run's dev.qory.run.exited with the caller's outcome, once, and
-// closes the run: a step of [Run.RunStep] that runs is stopped once the outcome is
-// checked, and Close waits for RunStep to return until ctx ends; a host step still open
+// closes the run: a step of [Run.RunStep] or [Run.RunAfter] that runs is stopped once the
+// outcome is checked, and Close waits for the call to return until ctx ends; a host step still open
 // ends cancelled with -1 first, then the run's wall is removed, the heartbeats and the
 // reloads stop, the sinks are flushed within 15 seconds, 180 behind a separate gateway,
 // which may be restarting, and the lock, the registry entry and the link are let go. A
@@ -1099,7 +1100,7 @@ func (r *Run) setApplied(m map[string]any) {
 // dev.qory.run.exited in the session's record alone, with the state and the reason of
 // the gateway's 410 and the last session's exit code. An error means the outcome is
 // refused, and nothing is written: the run stays open, and Close may be called again;
-// the run is closed already; or ctx ended while a step stopped, before RunStep
+// the run is closed already; or ctx ended while a step stopped, before its call
 // returned, and Close may be called again. The run's masker replaces the run's secrets
 // in the error's text.
 func (r *Run) Close(ctx context.Context, out Outcome) (*Closed, error) {

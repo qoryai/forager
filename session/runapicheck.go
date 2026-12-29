@@ -59,7 +59,7 @@ var ErrRunAPIHold = errors.New("hold the run API POST")
 // the wall sends, the agent's or a setup command's, before anything of it reaches the
 // gateway: a POST to run-api.qory.invalid under /v1/runs/<run id>/, such as a push of
 // artifacts. Call it after [Open], when the caller knows whether the run has checks, and
-// before [Run.Setup], the first step container ([Run.RunStep]) and the first numbered
+// before [Run.Setup], the first [Run.RunStep] or [Run.RunAfter] and the first numbered
 // [Run.Join]. In a run that builds its image it may also follow the build join
 // (SessionSpec.Build) and [Run.SwitchImage]: the build session's POSTs to the run API
 // get the forwarder's 403 run_api_no_session before any check, and the switch starts
@@ -105,7 +105,7 @@ var ErrRunAPIHold = errors.New("hold the run API POST")
 // call beside SwitchImage sets the check for the switched wall, and a Close waits for
 // a call that runs. It returns an error, and changes nothing, when check is nil; the run has no wall
 // or runs without Qory Apiary; the run is closed or closing; the check is set already;
-// [Run.Setup] passed its checks; a [Run.RunStep] passed its checks; a [Run.Join]
+// [Run.Setup] passed its checks; a [Run.RunStep] or [Run.RunAfter] passed its checks; a [Run.Join]
 // other than the build join passed its checks; or a connection reached the run's
 // forwarder with the relay's preamble, and so passed on unchecked. Between the build
 // join's 200 and the switch, no connection counts: the switch's forwarder is new. A
@@ -181,6 +181,7 @@ var (
 	errCheckAfterSetup = errors.New("Call SetRunAPICheck before Setup: the setup started.")
 	errCheckAfterJoin  = errors.New("Call SetRunAPICheck before the first numbered Join: a session joined the run.")
 	errCheckAfterStep  = errors.New("Call SetRunAPICheck before the first step: a step container ran.")
+	errCheckAfterAfter = errors.New("Call SetRunAPICheck before RunAfter: the after step ran.")
 	errCheckAfterApp   = errors.New("Call SetRunAPICheck before StartApp: the app container started.")
 	errCheckClosedRun  = errors.New("Open another run to check its run API: the run is closed.")
 )

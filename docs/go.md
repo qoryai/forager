@@ -287,7 +287,7 @@ res, err := run.Join(ctx, agentSpec)     // session 1, in the switched image
    A reference the gateway refuses is a `*session.Refusal` with its code:
    `image_not_pinned` for one not pinned by digest, `image_not_allowed` for one under
    none of the machine's allowed prefixes.
-3. **Before the switch.** In a run that had its build join, `Join`, `RunStep`, `Setup`
+3. **Before the switch.** In a run that had its build join, `Join`, `RunStep`, `RunAfter`, `Setup`
    and `FetchImage` return "Call SwitchImage before …" and write nothing, and so does a
    second build join ("Open a new run to build again"). `AgentEnv`, `SetupEnv` and `Inside` return
    the same errors as `Join` for their spec. `SwitchImage` refuses a run with no build
@@ -326,8 +326,8 @@ for every run, walled or not, and returns a `session.HostProxy`:
   Forager reads"; a run without a wall does not open.
 - `Close()` ends it: its port takes no connection, and every connection through it
   closes. `Join` closes every open host proxy before its join request, and `Close` does
-  too, so the password opens nothing while a session runs. `Setup` with `Unprivileged`
-  and `RunStep` close every open host proxy and stack proxy before the container starts,
+  too, so the password opens nothing while a session runs. `Setup` with `Unprivileged`,
+  `RunStep` and `RunAfter` close every open host proxy and stack proxy before the container starts,
   so no host work with the run's credentials runs while that container can write the
   run's binds. `HostProxy` returns an error
   while a `Join` runs, after `Close`, for a walled run with no bundle, and when the port
@@ -920,6 +920,44 @@ below to Forager's maintainers", with the stack, and the next batch is sent. Nei
 report nor any log contains the panic's value, which may contain a request's header or
 a credential.
 
+### The after step outside a session
+
+`(*session.Run).RunAfter(ctx, spec)` runs a command as `SessionSpec.After` does, but
+outside every session: before the first join, between joins or after the last one. Use it
+to run a test suite on the commit you made and merged after a session:
+
+```go
+res, err := run.RunAfter(ctx, session.AfterSpec{
+	Command: []string{"make", "test"}, Dir: dir, Timeout: 30 * time.Minute, ResultExit: 4,
+	Exec: []string{wall.HelperPath, "exec"},
+})
+```
+
+`Command`, `Timeout` and `ResultExit` are `After`, `AfterTimeout` and `AfterResultExit`.
+The other fields have the names and the meaning they have in `SessionSpec`. Of `Mounts`,
+the container binds only the one that holds `Dir`. `HarnessHome` is not bound: its text is
+masked in a run with `HarnessHidden`. `Stdout` and `Stderr` get the step's masked lines,
+and nil is this process's.
+
+Before the container starts, `RunAfter` closes the run's host, stack and push proxies,
+starts the relay again after a step or an app, so that the command gets the run's
+credentials, and removes the setup container. Open the proxies you need after it.
+
+The command can write the workspace, its `.git` too. Record the commit before `RunAfter`,
+and push that commit, not what `HEAD` or a branch names afterwards. Before you run git
+there on this machine, check `.git/config` again and turn hooks off with
+`git -c core.hooksPath=/dev/null`, since the command can write `.git/hooks`. Do not commit
+what the command left.
+
+An error means that no step was written and no container started, such as during a host
+step, while the app container, a further setup or an unprivileged setup container is up,
+or after the run's end. Every failure after the step's start is in the result, an
+`AfterResult`, with a nil error. The error is also nil when the container could not be
+removed: check that `ContainerKept()` is false before you push. The end of `ctx`, `Close`
+and the run's end at the gateway remove the container as soon as the engine has made it:
+the step ends `cancelled` with `-1`, or as the command ended if that came first. `Close`
+waits for `RunAfter` to return.
+
 ### The app container
 
 *Experimental.* `(*session.Run).StartApp(ctx, spec)` starts the app a pass checks in the
@@ -1029,8 +1067,9 @@ before the first one, with no container of the run that can write its binds runn
 - Behind a wall or a separate gateway the push proxy is guarded as the run's proxy is.
 - The gateway keeps the push proxy open from the run's open until its close, so qory
   can push after each session. The forwarder ends at `Close()`, at the next `Join`, at
-  `Setup` before the setup container starts, and at `Run.Close`; call `PushProxy` again
-  after that `Join` returns, or after `RemoveSetup` removed the setup container.
+  `Setup`, `RunStep` and `RunAfter` before the container starts, and at `Run.Close`; call
+  `PushProxy` again after that `Join`, `RunStep` or `RunAfter` returns, or after
+  `RemoveSetup` removed the setup container.
 - `PushProxy` returns "Add a push credential to the run configuration: this run has no
   push proxy." for a run with no push credential: on one machine, a run answer with no
   `push_proxy_secret`; behind a separate gateway, an open whose `policy_applied` lists
@@ -1218,9 +1257,9 @@ bodies, or the first 1 MiB of each body and answer. A file streams, so it takes 
 Call `Run.SetRunAPICheck` to check each POST that a program behind the wall sends to the
 run API, the agent's or a setup command's, before anything of it reaches the gateway.
 The program gets a refusal at once, and can correct its push. Call it after `Open`, once
-you know whether the run has checks, and before `Setup`, the first `RunStep` and the
-first numbered `Join`. In a run that builds its image you may call it after the build
-join and after `SwitchImage` too: the build session's POSTs get the forwarder's `403`
+you know whether the run has checks, and before `Setup`, the first `RunStep`, the first
+`RunAfter` and the first numbered `Join`. In a run that builds its image you may call it
+after the build join and after `SwitchImage` too: the build session's POSTs get the forwarder's `403`
 `run_api_no_session` before any check, and the switch starts the wall again with a new
 forwarder, which gets the check, also one set before the build join:
 
@@ -1247,7 +1286,7 @@ plain-HTTP keep-alive ends, and a head over the limits gets `431`. The call retu
 error, and changes nothing, when the check is nil; the run has no wall or runs without Qory
 Apiary; the run is closed or closing; the check is set already; `Setup` passed its
 checks, "Call SetRunAPICheck before Setup", also when `RemoveSetup` followed; a
-`RunStep` passed its checks; a `Join` other than the build join passed its checks,
+`RunStep` or a `RunAfter` passed its checks; a `Join` other than the build join passed its checks,
 "Call SetRunAPICheck before the first numbered Join"; or a connection with the relay's
 preamble reached the forwarder before the call, since the forwarder passed that
 connection's requests on unchecked. Between the build join and the switch no such
@@ -2346,7 +2385,9 @@ the credential the join request asks the gateway for, for this session.
   and a later join finds no setup container. A removal that fails sets `ContainerKept()`,
   ends the wall step `failed`, and After does not run: its step ends `failed` with `-1`
   and a line. `RemoveSetup` then tries the removal again.
-  After needs a `Wall` and `Exec`. See
+  After needs a `Wall` and `Exec`. To run the command outside a session, such as after a
+  commit and a merge on this machine, call
+  [`RunAfter`](#the-after-step-outside-a-session). See
   [the contract](../contracts/forager/v1/README.md#the-wall).
 - `Gateway` is the gateway the run speaks to, `session.LocalGateway(l)` with the local
   link the gateway hands out, `(*gateway.Gateway).LocalLink()`, or a

@@ -23,26 +23,35 @@ import (
 // afterName is the name of a session's after step.
 const afterName = "after"
 
-// checkAfter returns an error for an After a session cannot have: one without a wall, with no
-// AfterTimeout above zero, with an empty program, or with a NUL in a word, and for an
-// AfterResultExit without After or outside 1 to 255, or 125, 126 or 127. A wall needs
-// Exec, which [checkExec] checks first.
-func checkAfter(spec runSpec) error {
+// afterFields are the names of the fields that hold After, AfterTimeout and
+// AfterResultExit, for the errors of [checkAfter].
+type afterFields struct{ command, timeout, resultExit string }
+
+var (
+	sessionAfterFields = afterFields{"SessionSpec.After", "SessionSpec.AfterTimeout", "SessionSpec.AfterResultExit"}
+	runAfterFields     = afterFields{"AfterSpec.Command", "AfterSpec.Timeout", "AfterSpec.ResultExit"}
+)
+
+// checkAfter returns an error for an After a session or [Run.RunAfter] cannot have: one
+// without a wall, with no AfterTimeout above zero, with an empty program, or with a NUL
+// in a word, and for an AfterResultExit without After or outside 1 to 255, or 125, 126 or
+// 127. A wall needs Exec, which [checkExec] checks first. f are the caller's fields.
+func checkAfter(spec runSpec, f afterFields) error {
 	switch {
 	case spec.AfterResultExit != 0 && len(spec.After) == 0:
-		return errors.New("Set SessionSpec.AfterResultExit only with SessionSpec.After: it is an exit status of After.")
+		return fmt.Errorf("Set %s only with %s: it is an exit status of After.", f.resultExit, f.command)
 	case spec.AfterResultExit < 0 || spec.AfterResultExit > 255 || (spec.AfterResultExit >= 125 && spec.AfterResultExit <= 127):
-		return fmt.Errorf("Set SessionSpec.AfterResultExit from 1 to 255, but not 125, 126 or 127: %d is not one.\nExec exits with 125, 126 and 127 when After cannot run.", spec.AfterResultExit)
+		return fmt.Errorf("Set %s from 1 to 255, but not 125, 126 or 127: %d is not one.\nExec exits with 125, 126 and 127 when After cannot run.", f.resultExit, spec.AfterResultExit)
 	case len(spec.After) == 0:
 		return nil
 	case spec.Wall == nil:
-		return errors.New("Open the run with a wall to run SessionSpec.After.\nAfter runs in a new container of the wall, once the agent's container is removed.")
+		return fmt.Errorf("Open the run with a wall to run %s.\nAfter runs in a new container of the wall, once the agent's container is removed.", f.command)
 	case spec.AfterTimeout <= 0:
-		return errors.New("Set SessionSpec.AfterTimeout above zero: it is how long SessionSpec.After may run.")
+		return fmt.Errorf("Set %s above zero: it is how long %s may run.", f.timeout, f.command)
 	case spec.After[0] == "":
-		return errors.New("Give SessionSpec.After a program: its first word is empty.")
+		return fmt.Errorf("Give %s a program: its first word is empty.", f.command)
 	case slices.ContainsFunc(spec.After, func(w string) bool { return strings.ContainsRune(w, 0) }):
-		return errors.New("Remove the NUL from SessionSpec.After: no argument contains one.")
+		return fmt.Errorf("Remove the NUL from %s: no argument contains one.", f.command)
 	}
 	return nil
 }

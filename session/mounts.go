@@ -515,6 +515,16 @@ type mountPlan struct {
 	stepBinds bool
 }
 
+// rootAlone is the plan with the bind that holds the workspace alone, the one After's
+// container binds, and the run directory's source.
+func (p mountPlan) rootAlone() mountPlan {
+	p.Mounts = slices.DeleteFunc(slices.Clone(p.Mounts), func(m wall.Mount) bool { return m.Path != p.root })
+	p.sources = slices.DeleteFunc(slices.Clone(p.sources), func(s bindSource) bool {
+		return s.Kind == "" && filepath.Clean(s.Path) != p.root
+	})
+	return p
+}
+
 // workspaceInside is where a run whose policy names its image by its reference sees the
 // bind that holds its workspace: the working directory is workspaceInside, or a
 // directory under it, whatever its path on this machine.

@@ -920,13 +920,13 @@ type Result struct {
 	After *AfterResult
 }
 
-// AfterResult is the outcome of a session's after step.
+// AfterResult is the outcome of an after step: a session's or [Run.RunAfter]'s.
 type AfterResult struct {
 	// Step is the step's number in the run.
 	Step int
 	// State is the state of the step's dev.qory.run.step_exited: succeeded when the
-	// command exited 0 or SessionSpec.AfterResultExit, cancelled at AfterTimeout or at a
-	// stop from outside, and failed otherwise.
+	// command exited 0 or SessionSpec.AfterResultExit, or AfterSpec.ResultExit, cancelled
+	// at AfterTimeout, or AfterSpec.Timeout, or at a stop from outside, and failed otherwise.
 	State string
 	// ExitCode is the command's exit status, 128 and the signal's number for a command a
 	// signal ended, 127 for a program Exec did not find, 126 for one it could not start

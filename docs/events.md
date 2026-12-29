@@ -335,7 +335,11 @@ a time, apart from a join during a `copy` step:
   step after the `wall` step, with the command's name, such as `install`, its output as
   the step's lines and its exit status. The runtime runs in no step. The command of
   a session with no runtime that joins during a `copy` step runs while that step is
-  open. A session's lines have `step` only in its `image`, `wall` and `setup` steps.
+  open. A session's lines have `step` only in its `image`, `wall`, `setup` and `after`
+  steps.
+- `SessionSpec.After` is an `after` step inside its session, before
+  `dev.qory.session.exited`. `(*session.Run).RunAfter` writes an `after` step outside
+  every session, whose lines have `step` and no `session`.
 - A session with no runtime, `bare: true` in its `dev.qory.session.started`, may join
   during a `copy` step. The record then contains the `copy` step and, inside it, the
   join's steps as separate numbered steps: `join`, and behind a wall `image` when no

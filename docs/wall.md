@@ -85,7 +85,8 @@ names is denied: see the contract's
   network, run as the same user with the same hardening and no health check, that
   binds the mount that holds the workspace and a new socket directory, and has a proxy
   URL with no password. It has no route to the caller. The session removes it when
-  After ends, and `Close` and `Reap` find it by the run's label.
+  After ends, and `Close` and `Reap` find it by the run's label. `(*session.Run).RunAfter`
+  starts the same container outside every session.
 - The relay listens on the wall's inside network alone, on its one address in each of
   its subnets, and takes a connection only from an address in those subnets.
 - So every connection is the proxy's to decide and record.
@@ -444,7 +445,7 @@ missing here: `StepDataDir` returns `""` and that disk has no floor.
 
 A step container of `(*session.Run).RunStep`, and a setup container started with
 `SetupSpec.Unprivileged`, reach the gateway through the same relay. From before such a
-container starts until the next join or setup without `Unprivileged`, the run's
+container starts until the next join, `RunAfter` or setup without `Unprivileged`, the run's
 forwarder marks every connection of the relay: on one machine it opens the gateway's
 proxy with `QORY-UNPRIVILEGED` and the proxy secret, and behind a separate gateway it
 sends `QORY-UNPRIVILEGED` and the run key inside TLS. The proxy applies the run's allow

@@ -271,7 +271,7 @@ func (r *Run) checkSession(spec SessionSpec) (runSpec, runtimes.Runtime, error) 
 	if err := checkExec(s); err != nil {
 		return runSpec{}, nil, err
 	}
-	if err := checkAfter(s); err != nil {
+	if err := checkAfter(s, sessionAfterFields); err != nil {
 		return runSpec{}, nil, err
 	}
 	rt := spec.Runtime
@@ -1557,7 +1557,7 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 	if len(spec.After) > 0 && !closed {
 		r.runAfter(afterRun{
 			ctx: ctx, runCtx: runCtx, spec: spec, enclosure: enclosure, unwrapAgent: unwrapAgent,
-			steps: afterSteps, dir: shown.Dir, mounts: shown.Mounts, proxy: fwd.Addr(),
+			steps: afterSteps, dir: shown.Dir, mounts: shown.Mounts, proxy: fwd.Addr(), again: "the session",
 			words: insideAll(spec.After, insideAfter), grace: proc.grace, session: n,
 		})
 		closed = errors.Is(context.Cause(runCtx), errRunClosed)
