@@ -708,8 +708,8 @@ func TestDockerCodexThroughTheWall(t *testing.T) {
 // on which the stub returns a usage limit: a 429 with the x-codex-* headers. The
 // gateway cools the key and passes the 429 on, Codex ends its turn, and the gateway's
 // answer to the session's batch stops the session: dev.qory.session.exited and the
-// run's dev.qory.run.exited are paused with model_key_limit. Codex's turn.failed is a
-// dev.qory.runtime.turn_failed with the start's session id.
+// run's dev.qory.run.exited are paused with model_key_limit. Codex's turn.failed may come
+// after the stop ([codexTurnFailedOnce]).
 func TestDockerCodexPausesOnAUsageLimit(t *testing.T) {
 	k := newCodexWall(t)
 	o, log, s := k.run(t, true, [2]string{"model", codexToken(codexLimit)})
@@ -718,7 +718,7 @@ func TestDockerCodexPausesOnAUsageLimit(t *testing.T) {
 			o.res.State, o.res.Reason, o.res.ExitCode, tail(o.errs, 4000), tail(o.out, 4000))
 	}
 	codexExited(t, o, event.StatePaused, event.ReasonModelKeyLimit)
-	codexTurnFailed(t, o)
+	codexTurnFailedOnce(t, o)
 	// No response completed, so the rollout has no total.
 	codexResult(t, o, "error_during_execution", false, nil)
 	if len(log) == 0 || log[0].Key != codexLimit || log[0].Status != http.StatusTooManyRequests {
@@ -776,26 +776,17 @@ func TestDockerCodexEndsOrSwitchesOnARejectedKey(t *testing.T) {
 
 // codexTurnFailedOnce checks that the run's events contain at most one
 // dev.qory.runtime.turn_failed, with error unknown and the session id of the one
-// dev.qory.runtime.started. After a 401, Codex 0.167.2 retries the request, and the
-// proxy's local 429s end the retries with turn.failed; the gateway's stop, in the answer
-// to the session's next batch, may stop Codex first. The chunks of Codex's transcript
-// add events to the session's batches; on 2026-11-13 the stop came before turn.failed
-// in each run of this test.
+// dev.qory.runtime.started. Codex 0.167.2 ends its turn with turn.failed on a 429 of a
+// usage limit, and after a 401 once the proxy's local 429s end its retries; the gateway's
+// stop, in the answer to the session's next batch, may stop Codex first in both cases.
+// The chunks of Codex's transcript and the events of its hooks add to the session's
+// batches, so the stop comes early. The fixture turn-failed of Codex's descriptor pins
+// the event of a turn.failed line.
 func codexTurnFailedOnce(t *testing.T, o keysOutcome) {
 	t.Helper()
 	started, failed := o.of("dev.qory.runtime.started"), o.of("dev.qory.runtime.turn_failed")
 	if len(started) != 1 || len(failed) > 1 || len(failed) == 1 && (failed[0]["error"] != "unknown" || failed[0]["session_id"] != started[0]["session_id"]) {
 		t.Errorf("dev.qory.runtime.turn_failed is %v after the start %v; want at most one, error unknown, with the start's session_id", failed, started)
-	}
-}
-
-// codexTurnFailed checks that the run's events contain one dev.qory.runtime.turn_failed,
-// with error unknown and the session id of the one dev.qory.runtime.started.
-func codexTurnFailed(t *testing.T, o keysOutcome) {
-	t.Helper()
-	started, failed := o.of("dev.qory.runtime.started"), o.of("dev.qory.runtime.turn_failed")
-	if len(started) != 1 || len(failed) != 1 || failed[0]["error"] != "unknown" || failed[0]["session_id"] != started[0]["session_id"] {
-		t.Errorf("dev.qory.runtime.turn_failed is %v after the start %v; want one, error unknown, with the start's session_id", failed, started)
 	}
 }
 
