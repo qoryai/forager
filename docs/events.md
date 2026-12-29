@@ -460,6 +460,12 @@ records come from outside. A **descriptor** maps those reports to events:
 | `dev.qory.runtime.ended`             | The runtime closed its session        |
 | `dev.qory.runtime.result`            | A headless session printed its result, or a launch of a runtime with `result: exit` ended |
 
+Codex reports its prompts, tool calls and subagents through hooks, which the session adds
+only behind a wall; its start, its turns and its texts come from its output, with a wall or
+without one. Its hooks do not report a failure: a shell command that failed has a
+`tool_finished` like any other, and a call that was refused, or that failed in another
+tool, has a `tool_started` and no end.
+
 Forager ships descriptors for Claude Code and Codex. A runtime that nothing describes
 still runs: its run, its log and its egress are recorded, with no runtime events. See
 [the runtime](go.md#the-runtime).
