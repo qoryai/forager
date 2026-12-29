@@ -67,9 +67,6 @@ type Launch struct {
 	// the session has each written from that file and bound read-only inside. Empty
 	// without a wall.
 	HomeFiles []HomeFile
-	// Lines are for the person who runs the session: the session writes each on the
-	// session's standard error once it starts.
-	Lines []string
 }
 
 // Attach is what Prepare is given.
@@ -448,7 +445,7 @@ func DescribedWith(name string, document []byte, m Module) (Runtime, error) {
 			if d.Resume != nil {
 				homeVar = d.Resume.HomeVar
 			}
-			r.install = settingsFile(d.Runtime, h, homeVar)
+			r.install = settingsFile(h, homeVar)
 		}
 		if r.install == nil {
 			return nil, fmt.Errorf("%s: hook installer %q is not one Forager implements", accesskey.ShownValue(name, false), h.Install)

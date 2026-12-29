@@ -70,8 +70,8 @@ func TestADescribedRuntimesHookFileIsMergedWithTheImages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if launch.Command != "agent" || !reflect.DeepEqual(launch.Args, []string{"-p", "hi"}) || len(launch.Lines) != 0 {
-		t.Errorf("the launch is %+v; want the one given, with no line", launch)
+	if launch.Command != "agent" || !reflect.DeepEqual(launch.Args, []string{"-p", "hi"}) {
+		t.Errorf("the launch is %+v; want the command and arguments given", launch)
 	}
 	image := `{"theme": "dark", "hooks": {"Stop": [{"type": "command", "command": "own"}], "Other": [{"command": "x"}]}}`
 	enc := &homeReader{base: []byte(image)}
@@ -123,17 +123,16 @@ func TestADescribedRuntimesHookFileIsMergedWithTheImages(t *testing.T) {
 }
 
 // TestADescribedRuntimesHookFileIsLeftAloneWithoutAWall pins settings-file without a
-// wall: no file is written and no file is bound, and the launch has one line for the
-// person, since the home is theirs.
+// wall: no file is written, no file is bound, and the launch is the one given.
 func TestADescribedRuntimesHookFileIsLeftAloneWithoutAWall(t *testing.T) {
 	dir := t.TempDir()
-	launch, err := agentRuntime(t).Prepare(runtimes.Attach{Launch: runtimes.Launch{Command: "agent"}, SessionDir: dir, Forwarder: []string{"/qory/forward"}})
+	want := runtimes.Launch{Command: "agent", Args: []string{"-p", "hi"}}
+	launch, err := agentRuntime(t).Prepare(runtimes.Attach{Launch: want, SessionDir: dir, Forwarder: []string{"/qory/forward"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"Run agent behind a wall to record its hook events."}
-	if !reflect.DeepEqual(launch.Lines, want) || len(launch.HomeFiles) != 0 {
-		t.Errorf("lines %q, home files %+v; want %q and none", launch.Lines, launch.HomeFiles, want)
+	if !reflect.DeepEqual(launch, want) {
+		t.Errorf("the launch is %+v; want %+v", launch, want)
 	}
 	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
 		t.Errorf("the session's directory has %d files; want none", len(entries))
@@ -267,7 +266,7 @@ func content(s string) func(string) error {
 
 // TestCodexGetsItsHookFileBehindAWall pins the launch of Codex: with a wall, the one
 // given with its system hook file, which has a group with the forwarder per event;
-// without a wall, the one given with a line for the person.
+// without a wall, the one given.
 func TestCodexGetsItsHookFileBehindAWall(t *testing.T) {
 	rt, err := catalog.Lookup("codex", "")
 	if err != nil {
@@ -289,8 +288,8 @@ func TestCodexGetsItsHookFileBehindAWall(t *testing.T) {
 	dir := t.TempDir()
 	launch := prepare(dir, true)
 	bound, err := writeHomeFiles(context.Background(), &homeReader{}, nil, false, nil, launch.HomeFiles)
-	if err != nil || len(bound) != 1 || bound[0].Under != "/etc/codex/hooks.json" || len(launch.Lines) != 0 {
-		t.Fatalf("bound %+v, %v, lines %q; want /etc/codex/hooks.json and no line", bound, err, launch.Lines)
+	if err != nil || len(bound) != 1 || bound[0].Under != "/etc/codex/hooks.json" {
+		t.Fatalf("bound %+v, %v; want /etc/codex/hooks.json", bound, err)
 	}
 	b, err := os.ReadFile(bound[0].Path)
 	if err != nil {
@@ -310,8 +309,8 @@ func TestCodexGetsItsHookFileBehindAWall(t *testing.T) {
 
 	dir = t.TempDir()
 	launch = prepare(dir, false)
-	if want := []string{"Run codex behind a wall to record its hook events."}; len(launch.HomeFiles) != 0 || !reflect.DeepEqual(launch.Lines, want) {
-		t.Errorf("without a wall: home files %+v, lines %q; want none and %q", launch.HomeFiles, launch.Lines, want)
+	if len(launch.HomeFiles) != 0 {
+		t.Errorf("without a wall: home files %+v; want none", launch.HomeFiles)
 	}
 	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
 		t.Errorf("the session's directory has %d files; want none", len(entries))
