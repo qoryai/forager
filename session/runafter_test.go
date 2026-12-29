@@ -31,6 +31,9 @@ type runAfterWall struct {
 	failUnwrapAfter error
 	// onRemoveSetup, when set, runs as the setup container is removed.
 	onRemoveSetup func()
+	// late, when set, runs as WrapAfter returns, and After's container appears half a
+	// second after its launch started.
+	late func()
 }
 
 func newRunAfterWall(t *testing.T) *runAfterWall {
@@ -53,7 +56,12 @@ func (w *runAfterWall) RemoveSetup(ctx context.Context, name string) error {
 }
 
 func (w *runAfterWall) WrapAfter(ctx context.Context, l wall.Launch) (wall.Launch, error) {
-	return w.aw.WrapAfter(ctx, l)
+	out, err := w.aw.WrapAfter(ctx, l)
+	if w.late != nil && err == nil {
+		out.Args[1] = "sleep 0.5; " + out.Args[1]
+		w.late()
+	}
+	return out, err
 }
 
 func (w *runAfterWall) UnwrapAfter(ctx context.Context) error {
@@ -489,6 +497,26 @@ func TestRunAfterIsStopped(t *testing.T) {
 			t.Errorf("RunAfter after the run's end: %+v, %v; want the refusal stopped", res, err)
 		}
 	})
+}
+
+// TestRunAfterRemovesAContainerThatAppearsAfterTheStop pins a stop that comes after the
+// launch started and before its container exists: the first removal finds no container,
+// a later one ends the command, and the step ends cancelled with -1.
+func TestRunAfterRemovesAContainerThatAppearsAfterTheStop(t *testing.T) {
+	w := newRunAfterWall(t)
+	sp, r := openStepRun(t, w)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	w.late = cancel
+	spec := afterOf(sp, "sleep 30; touch after-ended")
+	spec.Timeout = time.Minute
+	res, err := r.RunAfter(ctx, spec)
+	if want := (session.AfterResult{Step: 1, State: event.StateCancelled, ExitCode: -1}); err != nil || *res != want {
+		t.Errorf("RunAfter: %+v, %v; want %+v", res, err, want)
+	}
+	if _, err := os.Stat(filepath.Join(sp.Dir, "after-ended")); err == nil {
+		t.Error("the command ran to its end")
+	}
 }
 
 // TestRunAfterOfAnEndedRunIsItsRefusal pins a run that the gateway ended after a step

@@ -8629,8 +8629,9 @@ unprivileged mark (§The gateway's link, The unprivileged mark) and removes the 
 container. It returns an error, and writes no step, during a host step, while an
 unprivileged setup container, a further setup or the app container is up, and for a run
 that is closed or that the gateway ended. The end of the caller's context, the close and
-the run's end at the gateway remove the container at once, with no stop grace: the step
-ends `cancelled` with `-1`.
+the run's end at the gateway remove the container as soon as the engine has made it, with
+no stop grace: the step ends `cancelled` with `-1`, or as the command ended if that came
+first.
 
 **Nested Docker.** *Experimental.* Under the nested runtime the enclosure has a root,
 and whether that root reaches the mounts the run lists as the machine's root is

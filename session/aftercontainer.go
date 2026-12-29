@@ -26,6 +26,10 @@ const afterKillWait = 5 * time.Second
 // past AfterTimeout, before it cuts the step off.
 const afterStartWait = time.Minute
 
+// afterRemovalPoll is how often the session removes the After container again, after a
+// stop, until the docker command ends.
+const afterRemovalPoll = 200 * time.Millisecond
+
 // afterOutputLimit is how many bytes of the docker command's output the session keeps,
 // to show when the container ends with no exit record.
 const afterOutputLimit = 4096
@@ -180,9 +184,16 @@ func (r *Run) runAfter(a afterRun) {
 	case waitErr = <-done:
 	case <-ctx.Done():
 		// The window ended, or the run was closed: removing the container ends the
-		// docker command.
-		wrapper.UnwrapAfter(context.WithoutCancel(a.ctx))
-		waitErr = <-done
+		// docker command. A removal before the engine made the container finds none and
+		// is no error, so it runs again until the command ends.
+		for running := true; running; {
+			wrapper.UnwrapAfter(context.WithoutCancel(a.ctx))
+			select {
+			case waitErr = <-done:
+				running = false
+			case <-time.After(afterRemovalPoll):
+			}
+		}
 	}
 	sock.Close()
 	cause := context.Cause(ctx)

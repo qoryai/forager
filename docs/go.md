@@ -951,8 +951,9 @@ An error means that no step was written and no container started, such as during
 step, while the app container, a further setup or an unprivileged setup container is up,
 or after the run's end. Every failure after the step's start is in the result, an
 `AfterResult`, with a nil error. The end of `ctx`, `Close` and the run's end at the
-gateway remove the container at once, and the step ends `cancelled` with `-1`. `Close`
-waits for `RunAfter` to return.
+gateway remove the container as soon as the engine has made it: the step ends `cancelled`
+with `-1`, or as the command ended if that came first. `Close` waits for `RunAfter` to
+return.
 
 ### The app container
 

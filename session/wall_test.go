@@ -148,10 +148,13 @@ func (w *afterWall) UnwrapAfter(context.Context) error {
 	pid := w.pid
 	w.mu.Unlock()
 	if b, err := os.ReadFile(pid); err == nil {
-		if n, err := strconv.Atoi(strings.TrimSpace(string(b))); err == nil && syscall.Kill(n, 0) == nil {
-			syscall.Kill(n, syscall.SIGKILL)
+		// A file the shell has not written yet stays for the next call.
+		if n, err := strconv.Atoi(strings.TrimSpace(string(b))); err == nil {
+			if syscall.Kill(n, 0) == nil {
+				syscall.Kill(n, syscall.SIGKILL)
+			}
+			os.Remove(pid)
 		}
-		os.Remove(pid)
 	}
 	return nil
 }

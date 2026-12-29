@@ -3983,6 +3983,9 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Fixed
 
+- A stop of an after step that comes before the engine made its container ends the step.
+  The session removes the container again every 200 ms until the command ends. Before,
+  the one removal found no container, and the command ran to its end or its time limit.
 - A request of `Run.RunAPI`'s client waits for up to 120 seconds while a separate gateway
   cannot be reached, with nothing sent before the connection opens. The end of the
   request's context, or of the run, ends the wait. Before, the client dialled once, for up

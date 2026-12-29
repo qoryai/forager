@@ -79,8 +79,9 @@ type AfterSpec struct {
 // is nil: the command's exit, the time limit, a setup container that could not be removed,
 // a place that changed since its check, and a container that did not start, with its cause
 // as the step's line. The end of ctx, [Run.Close] and the run's end at the gateway remove
-// the container at once: the step ends cancelled with -1. Close waits for RunAfter to
-// return. When the container cannot be removed, ContainerKept is true from then on, and no
+// the container as soon as the engine has made it: the step ends cancelled with -1, or as
+// the command ended if that came first. Close waits for RunAfter to return. When the
+// container cannot be removed, ContainerKept is true from then on, and no
 // session joins.
 //
 // The run's masker replaces the run's secrets in the error, as in Open's.
