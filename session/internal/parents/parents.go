@@ -59,9 +59,15 @@ const (
 	fieldError      = "error"
 )
 
-// maxEarly is the most failures the mapper keeps that it read before the start of their
-// call: the hook of a call reaches the session beside the session file.
-const maxEarly = 256
+// maxHeld is the most calls without an end whose tool_started the mapper keeps for a
+// failure, and the most failures it keeps until the tool_started of their call: the hook
+// of a call reaches the session beside the session file. maxHeldSize is the most bytes
+// of both together, by [size]. Past a limit it keeps no more: the call then has the end
+// that its hooks give, and its failure gives none.
+const (
+	maxHeld     = 1024
+	maxHeldSize = 16 << 20
+)
 
 // Runtime is what the mapper maps a record with.
 type Runtime interface {
@@ -125,10 +131,12 @@ type Mapper struct {
 	// files is true for a runtime with session files. For one without, the three maps
 	// below stay empty.
 	files bool
-	// open is the data of the tool_started of each call without an end, by the call's id.
-	open map[string]map[string]any
-	// early is each failure read before its call's tool_started, at most [maxEarly].
-	early map[string]descriptor.Event
+	// open is the tool_started of each call without an end, by the call's id.
+	open map[string]held
+	// early is the first failure of each call read before its tool_started.
+	early map[string]held
+	// heldSize is the bytes of open and early.
+	heldSize int
 	// failed is the calls whose end is a failure from a session file.
 	failed map[string]bool
 }
@@ -141,6 +149,12 @@ type call struct {
 	agent string
 	// fields is the call's fields while it is open; nil when it is not.
 	fields map[string]any
+}
+
+// held is an event that open or early keeps, and its [size].
+type held struct {
+	event descriptor.Event
+	size  int
 }
 
 // kept is one event the mapper keeps back. held is true for a subagent's start whose
@@ -156,7 +170,7 @@ type kept struct {
 // is no [Linker], the mapper writes each event as it maps it and sets no parent.
 func New(rt Runtime, write func(descriptor.Event), clock Clock) *Mapper {
 	m := &Mapper{rt: rt, write: write, clock: clock, calls: map[string]*call{}, links: map[string]string{},
-		open: map[string]map[string]any{}, early: map[string]descriptor.Event{}, failed: map[string]bool{}}
+		open: map[string]held{}, early: map[string]held{}, failed: map[string]bool{}}
 	if f, ok := rt.(Filer); ok {
 		_, m.files = f.SessionFile()
 	}
@@ -202,7 +216,7 @@ func (m *Mapper) Handle(rec descriptor.Record) {
 			if m.failed[id] {
 				continue
 			}
-			delete(m.open, id)
+			m.take(m.open, id)
 		}
 		k := &kept{event: e}
 		switch e.Type {
@@ -237,9 +251,9 @@ func (m *Mapper) Handle(rec descriptor.Record) {
 			m.write(k.event)
 		}
 		if m.files && e.Type == toolStarted && id != "" {
-			m.open[id] = maps.Clone(e.Data)
-			if early, ok := m.early[id]; ok {
-				delete(m.early, id)
+			early, failed := m.take(m.early, id)
+			m.hold(m.open, id, descriptor.Event{Type: e.Type, Data: maps.Clone(e.Data)})
+			if failed {
 				m.fail(early)
 			}
 		}
@@ -250,25 +264,64 @@ func (m *Mapper) Handle(rec descriptor.Record) {
 }
 
 // fail writes e, a failure from a session file, as the end of its call, with the data of
-// the call's tool_started. It writes nothing for a call that has an end, and for a
-// failure with no id or no text, and keeps one whose call has not started yet.
+// the call's tool_started. It writes nothing for a call that has an end or whose
+// tool_started it does not keep, and for a failure with no id or no text, and keeps the
+// first of a call that has not started yet.
 func (m *Mapper) fail(e descriptor.Event) {
 	id, _ := e.Data[fieldToolUseID].(string)
 	if _, ok := e.Data[fieldError].(string); !ok || id == "" || m.failed[id] {
 		return
 	}
-	data, ok := m.open[id]
+	start, ok := m.take(m.open, id)
 	if !ok {
-		if len(m.early) < maxEarly {
-			m.early[id] = e
+		if m.calls[id] == nil {
+			m.hold(m.early, id, e)
 		}
 		return
 	}
-	delete(m.open, id)
 	m.failed[id] = true
-	maps.Copy(data, e.Data)
-	m.queue = append(m.queue, &kept{event: descriptor.Event{Type: e.Type, Data: data}})
+	maps.Copy(start.Data, e.Data)
+	m.queue = append(m.queue, &kept{event: descriptor.Event{Type: e.Type, Data: start.Data}})
 	m.flush()
+}
+
+// hold keeps e in, m.open or m.early, for the call id, unless it has an event of that
+// call or a limit is reached.
+func (m *Mapper) hold(in map[string]held, id string, e descriptor.Event) {
+	n := size(e.Data)
+	if _, ok := in[id]; ok || len(in) == maxHeld || m.heldSize+n > maxHeldSize {
+		return
+	}
+	in[id] = held{e, n}
+	m.heldSize += n
+}
+
+// take removes the event that from, m.open or m.early, has for the call id, and returns
+// it and true, or false for none.
+func (m *Mapper) take(from map[string]held, id string) (descriptor.Event, bool) {
+	h, ok := from[id]
+	delete(from, id)
+	m.heldSize -= h.size
+	return h.event, ok
+}
+
+// size is about the memory that v, a value of a JSON record, takes: the bytes of its
+// strings, and 64 for each value.
+func size(v any) int {
+	n := 64
+	switch v := v.(type) {
+	case string:
+		n += len(v)
+	case []any:
+		for _, e := range v {
+			n += size(e)
+		}
+	case map[string]any:
+		for k, e := range v {
+			n += len(k) + size(e)
+		}
+	}
+	return n
 }
 
 // Close writes every event still kept back, without a parent for a start still held,

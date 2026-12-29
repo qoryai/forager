@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io/fs"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/qoryai/forager/contracts"
@@ -91,18 +92,70 @@ func TestAFailureFromASessionFileIsTheEndOfItsCall(t *testing.T) {
 	}
 }
 
-// TestTheMapperKeepsAtMost256EarlyFailures pins the limit: the failure of the 257th call
-// read before its start is dropped, and the call finishes as its hook says.
-func TestTheMapperKeepsAtMost256EarlyFailures(t *testing.T) {
+// TestTheFirstTextOfAnEarlyFailureCounts pins an MCP call that failed with two texts,
+// read before the call's start: the error is the first text, as after the start.
+func TestTheFirstTextOfAnEarlyFailureCounts(t *testing.T) {
 	c := newCodexCalls(t)
-	for i := range 257 {
-		c.failed(fmt.Sprint("t", i), 3, "")
-	}
-	for _, id := range []string{"t255", "t256"} {
-		c.hook("PreToolUse", id)
-		c.hook("PostToolUse", id)
-	}
-	if want := []string{"tool_started t255", `tool_failed t255 "Exit code 3"`, "tool_started t256", "tool_finished t256"}; !reflect.DeepEqual(c.seen, want) {
+	text := func(s string) any { return map[string]any{"type": "text", "text": s} }
+	c.m.Handle(descriptor.Record{Source: "session_file", Record: map[string]any{"type": "event_msg", "payload": map[string]any{"type": "item_completed",
+		"item": map[string]any{"type": "McpToolCall", "id": "t1", "status": "failed", "result": map[string]any{"content": []any{text("first"), text("second")}}}}}})
+	c.hook("PreToolUse", "t1")
+	if want := []string{"tool_started t1", `tool_failed t1 "first"`}; !reflect.DeepEqual(c.seen, want) {
 		t.Errorf("events %q; want %q", c.seen, want)
 	}
+}
+
+// TestTheMapperKeepsCallsUpToItsLimits pins the limits of the starts and of the early
+// failures the mapper keeps, 1024 of each and 16 MiB together: the failure of a call
+// past one gives nothing, and the call finishes as its hook says. The end of a call makes
+// room, and the failure of a call that has an end takes none.
+func TestTheMapperKeepsCallsUpToItsLimits(t *testing.T) {
+	large := map[string]any{"nested": []any{strings.Repeat("x", 1<<20)}}
+	small := map[string]any{"command": "x"}
+	start := func(c *codexCalls, id string, input map[string]any) {
+		c.m.Handle(descriptor.Record{Source: "hooks", Record: map[string]any{"hook_event_name": "PreToolUse", "session_id": "s1",
+			"tool_name": "Bash", "tool_use_id": id, "tool_input": input}})
+	}
+	for name, l := range map[string]struct {
+		n     int
+		input map[string]any
+	}{"1024 starts": {1024, small}, "16 MiB of starts": {15, large}} {
+		t.Run(name, func(t *testing.T) {
+			c := newCodexCalls(t)
+			for i := range l.n {
+				start(c, fmt.Sprint("t", i), l.input)
+			}
+			c.seen = nil
+			start(c, "past", l.input)
+			c.failed("past", 3, "")
+			c.hook("PostToolUse", "past")
+			c.failed("t0", 3, "")
+			start(c, "next", l.input)
+			c.failed("next", 3, "")
+			if want := []string{"tool_started past", "tool_finished past", `tool_failed t0 "Exit code 3"`,
+				"tool_started next", `tool_failed next "Exit code 3"`}; !reflect.DeepEqual(c.seen, want) {
+				t.Errorf("events %q; want %q", c.seen, want)
+			}
+		})
+	}
+	t.Run("1024 early failures", func(t *testing.T) {
+		c := newCodexCalls(t)
+		for i := range 1024 {
+			id := fmt.Sprint("ended", i)
+			c.hook("PreToolUse", id)
+			c.hook("PostToolUse", id)
+			c.failed(id, 3, "")
+		}
+		for i := range 1025 {
+			c.failed(fmt.Sprint("t", i), 3, "")
+		}
+		c.seen = nil
+		for _, id := range []string{"t1023", "t1024"} {
+			c.hook("PreToolUse", id)
+			c.hook("PostToolUse", id)
+		}
+		if want := []string{"tool_started t1023", `tool_failed t1023 "Exit code 3"`, "tool_started t1024", "tool_finished t1024"}; !reflect.DeepEqual(c.seen, want) {
+			t.Errorf("events %q; want %q", c.seen, want)
+		}
+	})
 }

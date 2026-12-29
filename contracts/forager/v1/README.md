@@ -7051,7 +7051,8 @@ A rule of `session_file` produces `dev.qory.runtime.tool_failed` alone, with the
 `tool_use_id`. The event has the other fields of the call's
 `dev.qory.runtime.tool_started`, and takes the place of its
 `dev.qory.runtime.tool_finished`: a call has one end, the first the session reads. A
-failure of a call that no hook started gives no event.
+failure of a call that no hook started gives no event, and neither does one past 1024
+calls without an end or 16 MiB of their data.
 
 **Rules**: for each source, a match and a target. `match` is a map of dotted paths into
 the record to values: equality with a string, number or boolean, or `{present: true}`.
