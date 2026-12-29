@@ -1,0 +1,6 @@
+{"source":"output","record":{"type":"thread.started","thread_id":"01a1d1f8-0000-7000-8000-00000000f1a6"}}
+{"source":"output","record":{"type":"turn.started"}}
+{"source":"output","record":{"type":"item.completed","item":{"id":"item_0","type":"reasoning","text":"**Reading the notes**"}}}
+{"source":"output","record":{"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":"I read the notes."}}}
+{"source":"output","record":{"type":"item.completed","item":{"id":"item_2","type":"agent_message","text":"The notes have one line."}}}
+{"source":"output","record":{"type":"turn.completed","usage":{"input_tokens":12,"cached_input_tokens":0,"cache_write_input_tokens":0,"output_tokens":4,"reasoning_output_tokens":0}}}

@@ -1,0 +1,4 @@
+{"type":"dev.qory.runtime.tool_started","data":{"session_id":"01a1d1f8-0000-7000-8000-00000000f1a4","tool":"Bash","tool_use_id":"call_f11","input":{"command":"cat missing.txt; exit 3"}}}
+{"type":"dev.qory.runtime.tool_finished","data":{"session_id":"01a1d1f8-0000-7000-8000-00000000f1a4","tool":"Bash","tool_use_id":"call_f11","input":{"command":"cat missing.txt; exit 3"},"response":"cat: missing.txt: No such file or directory\n"}}
+{"type":"dev.qory.runtime.tool_started","data":{"session_id":"01a1d1f8-0000-7000-8000-00000000f1a4","tool":"Bash","tool_use_id":"call_f12","input":{"command":"git push"}}}
+{"type":"dev.qory.runtime.tool_started","data":{"session_id":"01a1d1f8-0000-7000-8000-00000000f1a4","tool":"apply_patch","tool_use_id":"call_f13","input":{"command":"*** Begin Patch\n*** Update File: missing.txt\n@@\n-a\n+b\n*** End Patch\n"}}}

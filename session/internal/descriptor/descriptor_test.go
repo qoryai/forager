@@ -1540,7 +1540,7 @@ var builtInFacts = map[string]string{
 		"limits": {"shell_call_max_ms": 3600000, "shell_call_setting": "BASH_MAX_TIMEOUT_MS", "background_calls": true}
 	}`,
 	"codex": `{
-		"sources": ["output"],
+		"sources": ["output", "hooks"],
 		"install": {
 			"source": {"kind": "npm", "package": "@openai/codex", "dist_tag": "latest"},
 			"platforms": [

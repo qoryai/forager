@@ -70,10 +70,10 @@ func TestASettingsFileHookSourceIsChecked(t *testing.T) {
 	}
 }
 
-// TestCodexHasNoHookSource pins Codex's descriptor as it is: no hook source, so Forager
-// installs nothing for it, the output source alone, and its transcript below
+// TestCodexReadsItsHooksFromItsSystemFolder pins Codex's descriptor as it is: the output
+// source, a hook source whose file is /etc/codex/hooks.json, and its transcript below
 // ${CODEX_HOME}/sessions/.
-func TestCodexHasNoHookSource(t *testing.T) {
+func TestCodexReadsItsHooksFromItsSystemFolder(t *testing.T) {
 	b, err := fs.ReadFile(contracts.FS, "runtimes/codex/descriptor.yaml")
 	if err != nil {
 		t.Fatal(err)
@@ -82,8 +82,13 @@ func TestCodexHasNoHookSource(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d.Sources.Hooks != nil || d.Sources.Output == nil || d.Sources.Output.Format != "jsonl" {
-		t.Errorf("Codex's sources are %+v; want output alone", d.Sources)
+	if d.Sources.Output == nil || d.Sources.Output.Format != "jsonl" {
+		t.Errorf("Codex's output source is %+v; want jsonl", d.Sources.Output)
+	}
+	h := d.Sources.Hooks
+	if h == nil || h.Install != descriptor.InstallSettingsFile || h.File == nil || *h.File != (descriptor.HookFile{System: "/etc/codex/hooks.json"}) ||
+		!reflect.DeepEqual(h.Events, []string{"UserPromptSubmit", "PreToolUse", "PostToolUse", "SubagentStart", "SubagentStop"}) {
+		t.Errorf("Codex's hook source is %+v", h)
 	}
 	r := d.Resume
 	if r == nil || r.HomeVar != "CODEX_HOME" || r.Prefix != "${CODEX_HOME}/sessions/" ||

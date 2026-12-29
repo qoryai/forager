@@ -265,23 +265,53 @@ func content(s string) func(string) error {
 	return func(at string) error { return os.WriteFile(at, []byte(s), 0o644) }
 }
 
-// TestCodexGetsNoHomeFile pins Codex as it is: a walled launch with a forwarder gets no
-// home file and no line, and keeps its command and arguments.
-func TestCodexGetsNoHomeFile(t *testing.T) {
+// TestCodexGetsItsHookFileBehindAWall pins the launch of Codex: with a wall, the one
+// given with its system hook file, which has a group with the forwarder per event;
+// without a wall, the one given with a line for the person.
+func TestCodexGetsItsHookFileBehindAWall(t *testing.T) {
 	rt, err := catalog.Lookup("codex", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir := t.TempDir()
-	for _, walled := range []bool{true, false} {
+	prepare := func(dir string, walled bool) runtimes.Launch {
+		t.Helper()
 		launch, err := rt.Prepare(runtimes.Attach{Launch: runtimes.Launch{Command: "codex", Args: []string{"exec", "--json", "hi"}}, SessionDir: dir,
 			Forwarder: []string{"/qory/forward"}, Walled: walled})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if launch.Command != "codex" || !reflect.DeepEqual(launch.Args, []string{"exec", "--json", "hi"}) || len(launch.HomeFiles) != 0 || len(launch.Lines) != 0 {
-			t.Errorf("walled %t: the launch is %+v; want the one given, with no home file and no line", walled, launch)
+		if launch.Command != "codex" || !reflect.DeepEqual(launch.Args, []string{"exec", "--json", "hi"}) {
+			t.Errorf("walled %t: the launch is %+v; want the command and arguments given", walled, launch)
 		}
+		return launch
+	}
+
+	dir := t.TempDir()
+	launch := prepare(dir, true)
+	bound, err := writeHomeFiles(context.Background(), &homeReader{}, nil, false, nil, launch.HomeFiles)
+	if err != nil || len(bound) != 1 || bound[0].Under != "/etc/codex/hooks.json" || len(launch.Lines) != 0 {
+		t.Fatalf("bound %+v, %v, lines %q; want /etc/codex/hooks.json and no line", bound, err, launch.Lines)
+	}
+	b, err := os.ReadFile(bound[0].Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Hooks map[string]any `json:"hooks"`
+	}
+	if err := json.Unmarshal(b, &doc); err != nil {
+		t.Fatal(err)
+	}
+	group := []any{map[string]any{"hooks": []any{map[string]any{"type": "command", "command": "/qory/forward", "timeout": float64(5)}}}}
+	want := map[string]any{"UserPromptSubmit": group, "PreToolUse": group, "PostToolUse": group, "SubagentStart": group, "SubagentStop": group}
+	if !reflect.DeepEqual(doc.Hooks, want) {
+		t.Errorf("the hook file is %s; want %v", b, want)
+	}
+
+	dir = t.TempDir()
+	launch = prepare(dir, false)
+	if want := []string{"Run codex behind a wall to record its hook events."}; len(launch.HomeFiles) != 0 || !reflect.DeepEqual(launch.Lines, want) {
+		t.Errorf("without a wall: home files %+v, lines %q; want none and %q", launch.HomeFiles, launch.Lines, want)
 	}
 	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
 		t.Errorf("the session's directory has %d files; want none", len(entries))
