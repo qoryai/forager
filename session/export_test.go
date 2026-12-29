@@ -79,7 +79,7 @@ func transcriptStacks() []string {
 	return readers
 }
 
-// SetCloseWait sets how long the sinks get to flush at the end of a join and at the
+// SetCloseWait sets how long the sinks get to flush at the end of a join or a step and at the
 // close, and returns the wait it replaced.
 func SetCloseWait(d time.Duration) time.Duration {
 	old := closeWait

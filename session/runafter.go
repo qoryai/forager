@@ -84,6 +84,9 @@ type AfterSpec struct {
 // the command ended if that came first. Close waits for RunAfter to return. When the
 // container cannot be removed, ContainerKept is true from then on, and no session joins.
 //
+// When RunAfter returns a result, the gateway has the step's events, unless the run ended
+// there or OpenSpec.Report got a line that it did not accept them within 15 seconds.
+//
 // The run's masker replaces the run's secrets in the error, as in Open's.
 func (r *Run) RunAfter(ctx context.Context, spec AfterSpec) (res *AfterResult, err error) {
 	defer func() { err = maskError(r.masker, err) }()
@@ -183,7 +186,9 @@ func (r *Run) RunAfter(ctx context.Context, spec AfterSpec) (res *AfterResult, e
 		dir: shown.Dir, mounts: shown.Mounts, proxy: r.wallFwd.Addr(),
 		words: insideAll(spec.Command, inside), again: "the after step",
 	})
-	return steps.result(), nil
+	res = steps.result()
+	r.flushStep(ctx, res.Step)
+	return res, nil
 }
 
 // checkAfterSpec refuses a spec RunAfter cannot run, before anything is written.
