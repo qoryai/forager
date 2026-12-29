@@ -22,7 +22,7 @@ func (d *Descriptor) mapBefore(r Record) []Event {
 		}
 		if rule.Each == "" {
 			if rule.matches(r.Record, nil) {
-				return []Event{rule.event(r.Record, nil)}
+				return []Event{d.event(rule, r.Record, nil)}
 			}
 			continue
 		}
@@ -37,7 +37,7 @@ func (d *Descriptor) mapBefore(r Record) []Event {
 			for j := i; j < len(d.Rules); j++ {
 				other := &d.Rules[j]
 				if other.Source == r.Source && other.Each == rule.Each && other.matches(r.Record, element) {
-					events = append(events, other.event(r.Record, element))
+					events = append(events, d.event(other, r.Record, element))
 					break
 				}
 			}

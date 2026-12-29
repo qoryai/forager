@@ -297,13 +297,21 @@
       }
     },
     "tools": {
-      "description": "What the session copies from a tool's input onto the runtime's tool events.",
+      "description": "What the session copies from a tool's input onto the runtime's tool events, and what it drops from the tool's name.",
       "type": "object",
       "additionalProperties": false,
       "required": ["summary"],
       "properties": {
+        "drop_prefixes": {
+          "description": "The prefixes that the runtime puts before the names of its tools, joined with nothing between, such as collaboration in collaborationwait_agent. The session drops the longest that a name starts with from tool of every event, so its tool is wait_agent. A name that is only a prefix stays. A rule's match and an entry of calls see the runtime's record as it is.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 64,
+          "uniqueItems": true,
+          "items": {"type": "string", "minLength": 1, "maxLength": 256}
+        },
         "summary": {
-          "description": "A tool's name, as the runtime reports it in tool, mapped to one dotted path inside the tool's input. On dev.qory.runtime.tool_started, tool_finished and tool_failed of a listed tool, the session sets summary to the member of input at that path when it is a string, copied and not computed. The 1 KiB limit applies to each summary value, not to the tools.summary table: the session cuts each summary at 1 KiB (1024 bytes) of UTF-8, at a character boundary.",
+          "description": "A tool's name, as the runtime reports it, with a prefix of drop_prefixes too, mapped to one dotted path inside the tool's input. For an event's tool, a name listed with a prefix counts first, when the input has a string at its path. On dev.qory.runtime.tool_started, tool_finished and tool_failed of a listed tool, the session sets summary to the member of input at that path when it is a string, copied and not computed. The 1 KiB limit applies to each summary value, not to the tools.summary table: the session cuts each summary at 1 KiB (1024 bytes) of UTF-8, at a character boundary.",
           "type": "object",
           "minProperties": 1,
           "maxProperties": 256,

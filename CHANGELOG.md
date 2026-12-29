@@ -899,6 +899,9 @@ release may change what an existing document does, and says so under Upgrading.
 - A hook that refuses a tool call can report it: a record of the `hooks` source with
   `hook_event_name` `ToolDenied` on `QORY_RUN_SOCKET`, which Codex's descriptor maps to
   `dev.qory.runtime.tool_denied`, its `reason` as `message`.
+- `drop_prefixes` under a descriptor's `tools`: prefixes that the `tool` of an event does
+  not have. A Codex run shows `wait_agent` and `sleep`, not `collaborationwait_agent`,
+  `multi_agent_v1wait_agent` and `clocksleep`.
 - A launch of Codex has a `dev.qory.runtime.result`, which the session writes right
   before `dev.qory.session.exited`, since Codex 0.167.2 prints no result line:
   `success` with `is_error` false for a session that ended `succeeded`,

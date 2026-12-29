@@ -1,0 +1,10 @@
+{"type":"dev.qory.runtime.tool_started","data":{"session_id":"01a1d1f8-0000-7000-8000-00000000f1a3","tool":"sleep","tool_use_id":"call_f60","input":{"duration_ms":50}}}
+{"type":"dev.qory.runtime.tool_finished","data":{"session_id":"01a1d1f8-0000-7000-8000-00000000f1a3","tool":"sleep","tool_use_id":"call_f60","input":{"duration_ms":50},"response":"Wall time: 0.0548 seconds\nSleep completed."}}
+{"type":"dev.qory.runtime.tool_started","data":{"session_id":"01a1d1f8-0000-7000-8000-00000000f1a3","tool":"list_agents","tool_use_id":"call_f61","input":{}}}
+{"type":"dev.qory.runtime.tool_finished","data":{"session_id":"01a1d1f8-0000-7000-8000-00000000f1a3","tool":"list_agents","tool_use_id":"call_f61","input":{},"response":"{\"agents\":[{\"agent_name\":\"/root\",\"agent_status\":\"running\"}]}"}}
+{"type":"dev.qory.runtime.tool_started","data":{"session_id":"01a1d1f8-0000-7000-8000-00000000f1a3","tool":"spawn_agent","tool_use_id":"call_f62","input":{"fork_turns":"none","message":"go","task_name":"kid"}}}
+{"type":"dev.qory.runtime.tool_finished","data":{"session_id":"01a1d1f8-0000-7000-8000-00000000f1a3","tool":"spawn_agent","tool_use_id":"call_f62","input":{"fork_turns":"none","message":"go","task_name":"kid"},"response":"{\"task_name\":\"/root/kid\"}"}}
+{"type":"dev.qory.runtime.tool_started","data":{"session_id":"01a1d1f8-0000-7000-8000-00000000f1a3","tool":"spawn_agent","tool_use_id":"call_f63","input":{"message":"go"}}}
+{"type":"dev.qory.runtime.tool_finished","data":{"session_id":"01a1d1f8-0000-7000-8000-00000000f1a3","tool":"spawn_agent","tool_use_id":"call_f63","input":{"message":"go"},"response":"{\"agent_id\":\"01a1d1f8-0000-7000-8000-00000000f1d2\",\"nickname\":\"Ada\"}"}}
+{"type":"dev.qory.runtime.tool_started","data":{"session_id":"01a1d1f8-0000-7000-8000-00000000f1a3","tool":"wait_agent","tool_use_id":"call_f64","input":{"targets":["none"],"timeout_ms":10000}}}
+{"type":"dev.qory.runtime.tool_denied","data":{"session_id":"01a1d1f8-0000-7000-8000-00000000f1a3","tool":"wait_agent","tool_use_id":"call_f64","message":"A reviewer starts no agent."}}

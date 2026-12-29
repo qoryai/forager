@@ -79,7 +79,9 @@ func TestAToolsSummaryIsSetFromTheTableCutAndMasked(t *testing.T) {
 
 // TestCodexsToolsHaveASummary pins tools.summary of Codex's descriptor on each tool's
 // input, in the shape the hooks of Codex 0.180.0 report: the command, the image's path,
-// and a subagent's task under both names of the tool that starts one. A patch has none.
+// and a subagent's task under both names of the tool that starts one. An event's tool has
+// neither prefix, so spawn_agent has the task's name where the input has one, and else
+// the message. A patch has none.
 func TestCodexsToolsHaveASummary(t *testing.T) {
 	rt, err := catalog.Lookup("codex", "")
 	if err != nil {
@@ -94,6 +96,7 @@ func TestCodexsToolsHaveASummary(t *testing.T) {
 		{"view_image", `{"path": "/workspace/logo.png"}`, "/workspace/logo.png"},
 		{"spawn_agent", `{"agent_type": "reader", "message": "Read the notes."}`, "Read the notes."},
 		{"collaborationspawn_agent", `{"agent_type": "reader", "fork_turns": "none", "message": "Read the notes.", "task_name": "notes"}`, "notes"},
+		{"spawn_agent", `{"fork_turns": "none", "message": "Read the notes.", "task_name": "notes"}`, "notes"},
 		{"apply_patch", `{"command": "*** Begin Patch\n*** End Patch\n"}`, ""},
 	} {
 		var input map[string]any
