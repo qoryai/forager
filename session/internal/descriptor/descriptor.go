@@ -44,7 +44,9 @@ import (
 	"maps"
 	"math"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -461,6 +463,44 @@ type Sources struct {
 	Output *Output `yaml:"output" json:"output,omitempty"`
 	// Hooks is the runtime's hook interface; nil when the runtime has none.
 	Hooks *Hooks `yaml:"hooks" json:"hooks,omitempty"`
+	// SessionFile is the file each of the runtime's agents writes its session in, which
+	// reports the calls that failed; nil when the descriptor has none.
+	SessionFile *SessionFile `yaml:"session_file" json:"session_file,omitempty"`
+}
+
+// SessionFile describes the session file source: the file's lines, where a hook's input
+// contains its path, and the lines that end and start a turn.
+type SessionFile struct {
+	Format   string `yaml:"format" json:"format"`
+	PathFrom string `yaml:"path_from" json:"path_from"`
+	// TurnEnds and TurnStarts are matches, as a rule's: no rule maps a line after one
+	// that TurnEnds matches, up to the next that TurnStarts matches.
+	TurnEnds   []map[string]any `yaml:"turn_ends" json:"turn_ends"`
+	TurnStarts []map[string]any `yaml:"turn_starts" json:"turn_starts"`
+}
+
+// SessionFile is the descriptor's session file source and true; the zero SessionFile and
+// false when it has none.
+func (d *Descriptor) SessionFile() (SessionFile, bool) {
+	if d.Sources.SessionFile == nil {
+		return SessionFile{}, false
+	}
+	return *d.Sources.SessionFile, true
+}
+
+// PathIn is the path of the agent's session file in a hook's input, empty for none.
+func (s SessionFile) PathIn(input map[string]any) string {
+	v, _ := lookup(input, s.PathFrom)
+	p, _ := v.(string)
+	return p
+}
+
+// Turn reports whether a line of the file ends a turn or starts one.
+func (s SessionFile) Turn(line map[string]any) (ends, starts bool) {
+	in := func(list []map[string]any) bool {
+		return slices.ContainsFunc(list, func(m map[string]any) bool { return matches(m, line, nil) })
+	}
+	return in(s.TurnEnds), in(s.TurnStarts)
 }
 
 // Output describes the standard output source.
@@ -507,10 +547,16 @@ type Rule struct {
 	// Match holds paths into the record and the values they must equal, or
 	// map[string]any{"present": true} for a path that must exist.
 	Match map[string]any `yaml:"match" json:"match"`
-	Type  string         `yaml:"type" json:"type"`
+	// Except is a match too: the rule does not match a record or an element that it
+	// matches. Nil for none.
+	Except map[string]any `yaml:"except" json:"except,omitempty"`
+	Type   string         `yaml:"type" json:"type"`
 	// Data holds the event's fields and the record paths their values are copied from.
 	// A field with dots, such as usage.input, is a member of a nested object.
 	Data map[string]string `yaml:"data" json:"data"`
+	// Text maps event fields to texts in which each {path} stands for the string, number
+	// or bool at that path. A field with a path to anything else is left out.
+	Text map[string]string `yaml:"text" json:"text,omitempty"`
 	// Set maps event fields to values of the descriptor's, a string, a number or a
 	// bool, for a field the record has no member for, such as source: startup.
 	Set map[string]any `yaml:"set" json:"set,omitempty"`
@@ -558,7 +604,7 @@ type CallFields struct {
 
 // Record is one unit of runtime output as a descriptor reads it.
 type Record struct {
-	// Source is "output" or "hooks"; "setup" for a setup command's record, "measure"
+	// Source is "output", "hooks" or "session_file"; "setup" for a setup command's record, "measure"
 	// for the enclosure's peak memory and CPU time, or "after" for SessionSpec.After's
 	// record, which the session reads and no descriptor's rule maps.
 	Source string `json:"source"`
@@ -571,15 +617,16 @@ type Record struct {
 	Line int `json:"-"`
 }
 
-// The sources of a record. A descriptor's rules map records of SourceOutput and
-// SourceHooks; the session reads the records of SourceSetup, SourceMeasure and
-// SourceAfter.
+// The sources of a record. A descriptor's rules map records of SourceOutput,
+// SourceHooks and SourceSessionFile; the session reads the records of SourceSetup,
+// SourceMeasure and SourceAfter.
 const (
-	SourceOutput  = "output"
-	SourceHooks   = "hooks"
-	SourceSetup   = "setup"
-	SourceMeasure = "measure"
-	SourceAfter   = "after"
+	SourceOutput      = "output"
+	SourceHooks       = "hooks"
+	SourceSessionFile = "session_file"
+	SourceSetup       = "setup"
+	SourceMeasure     = "measure"
+	SourceAfter       = "after"
 )
 
 // Parse validates a descriptor document against the schema and decodes it. name is
@@ -623,6 +670,9 @@ func Parse(name string, b []byte) (*Descriptor, error) {
 		return nil, fmt.Errorf("%s: %w", shown, err)
 	}
 	if err := d.checkHookFile(); err != nil {
+		return nil, fmt.Errorf("%s: %w", shown, err)
+	}
+	if err := d.checkSessionFile(); err != nil {
 		return nil, fmt.Errorf("%s: %w", shown, err)
 	}
 	if err := d.checkConfig(); err != nil {
@@ -682,8 +732,8 @@ func member(node *yaml.Node, key string) *yaml.Node {
 
 // checkRules checks what the schema cannot express of each rule's fields. Those of data
 // and of sum together are set once each, and none is the object of another, as usage
-// is of usage.input. A field also comes from one of data, sum, set, from_started and
-// from_call, and no field of one of them is the object of a field of another. A rule
+// is of usage.input. A field also comes from one of data, sum, text, set, from_started
+// and from_call, and no field of one of them is the object of a field of another. A rule
 // with from_call has tool_use_id in data, and each of its fields is one that an entry
 // of calls sets.
 func (d *Descriptor) checkRules() error {
@@ -710,13 +760,14 @@ func (d *Descriptor) checkRules() error {
 		}{
 			{"data", slices.Sorted(maps.Keys(r.Data))},
 			{"sum", sum},
+			{"text", slices.Sorted(maps.Keys(r.Text))},
 			{"set", slices.Sorted(maps.Keys(r.Set))},
 			{"from_started", r.FromStarted},
 			{"from_call", r.FromCall},
 		} {
 			for _, f := range m.fields {
 				if other, ok := seen[f]; ok {
-					return fmt.Errorf("rules[%d]: set the field %s in one of data, sum, set, from_started or from_call, not in %s and %s",
+					return fmt.Errorf("rules[%d]: set the field %s in one of data, sum, text, set, from_started or from_call, not in %s and %s",
 						i, accesskey.ShownName(f, false), other, m.member)
 				}
 				// In the order of the names, so that the error is the same on every parse.
@@ -908,6 +959,20 @@ func (d *Descriptor) checkHookFile() error {
 			return fmt.Errorf("hooks: remove the empty, . or .. name from file.home %s: the hook file lies below the runtime's home",
 				accesskey.ShownValue(p, true))
 		}
+	}
+	return nil
+}
+
+// checkSessionFile checks what the schema cannot express of a session file source: a
+// hook's input names the file, and resume.subagent_path says which files it may name,
+// below a prefix that is a full path once home_var has its value.
+func (d *Descriptor) checkSessionFile() error {
+	switch {
+	case d.Sources.SessionFile == nil:
+	case d.Sources.Hooks == nil:
+		return errors.New("sources.session_file: add sources.hooks: a hook's input contains the file's path")
+	case d.Resume == nil || d.Resume.SubagentPath == "" || strings.HasPrefix(d.Resume.Prefix, "~/"):
+		return errors.New("sources.session_file: add resume.subagent_path, below a resume.prefix that starts with ${<home_var>}/ or /: the session reads only files that it matches")
 	}
 	return nil
 }
@@ -1144,21 +1209,21 @@ func (d *Descriptor) Map(r Record) []Event {
 			continue
 		}
 		if rule.Each == "" {
-			if len(done) == 0 && matches(rule.Match, r.Record, nil) {
+			if len(done) == 0 && rule.matches(r.Record, nil) {
 				return []Event{rule.event(r.Record, nil)}
 			}
 			continue
 		}
 		list, _ := lookup(r.Record, rule.Each)
 		elements, _ := list.([]any)
-		if !slices.ContainsFunc(elements, func(e any) bool { return matches(rule.Match, r.Record, &e) }) {
+		if !slices.ContainsFunc(elements, func(e any) bool { return rule.matches(r.Record, &e) }) {
 			continue
 		}
 		for k := range elements {
 			element := &elements[k]
 			for j := i; j < len(d.Rules); j++ {
 				other := &d.Rules[j]
-				if other.Source == r.Source && other.Each == rule.Each && matches(other.Match, r.Record, element) {
+				if other.Source == r.Source && other.Each == rule.Each && other.matches(r.Record, element) {
 					events = append(events, other.event(r.Record, element))
 					break
 				}
@@ -1245,13 +1310,45 @@ const eachPrefix = "each."
 
 // event is the rule's event for the record, or for the element when it is not nil:
 // the fields of Data whose path exists, with their values, each field of Sum that has a
-// sum, and the fields of Set.
+// sum, and the fields of Text and Set.
 func (rule *Rule) event(record map[string]any, element *any) Event {
 	data := rule.data(record, element)
+	for field, text := range rule.Text {
+		if v, ok := filled(text, record, element); ok {
+			data[field] = v
+		}
+	}
 	for field, v := range rule.Set {
 		data[field] = v
 	}
 	return Event{Type: rule.Type, Data: data, FromStarted: slices.Clone(rule.FromStarted), FromCall: slices.Clone(rule.FromCall)}
+}
+
+// matches reports whether the rule's match holds of the record, or of the element when
+// it is not nil, and its except, when it has one, does not.
+func (rule *Rule) matches(record map[string]any, element *any) bool {
+	return matches(rule.Match, record, element) && (len(rule.Except) == 0 || !matches(rule.Except, record, element))
+}
+
+// textPath is a {path} of a rule's text.
+var textPath = regexp.MustCompile(`\{[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*\}`)
+
+// filled is text with the value at each {path}, without the newlines at its end; false
+// when a path has no string, number or bool.
+func filled(text string, record map[string]any, element *any) (string, bool) {
+	ok := true
+	out := textPath.ReplaceAllStringFunc(text, func(p string) string {
+		v, _ := read(record, element, p[1:len(p)-1])
+		if !scalar(v) {
+			ok = false
+			return ""
+		}
+		if n, isNumber := number(v); isNumber {
+			return strconv.FormatFloat(n, 'f', -1, 64)
+		}
+		return fmt.Sprint(v)
+	})
+	return strings.TrimRight(out, "\n"), ok
 }
 
 // data is the data of a rule's event: each field of Data whose path exists, with its

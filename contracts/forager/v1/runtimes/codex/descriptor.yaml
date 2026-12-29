@@ -19,12 +19,20 @@
 # alone, and numbers them from item_0 in each launch, a resumed one too. So no rule
 # copies an item's id, and no rule maps an item of a tool.
 #
-# Codex runs no PostToolUse hook for a call that a hook refused, for a tool other than
-# the shell that failed, for a shell command that ran apply_patch, whose patch is a call
-# with an end, and for a command that outlived its turn. Such a call has a tool_started
-# and no end. For any other shell command it runs one whatever the exit code, which the
-# input does not contain. So tool_finished of Bash does not say whether the command
-# succeeded.
+# Codex runs a PostToolUse hook for a shell command whatever its exit code, which the
+# input does not contain, and none for any other call that failed. The session file, the
+# rollout of each thread, has a line for a failed command, a failed MCP call and a patch
+# that could not be written, with the call's id. Codex writes it before the PostToolUse
+# hook starts. A command with exit code 1 and no output, as a search that found nothing,
+# stays a tool_finished.
+#
+# These calls have a tool_started and no end: a call that a hook or Codex refused, a patch
+# that does not fit its file, an image that is not there, a shell command that ran
+# apply_patch without a failure, whose patch is a call with an end, and a command that
+# still ran when its turn ended, whose line in the rollout comes after the turn's end. For
+# a refused call, a patch that does not fit and a missing image the rollout has no line
+# with the call's id with newer models, and only the text for the model with gpt-5.5. The
+# rules of the rollout were checked on runs of 0.167.2 and 0.180.0.
 version: 1
 runtime: codex
 title: Codex
@@ -41,6 +49,14 @@ sources:
     entry:
       hooks: [{type: command, command: "{command}", timeout: "{timeout}"}]
     events: [UserPromptSubmit, PreToolUse, PostToolUse, SubagentStart, SubagentStop]
+  session_file:
+    format: jsonl
+    path_from: transcript_path
+    turn_ends:
+      - {type: event_msg, payload.type: task_complete}
+      - {type: event_msg, payload.type: turn_aborted}
+    turn_starts:
+      - {type: event_msg, payload.type: task_started}
 # On SIGINT, codex exec interrupts its turn before it exits; it has no handler for
 # SIGTERM, which ends it at once (exec/src/lib.rs:1190-1196, 1308-1320).
 stop:
@@ -290,3 +306,32 @@ rules:
       agent_id: agent_id
       agent_type: agent_type
       message: last_assistant_message
+  # Codex cuts aggregated_output in the rollout at 64 KiB.
+  - source: session_file
+    match: {type: event_msg, payload.type: item_completed, payload.item.type: CommandExecution, payload.item.status: failed}
+    except: {payload.item.exit_code: 1, payload.item.aggregated_output: ""}
+    type: dev.qory.runtime.tool_failed
+    data:
+      tool_use_id: payload.item.id
+    text:
+      error: "Exit code {payload.item.exit_code}\n{payload.item.aggregated_output}"
+  - source: session_file
+    match: {type: event_msg, payload.type: item_completed, payload.item.type: FileChange, payload.item.status: failed}
+    type: dev.qory.runtime.tool_failed
+    data:
+      tool_use_id: payload.item.id
+      error: payload.item.stderr
+  # An MCP call that failed has error.message, or the tool's answer: its first text counts.
+  - source: session_file
+    match: {type: event_msg, payload.type: item_completed, payload.item.type: McpToolCall, payload.item.status: failed, payload.item.error.message: {present: true}}
+    type: dev.qory.runtime.tool_failed
+    data:
+      tool_use_id: payload.item.id
+      error: payload.item.error.message
+  - source: session_file
+    each: payload.item.result.content
+    match: {type: event_msg, payload.type: item_completed, payload.item.type: McpToolCall, payload.item.status: failed, each.type: text}
+    type: dev.qory.runtime.tool_failed
+    data:
+      tool_use_id: payload.item.id
+      error: each.text

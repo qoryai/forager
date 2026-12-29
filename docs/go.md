@@ -1855,6 +1855,9 @@ res, err := session.Resend(ctx, session.ResendSpec{
 - the input member that is a tool's summary, through the optional `runtimes.Summaries`,
   so the session sets `summary` on its tool events; a descriptor's runtime has it from
   `tools.summary`, and a runtime without it has no summary,
+- which files report its failed calls, through the optional `runtimes.SessionFiles`, from
+  a descriptor's `sources.session_file`; the session passes their lines to `Map` while the
+  runtime runs, and a runtime without it has no such record,
 - where it writes the transcript of its session and how it resumes from it, through
   the optional `runtimes.Resumes`, from a descriptor's `resume`; the session sends the
   transcript of such a runtime as `dev.qory.session.transcript`, behind a wall through

@@ -1,0 +1,14 @@
+{"type":"dev.qory.runtime.prompt_submitted","data":{"session_id":"01a1d1f8-0000-7000-8000-00000000f1a3","prompt":"go"}}
+{"type":"dev.qory.runtime.tool_started","data":{"session_id":"01a1d1f8-0000-7000-8000-00000000f1a3","tool":"Bash","tool_use_id":"call_f30","input":{"command":"echo ok"}}}
+{"type":"dev.qory.runtime.tool_finished","data":{"session_id":"01a1d1f8-0000-7000-8000-00000000f1a3","tool":"Bash","tool_use_id":"call_f30","input":{"command":"echo ok"},"response":"ok\n"}}
+{"type":"dev.qory.runtime.tool_started","data":{"session_id":"01a1d1f8-0000-7000-8000-00000000f1a3","tool":"Bash","tool_use_id":"call_f31","input":{"command":"echo oops; exit 3"}}}
+{"type":"dev.qory.runtime.tool_failed","data":{"session_id":"01a1d1f8-0000-7000-8000-00000000f1a3","tool":"Bash","tool_use_id":"call_f31","input":{"command":"echo oops; exit 3"},"error":"Exit code 3\noops"}}
+{"type":"dev.qory.runtime.tool_started","data":{"session_id":"01a1d1f8-0000-7000-8000-00000000f1a3","tool":"Bash","tool_use_id":"call_f32","input":{"command":"grep nothing /etc/hostname"}}}
+{"type":"dev.qory.runtime.tool_finished","data":{"session_id":"01a1d1f8-0000-7000-8000-00000000f1a3","tool":"Bash","tool_use_id":"call_f32","input":{"command":"grep nothing /etc/hostname"},"response":""}}
+{"type":"dev.qory.runtime.tool_started","data":{"session_id":"01a1d1f8-0000-7000-8000-00000000f1a3","tool":"apply_patch","tool_use_id":"call_f33","input":{"command":"*** Begin Patch\n*** Add File: /etc/codex/x.txt\n+x\n*** End Patch\n"}}}
+{"type":"dev.qory.runtime.tool_failed","data":{"session_id":"01a1d1f8-0000-7000-8000-00000000f1a3","tool":"apply_patch","tool_use_id":"call_f33","input":{"command":"*** Begin Patch\n*** Add File: /etc/codex/x.txt\n+x\n*** End Patch\n"},"error":"Failed to write file /etc/codex/x.txt\n"}}
+{"type":"dev.qory.runtime.tool_started","data":{"session_id":"01a1d1f8-0000-7000-8000-00000000f1a3","tool":"apply_patch","tool_use_id":"call_f34","input":{"command":"*** Begin Patch\n*** Update File: missing.txt\n@@\n-a\n+b\n*** End Patch\n"}}}
+{"type":"dev.qory.runtime.tool_started","data":{"session_id":"01a1d1f8-0000-7000-8000-00000000f1a3","tool":"mcp__t__fail","tool_use_id":"call_f35","input":{"a":"b"}}}
+{"type":"dev.qory.runtime.tool_failed","data":{"session_id":"01a1d1f8-0000-7000-8000-00000000f1a3","tool":"mcp__t__fail","tool_use_id":"call_f35","input":{"a":"b"},"error":"it failed"}}
+{"type":"dev.qory.runtime.tool_started","data":{"session_id":"01a1d1f8-0000-7000-8000-00000000f1a3","tool":"mcp__t__boom","tool_use_id":"call_f36","input":{"a":"b"}}}
+{"type":"dev.qory.runtime.tool_failed","data":{"session_id":"01a1d1f8-0000-7000-8000-00000000f1a3","tool":"mcp__t__boom","tool_use_id":"call_f36","input":{"a":"b"},"error":"tool call error: tool call failed for `t/boom`\n\nCaused by:\n    Mcp error: -32000: boom"}}

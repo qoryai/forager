@@ -882,11 +882,16 @@ release may change what an existing document does, and says so under Upgrading.
   `tool_started`, `tool_finished`, `subagent_started` and `subagent_finished` come from
   Codex's hooks, for its subagents too: the session adds its hooks to
   `/etc/codex/hooks.json`, after the harness's. `dev.qory.runtime.text` comes from the
-  output, for the main agent's texts. Codex's hooks do not report a failure: a shell
-  command that failed has a `tool_finished` like any other. A refused call, a failed call
-  of a tool other than the shell, a shell command that ran `apply_patch` and a command
-  that still ran when its turn ended have no end. Without a wall the session has the texts
-  and no event of a hook.
+  output, for the main agent's texts. A failed shell command, a failed MCP call and a
+  patch that could not be written have a `tool_failed`, from Codex's session file; a
+  command with exit code 1 and no output has a `tool_finished`. A refused call, a patch
+  that does not fit its file, a missing image, a shell command that ran `apply_patch` and
+  did not fail, and a command that still ran when its turn ended have no end. Without a
+  wall the session has the texts and no event of a hook or of the session file.
+- `session_file` under a descriptor's `sources`, and `except` and `text` in its rules: the
+  session reads failed calls from the file each agent of the runtime writes its session
+  in. Added with it: `runtimes.SessionFile`, `runtimes.SessionFiles` and
+  `runtimes.SourceSessionFile`. Claude Code is unchanged.
 - A launch of Codex has a `dev.qory.runtime.result`, which the session writes right
   before `dev.qory.session.exited`, since Codex 0.167.2 prints no result line:
   `success` with `is_error` false for a session that ended `succeeded`,
