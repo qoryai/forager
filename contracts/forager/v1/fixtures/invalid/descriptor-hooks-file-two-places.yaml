@@ -1,0 +1,14 @@
+# The hook file is below the home or in a system folder, not both.
+version: 1
+runtime: agent
+sources:
+  hooks:
+    install: settings-file
+    events: [Stop]
+    file: {home: ~/.agent/hooks.json, system: /etc/agent/hooks.json}
+    format: json
+    at: hooks.{event}
+    entry: {command: "{command}"}
+system_config: [/etc/agent]
+rules:
+  - {source: hooks, match: {hook_event_name: Stop}, type: dev.qory.runtime.ended, data: {reason: reason}}

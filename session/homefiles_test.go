@@ -116,7 +116,7 @@ func TestADescribedRuntimesHookFileIsMergedWithTheImages(t *testing.T) {
 
 	// An image's file that is no JSON object fails the launch.
 	_, err = writeHomeFiles(context.Background(), &homeReader{base: []byte("[]")}, nil, false, launch.HomeFiles)
-	if err == nil || !strings.HasPrefix(err.Error(), `Make "~/.agent/hooks.json" in the image a JSON object.`) {
+	if err == nil || !strings.HasPrefix(err.Error(), `Make "~/.agent/hooks.json" a JSON object.`) {
 		t.Errorf("an image's file that is a list: %v", err)
 	}
 }

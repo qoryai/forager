@@ -485,14 +485,16 @@ type Hooks struct {
 	Entry map[string]any `yaml:"entry" json:"entry,omitempty"`
 }
 
-// HookFile is where the runtime reads its hook file: Home, a path that starts with ~/,
-// the runtime's home, or with ${<resume.home_var>}/.
+// HookFile is where the runtime reads its hook file, one of the two: Home, a path that
+// starts with ~/, the runtime's home, or with ${<resume.home_var>}/; or System, an
+// absolute path in a folder of system_config.
 type HookFile struct {
-	Home string `yaml:"home" json:"home"`
+	Home   string `yaml:"home" json:"home,omitempty"`
+	System string `yaml:"system" json:"system,omitempty"`
 }
 
 // InstallSettingsFile is the hooks.install of the installer that adds the forwarder to
-// the runtime's hook file below its home, as hooks.file, format, at and entry say.
+// the runtime's hook file, as hooks.file, format, at and entry say.
 const InstallSettingsFile = "settings-file"
 
 // Rule maps records of one source to one event type.
@@ -871,11 +873,20 @@ func (r *Resume) check() error {
 
 // checkHookFile checks what the schema cannot express of a settings-file hook source:
 // hooks.file.home starts with ${<resume.home_var>}/ when it names a variable, has no
-// empty, . or .. name, and does not end in /; and hooks.entry holds the string
-// {command} at some depth. Another hook source passes.
+// empty, . or .. name, and does not end in /; hooks.file.system lies in a folder of
+// system_config; and hooks.entry holds the string {command} at some depth. Another hook source passes.
 func (d *Descriptor) checkHookFile() error {
 	h := d.Sources.Hooks
 	if h == nil || h.File == nil {
+		return nil
+	}
+	if !holds(h.Entry, hookCommand) {
+		return fmt.Errorf("hooks: put the string %s in entry: it is where the forwarder's command goes", hookCommand)
+	}
+	if p := h.File.System; p != "" {
+		if !slices.ContainsFunc(d.SystemConfig, func(dir string) bool { return strings.HasPrefix(p, dir+"/") }) {
+			return fmt.Errorf("hooks: put file.system %s in a folder of system_config", accesskey.ShownValue(p, true))
+		}
 		return nil
 	}
 	p := h.File.Home
@@ -896,9 +907,6 @@ func (d *Descriptor) checkHookFile() error {
 			return fmt.Errorf("hooks: remove the empty, . or .. name from file.home %s: the hook file lies below the runtime's home",
 				accesskey.ShownValue(p, true))
 		}
-	}
-	if !holds(h.Entry, hookCommand) {
-		return fmt.Errorf("hooks: put the string %s in entry: it is where the forwarder's command goes", hookCommand)
 	}
 	return nil
 }

@@ -59,7 +59,7 @@
           "else": {"properties": {"file": false, "format": false, "at": false, "entry": false}},
           "properties": {
             "install": {
-              "description": "How the session installs its forwarder, chosen among the ways the binary implements. claude-settings: a command hook per event, added to the JSON settings file the launch passes with --settings, or to a new one when it passes none. settings-file: a hook per event, added to the runtime's hook file below its home, as file, format, at and entry say; behind a wall only.",
+              "description": "How the session installs its forwarder, chosen among the ways the binary implements. claude-settings: a command hook per event, added to the JSON settings file the launch passes with --settings, or to a new one when it passes none. settings-file: a hook per event, added to the runtime's hook file, below its home or in a system folder, as file, format, at and entry say; behind a wall only.",
               "type": "string",
               "enum": [
                 "claude-settings",
@@ -67,12 +67,14 @@
               ]
             },
             "file": {
-              "description": "settings-file only: the runtime's hook file. home is its path below the runtime's home: ~/ and a path, or ${<resume.home_var>}/ and a path, such as ~/.agent/hooks.json. The path has no . or .. name and no $.",
+              "description": "settings-file only: the runtime's hook file, as home or as system. home is its path below the runtime's home: ~/ and a path, or ${<resume.home_var>}/ and a path, such as ~/.agent/hooks.json. The path has no . or .. name and no $. system is its absolute path in a folder of system_config, such as /etc/agent/hooks.json, for a runtime that trusts only the hooks there.",
               "type": "object",
               "additionalProperties": false,
-              "required": ["home"],
+              "minProperties": 1,
+              "maxProperties": 1,
               "properties": {
-                "home": {"type": "string", "maxLength": 1024, "pattern": "^(~|\\$\\{[A-Za-z_][A-Za-z0-9_]{0,127}\\})/[^\\s$]+$"}
+                "home": {"type": "string", "maxLength": 1024, "pattern": "^(~|\\$\\{[A-Za-z_][A-Za-z0-9_]{0,127}\\})/[^\\s$]+$"},
+                "system": {"type": "string", "maxLength": 1024, "pattern": "^(/[A-Za-z0-9_@+-][A-Za-z0-9._@+-]*)+$"}
               }
             },
             "format": {
@@ -80,7 +82,7 @@
               "const": "json"
             },
             "at": {
-              "description": "settings-file only: the dotted path of the list of hooks of one event in the file, with {event} as one name for the event's name, such as hooks.{event}. Each object on the way that is missing, or is no object, becomes an empty object, and a list that is missing, or is no list, an empty list.",
+              "description": "settings-file only: the dotted path of the list of hooks of one event in the file, with {event} as one name for the event's name, such as hooks.{event}. An object on the way that is missing becomes an empty object, and a list that is missing an empty list; one that is there and is no object, or no list, fails the launch.",
               "type": "string",
               "maxLength": 256,
               "pattern": "^([^.{}]+\\.)*\\{event\\}(\\.[^.{}]+)*$"

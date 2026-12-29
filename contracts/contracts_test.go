@@ -438,8 +438,8 @@ const beyondLinkSchema = "-beyond-schema-"
 // workspace, or with a module empty or of 65 characters, a run.refused with a code
 // outside the list and
 // no status, a descriptor with an expression, a descriptor whose claude-settings hook
-// source has a file, whose settings-file one has no entry, whose at has no {event} or
-// whose file.home is absolute, a descriptor rule that maps a member of
+// source has a file, whose settings-file one has no entry, whose at has no {event},
+// whose file.home is absolute or whose file has both home and system, a descriptor rule that maps a member of
 // session, or whose sum sets summary, has no over or fields or an over that is no
 // dotted path, a descriptor whose model section has a format outside the list, a place
 // of two kinds or of none, an empty list of values, no formats, a member it does not
