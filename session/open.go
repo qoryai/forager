@@ -97,8 +97,8 @@ type Run struct {
 	// 200, 0 before the first: the session [Run.RunAPI]'s client stamps on its requests.
 	// It is read without the joining lock.
 	accepted atomic.Int64
-	// unflushed is true when the flush at the end of the last join returned before the
-	// gateway accepted the session's last events: behind a separate gateway the next
+	// unflushed is true when the flush at the end of the last join, RunAfter or RunStep
+	// returned before the gateway accepted the last events: behind a separate gateway the next
 	// join is sent only once they are accepted, [Run.tryJoin].
 	unflushed bool
 	lastExit  int
