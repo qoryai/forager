@@ -23,8 +23,8 @@ func (r *Run) openWindow() {
 
 // endWindow ends the window of unprivileged containers, when one opened since the last
 // end, before a privileged container starts: the agent's for a join, After's for
-// RunAfter, or a setup container without Unprivileged. It refuses while a step container whose removal
-// failed may still run. The run's forwarder takes a new hop token and stops
+// RunAfter, or a setup container without Unprivileged. It refuses while a step container
+// whose removal failed may still run. The run's forwarder takes a new hop token and stops
 // marking, in one step, so a connection the relay opens with the old token from then on
 // is closed; then the wall removes the relay and starts it again with the new token, so
 // no byte of the window reaches the proxy unmarked, however late it arrives. After a

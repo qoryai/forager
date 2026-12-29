@@ -70,11 +70,11 @@ const (
 // base into the change's branch), host work that records what a session left in the
 // workspace and checks it (for a repository, a commit of the files the session left
 // uncommitted; qory checks that commit), the command SessionSpec.After runs inside the
-// wall once the runtime exits or RunAfter runs there outside every session, a command in a step container of the wall, the build
-// join: the session that builds the run's image, from its join until it exits, with no
-// session number, the start of the app container, from its creation until its port
-// opens, and other host work of the caller's, outside every session, that no other kind
-// covers; the step's name describes the work.
+// wall once the runtime exits or RunAfter runs there outside every session, a command in
+// a step container of the wall, the build join: the session that builds the run's image,
+// from its join until it exits, with no session number, the start of the app container,
+// from its creation until its port opens, and other host work of the caller's, outside
+// every session, that no other kind covers; the step's name describes the work.
 const (
 	StepFetch     = "fetch"
 	StepCompose   = "compose"

@@ -474,8 +474,9 @@ func (r *Run) checkStepState() error {
 	return nil
 }
 
-// listStepPlaces checks again, the places as they resolve just before the step's
-// container binds them, against plan, as Setup does, and lists them.
+// listStepPlaces lists the places that a step's container binds. It returns an error when
+// again, the plan made right before the container starts, differs from plan, the call's
+// first.
 func (r *Run) listStepPlaces(ctx context.Context, plan, again mountPlan) error {
 	if err := samePlan(plan, again); err != nil {
 		return err
