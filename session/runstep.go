@@ -137,8 +137,8 @@ type StepResult struct {
 // stepOutputLimit is how many bytes of a step's masked output StepResult.Output has.
 const stepOutputLimit = 1 << 20
 
-// runningStep is the step that RunStep runs: cancel stops it, and done is closed once
-// RunStep let go of r.joining.
+// runningStep is the step that RunStep or RunAfter runs: cancel stops it, and done is
+// closed once the call let go of r.joining.
 type runningStep struct {
 	cancel context.CancelCauseFunc
 	done   chan struct{}
@@ -224,45 +224,16 @@ func (r *Run) RunStep(ctx context.Context, spec StepSpec) (res *StepResult, err 
 	if err := r.checkStep(spec); err != nil {
 		return nil, err
 	}
-	runCtx, cancel := context.WithCancelCause(ctx)
-	defer cancel(nil)
-	running := &runningStep{cancel: cancel, done: make(chan struct{})}
-	// The lock is taken under stepMu, so a Close that finds it taken reads stepping set.
-	r.stepMu.Lock()
-	if !r.joining.TryLock() {
-		r.stepMu.Unlock()
-		return nil, errors.New("Run the step after the run's other call returns: another call of the run is running.")
+	runCtx, release, err := r.holdStep(ctx)
+	if err != nil {
+		return nil, err
 	}
-	r.stepping = running
-	r.stepMu.Unlock()
-	// stepping is cleared before the lock is let go: while stepMu is held and stepping
-	// is set, RunStep holds the lock.
-	defer func() {
-		r.stepMu.Lock()
-		r.stepping = nil
-		r.stepMu.Unlock()
-		r.joining.Unlock()
-		close(running.done)
-	}()
-	stopFollow := context.AfterFunc(r.closing, func() { cancel(errRunClosed) })
-	defer stopFollow()
-	switch {
-	case r.closed:
-		return nil, errors.New("Open another run to run a step: the run is closed.")
-	case r.hostStep != nil:
-		return nil, fmt.Errorf("Exit step %d before the step: one host step is open at a time.", r.hostStep.n)
-	case r.setupFailed > 0:
-		return nil, fmt.Errorf("Open another run: setup step %d of this run failed, so no step runs in it.", r.setupFailed)
-	case r.setupUp != nil && !r.setupUnprivileged:
+	defer release()
+	if err := r.checkStepState(); err != nil {
+		return nil, err
+	}
+	if r.setupUp != nil && !r.setupUnprivileged {
 		return nil, errors.New("Start the setup with Unprivileged to run steps: the setup container gets credentials.")
-	case r.furtherUp() != "":
-		return nil, fmt.Errorf("Call RemoveFurtherSetup for the setup %s before the step: the setup container gets credentials.", r.furtherUp())
-	case r.imageReady("the step") != nil:
-		return nil, r.imageReady("the step")
-	case r.ContainerKept():
-		return nil, wall.ContainerKeptError(r.keptError())
-	case r.byReference && r.imageStep == 0:
-		return nil, errors.New("Call FetchImage before the step: the run's image is not on this machine yet.")
 	}
 	if err := checkStepEnv(spec.Env); err != nil {
 		return nil, err
@@ -345,31 +316,13 @@ func (r *Run) RunStep(ctx context.Context, spec StepSpec) (res *StepResult, err 
 		res.Ended = time.Now()
 		return res, err
 	}
-	// The places again, just before the step container binds them, as Setup checks them.
 	again, err := checkMounts(ws, r.dir, "")
 	if err == nil {
-		err = samePlan(plan, again)
+		err = r.listStepPlaces(runCtx, plan, again)
 	}
 	if err != nil {
 		return fail(err)
 	}
-	binds, err := wallBinds(r.enclosure, "", r.authority, wall.Transcript{})
-	if err != nil {
-		return fail(err)
-	}
-	if r.listed != nil {
-		r.listed.askID(runCtx, r.open.Wall)
-		all := withNew(r.openBinds, slices.Concat(again.sources, binds))
-		if err := r.listed.update(all); err != nil {
-			return fail(err)
-		}
-		// What the step container writes stays after its removal, so each join lists
-		// its places with the setup container's, until the run closes. Steps that bind
-		// the same places list them once.
-		r.openBinds = all
-		r.setupBinds = withNew(r.setupBinds, slices.Concat(again.sources, binds))
-	}
-	r.addWrote(again.sources)
 	// Every connection of the relay is unprivileged from here until the next privileged
 	// container's start ends the window.
 	r.openWindow()
@@ -468,6 +421,83 @@ func (r *Run) RunStep(ctx context.Context, spec StepSpec) (res *StepResult, err 
 		step.end(event.StateFailed, res.ExitCode)
 	}
 	return res, nil
+}
+
+// holdStep takes r.joining for a call that runs a step's container, [Run.RunStep] or
+// [Run.RunAfter], and sets stepping, so [Run.Close] stops the call and waits for release.
+// The context it returns ends with ctx, and with errRunClosed when the run closes.
+func (r *Run) holdStep(ctx context.Context) (runCtx context.Context, release func(), err error) {
+	runCtx, cancel := context.WithCancelCause(ctx)
+	running := &runningStep{cancel: cancel, done: make(chan struct{})}
+	// The lock is taken under stepMu, so a Close that finds it taken reads stepping set.
+	r.stepMu.Lock()
+	if !r.joining.TryLock() {
+		r.stepMu.Unlock()
+		cancel(nil)
+		return nil, nil, errors.New("Run the step after the run's other call returns: another call of the run is running.")
+	}
+	r.stepping = running
+	r.stepMu.Unlock()
+	stopFollow := context.AfterFunc(r.closing, func() { cancel(errRunClosed) })
+	return runCtx, func() {
+		stopFollow()
+		// stepping is cleared before the lock is let go: while stepMu is held and
+		// stepping is set, the call holds the lock.
+		r.stepMu.Lock()
+		r.stepping = nil
+		r.stepMu.Unlock()
+		r.joining.Unlock()
+		close(running.done)
+		cancel(nil)
+	}, nil
+}
+
+// checkStepState is the error of [Run.RunStep] and [Run.RunAfter] in a run whose state
+// allows no step's container.
+func (r *Run) checkStepState() error {
+	switch {
+	case r.closed:
+		return errors.New("Open another run to run a step: the run is closed.")
+	case r.hostStep != nil:
+		return fmt.Errorf("Exit step %d before the step: one host step is open at a time.", r.hostStep.n)
+	case r.setupFailed > 0:
+		return fmt.Errorf("Open another run: setup step %d of this run failed, so no step runs in it.", r.setupFailed)
+	case r.furtherUp() != "":
+		return fmt.Errorf("Call RemoveFurtherSetup for the setup %s before the step: the setup container gets credentials.", r.furtherUp())
+	case r.imageReady("the step") != nil:
+		return r.imageReady("the step")
+	case r.ContainerKept():
+		return wall.ContainerKeptError(r.keptError())
+	case r.byReference && r.imageStep == 0:
+		return errors.New("Call FetchImage before the step: the run's image is not on this machine yet.")
+	}
+	return nil
+}
+
+// listStepPlaces checks again, the places as they resolve just before the step's
+// container binds them, against plan, as Setup does, and lists them.
+func (r *Run) listStepPlaces(ctx context.Context, plan, again mountPlan) error {
+	if err := samePlan(plan, again); err != nil {
+		return err
+	}
+	binds, err := wallBinds(r.enclosure, "", r.authority, wall.Transcript{})
+	if err != nil {
+		return err
+	}
+	if r.listed != nil {
+		r.listed.askID(ctx, r.open.Wall)
+		all := withNew(r.openBinds, slices.Concat(again.sources, binds))
+		if err := r.listed.update(all); err != nil {
+			return err
+		}
+		// What the step's container writes stays after its removal, so each join lists
+		// its places with the setup container's, until the run closes. Steps that bind
+		// the same places list them once.
+		r.openBinds = all
+		r.setupBinds = withNew(r.setupBinds, slices.Concat(again.sources, binds))
+	}
+	r.addWrote(again.sources)
+	return nil
 }
 
 // withNew is have with each bind of add that have does not list yet, in add's order.
@@ -677,11 +707,11 @@ func (s *stepStream) flush() {
 	s.chunks.Flush()
 }
 
-// lockForClose takes r.joining for [Run.Close]: at once, or, while RunStep runs, once
-// check passed, the step stopped and RunStep returned. check runs while RunStep holds
-// the lock, so it reads what only a holder of the lock writes, and its error leaves the
-// step running. It fails while any other call of the run runs, a Join among them, and
-// when ctx ends before RunStep returns.
+// lockForClose takes r.joining for [Run.Close]: at once, or, while RunStep or RunAfter
+// runs, once check passed, the step stopped and the call returned. check runs while the
+// call holds the lock, so it reads what only a holder of the lock writes, and its error
+// leaves the step running. It fails while any other call of the run runs, a Join among
+// them, and when ctx ends before the call returns.
 func (r *Run) lockForClose(ctx context.Context, check func() error) error {
 	for {
 		if r.joining.TryLock() {
@@ -706,7 +736,7 @@ func (r *Run) lockForClose(ctx context.Context, check func() error) error {
 		select {
 		case <-s.done:
 		case <-ctx.Done():
-			return fmt.Errorf("Call Close again: the step is stopping, and RunStep did not return before Close's context ended.\n%w", context.Cause(ctx))
+			return fmt.Errorf("Call Close again: the step is stopping, and its call did not return before Close's context ended.\n%w", context.Cause(ctx))
 		}
 	}
 }
