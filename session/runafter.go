@@ -58,7 +58,8 @@ type AfterSpec struct {
 //
 // The command can write the workspace, its .git too. A caller that pushes records the
 // commit before RunAfter and pushes that commit, not what HEAD or a branch names
-// afterwards. It checks .git/config again before git runs there on this machine, and does
+// afterwards. Before git runs there on this machine, it checks .git/config again and turns
+// hooks off with core.hooksPath=/dev/null, since the command can write .git/hooks. It does
 // not commit what the command left.
 //
 // Before the container starts, RunAfter closes the run's host, stack and push proxies,
