@@ -2664,7 +2664,8 @@ run opened. `(*session.Run).StartStepAt` and `(*session.Step).ExitAt` write noth
 a zero time, a time after the machine's clock, an end before the step's start, or a
 start or an end before the end of a step that ended, such as a join's step inside a
 `copy` step. `reason` is on an `after`, a `container` or an `app` step alone: `timeout`,
-cancelled at `SessionSpec.AfterTimeout`, the step's time limit or `AppSpec.Timeout`;
+cancelled at `SessionSpec.AfterTimeout`, `AfterSpec.Timeout`, the step's time limit or
+`AppSpec.Timeout`;
 `out_of_memory`, failed when the kernel killed a process of the step's container for lack
 of memory while the step ran; or, on a `container` step alone, `out_of_disk`, cancelled
 when the step added more than 10 GiB or a disk it can fill had under 1 GiB free.
@@ -2684,7 +2685,7 @@ when the step added more than 10 GiB or a disk it can fill had under 1 GiB free.
 | `copy` | host work that copies the session's work out of the wall |
 | `merge` | host work that brings the change up to date with its base: for a repository, a merge of the base into the change's branch |
 | `commit` | host work, outside every session, that records what a session left in the workspace and checks it: for a repository, a commit of the files the session left uncommitted; qory checks that commit |
-| `after` | the command `SessionSpec.After` runs inside the wall once the runtime exits (§The wall, After) |
+| `after` | the command that `SessionSpec.After` runs inside the wall once the runtime exits, or that `Run.RunAfter` runs there outside every session (§The wall, After) |
 | `container` | a command of the caller's in a step container, `Run.RunStep`: a new container of the run's image on the wall's inside network, with the unprivileged mark (§The gateway's link, The unprivileged mark), which gets no credential but one with `steps: "read"` on a `GET` or `HEAD` (§Credentials, Steps and package sources); it runs under the engine's default runtime, and a run whose image sets a container runtime that `wall/step-runtimes.json` does not list, such as `runsc`, runs none |
 | `app` | the start of the app container, `Run.StartApp`, from its creation until its port opens (§The wall, The app container): `succeeded` with `-1` when the port opens, `failed` with the exit status when the app's command exits first, `failed` with `-1` when an image to pull does not pull, `cancelled` with reason `timeout` at `AppSpec.Timeout` |
 | `host` | other host work of the caller's, outside every session, that no other kind covers; the step's name describes the work |
@@ -2708,7 +2709,9 @@ the runtime's exit, and ends before the session's `dev.qory.session.exited`, whi
 keeps the runtime's `state` and `exit_code`. Its lines are `dev.qory.run.log` events with
 `session` and `step`. No runtime event follows the after step's
 `dev.qory.run.step_started`: the session has read the runtime's output to its end and
-closed its events before it starts After's container.
+closed its events before it starts After's container. `(*session.Run).RunAfter` writes an
+`after` step too, outside every session: before the first join, between joins, or after
+the last join and before the close. The lines of that step have `step` and no `session`.
 
 The caller writes the steps of its host work, `fetch`, `compose`, `build`, `push`,
 `machine`, `copy`, `merge`, `commit` and `host`, before the first join, between joins,
@@ -2787,7 +2790,7 @@ that step `failed` with `-1`. A failure with no refusal code has its text as a
 `dev.qory.run.log` on `stderr` with both the session's `session` and the step's `step`,
 before the step's `dev.qory.run.step_exited`. Then comes the session's
 `dev.qory.session.exited`. So a session's `dev.qory.run.log` has `step` only during its
-image, wall or setup step.
+image, wall, setup or after step.
 
 Every step ends before `dev.qory.run.exited`: the close ends a host step still open
 `cancelled` with `-1`, right before `dev.qory.run.exited`. A run the gateway ends during
@@ -6402,8 +6405,8 @@ close, and a reopened run on a separate gateway opens it again. `Run.PushProxy` 
 an error for a run with no push credential, during a `Join`, during a `copy` step, with
 a session's wall kept, while a container that can write the run's binds may still run
 or the setup container is up, on a walled run whose bundle could not be written, and
-on a closed run; its forwarder ends at the next `Join`, at `Setup` before
-the setup container starts, and at `Run.Close`. No wall, relay or container gets the push proxy secret or the run key, so
+on a closed run; its forwarder ends at the next `Join`, at `Setup`, `RunStep` and
+`RunAfter` before the container starts, and at `Run.Close`. No wall, relay or container gets the push proxy secret or the run key, so
 a session, the setup step and After reach the run's proxy alone.
 
 **The unprivileged mark.** A step container of `Run.RunStep`, a setup container
@@ -6424,7 +6427,7 @@ gets a `403` with the rule `wall:unprivileged`,
 whose first line is `qory: run this from the session: steps and unprivileged setup
 containers reach no tool.`; and the run API returns `403` `unprivileged` (§The run API).
 A connection the forwarder took while the mark was on keeps it. The next join, setup
-without `Unprivileged` or `StartApp` ends the mark: the forwarder takes a new hop token and
+without `Unprivileged`, `StartApp` or `RunAfter` ends the mark: the forwarder takes a new hop token and
 the wall starts the relay again with it, so a connection of the old relay never reaches
 the gateway. `StartApp` turns the mark on again after the pulls of the app's images on
 the hosts of the run's credentials, with another hop token and another start of the
@@ -7646,7 +7649,7 @@ setup commands inside the wall (§The wall, Setup inside the wall). Its `record`
 wait for the command; or `exited`, with `exit_code`, 0 to 255. The helper's exec is a
 third client: once the runtime exits it writes a record of the `measure` source
 (§The events, The measure of the enclosure), and for a session with
-`SessionSpec.After`, in After's container, records of the `after` source, as the setup
+`SessionSpec.After` or a `Run.RunAfter`, in After's container, records of the `after` source, as the setup
 runner's without `command` and `started`, whose `exited` may have `reason`, `timeout`
 or `out_of_memory`. The `after` source has a socket in a directory that no other
 container binds, in After's container alone (§The wall, After), which accepts records of
@@ -7654,7 +7657,7 @@ that source only, over the first connection it accepts. A record of the `after` 
 launch's socket is skipped. The session cuts
 off a connection of the launch's socket that stays open longer than 5 seconds, so the
 runner opens a connection for each batch of records. Each socket is removed when its
-session ends.
+session, or its `RunAfter`, ends.
 
 ```json
 {"source": "setup", "record": {"command": 1, "event": "started"}}
@@ -8618,6 +8621,16 @@ before the after step's failure line in the run's record and on the terminal. A
 removal of the agent's container that the context's end or the run's close cuts is
 tried again as the session ends, and counts as failed only if that removal fails. A run without a wall has no
 After.
+
+`(*session.Run).RunAfter` runs a command as After, outside every session: in the same
+kind of container, with the same environment, credentials, time limit and exits. Before
+the container starts, it closes the run's host, stack and push proxies, ends the
+unprivileged mark (§The gateway's link, The unprivileged mark) and removes the setup
+container. It returns an error, and writes no step, during a host step, while an
+unprivileged setup container, a further setup or the app container is up, and for a run
+that is closed or that the gateway ended. The end of the caller's context, the close and
+the run's end at the gateway remove the container at once, with no stop grace: the step
+ends `cancelled` with `-1`.
 
 **Nested Docker.** *Experimental.* Under the nested runtime the enclosure has a root,
 and whether that root reaches the mounts the run lists as the machine's root is

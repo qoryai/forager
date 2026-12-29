@@ -22,14 +22,14 @@ func (r *Run) openWindow() {
 }
 
 // endWindow ends the window of unprivileged containers, when one opened since the last
-// end, before a privileged container starts: the agent's for a join, or a setup
-// container without Unprivileged. It refuses while a step container whose removal
+// end, before a privileged container starts: the agent's for a join, After's for
+// RunAfter, or a setup container without Unprivileged. It refuses while a step container whose removal
 // failed may still run. The run's forwarder takes a new hop token and stops
 // marking, in one step, so a connection the relay opens with the old token from then on
 // is closed; then the wall removes the relay and starts it again with the new token, so
 // no byte of the window reaches the proxy unmarked, however late it arrives. After a
 // failed restart the window stays open to end: the next call tries again. call is the
-// caller's word in the error's fix, join or setup.
+// caller's word in the error's fix: join, setup or after step.
 func (r *Run) endWindow(ctx context.Context, call string) error {
 	if !r.windowed {
 		return nil

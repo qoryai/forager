@@ -17,7 +17,7 @@ import (
 // through it reaches the run's proxy, under the run's policy, and gets the run's
 // credentials there. [Run.HostProxy] starts it, for every run, walled or not. It ends
 // at [HostProxy.Close], at the next [Run.Join], at a [Run.Setup] with
-// SetupSpec.Unprivileged or a [Run.RunStep], before its container starts, or at
+// SetupSpec.Unprivileged, a [Run.RunStep] or a [Run.RunAfter], before its container starts, or at
 // [Run.Close]; from then on its port takes no connection. [Run.StackProxy] starts one that reaches the run's stack proxy
 // instead, with no policy of the run's and the run configuration's harness credentials
 // alone.
@@ -181,7 +181,7 @@ func (r *Run) startForwarder(secret string, dial func(context.Context) (net.Conn
 // authority, and for a walled run whose bundle could not be written, such as on a
 // machine with no CA bundle file, where [Run.HostProxy] returns the error.
 // It ends at HostProxy.Close, at the run's first Join, at a Setup with
-// SetupSpec.Unprivileged or a RunStep, before its container starts, and at Run.Close.
+// SetupSpec.Unprivileged, a RunStep or a RunAfter, before its container starts, and at Run.Close.
 // An error means no stack proxy started: among others, while a setup container that
 // started with SetupSpec.Unprivileged runs, call [Run.RemoveSetup] first.
 //

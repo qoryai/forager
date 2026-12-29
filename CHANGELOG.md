@@ -3558,6 +3558,8 @@ release may change what an existing document does, and says so under Upgrading.
   `Setup` and at `Close`. For a run with no push credential it returns "Add a push
   credential to the run configuration: this run has no push proxy." The push proxy
   secret and the run key reach no wall and no container.
+- `(*session.Run).RunAfter` and `session.AfterSpec`: a command that runs as
+  `SessionSpec.After`, outside every session, such as a test suite between two joins.
 - `SessionSpec.After` and `AfterTimeout`: a command that runs in a new container of the
   wall once the runtime exits, such as a commit of what the agent left. The session
   first removes the agent's container (`Unwrap`), so no process of the agent is left,

@@ -767,6 +767,7 @@ func Run(t *testing.T, o Options) {
 	afterJoinFreshHome(t, o, origin, outside)
 	sessionNumbers(t, o, origin, outside)
 	afterStep(t, o, origin, outside)
+	runAfter(t, o, origin, outside)
 	runAPIThroughTheWall(t, o, origin, outside)
 	stepContainer(t, o, origin, outside)
 	appContainers(t, o)
