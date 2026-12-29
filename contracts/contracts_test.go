@@ -1360,7 +1360,8 @@ func TestDescriptorsHaveFixturesThatValidate(t *testing.T) {
 		if d["runtime"] != rt.Name() {
 			t.Errorf("%s: descriptor names runtime %v; want the directory name", dir, d["runtime"])
 		}
-		installed := map[string]bool{}
+		// No hook of a runtime is a ToolDenied: a hook that refused a call reports it so.
+		installed := map[string]bool{"ToolDenied": true}
 		if hooks, ok := d["sources"].(map[string]any)["hooks"].(map[string]any); ok {
 			for _, e := range hooks["events"].([]any) {
 				installed[e.(string)] = true

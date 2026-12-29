@@ -2386,7 +2386,7 @@ The runtime's, produced by a descriptor from what the runtime reports:
 | `dev.qory.runtime.tool_finished` | a tool ran and returned | the same, `response`, `duration_ms` |
 | `dev.qory.runtime.tool_failed` | a tool ran and failed | the same, `error`, `interrupted`, `duration_ms` |
 | `dev.qory.runtime.tool_result` | the runtime gave the model a tool's result, read from the runtime's standard output | `session_id`, `tool_use_id`, `content`, `is_error`, `agent_id`, `truncated` |
-| `dev.qory.runtime.tool_denied` | the runtime denied a tool call, read from the runtime's standard output | `session_id`, `tool`, `tool_use_id`, `message`, `agent_id`, `agent_type` |
+| `dev.qory.runtime.tool_denied` | the runtime denied a tool call, read from the runtime's standard output, or a hook refused it and reported it | `session_id`, `tool`, `tool_use_id`, `message`, `agent_id`, `agent_type` |
 | `dev.qory.runtime.turn_finished` | the runtime finished responding | `session_id`, `message`, `background_tasks` |
 | `dev.qory.runtime.turn_failed` | a turn ended on an API error | `session_id`, `error`, `details`, `message` |
 | `dev.qory.runtime.subagent_started` | a subagent was spawned | `session_id`, `agent_id`, `agent_type`, `parent_agent_id` |
@@ -2575,17 +2575,18 @@ with `content` of a user message.
 
 **A denied tool.** `dev.qory.runtime.tool_denied` is a tool call that the runtime
 denied, by a hook, a rule, a mode or a check of the call: `tool`, `tool_use_id`,
-`message`, the text the runtime gave the model as the call's result, and `agent_id` and
-`agent_type`. The tool did not run, so no `dev.qory.runtime.tool_finished` or
-`dev.qory.runtime.tool_failed` follows; a reader takes the denial as the call's end. On
-Claude Code 2.1.337, a call that a Read deny rule denies has no
-`dev.qory.runtime.tool_started`. Only a session on pipes has it. Claude Code's
-descriptor makes one for each element of a user line's `tool_result_meta` whose
-`permission_decision.decision` is `reject`: a call that a PreToolUse hook, a deny rule,
-the permission mode or the allowed tools denied. The event comes right after the call's
-`dev.qory.runtime.tool_result`, and its `line` is that `tool_result` line. With a
-Claude Code version that prints no `tool_result_meta`, the session writes no
-`dev.qory.runtime.tool_denied`.
+`message`, the text the runtime gave the model as the call's result or the reason the
+hook reports, and `agent_id` and `agent_type`. The tool did not run, so no
+`dev.qory.runtime.tool_finished` or `dev.qory.runtime.tool_failed` follows; a reader
+takes the denial as the call's end. On Claude Code 2.1.337, a call that a Read deny rule
+denies has no `dev.qory.runtime.tool_started`. It comes from the standard output of a
+session on pipes, or from a hook that refuses a call and reports it (§The local socket,
+A refused call). Claude Code's descriptor makes one for each element of a user line's
+`tool_result_meta` whose `permission_decision.decision` is `reject`: a call that a
+PreToolUse hook, a deny rule, the permission mode or the allowed tools denied. The event
+comes right after the call's `dev.qory.runtime.tool_result`, and its `line` is that
+`tool_result` line. With a Claude Code version that prints no `tool_result_meta`, the
+session writes no `dev.qory.runtime.tool_denied`.
 
 **The line of an event.** Every runtime event that the session maps from a record of
 the output source contains `line`: the number of the line of the session's standard
@@ -7697,6 +7698,29 @@ session, or its `RunAfter`, ends.
 {"source": "setup", "record": {"command": 1, "event": "exited", "exit_code": 0}}
 {"source": "after", "record": {"event": "exited", "exit_code": 143, "reason": "timeout"}}
 ```
+
+**A refused call.** A runtime may run no hook after one that refuses a tool call, so the
+hook that refuses can report the call itself: one line on `QORY_RUN_SOCKET`, a record of
+the `hooks` source whose `hook_event_name` is `ToolDenied`.
+
+```json
+{"source": "hooks", "record": {"hook_event_name": "ToolDenied", "session_id": "01a1d1f8-0000-7000-8000-00000000f1a3", "tool_name": "Bash", "tool_use_id": "call_1", "reason": "Run only the commands that the workflow lists."}}
+```
+
+`session_id`, `tool_name` and `tool_use_id`, and for a subagent's call `agent_id` and
+`agent_type`, are those of the hook's input. `reason` is the text that the hook gives the
+runtime. A runtime's descriptor maps the record to `dev.qory.runtime.tool_denied`, as
+Codex's does; with no such rule it gives no event. Claude Code reports its denials on its
+standard output, and its descriptor has no such rule.
+
+The hook refuses first, then reports. The refusal never depends on the report: with no
+`QORY_RUN_SOCKET`, no socket there or a session that does not read, the hook gives up the
+report within a short time, such as 250 ms, and its answer and exit status stay the same.
+
+The runtime runs its hooks at the same time, so the denial may come before the call's
+`dev.qory.runtime.tool_started`. Two hooks that refuse one call give two denials, and a
+reader takes the first. After a denial the session writes no failure of the call from a
+session file.
 
 ## Images
 

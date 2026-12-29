@@ -31,7 +31,8 @@
 // A runtime that implements [Filer] also reports its failed calls in its session files.
 // A call has one end. The mapper gives a failure the data of its call's
 // dev.qory.runtime.tool_started, so it writes none for a call that no hook started, and
-// after it leaves out the call's dev.qory.runtime.tool_finished.
+// after it leaves out the call's dev.qory.runtime.tool_finished. A call that was denied
+// has no failure.
 package parents
 
 import (
@@ -51,6 +52,7 @@ const (
 	runtimeStarted  = "dev.qory.runtime.started"
 	toolStarted     = "dev.qory.runtime.tool_started"
 	toolFinished    = "dev.qory.runtime.tool_finished"
+	toolDenied      = "dev.qory.runtime.tool_denied"
 	subagentStarted = "dev.qory.runtime.subagent_started"
 	fieldToolUseID  = "tool_use_id"
 	fieldAgentID    = "agent_id"
@@ -128,7 +130,7 @@ type Mapper struct {
 	// started is the data of the last dev.qory.runtime.started of the main agent, nil
 	// before one.
 	started map[string]any
-	// files is true for a runtime with session files. For one without, the three maps
+	// files is true for a runtime with session files. For one without, the four maps
 	// below stay empty.
 	files bool
 	// open is the tool_started of each call without an end, by the call's id.
@@ -139,6 +141,8 @@ type Mapper struct {
 	heldSize int
 	// failed is the calls whose end is a failure from a session file.
 	failed map[string]bool
+	// denied is the calls with a tool_denied, which may come before their tool_started.
+	denied map[string]bool
 }
 
 // call is one tool call the mapper knows: the agent that made it, from its
@@ -170,7 +174,7 @@ type kept struct {
 // is no [Linker], the mapper writes each event as it maps it and sets no parent.
 func New(rt Runtime, write func(descriptor.Event), clock Clock) *Mapper {
 	m := &Mapper{rt: rt, write: write, clock: clock, calls: map[string]*call{}, links: map[string]string{},
-		open: map[string]held{}, early: map[string]held{}, failed: map[string]bool{}}
+		open: map[string]held{}, early: map[string]held{}, failed: map[string]bool{}, denied: map[string]bool{}}
 	if f, ok := rt.(Filer); ok {
 		_, m.files = f.SessionFile()
 	}
@@ -218,6 +222,11 @@ func (m *Mapper) Handle(rec descriptor.Record) {
 			}
 			m.take(m.open, id)
 		}
+		if m.files && e.Type == toolDenied {
+			m.denied[id] = true
+			m.take(m.open, id)
+			m.take(m.early, id)
+		}
 		k := &kept{event: e}
 		switch e.Type {
 		case runtimeStarted:
@@ -250,7 +259,7 @@ func (m *Mapper) Handle(rec descriptor.Record) {
 		} else {
 			m.write(k.event)
 		}
-		if m.files && e.Type == toolStarted && id != "" {
+		if m.files && e.Type == toolStarted && id != "" && !m.denied[id] {
 			early, failed := m.take(m.early, id)
 			m.hold(m.open, id, descriptor.Event{Type: e.Type, Data: maps.Clone(e.Data)})
 			if failed {
@@ -264,12 +273,12 @@ func (m *Mapper) Handle(rec descriptor.Record) {
 }
 
 // fail writes e, a failure from a session file, as the end of its call, with the data of
-// the call's tool_started. It writes nothing for a call that has an end or whose
-// tool_started it does not keep, and for a failure with no id or no text, and keeps the
-// first of a call that has not started yet.
+// the call's tool_started. It writes nothing for a call that has an end or was denied, or
+// whose tool_started it does not keep, and for a failure with no id or no text, and keeps
+// the first of a call that has not started yet.
 func (m *Mapper) fail(e descriptor.Event) {
 	id, _ := e.Data[fieldToolUseID].(string)
-	if _, ok := e.Data[fieldError].(string); !ok || id == "" || m.failed[id] {
+	if _, ok := e.Data[fieldError].(string); !ok || id == "" || m.failed[id] || m.denied[id] {
 		return
 	}
 	start, ok := m.take(m.open, id)

@@ -105,10 +105,31 @@ func TestTheFirstTextOfAnEarlyFailureCounts(t *testing.T) {
 	}
 }
 
+// TestADeniedCallHasNoFailure pins a ToolDenied that a hook reports, after the call's
+// start and before it: a failure of the call gives nothing, before the start too, while a
+// second denial and a PostToolUse pass on.
+func TestADeniedCallHasNoFailure(t *testing.T) {
+	c := newCodexCalls(t)
+	c.hook("PreToolUse", "t1")
+	c.hook("ToolDenied", "t1")
+	c.failed("t1", 3, "")
+	c.hook("ToolDenied", "t1")
+	c.hook("PostToolUse", "t1")
+
+	c.failed("t2", 3, "")
+	c.hook("ToolDenied", "t2")
+	c.failed("t2", 3, "")
+	c.hook("PreToolUse", "t2")
+	c.failed("t2", 3, "")
+	if want := []string{"tool_started t1", "tool_denied t1", "tool_denied t1", "tool_finished t1", "tool_denied t2", "tool_started t2"}; !reflect.DeepEqual(c.seen, want) {
+		t.Errorf("events %q; want %q", c.seen, want)
+	}
+}
+
 // TestTheMapperKeepsCallsUpToItsLimits pins the limits of the starts and of the early
 // failures the mapper keeps, 1024 of each and 16 MiB together: the failure of a call
-// past one gives nothing, and the call finishes as its hook says. The end of a call makes
-// room, and the failure of a call that has an end takes none.
+// past one gives nothing, and the call finishes as its hook says. The end or the
+// denial of a call makes room, and the failure of a call that has an end takes none.
 func TestTheMapperKeepsCallsUpToItsLimits(t *testing.T) {
 	large := map[string]any{"nested": []any{strings.Repeat("x", 1<<20)}}
 	small := map[string]any{"command": "x"}
@@ -138,6 +159,22 @@ func TestTheMapperKeepsCallsUpToItsLimits(t *testing.T) {
 			}
 		})
 	}
+	t.Run("1024 denied calls", func(t *testing.T) {
+		c := newCodexCalls(t)
+		for i := range 1024 {
+			before, after := fmt.Sprint("before", i), fmt.Sprint("after", i)
+			c.hook("ToolDenied", before)
+			c.hook("PreToolUse", before)
+			c.hook("PreToolUse", after)
+			c.hook("ToolDenied", after)
+		}
+		c.seen = nil
+		c.hook("PreToolUse", "next")
+		c.failed("next", 3, "")
+		if want := []string{"tool_started next", `tool_failed next "Exit code 3"`}; !reflect.DeepEqual(c.seen, want) {
+			t.Errorf("events %q; want %q", c.seen, want)
+		}
+	})
 	t.Run("1024 early failures", func(t *testing.T) {
 		c := newCodexCalls(t)
 		for i := range 1024 {

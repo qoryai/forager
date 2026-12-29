@@ -26,15 +26,18 @@
 # hook starts. A command with exit code 1 and no output, as a search that found nothing,
 # stays a tool_finished.
 #
-# These calls have a tool_started and no end: a call that a hook or Codex refused, a
-# patch that does not fit its file, an image that is not there, and a command that still
-# ran when its turn ended, whose line in the rollout comes after the turn's end. For the
-# first three the rollout has no line with the call's id with newer models, and only the
-# text for the model with gpt-5.5. A shell command that runs apply_patch has no end when
-# the patch was written, and a tool_failed when it could not be written. 0.180.0 reports
-# the patch as a call beside the command: it has an end when it was written, and none
-# when it could not be, since the failed line has the command's id. The rules of the
-# rollout were checked on runs of 0.167.2 and 0.180.0.
+# Codex runs no hook after a refusal. A hook that refuses a call can report it (README, A
+# refused call): then the call has a tool_denied, before its tool_started or after it.
+#
+# These calls have a tool_started and no end: a call that Codex refused, or a hook that
+# does not report it, a patch that does not fit its file, an image that is not there, and
+# a command that still ran when its turn ended, whose line in the rollout comes after the
+# turn's end. For the first three the rollout has no line with the call's id with newer
+# models, and only the text for the model with gpt-5.5. A shell command that runs
+# apply_patch has no end when the patch was written, and a tool_failed when it could not
+# be written. 0.180.0 reports the patch as a call beside the command: it has an end when
+# it was written, and none when it could not be, since the failed line has the command's
+# id. The rules of the rollout were checked on runs of 0.167.2 and 0.180.0.
 version: 1
 runtime: codex
 title: Codex
@@ -290,6 +293,17 @@ rules:
       tool_use_id: tool_use_id
       input: tool_input
       response: tool_response
+      agent_id: agent_id
+      agent_type: agent_type
+  # The report of a hook that refused the call: no hook of Codex has this name.
+  - source: hooks
+    match: {hook_event_name: ToolDenied}
+    type: dev.qory.runtime.tool_denied
+    data:
+      session_id: session_id
+      tool: tool_name
+      tool_use_id: tool_use_id
+      message: reason
       agent_id: agent_id
       agent_type: agent_type
   # agent_id is the subagent's thread id. No hook has the id of the agent that started it.

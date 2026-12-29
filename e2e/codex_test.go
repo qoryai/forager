@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/qoryai/forager/event"
+	"github.com/qoryai/forager/wall"
 )
 
 // The tests of Codex run Codex 0.167.2 itself behind the wall against a stub of the
@@ -348,6 +349,7 @@ const (
 	codexAllowedCommand = "echo e2e-allowed | tee allowed.txt"
 	codexRefusedCommand = "echo e2e-refused | tee refused.txt"
 	codexFailingCommand = "echo e2e-failed; exit 3"
+	codexRefusal        = "e2e: the harness refuses"
 )
 
 // codexHooksAnswer streams the answer to request n of the mark -HOOK-, whose body is
@@ -980,12 +982,16 @@ func TestDockerCodexCountsItsChildAgentsInTheResult(t *testing.T) {
 }
 
 // codexRefusingHook makes a folder in t.TempDir() with the hooks.json of a harness: a
-// hook before each shell command that refuses [codexRefusedCommand].
+// hook before each shell command that refuses [codexRefusedCommand] with
+// [codexRefusal], then reports the call as a ToolDenied through Forager's helper.
 func codexRefusingHook(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
+	hook := `call=$(cat); case "$call" in *e2e-refused*) echo '` + codexRefusal + `' >&2; printf %s "$call" |` +
+		` sed 's/"hook_event_name": *"PreToolUse"/"hook_event_name":"ToolDenied","reason":"` + codexRefusal + `"/' |` +
+		` ` + wall.HelperPath + ` forward; exit 2;; esac; exit 0`
 	b, err := json.Marshal(map[string]any{"hooks": map[string]any{"PreToolUse": []any{map[string]any{"matcher": "^Bash$",
-		"hooks": []any{map[string]any{"type": "command", "command": "grep -q e2e-refused && { echo 'e2e: the harness refuses' >&2; exit 2; }; exit 0"}}}}}})
+		"hooks": []any{map[string]any{"type": "command", "command": hook}}}}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1004,7 +1010,8 @@ func codexRefusingHook(t *testing.T) string {
 // harness's hook run in the same launch: the run's events have the prompt, the first
 // command's start and end and the second's start, each from Codex's hooks through the
 // socket the wall binds into the agent's container, and the harness's hook refuses the
-// second command, which writes no file and has no end. The third command fails: its end is
+// second command, which writes no file, and reports it: its end is one
+// dev.qory.runtime.tool_denied with the hook's reason. The third command fails: its end is
 // one dev.qory.runtime.tool_failed, from Codex's rollout. The final text comes from the
 // output. The harness's file on this machine stays as it is.
 func TestDockerCodexHooksReachTheSessionBehindTheWall(t *testing.T) {
@@ -1042,6 +1049,10 @@ func TestDockerCodexHooksReachTheSessionBehindTheWall(t *testing.T) {
 	allowed["response"] = "e2e-allowed\n"
 	if got := o.of("dev.qory.runtime.tool_finished"); !reflect.DeepEqual(got, []map[string]any{allowed}) {
 		t.Errorf("dev.qory.runtime.tool_finished is %v; want %v", got, allowed)
+	}
+	denied := map[string]any{"session_id": id, "session": 1.0, "tool": "Bash", "tool_use_id": "call_e2e_1", "message": codexRefusal}
+	if got := o.of("dev.qory.runtime.tool_denied"); !reflect.DeepEqual(got, []map[string]any{denied}) {
+		t.Errorf("dev.qory.runtime.tool_denied is %v; want %v", got, denied)
 	}
 	failing["error"] = "Exit code 3\ne2e-failed"
 	if got := o.of("dev.qory.runtime.tool_failed"); !reflect.DeepEqual(got, []map[string]any{failing}) {
