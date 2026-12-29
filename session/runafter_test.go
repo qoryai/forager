@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -488,6 +489,46 @@ func TestRunAfterIsStopped(t *testing.T) {
 			t.Errorf("RunAfter after the run's end: %+v, %v; want the refusal stopped", res, err)
 		}
 	})
+}
+
+// TestRunAfterOfAnEndedRunIsItsRefusal pins a run that the gateway ended after a step
+// container: RunAfter returns the refusal with the end's code and does not start the
+// relay again.
+func TestRunAfterOfAnEndedRunIsItsRefusal(t *testing.T) {
+	ctx := context.Background()
+	sp, g, _ := remoteSpec(t, 0)
+	w := newRunAfterWall(t)
+	sp.Wall, sp.Image, sp.Runtime, sp.RuntimeInstall = w, "example.com/agent:1", nil, nil
+	g.SetInterval(1)
+	var stop atomic.Bool
+	g.OnBatch(func([]map[string]any) linktest.Reply {
+		if !stop.Load() {
+			return linktest.Reply{Status: 200}
+		}
+		return *gone("stopped", "cancelled", "no_longer_needed")
+	})
+	r, err := session.Open(ctx, opened(sp))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close(ctx, session.Outcome{State: event.StateSucceeded})
+	if _, err := r.RunStep(ctx, session.StepSpec{Name: "check", Command: []string{"true"}, Dir: sp.Dir}); err != nil {
+		t.Fatal(err)
+	}
+	stop.Store(true)
+	for deadline := time.Now().Add(20 * time.Second); !session.Ended(r); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the gateway did not end the run")
+		}
+	}
+	res, err := r.RunAfter(ctx, afterOf(sp, "exit 0"))
+	if res != nil {
+		t.Errorf("the result %+v", res)
+	}
+	refusalOf(t, "stopped", err)
+	if len(w.restarts) != 0 {
+		t.Errorf("the relay started again %d times", len(w.restarts))
+	}
 }
 
 // TestAKeptRunAfterContainerStopsTheRun pins a container of RunAfter that could not be

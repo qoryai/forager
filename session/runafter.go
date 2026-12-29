@@ -141,17 +141,19 @@ func (r *Run) RunAfter(ctx context.Context, spec AfterSpec) (res *AfterResult, e
 			return nil, err
 		}
 	}
-	// No connection of an unprivileged container reaches the proxy unmarked once
-	// After's container can connect. A failed restart writes nothing.
-	if err := r.endWindow(runCtx, "after step"); err != nil {
-		return nil, err
-	}
+	// The checks come before the relay's restart, which an ended run would fail with
+	// another error.
 	if r.closing.Err() != nil {
 		e := r.closedBy.get()
 		return nil, &Refusal{Code: e.Code, Status: http.StatusGone, From: e.From, Text: "the after step did not start: the run has ended already"}
 	}
 	if runCtx.Err() != nil {
 		return nil, context.Cause(runCtx)
+	}
+	// No connection of an unprivileged container reaches the proxy unmarked once
+	// After's container can connect. A failed restart writes nothing.
+	if err := r.endWindow(runCtx, "after step"); err != nil {
+		return nil, err
 	}
 	if r.listed != nil {
 		if err := r.listed.update(append(slices.Clone(r.openBinds), plan.sources...)); err != nil {
