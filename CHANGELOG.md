@@ -887,9 +887,10 @@ release may change what an existing document does, and says so under Upgrading.
   command with exit code 1 and no output has a `tool_finished`. A call that a guard
   of Qory refuses has a `tool_denied`. A call that Codex refuses, or a hook that does not
   report it, a patch that does not fit its file, a missing image, and a command that still
-  ran when its turn ended have no end. A shell command that runs `apply_patch` has no end when the patch was
-  written; when it could not be written, the command has a `tool_failed`, and the patch,
-  which Codex 0.180.0 reports as a call beside it, has no end.
+  ran when its turn ended have no end. A shell command that runs `apply_patch` has no end
+  when the patch was written; when it could not be written, the command has a
+  `tool_failed`, and the patch, which Codex 0.180.0 reports as a call beside it, has no
+  end.
   Without a wall the session has the texts and no event of a hook or of the session file.
 - `session_file` under a descriptor's `sources`, and `except` and `text` in its rules: the
   session reads failed calls from the file each agent of the runtime writes its session
