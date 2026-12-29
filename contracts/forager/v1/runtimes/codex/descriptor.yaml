@@ -19,10 +19,12 @@
 # alone, and numbers them from item_0 in each launch, a resumed one too. So no rule
 # copies an item's id, and no rule maps an item of a tool.
 #
-# Codex runs no PostToolUse hook for a call that a hook refused, and none for a tool
-# other than the shell that failed, so such a call has a tool_started and no end. For a
-# shell command it runs one whatever the exit code, which the input does not contain. So
-# tool_finished of Bash does not say whether the command succeeded.
+# Codex runs no PostToolUse hook for a call that a hook refused, for a tool other than
+# the shell that failed, for a shell command that ran apply_patch, whose patch is a call
+# with an end, and for a command that outlived its turn. Such a call has a tool_started
+# and no end. For any other shell command it runs one whatever the exit code, which the
+# input does not contain. So tool_finished of Bash does not say whether the command
+# succeeded.
 version: 1
 runtime: codex
 title: Codex

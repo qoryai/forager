@@ -20,9 +20,9 @@ import (
 // writeHomeFiles writes each of files, the runtime's files below its home or in a system
 // folder, from the file at its place inside, and returns them as the wall binds them.
 // The file is the image's, which the enclosure reads, or, for an absolute place in one
-// of mounts that is read-only and has a Target, that mount's. A file below the value of a home variable, read from env, the
-// launch's environment, gets that value, which must be an absolute path as for a
-// resume's home_var. nest is the launch's SessionSpec.Docker.
+// of mounts that is read-only and has a Target, that mount's. A file below the value of a
+// home variable, read from env, the launch's environment, gets that value, which must be
+// an absolute path as for a resume's home_var. nest is the launch's SessionSpec.Docker.
 func writeHomeFiles(ctx context.Context, enclosure wall.Enclosure, env []string, nest bool, mounts []wall.Mount, files []runtimes.HomeFile) ([]wall.HomeFile, error) {
 	if len(files) == 0 {
 		return nil, nil

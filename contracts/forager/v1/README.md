@@ -8142,10 +8142,11 @@ up in its parent, so two binds of one root are allowed:
   `mount_target_conflict`. So the agent cannot change a read-only file through a
   writable directory of the machine. A walled Codex run's system settings folder is
   such a mount, read-only at `/etc/codex` and holding `hooks.json` alone, which Codex
-  0.170.0 reads as managed hooks because of that path; the folder and its file have
-  the owner and mode they have on the machine, and the agent cannot change, rename or
-  replace the file, add a file beside it, or rename `/etc/codex` (docs/wall.md, Codex's
-  hooks file).
+  0.170.0 reads as managed hooks because of that path; the folder has the owner and mode
+  it has on the machine. Over its `hooks.json` the wall binds the session's copy, which
+  has the file's hooks and then the session's (§The descriptor, `settings-file`), and
+  Codex reads that copy. The agent cannot change, rename or replace the file, add a file
+  beside it, or rename `/etc/codex` (docs/wall.md, Codex's hooks file).
   Inside, places are nested by their places inside, when one of them has a target: a
   read-only place may lie one name inside a writable one, such as a read-only
   `/var/lib/agent-home/hooks.json` in a writable `/var/lib/agent-home`, or deeper when

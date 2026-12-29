@@ -463,8 +463,9 @@ records come from outside. A **descriptor** maps those reports to events:
 Codex reports its prompts, tool calls and subagents through hooks, which the session adds
 only behind a wall; its start, its turns and its texts come from its output, with a wall or
 without one. Its hooks do not report a failure: a shell command that failed has a
-`tool_finished` like any other, and a call that was refused, or that failed in another
-tool, has a `tool_started` and no end.
+`tool_finished` like any other. These calls have a `tool_started` and no end: a refused
+call, a failed call of a tool other than the shell, a shell command that ran
+`apply_patch`, and a command that still ran when its turn ended.
 
 Forager ships descriptors for Claude Code and Codex. A runtime that nothing describes
 still runs: its run, its log and its egress are recorded, with no runtime events. See

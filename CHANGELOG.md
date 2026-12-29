@@ -885,9 +885,10 @@ release may change what an existing document does, and says so under Upgrading.
   Codex's hooks, for its subagents too: the session adds its hooks to
   `/etc/codex/hooks.json`, after the harness's. `dev.qory.runtime.text` comes from the
   output, for the main agent's texts. Codex's hooks do not report a failure: a shell
-  command that failed has a `tool_finished` like any other, and a call that was refused,
-  or that failed in another tool, has no end. Without a wall the session has the texts and
-  writes "Run codex behind a wall to record its hook events."
+  command that failed has a `tool_finished` like any other. A refused call, a failed call
+  of a tool other than the shell, a shell command that ran `apply_patch` and a command
+  that still ran when its turn ended have no end. Without a wall the session has the texts
+  and writes "Run codex behind a wall to record its hook events."
 - A launch of Codex has a `dev.qory.runtime.result`, which the session writes right
   before `dev.qory.session.exited`, since Codex 0.167.2 prints no result line:
   `success` with `is_error` false for a session that ended `succeeded`,

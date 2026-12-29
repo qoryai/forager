@@ -252,8 +252,9 @@ type Launch struct {
 	// Transcript is the session's transcript directory, which the enclosure binds
 	// writable; the zero value binds none.
 	Transcript Transcript
-	// HomeFiles are files a runtime reads below its home, which the enclosure binds
-	// read-only, each in place of the image's file at its place inside.
+	// HomeFiles are files a runtime reads below its home or in a system folder, which the
+	// enclosure binds read-only, each in place of the file at its place inside, the
+	// image's or a read-only mount's.
 	HomeFiles []HomeFile
 	// Runtime is the folder a runtime was installed in, which the enclosure binds
 	// read-only; the zero value binds none.

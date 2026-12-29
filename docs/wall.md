@@ -1045,7 +1045,8 @@ file, below the home or in the system, the agent can rename that folder and put 
 file there. So give a folder with hooks that refuse to root.
 
 The home is the one the transcript directory is bound below: the launch's `HOME`, else
-the image's, else the home of the wall's user in the image's `/etc/passwd`; or the value of `resume.home_var` for a path that starts with it.
+the image's, else the home of the wall's user in the image's `/etc/passwd`; or the value
+of `resume.home_var` for a path that starts with it.
 
 The wall refuses the launch when a name on the way to the place is a symbolic link in
 the image, when a name above it is no folder, when the image has something other than a

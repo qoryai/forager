@@ -874,7 +874,8 @@ func (r *Resume) check() error {
 // checkHookFile checks what the schema cannot express of a settings-file hook source:
 // hooks.file.home starts with ${<resume.home_var>}/ when it names a variable, has no
 // empty, . or .. name, and does not end in /; hooks.file.system lies in a folder of
-// system_config; and hooks.entry holds the string {command} at some depth. Another hook source passes.
+// system_config; and hooks.entry holds the string {command} at some depth. Another hook
+// source passes.
 func (d *Descriptor) checkHookFile() error {
 	h := d.Sources.Hooks
 	if h == nil || h.File == nil {
