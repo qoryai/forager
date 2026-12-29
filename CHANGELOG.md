@@ -873,11 +873,9 @@ release may change what an existing document does, and says so under Upgrading.
   read-only mount with a target that holds it, adds the hook at the end of each listed
   event's list, keeps every other member, writes the result in the session's directory
   and has the wall bind it read-only there. A file that it cannot merge stops the launch.
-  Without a wall it changes no file and writes one
-  line on the session's standard error: "Run <runtime> behind a wall to record its
-  hook events." Added with it:
+  Without a wall it changes no file and adds no hook. Added with it:
   `runtimes.SettingsFileInstaller`, `runtimes.HookTimeout`, `runtimes.ShellLine`,
-  `runtimes.HomeFile`, `runtimes.Launch.HomeFiles` and `runtimes.Launch.Lines`. The
+  `runtimes.HomeFile` and `runtimes.Launch.HomeFiles`. The
   schema refuses `file`, `format`, `at` and `entry` for `claude-settings`, and needs
   them for `settings-file`. Claude Code is unchanged.
 - The steps of a Codex run. Behind a wall, `dev.qory.runtime.prompt_submitted`,
@@ -888,7 +886,7 @@ release may change what an existing document does, and says so under Upgrading.
   command that failed has a `tool_finished` like any other. A refused call, a failed call
   of a tool other than the shell, a shell command that ran `apply_patch` and a command
   that still ran when its turn ended have no end. Without a wall the session has the texts
-  and writes "Run codex behind a wall to record its hook events."
+  and no event of a hook.
 - A launch of Codex has a `dev.qory.runtime.result`, which the session writes right
   before `dev.qory.session.exited`, since Codex 0.167.2 prints no result line:
   `success` with `is_error` false for a session that ended `succeeded`,

@@ -41,17 +41,15 @@ type HomeFile struct {
 // of settings-file writes.
 const homeHookFile = "home-hooks.json"
 
-// settingsFile is the installer of settings-file for the runtime name with the hook
-// source h: behind a wall, a launch with a [HomeFile] that adds a hook per event to
+// settingsFile is the installer of settings-file for a runtime with the hook source h:
+// behind a wall, a launch with a [HomeFile] that adds a hook per event to
 // the hook file inside, h.Entry with the forwarder's command and [HookTimeout], at the
-// end of the list h.At names; without one, the launch as it is and one line, since
-// Forager writes no file of the person who runs it.
-func settingsFile(name string, h *descriptor.Hooks, homeVar string) Installer {
+// end of the list h.At names; without one, the launch as it is, since Forager writes no
+// file of the person who runs it.
+func settingsFile(h *descriptor.Hooks, homeVar string) Installer {
 	return func(events []string, a Attach) (Launch, error) {
 		launch := a.Launch
 		if !a.Walled {
-			launch.Lines = append(append([]string(nil), launch.Lines...),
-				fmt.Sprintf("Run %s behind a wall to record its hook events.", accesskey.ShownName(name, false)))
 			return launch, nil
 		}
 		f := HomeFile{Path: filepath.Join(a.SessionDir, homeHookFile)}

@@ -818,7 +818,7 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 	if prepared, err = rt.Prepare(attach); err != nil {
 		return fail(fmt.Errorf("runtime %s: %w", accesskey.ShownName(rt.Name(), false), accesskey.ShownError(err)))
 	}
-	homeFiles, preparedLines := prepared.HomeFiles, prepared.Lines
+	homeFiles := prepared.HomeFiles
 	// A runtime that reads its settings as TOML gets its descriptor's config.fixed and,
 	// for an endpoint that is a setting, the default model provider credential's
 	// endpoint, before the launch's arguments. A later argument that sets one of them
@@ -1001,9 +1001,6 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 	}
 	started, start = true, time.Now()
 	if line := resumed.line(); line != "" {
-		r.writeLog("stderr", n, 0, []byte(neutral(line)+"\n"))
-	}
-	for _, line := range preparedLines {
 		r.writeLog("stderr", n, 0, []byte(neutral(line)+"\n"))
 	}
 	// A resume.prefix inside a read-only mount gets no transcript: one line, as for a

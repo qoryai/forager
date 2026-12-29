@@ -7025,8 +7025,7 @@ it and the order of its hooks, adds the entries, writes the result in the sessio
 directory, and the wall binds it read-only at the place (docs/wall.md, A runtime's hook
 file). A file that is no JSON object, or that has something other than an object or a
 list where `at` needs one, fails the launch. Without a wall the session changes no file
-and writes one line on its standard error: "Run <runtime> behind a wall to record its
-hook events."
+and adds no hook.
 Only `settings-file` takes `file`,
 `format`, `at` and `entry`, and it needs all four. The forwarder
 writes the JSON it reads on its standard input to the local socket, as one record. A

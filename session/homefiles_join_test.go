@@ -82,16 +82,14 @@ func TestAWalledJoinBindsTheRuntimesHookFile(t *testing.T) {
 }
 
 // TestAnUnwalledJoinLeavesTheRuntimesHookFile pins the join of a runtime with
-// settings-file without a wall: the session's output has the line, and the runtime
-// starts.
+// settings-file without a wall: the runtime starts, and the session writes nothing about
+// hooks: its output is the runtime's line alone.
 func TestAnUnwalledJoinLeavesTheRuntimesHookFile(t *testing.T) {
 	res, err := run(context.Background(), hookFileSpec(t))
 	if err != nil {
 		t.Fatal(err)
 	}
-	out := runLogText(t, events(t, res))
-	want := "Run agent behind a wall to record its hook events.\n"
-	if !strings.Contains(out, want) || !strings.Contains(out, "started\n") {
-		t.Errorf("the session's output %q; want %q and the runtime's line", out, want)
+	if out := runLogText(t, events(t, res)); out != "started\n" {
+		t.Errorf("the session's output is %q; want the runtime's line alone", out)
 	}
 }

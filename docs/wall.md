@@ -1056,8 +1056,7 @@ target: the wall binds the merged file over the mount's, which must be a regular
 folder between the home and the place that the image does not have is made, owned by the
 agent's user, mode `0700`.
 
-Without a wall, Forager changes no file of your home, and the session writes one line
-on its standard error: "Run <runtime> behind a wall to record its hook events."
+Without a wall, Forager changes no file of your home and adds no hook.
 
 ### Codex's hooks file
 
