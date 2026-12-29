@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -35,7 +36,7 @@ import (
 // streamed answer with a text, a 429 with the x-codex-* headers and the body of a
 // usage limit, or a 401. It returns 404 for every other request. With the mark -SPWN-
 // it serves a turn that starts one child agent, with known token counts
-// ([codexSpawnAnswer]).
+// ([codexSpawnAnswer]), and with -HOOK- a turn of two commands ([codexHooksAnswer]).
 
 // The stub's mode, the file it logs each request to inside its container, and the
 // marks that choose what it serves.
@@ -47,6 +48,7 @@ const (
 	codexLimit        = "LIMT"
 	codexUnauthorized = "UNAU"
 	codexSpawn        = "SPWN"
+	codexHooks        = "HOOK"
 )
 
 // codexPath is the path Codex sends a request of the Responses format to: the
@@ -132,7 +134,7 @@ func cut(s string, n int) string { return s[:min(len(s), n)] }
 // codexMark is the mark of the key in a request's Authorization header.
 func codexMark(h http.Header) string {
 	v := h.Get("Authorization")
-	for _, m := range []string{codexServe, codexLimit, codexUnauthorized, codexSpawn} {
+	for _, m := range []string{codexServe, codexLimit, codexUnauthorized, codexSpawn, codexHooks} {
 		if strings.Contains(v, "-"+m+"-") {
 			return m
 		}
@@ -184,6 +186,9 @@ func (s *codexStub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case e.Key == codexSpawn:
 		e.Status = http.StatusOK
 		codexSpawnAnswer(w, body, spawned)
+	case e.Key == codexHooks:
+		e.Status = http.StatusOK
+		codexHooksAnswer(w, body, e.N)
 	case e.Key == codexUnauthorized:
 		e.Status = http.StatusUnauthorized
 		w.WriteHeader(e.Status)
@@ -222,16 +227,21 @@ func codexUsageLimit(w http.ResponseWriter) int {
 	return http.StatusTooManyRequests
 }
 
-// codexAnswer streams a Responses answer with one assistant message, the text Hi:
-// response.created, the message's response.output_item.done and response.completed.
+// codexAnswer streams a Responses answer with one assistant message, the text Hi.
 func codexAnswer(w http.ResponseWriter, n int) {
+	codexItem(w, n, map[string]any{"type": "message", "role": "assistant", "id": fmt.Sprintf("msg_e2e_%d", n),
+		"content": []any{map[string]any{"type": "output_text", "text": "Hi"}}})
+}
+
+// codexItem streams a Responses answer to request n with item: response.created, the
+// item's response.output_item.done and response.completed.
+func codexItem(w http.ResponseWriter, n int, item map[string]any) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	id := fmt.Sprintf("resp_e2e_%d", n)
 	for _, e := range []map[string]any{
 		{"type": "response.created", "response": map[string]any{"id": id}},
-		{"type": "response.output_item.done", "item": map[string]any{"type": "message", "role": "assistant", "id": fmt.Sprintf("msg_e2e_%d", n),
-			"content": []any{map[string]any{"type": "output_text", "text": "Hi"}}}},
+		{"type": "response.output_item.done", "item": item},
 		{"type": "response.completed", "response": map[string]any{"id": id,
 			"usage": map[string]any{"input_tokens": 1, "output_tokens": 1, "total_tokens": 2}}},
 	} {
@@ -332,6 +342,36 @@ func codexSpawnAnswer(w http.ResponseWriter, body []byte, n int) {
 	}
 }
 
+// The commands of [codexHooksAnswer], each writing a file in the workspace. The hook of
+// [codexRefusingHook] refuses the second.
+const (
+	codexAllowedCommand = "echo e2e-allowed | tee allowed.txt"
+	codexRefusedCommand = "echo e2e-refused | tee refused.txt"
+)
+
+// codexHooksAnswer streams the answer to request n of the mark -HOOK-, whose body is
+// body: a shell call of [codexAllowedCommand], after its output one of
+// [codexRefusedCommand], and after that call's a message. The calls' ids are call_e2e_0
+// and call_e2e_1.
+func codexHooksAnswer(w http.ResponseWriter, body []byte, n int) {
+	var req codexSpawnRequest
+	_ = json.Unmarshal(body, &req)
+	done := 0
+	for _, m := range req.Input {
+		if m.Type == "function_call_output" {
+			done++
+		}
+	}
+	commands := []string{codexAllowedCommand, codexRefusedCommand}
+	if done == len(commands) {
+		codexAnswer(w, n)
+		return
+	}
+	args, _ := json.Marshal(map[string]any{"cmd": commands[done]})
+	codexItem(w, n, map[string]any{"type": "function_call", "id": fmt.Sprintf("fc_e2e_%d", n), "call_id": fmt.Sprintf("call_e2e_%d", done),
+		"name": "exec_command", "arguments": string(args)})
+}
+
 // serveCodexStub is the stub in a container: it serves HTTPS on 8443 with a
 // certificate of the suite's authority for the container's addresses, logs every
 // request to codexStubLog, and prints RecorderReady once it listens.
@@ -384,6 +424,8 @@ type codexWall struct {
 	stub, host, folder string
 	// launch, when set, replaces [codexArgs].
 	launch []string
+	// system, when set, is a folder the run mounts read-only at /etc/codex, as qory does.
+	system string
 }
 
 // newCodexWall skips the test without an engine, without a Linux build of the test
@@ -510,7 +552,7 @@ func (k codexWall) runOn(t *testing.T, ctl *keysControl, runID, prompt string, r
 	}
 	ctl.configure(t, runID, k.host, creds, values, resume)
 	s := keysSession{runID: runID, server: ctl.server, allow: []string{k.host}, prompt: prompt,
-		dir: t.TempDir(), walled: &k.keysWall, timeout: 4 * time.Minute, codex: k.folder, codexArgs: k.launch}
+		dir: t.TempDir(), walled: &k.keysWall, timeout: 4 * time.Minute, codex: k.folder, codexArgs: k.launch, codexSystem: k.system}
 	o := s.run(t)
 	log := k.log(t, before)
 	t.Logf("the session ended %s, reason %q, exit %d; the stub got:%s", o.res.State, o.res.Reason, o.res.ExitCode, codexEntries(log))
@@ -943,4 +985,81 @@ func TestDockerCodexCountsItsChildAgentsInTheResult(t *testing.T) {
 	}
 	codexNoKeyValue(t, o1, []string{key}, s1.dir)
 	codexNoKeyValue(t, o2, []string{key}, s2.dir)
+}
+
+// codexRefusingHook makes a folder in t.TempDir() with the hooks.json of a harness: a
+// hook before each shell command that refuses [codexRefusedCommand].
+func codexRefusingHook(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	b, err := json.Marshal(map[string]any{"hooks": map[string]any{"PreToolUse": []any{map[string]any{"matcher": "^Bash$",
+		"hooks": []any{map[string]any{"type": "command", "command": "grep -q e2e-refused && { echo 'e2e: the harness refuses' >&2; exit 2; }; exit 0"}}}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "hooks.json"), b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// TestDockerCodexHooksReachTheSessionBehindTheWall runs Codex 0.167.2 behind the wall
+// with a harness's hooks.json in a read-only mount at /etc/codex, as qory mounts it, on
+// the stub's turn with two commands (the mark -HOOK-). The session's hooks and the
+// harness's hook run in the same launch: the run's events have the prompt, the first
+// command's start and end and the second's start, each from Codex's hooks through the
+// socket the wall binds into the agent's container, and the harness's hook refuses the
+// second command, which writes no file and has no end. The final text comes from the
+// output. The harness's file on this machine stays as it is.
+func TestDockerCodexHooksReachTheSessionBehindTheWall(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		Skip(t, "run this test on Linux, as CI does: on this machine the engine runs in a virtual machine, and a hook inside the wall cannot reach the session's socket")
+	}
+	k := newCodexWall(t)
+	k.system = codexRefusingHook(t)
+	file := filepath.Join(k.system, "hooks.json")
+	before, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	o, log, s := k.run(t, false, [2]string{"model", codexKey(codexHooks)})
+	if o.res.State != event.StateSucceeded || len(log) != 3 {
+		t.Fatalf("the session ended %s, exit %d, after the requests%s\nwant succeeded after 3\nstderr:\n%s\nstdout:\n%s",
+			o.res.State, o.res.ExitCode, codexEntries(log), tail(o.errs, 4000), tail(o.out, 4000))
+	}
+	started := o.of("dev.qory.runtime.started")
+	if len(started) != 1 {
+		t.Fatalf("dev.qory.runtime.started is %v; want one", started)
+	}
+	id := started[0]["session_id"]
+	if p := o.of("dev.qory.runtime.prompt_submitted"); len(p) != 1 || p[0]["prompt"] != s.prompt || p[0]["session_id"] != id {
+		t.Errorf("dev.qory.runtime.prompt_submitted is %v; want the prompt once, with session_id %v", p, id)
+	}
+	call := func(n int, command string) map[string]any {
+		return map[string]any{"session_id": id, "session": 1.0, "tool": "Bash", "tool_use_id": fmt.Sprintf("call_e2e_%d", n),
+			"input": map[string]any{"command": command}, "summary": command}
+	}
+	allowed, refused := call(0, codexAllowedCommand), call(1, codexRefusedCommand)
+	if got := o.of("dev.qory.runtime.tool_started"); !reflect.DeepEqual(got, []map[string]any{allowed, refused}) {
+		t.Errorf("dev.qory.runtime.tool_started is %v; want %v", got, []map[string]any{allowed, refused})
+	}
+	allowed["response"] = "e2e-allowed\n"
+	if got := o.of("dev.qory.runtime.tool_finished"); !reflect.DeepEqual(got, []map[string]any{allowed}) {
+		t.Errorf("dev.qory.runtime.tool_finished is %v; want %v", got, allowed)
+	}
+	if texts := o.of("dev.qory.runtime.text"); len(texts) != 1 || texts[0]["text"] != "Hi" || texts[0]["session_id"] != id {
+		t.Errorf("dev.qory.runtime.text is %v; want the stub's text once, with session_id %v", texts, id)
+	}
+	if _, err := os.Stat(filepath.Join(s.dir, "allowed.txt")); err != nil {
+		t.Errorf("the allowed command wrote no file: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(s.dir, "refused.txt")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the file of the command that the harness's hook refuses: %v; want none", err)
+	}
+	if after, err := os.ReadFile(file); err != nil || !bytes.Equal(after, before) {
+		t.Errorf("the harness's hooks.json is now %s, %v; want it unchanged", after, err)
+	}
 }
