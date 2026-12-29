@@ -79,7 +79,7 @@ func afterOf(sp runSpec, line string) session.AfterSpec {
 // TestRunAfterRunsBetweenJoins pins RunAfter between two joins: one step of kind after,
 // named after, outside every session, whose lines have step and no session, reach the
 // terminal, and mask the run's secrets; its container gets the workspace alone, the
-// relay's token and no variable; and the next join runs.
+// relay's token, the spec's limits and no variable; and the next join runs.
 func TestRunAfterRunsBetweenJoins(t *testing.T) {
 	const secret = "a-run-secret-value"
 	w := newRunAfterWall(t)
@@ -91,6 +91,7 @@ func TestRunAfterRunsBetweenJoins(t *testing.T) {
 	var out, errs bytes.Buffer
 	spec := afterOf(sp, "echo tested "+secret+"; echo a warning >&2")
 	spec.Mounts, spec.Stdout, spec.Stderr = []wall.Mount{{Path: t.TempDir(), ReadOnly: true}}, &out, &errs
+	spec.Limits = wall.Limits{Memory: "1g"}
 	res, err := r.RunAfter(ctx, spec)
 	if err != nil {
 		t.Fatal(err)
@@ -116,8 +117,8 @@ func TestRunAfterRunsBetweenJoins(t *testing.T) {
 		t.Errorf("%d session exits; want one, before the after step", len(exited))
 	}
 	l := w.aw.after
-	if len(l.Mounts) != 1 || l.Mounts[0].Path != sp.Dir || l.Dir != sp.Dir || l.Socket == "" || len(l.Env) != 0 || l.ProxyToken != w.got.ProxyToken || l.ProxyPassword != "" {
-		t.Errorf("After's launch %+v; want the workspace's mount alone, a socket, the relay's token, no password and no variable", l)
+	if len(l.Mounts) != 1 || l.Mounts[0].Path != sp.Dir || l.Dir != sp.Dir || l.Socket == "" || l.Limits != spec.Limits || len(l.Env) != 0 || l.ProxyToken != w.got.ProxyToken || l.ProxyPassword != "" {
+		t.Errorf("After's launch %+v; want the workspace's mount alone, a socket, the spec's limits, the relay's token, no password and no variable", l)
 	}
 	if got, want := w.aw.calls(), []string{"wrap after", "unwrap after"}; !slices.Equal(got, want) {
 		t.Errorf("the wall's calls %q, want %q", got, want)
@@ -178,11 +179,13 @@ func TestRunAfterEndsTheStepAsTheCommandEnded(t *testing.T) {
 // TestRunAfterEndsTheWindow pins the credentials of RunAfter after a step container and
 // after an app container: the relay starts again with a new token, which After's launch
 // gets, and its connections are not marked from then on. A second RunAfter starts it no
-// more.
+// more. A failed restart is the error, with the run's secrets masked. SetRunAPICheck is
+// refused after a RunAfter.
 func TestRunAfterEndsTheWindow(t *testing.T) {
+	const secret = "a-run-secret-value"
 	ctx := context.Background()
 	w := newRunAfterWall(t)
-	sp, r := openStepRun(t, w)
+	sp, r := openStepRun(t, w, secret)
 	w.run = r
 	step := func() {
 		t.Helper()
@@ -206,15 +209,18 @@ func TestRunAfterEndsTheWindow(t *testing.T) {
 		}
 	}
 	after(0)
+	if err := r.SetRunAPICheck(func(context.Context, session.RunAPIRequest) (*session.RunAPIRefusal, error) { return nil, nil }); err == nil || err.Error() != "Call SetRunAPICheck before RunAfter: the after step ran." {
+		t.Errorf("SetRunAPICheck after RunAfter: %v", err)
+	}
 	step()
 	after(1)
 	after(1)
 	step()
 	w.mu.Lock()
-	w.stepWall.restartErr = errors.New("docker start: told to fail")
+	w.stepWall.restartErr = errors.New("docker start: told to fail with " + secret)
 	w.mu.Unlock()
 	before := len(stepOrder(events(t, &session.Result{Dir: r.Dir()})))
-	if res, err := r.RunAfter(ctx, afterOf(sp, "exit 0")); res != nil || err == nil || !strings.HasPrefix(err.Error(), "Run the after step again, or close the run: the relay did not start again after the steps.\n") {
+	if res, err := r.RunAfter(ctx, afterOf(sp, "exit 0")); res != nil || err == nil || err.Error() != "Run the after step again, or close the run: the relay did not start again after the steps.\ndocker start: told to fail with ***" {
 		t.Errorf("RunAfter whose restart fails: %+v, %v", res, err)
 	}
 	if n := len(stepOrder(events(t, &session.Result{Dir: r.Dir()}))); n != before {
@@ -349,6 +355,7 @@ func TestRunAfterRefuses(t *testing.T) {
 		}, want: "Call RemoveSetup before the after step: the setup container runs with Unprivileged."},
 		{name: "no command", spec: func(s *session.AfterSpec) { s.Command = nil }, want: "Give AfterSpec.Command a program: it is empty."},
 		{name: "no exec", spec: func(s *session.AfterSpec) { s.Exec = nil }, want: `Set AfterSpec.Exec to the helper's exec, such as {wall.HelperPath, "exec"}: the after step runs through it.`},
+		{name: "an empty program in Exec", spec: func(s *session.AfterSpec) { s.Exec = []string{""} }, want: "Exec's program is empty"},
 		{name: "no timeout", spec: func(s *session.AfterSpec) { s.Timeout = 0 }, want: "Set AfterSpec.Timeout above zero: it is how long AfterSpec.Command may run."},
 		{name: "a reserved exit", spec: func(s *session.AfterSpec) { s.ResultExit = 126 }, want: "Set AfterSpec.ResultExit from 1 to 255, but not 125, 126 or 127: 126 is not one.\nExec exits with 125, 126 and 127 when After cannot run."},
 		{name: "a relative harness home", spec: func(s *session.AfterSpec) { s.HarnessHome = "home" }, want: "Set AfterSpec.HarnessHome to an absolute path: the harness home \"home\" is not an absolute path."},
@@ -381,12 +388,122 @@ func TestRunAfterRefuses(t *testing.T) {
 			t.Errorf("RunAfter: %+v, %v, the calls %q", res, err, w.aw.calls())
 		}
 	})
+	t.Run("no wall", func(t *testing.T) {
+		sp, _ := specGateway(t, "FAKE_EXIT=0")
+		r, err := session.Open(ctx, opened(sp))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer r.Close(ctx, session.Outcome{State: event.StateSucceeded})
+		if res, err := r.RunAfter(ctx, afterOf(sp, "exit 0")); res != nil || err == nil || !strings.HasPrefix(err.Error(), "Open the run with a wall to run the after step") {
+			t.Errorf("RunAfter: %+v, %v", res, err)
+		}
+	})
+	t.Run("ForagerFiles and Written", func(t *testing.T) {
+		w := newRunAfterWall(t)
+		sp, r := openStepRun(t, w)
+		spec := afterOf(sp, "exit 0")
+		spec.ForagerFiles = []string{mkdirs(t, filepath.Join(sp.Dir, "config"))}
+		_, err := r.RunAfter(ctx, spec)
+		refusalOf(t, "mount_contains_forager_files", err)
+		repo := t.TempDir()
+		link := filepath.Join(repo, "wt")
+		symlink(t, t.TempDir(), link)
+		spec = afterOf(sp, "exit 0")
+		spec.Dir, spec.Written = link, []string{repo}
+		_, err = r.RunAfter(ctx, spec)
+		throughLink(t, err, link, link, repo)
+		if n := len(steps(t, events(t, &session.Result{Dir: r.Dir()}))); n != 0 || len(w.aw.calls()) != 0 {
+			t.Errorf("%d steps, the calls %q; want none", n, w.aw.calls())
+		}
+	})
 	t.Run("a wall that starts no After container", func(t *testing.T) {
 		sp, r := openStepRun(t, newStepWall(t))
 		if res, err := r.RunAfter(ctx, afterOf(sp, "exit 0")); res != nil || err == nil || !strings.HasPrefix(err.Error(), "Use a wall that is a wall.AfterWrapper for RunAfter.\n") {
 			t.Errorf("RunAfter: %+v, %v", res, err)
 		}
 	})
+}
+
+// pullingAfterWall is a runAfterWall that fetches a run's image by reference.
+type pullingAfterWall struct{ *runAfterWall }
+
+func (w pullingAfterWall) Prepare(ctx context.Context, req wall.Request) (wall.Enclosure, error) {
+	w.openWall.Prepare(ctx, req)
+	return w, nil
+}
+
+func (pullingAfterWall) Pull(context.Context, wall.Request, []byte, []string, func(context.Context) (string, error)) error {
+	return nil
+}
+
+// TestRunAfterOfAnImageByReferenceWorksAtWorkspace pins RunAfter in a run whose image is
+// a reference: the workspace's bind alone, shown at /workspace, with the working folder
+// and a path of the command's written there. The run's entry among the walled runs lists
+// that bind and not another mount of the spec.
+func TestRunAfterOfAnImageByReferenceWorksAtWorkspace(t *testing.T) {
+	ctx := context.Background()
+	sp, g := specGateway(t, "FAKE_EXIT=0")
+	byReference(g)
+	w := pullingAfterWall{newRunAfterWall(t)}
+	// No /workspace is on this machine: the launch is read, not started.
+	w.aw.failWrapAfter = errors.New("told to fail")
+	sp.Wall, sp.Image, sp.ImagesAllow, sp.RunID = w, "example.com/agent:1", []string{"registry.example/"}, event.NewRunID()
+	r, err := session.Open(ctx, opened(sp))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close(ctx, session.Outcome{State: event.StateSucceeded})
+	if err := r.FetchImage(ctx); err != nil {
+		t.Fatal(err)
+	}
+	other, sub := t.TempDir(), mkdirs(t, filepath.Join(sp.Dir, "app"))
+	spec := afterOf(sp, "test -f "+filepath.Join(sub, "go.mod"))
+	spec.Dir, spec.Mounts = sub, []wall.Mount{{Path: sp.Dir}, {Path: other}}
+	if _, err := r.RunAfter(ctx, spec); err != nil {
+		t.Fatal(err)
+	}
+	l := w.aw.after
+	if l.Dir != "/workspace/app" || !slices.Equal(l.Mounts, []wall.Mount{{Path: sp.Dir, Target: "/workspace"}}) || l.Args[len(l.Args)-1] != "test -f /workspace/app/go.mod" {
+		t.Errorf("After's launch works in %q with %v and %q", l.Dir, l.Mounts, l.Args)
+	}
+	entry, err := os.ReadFile(filepath.Join(registry(t), sp.RunID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(entry), sp.Dir) || strings.Contains(string(entry), other) {
+		t.Errorf("the run's entry; want %s and not %s:\n%s", sp.Dir, other, entry)
+	}
+}
+
+// TestRunAfterWritesNoPathOfTheMachine pins RunAfter behind a separate gateway: a failure
+// line has <home> in the record and the harness home's path on the terminal, and / is
+// refused as the harness home.
+func TestRunAfterWritesNoPathOfTheMachine(t *testing.T) {
+	ctx := context.Background()
+	sp, _, _ := remoteSpec(t, 0)
+	w := newRunAfterWall(t)
+	sp.Wall, sp.Image, sp.Runtime, sp.RuntimeInstall = w, "example.com/agent:1", nil, nil
+	r, err := session.Open(ctx, opened(sp))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close(ctx, session.Outcome{State: event.StateSucceeded})
+	spec := afterOf(sp, "exit 0")
+	spec.HarnessHome = "/"
+	if _, err := r.RunAfter(ctx, spec); err == nil || !strings.HasPrefix(err.Error(), "Set the harness home to a directory below /.\n") {
+		t.Errorf("the home /: %v", err)
+	}
+	home := t.TempDir()
+	w.aw.failWrapAfter = errors.New("no " + home + "/skills")
+	var errs bytes.Buffer
+	spec.HarnessHome, spec.Stderr = home, &errs
+	if _, err := r.RunAfter(ctx, spec); err != nil {
+		t.Fatal(err)
+	}
+	if got := steps(t, events(t, &session.Result{Dir: r.Dir()}))[0].logs["stderr"]; !strings.Contains(got, "no <home>/skills") || !strings.Contains(errs.String(), home) {
+		t.Errorf("the record %q, the terminal %q", got, errs.String())
+	}
 }
 
 // openAppRunWith is openAppRun with w as the run's wall.
