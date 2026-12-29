@@ -145,3 +145,55 @@ func TestAHomeFileAtAnAbsolutePlaceIsBoundThere(t *testing.T) {
 		t.Errorf("a home file inside a mount: %v", err)
 	}
 }
+
+// TestAHomeFileInAReadOnlyMountIsBoundOverTheMountsFile pins a home file with In: it is
+// bound read-only over the file of the read-only mount with that Target, with nothing
+// read out of the image there. Every other overlap is refused as without In: a writable
+// mount, another mount around, at or below the place, a mount with no Target, an In that
+// is no mount's, and a place outside In.
+func TestAHomeFileInAReadOnlyMountIsBoundOverTheMountsFile(t *testing.T) {
+	const place = "/etc/agent/hooks.json"
+	folder := Mount{Path: "/home/dev/run/etc-agent", Target: "/etc/agent", ReadOnly: true}
+	overlap := `remove the mount at, around or inside "/etc/agent/hooks.json"`
+	for name, c := range map[string]struct {
+		in, under string
+		mounts    []Mount
+		want      string
+	}{
+		"the read-only mount":     {"/etc/agent", place, []Mount{folder}, ""},
+		"a writable mount":        {"/etc/agent", place, []Mount{{Path: folder.Path, Target: folder.Target}}, overlap},
+		"another mount around it": {"/etc/agent", place, []Mount{folder, {Path: "/home/dev/run/etc", Target: "/etc", ReadOnly: true}}, overlap},
+		"another mount at it":     {"/etc/agent", place, []Mount{folder, {Path: "/home/dev/run/other.json", Target: place, ReadOnly: true}}, overlap},
+		"a mount with no target":  {"/etc/agent", place, []Mount{{Path: "/etc/agent", ReadOnly: true}}, overlap},
+		"no in":                   {"", place, []Mount{folder}, overlap},
+		"a place outside in":      {"/etc/agent", "/etc/other/hooks.json", []Mount{folder}, `in the mount at "/etc/agent"`},
+		"a place below the home":  {"/etc/agent", ".agent/hooks.json", []Mount{folder}, `in the mount at "/etc/agent"`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rec := &recorder{t: t, gateway: "172.30.0.1", uid: 1000, user: `"1000"`, files: map[string]string{}, dirs: map[string]bool{"/etc": true}}
+			e := homeEnclosure(t, rec)
+			l := homeLaunch("HOME=/home/agent")
+			l.HomeFiles[0].Under, l.HomeFiles[0].In = c.under, c.in
+			l.Mounts = append(l.Mounts, c.mounts...)
+			wrapped, err := e.Wrap(context.Background(), l)
+			if c.want != "" {
+				if err == nil || !strings.Contains(err.Error(), c.want) {
+					t.Errorf("Wrap: %v; want %s", err, c.want)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			run := words(wrapped.Args)
+			for _, want := range []string{"type=bind,src=" + folder.Path + ",dst=/etc/agent,readonly ", "type=bind,src=" + homeFilePath + ",dst=" + place + ",readonly "} {
+				if !strings.Contains(run, want) {
+					t.Errorf("the launch is %q; want %s", run, want)
+				}
+			}
+			if slices.ContainsFunc(rec.lines, func(l string) bool { return strings.Contains(l, ":"+place) }) {
+				t.Errorf("commands %q; want no read of the image's file", rec.lines)
+			}
+		})
+	}
+}

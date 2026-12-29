@@ -331,10 +331,10 @@ type Transcript struct {
 	Nest bool
 }
 
-// HomeFile is a file of this machine that a runtime reads below its home. The
-// enclosure binds it read-only at Under below the home of the agent's user inside, the
-// home a [Transcript] is bound below, or at Under when it is absolute, in place of the
-// image's file there.
+// HomeFile is a file of this machine that a runtime reads below its home or in a system
+// folder. The enclosure binds it read-only at Under below the home of the agent's user
+// inside, the home a [Transcript] is bound below, or at Under when it is absolute, in
+// place of the file there: the image's, or with In a mount's.
 type HomeFile struct {
 	// Path is the file on this machine, absolute and clean.
 	Path string
@@ -344,6 +344,10 @@ type HomeFile struct {
 	// Nest is the launch's Nest, which decides the agent's home inside, as for a
 	// Transcript. ReadHomeFile reads it; Wrap reads Launch.Nest.
 	Nest bool
+	// In is the Target of the launch's read-only mount that has a regular file at Under,
+	// an absolute path in that mount: the enclosure binds Path over the mount's file and
+	// reads nothing out of the image. Empty for the image's file.
+	In string
 }
 
 // HomeFileReader is an enclosure that reads, before [Enclosure.Wrap], the image's file
