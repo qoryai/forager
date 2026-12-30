@@ -2979,10 +2979,12 @@ release may change what an existing document does, and says so under Upgrading.
   after a name, such as `;jsessionid=`, passes as before. A request target with no
   slash after its scheme, such as `https:..;/secret`, is denied the same way: the
   proxy read its path as `/` and sent the text after the scheme upstream as the path.
-- Build Forager with Go 1.27.4 or above: go.mod requires `go 1.27.4`. Go 1.27.3 has
+- Build Forager with Go 1.27.5 or above: go.mod requires `go 1.27.5`. Go 1.27.3 has
   security fixes to `crypto/x509`, which the gateway's proxy uses to check the
   certificates of upstream hosts. Go 1.27.4 fixes a crash of the `net/http` HTTP/1
-  server on a crafted request (GO-2026-6859); the gateway serves HTTP/1.
+  server on a crafted request (GO-2026-6859); the gateway serves HTTP/1. Go 1.27.5 has
+  security fixes to `net/http`, `net/http/httputil`, `encoding/json` and
+  `mime/multipart`.
 
 ### Wall
 

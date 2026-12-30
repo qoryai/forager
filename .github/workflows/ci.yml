@@ -17,9 +17,9 @@ jobs:
         part: [core, gateway, wall, session, e2e]
     runs-on: ubuntu-latest
     container:
-      # Docker Hub's official golang:1.27.4, the Go of go.mod, copied by digest to qoryai's
+      # Docker Hub's official golang:1.27.5, the Go of go.mod, copied by digest to qoryai's
       # public package, and pulled with the job's token.
-      image: ghcr.io/qoryai/ci-images:golang-1.27.4@sha256:fe517acaa580cc7915457080f850c37e618b3c1e750f98b58fc6429b605147a1
+      image: ghcr.io/qoryai/ci-images:golang-1.27.5@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
