@@ -3439,8 +3439,8 @@ release may change what an existing document does, and says so under Upgrading.
 #### Added
 
 - When memory runs out in a walled run, the kernel ends a command before the runtime:
-  once a second `session.Exec` raises the `oom_score_adj` of the processes below it
-  outside the runtime's process group. Before, the kernel often ended the runtime, and
+  once a second `session.Exec` raises the `oom_score_adj` of every process of the
+  container outside the runtime's process group. Before, the kernel often ended the runtime, and
   the session with it. `docs/wall.md`, CPU and memory limits, lists when the runtime can
   still end first.
 - `session.OpenSpec.StartImage`: the name of one of `Images` the run starts in when

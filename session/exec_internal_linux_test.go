@@ -2,12 +2,11 @@ package session
 
 import (
 	"fmt"
-	"os"
-	"os/exec"
+	"slices"
 	"strings"
-	"syscall"
 	"testing"
 
+	"github.com/qoryai/forager/wall"
 	"golang.org/x/sys/unix"
 )
 
@@ -30,53 +29,37 @@ func TestTheAfterHelperStopsWhenItCannotBeUndumpable(t *testing.T) {
 	}
 }
 
-// TestTheCommandsOfTheProgramAreRaised pins the processes whose oom_score_adj the
-// helper's exec raises, with this test as the program: a command in a separate group, one
-// in a separate session, and what they start; not the program, nor a launcher and its
-// program in the program's group. A value already higher stays.
-func TestTheCommandsOfTheProgramAreRaised(t *testing.T) {
-	base, err := oomScoreAdj(os.Getpid())
-	if err != nil || base+commandOOMRaise > 1000 {
-		t.Skipf("the test's oom_score_adj is %d, %v", base, err)
+// TestTheCommandsAreTheProcessesOutsideTheProgramsGroup pins the processes that
+// [raiseCommands] raises, in a container with nested Docker's parents of the helper: a
+// command in a separate group, what it starts, and one whose parent ended, a child of
+// PID 1; not the program, what shares its group, the helper or its ancestors. With no
+// program there is none.
+func TestTheCommandsAreTheProcessesOutsideTheProgramsGroup(t *testing.T) {
+	const nest, helper, program = 7, 20, 21
+	procs := map[int]procStat{
+		1: {0, 1}, nest: {1, 7}, helper: {nest, 20}, program: {helper, 21},
+		22: {program, 21}, // the program a launcher starts
+		30: {program, 30}, 31: {30, 30}, 32: {31, 32},
+		40: {1, 39}, 41: {40, 39}, // the shell that led group 39 ended
 	}
-	// start starts a shell that prints the pid of a child, and returns both.
-	start := func(script string, attr *syscall.SysProcAttr) (int, int) {
-		t.Helper()
-		cmd := exec.Command("sh", "-c", script+"sleep 60 & echo $!; wait")
-		cmd.SysProcAttr = attr
-		out, err := cmd.StdoutPipe()
-		if err == nil {
-			err = cmd.Start()
-		}
-		if err != nil {
-			t.Fatal(err)
-		}
-		var child int
-		if _, err := fmt.Fscan(out, &child); err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() {
-			syscall.Kill(child, syscall.SIGKILL)
-			cmd.Process.Kill()
-			cmd.Wait()
-		})
-		return cmd.Process.Pid, child
+	got := commands(procs, helper, program)
+	slices.Sort(got)
+	if want := []int{30, 31, 32, 40, 41}; !slices.Equal(got, want) {
+		t.Errorf("the commands %v, want %v", got, want)
 	}
-	raised := base + commandOOMRaise
-	want := map[int]int{os.Getpid(): base}
-	launcher, its := start("", nil)
-	want[launcher], want[its] = base, base
-	command, grandchild := start("", &syscall.SysProcAttr{Setpgid: true})
-	want[command], want[grandchild] = raised, raised
-	command, grandchild = start("", &syscall.SysProcAttr{Setsid: true})
-	want[command], want[grandchild] = raised, raised
-	higher, its := start("echo 1000 > /proc/$$/oom_score_adj; ", &syscall.SysProcAttr{Setpgid: true})
-	want[higher], want[its] = 1000, 1000
+	delete(procs, program)
+	if got := commands(procs, helper, program); len(got) > 0 {
+		t.Errorf("without the program: %v", got)
+	}
+}
 
-	raiseCommands(os.Getpid(), os.Getpid())
-	for pid, adj := range want {
-		if got, err := oomScoreAdj(pid); err != nil || got != adj {
-			t.Errorf("the process %d has %d, %v; want %d", pid, got, err, adj)
+// TestAMountIsFoundByItsWholePath pins the mount that tells PID 1 of the wall's
+// container from another's: one at the path itself.
+func TestAMountIsFoundByItsWholePath(t *testing.T) {
+	const line = "36 35 98:0 /src %s ro,relatime - ext4 /dev/root rw\n"
+	for at, want := range map[string]bool{wall.HelperPath: true, wall.HelperPath + "/x": false, "/work" + wall.HelperPath: false} {
+		if got := mounted(fmt.Sprintf(line, "/")+fmt.Sprintf(line, at), wall.HelperPath); got != want {
+			t.Errorf("with a mount at %s: %v", at, got)
 		}
 	}
 }

@@ -21,6 +21,9 @@ func undumpable() error { return nil }
 // raiseCommands changes nothing outside Linux, which has no oom_score_adj.
 func raiseCommands(int, int) {}
 
+// inEnclosure is false outside Linux, where no enclosure runs.
+func inEnclosure() bool { return false }
+
 // exited reports false at once outside Linux, where the syscall package has no wait
 // that leaves the process to be reaped.
 func exited(int) bool { return false }

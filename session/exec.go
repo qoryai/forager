@@ -76,9 +76,11 @@ func withExec(helper, unset []string, command string, args []string) (string, []
 // then inherits it ignored. A signal that reaches Exec after the program has exited
 // changes nothing.
 //
-// Once a second Exec raises the oom_score_adj of the processes below it outside the
-// program's process group, [raiseCommands]: when memory runs out, the kernel ends a
-// command the program started before it ends the program.
+// Once a second Exec raises the oom_score_adj of every process of the container outside
+// the program's process group, but its ancestors and itself: when memory runs out, the
+// kernel ends a command the program started before it ends the program. Exec raises
+// nothing unless it runs as [wall.HelperPath] and PID 1 of its PID namespace has that
+// mount, so nothing outside a container of the wall's is raised.
 //
 // When the program has exited and [EnvSocket] is set, Exec reads the enclosure's peak
 // memory and CPU time from its cgroup v2 files and sends them to the session's socket
@@ -263,16 +265,18 @@ func startAndWait(path string, argv []string, notify []os.Signal) (int, syscall.
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	go func() {
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(time.Second):
-				raiseCommands(os.Getpid(), pid)
+	if inEnclosure() {
+		go func() {
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(time.Second):
+					raiseCommands(os.Getpid(), pid)
+				}
 			}
-		}
-	}()
+		}()
+	}
 	var mu sync.Mutex
 	reaped := false
 	done := make(chan struct{})

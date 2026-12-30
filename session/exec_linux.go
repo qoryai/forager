@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"unsafe"
 
+	"github.com/qoryai/forager/wall"
 	"golang.org/x/sys/unix"
 )
 
@@ -107,31 +108,73 @@ func undumpable() error {
 // 1000: the kernel then counts half of the memory limit on top of what a command uses.
 const commandOOMRaise = 500
 
-// raiseCommands raises the oom_score_adj of every process below the process helper that
-// is not in the process group of program, to commandOOMRaise above the program's. A
-// launcher and the program it starts share the group, so neither is raised; a runtime
-// starts each of its commands in a separate group or session. A process whose parent
-// ended is below helper when helper is the container's first process. No value is
-// lowered, and a process of another user, or one that ended, is left as it is.
+// raiseCommands raises the oom_score_adj of each process of [commands] to
+// commandOOMRaise above the program's. No value is lowered, and a process of another
+// user, or one that ended, is left as it is. It reaches every process of its PID
+// namespace, so call it only [inEnclosure].
 //
 // shortcut: a command that fills the memory within a second of its start ends before it
 // is raised, and one in the program's group never is; replace this when a run is lost to
 // either.
 func raiseCommands(helper, program int) {
-	procs := processes()
 	base, err := oomScoreAdj(program)
-	if _, ok := procs[program]; !ok || err != nil {
+	if err != nil {
 		return
 	}
 	want := min(base+commandOOMRaise, 1000)
-	for pid, p := range procs {
-		if p.group == procs[program].group || !below(procs, pid, helper) {
-			continue
-		}
+	for _, pid := range commands(processes(), helper, program) {
 		if adj, err := oomScoreAdj(pid); err == nil && adj < want {
 			os.WriteFile(oomFile(pid), []byte(strconv.Itoa(want)), 0)
 		}
 	}
+}
+
+// commands are the processes of procs that are not the runtime or the wall's: all but
+// the process group of program, the runtime, and helper with its ancestors, PID 1 among
+// them; none when program is not in procs. A runtime starts each command in a separate
+// group or session, and a launcher shares the group with the program it starts. A
+// command whose parent ended is a child of PID 1, so its ancestors do not show that the
+// runtime started it.
+func commands(procs map[int]procStat, helper, program int) []int {
+	runtime, ok := procs[program]
+	if !ok {
+		return nil
+	}
+	walls := map[int]bool{1: true}
+	for pid := helper; pid != 0 && !walls[pid]; pid = procs[pid].parent {
+		walls[pid] = true
+	}
+	var out []int
+	for pid, p := range procs {
+		if p.group != runtime.group && !walls[pid] {
+			out = append(out, pid)
+		}
+	}
+	return out
+}
+
+// inEnclosure reports whether every process this one lists is of a container that the
+// wall made: this program is the wall's helper, and the mounts of PID 1 have the helper
+// too. Without a wall, or with a PID namespace shared with this machine or a pod, PID 1
+// is a process outside the container and has no such mount.
+func inEnclosure() bool {
+	program, err := os.Executable()
+	if err != nil || program != wall.HelperPath {
+		return false
+	}
+	// Unlike the links in /proc/1/ns, this file can be read when PID 1 is root's.
+	b, err := os.ReadFile("/proc/1/mountinfo")
+	return err == nil && mounted(string(b), wall.HelperPath)
+}
+
+// mounted reports whether mountinfo has a mount at the path at.
+func mounted(mountinfo, at string) bool {
+	for line := range strings.SplitSeq(mountinfo, "\n") {
+		if f := strings.Fields(line); len(f) > 4 && f[4] == at {
+			return true
+		}
+	}
+	return false
 }
 
 // procStat is a process's parent and process group.
@@ -163,17 +206,6 @@ func processes() map[int]procStat {
 		}
 	}
 	return procs
-}
-
-// below reports whether the process pid is a descendant of the process top.
-func below(procs map[int]procStat, pid, top int) bool {
-	// The table is not read at one moment, so a pid used again could close a circle.
-	for range procs {
-		if pid = procs[pid].parent; pid == top || pid == 0 {
-			break
-		}
-	}
-	return pid == top
 }
 
 // oomFile is the oom_score_adj file of the process pid, and oomScoreAdj its value.

@@ -1200,8 +1200,10 @@ When the memory of `Limits.Memory` runs out, the kernel ends one process in the
 container. While the runtime runs, `session.Exec` raises the `oom_score_adj` of its
 commands once a second, to 500 above the runtime's, so the kernel ends a command before
 the runtime. The command ends by signal 9, which a shell shows as `Killed` and exit code
-137. A command is a process that the runtime started in a separate process group or
-session, as Claude Code and Codex start their shell commands, and every process below it.
+137. A command is every process of the container outside the runtime's process group, but
+the container's first process, `wall.Nest` and the helper. Claude Code and Codex start
+each shell command in a separate group, and a server that a command leaves behind counts
+too. `session.Exec` raises nothing outside a container of the wall's.
 
 The runtime can still end first when:
 

@@ -55,6 +55,7 @@ func TestDockerConforms(t *testing.T) {
 	t.Run("the session's environment file holds the image's and the launch's values", sessionEnvFile)
 	t.Run("a value with a line break reaches the agent and a setup command exactly", valueWithALineBreak)
 	t.Run("an enclosure closed and prepared again under its run id runs", preparedAgain)
+	t.Run("the kernel ends a command before the runtime", commandsAreRaised)
 }
 
 // nestedImage is the image with dockerd and the docker command that the nested Docker
@@ -829,6 +830,27 @@ func (r relayRun) start(ctx context.Context, t *testing.T) func() string {
 	return func() string {
 		agent.Wait()
 		return out.String()
+	}
+}
+
+// commandsAreRaised runs a runtime that starts a command in a separate session and one
+// more whose parent ends, as a server started in the background, and requires that within
+// seconds the oom_score_adj of both is above the runtime's, and that of the container's
+// first process and of the helper is not.
+func commandsAreRaised(t *testing.T) {
+	command, helper := relayEngine(t)
+	const script = `setsid sh -c 'sleep 60 & echo $! > orphan'
+setsid sleep 60 &
+sleep 3
+adj() { cat /proc/$1/oom_score_adj; }
+echo "orphan's parent $(cut -d' ' -f4 /proc/$(cat orphan)/stat)"
+for p in $(cat orphan) $! 1 $PPID; do echo $(($(adj $p) - $(adj $$))); done`
+	r := startEnclosure(t, command, helper, wall.Request{Image: busybox},
+		append([]string{"-c", `exec "$@"`, "sh", wall.HelperPath}, append(slices.Clone(e2e.ExecArgs), "--", "sh", "-c", script)...)...)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	if out := r.start(ctx, t)(); out != "orphan's parent 1\n500\n500\n0\n0\n" {
+		t.Errorf("above the runtime's oom_score_adj are, for the orphan, the command, PID 1 and the helper: %q; want 500, 500, 0 and 0", out)
 	}
 }
 
