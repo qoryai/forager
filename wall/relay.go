@@ -54,7 +54,14 @@ const RelayReady = "relay: listening"
 //
 // The caller's binary runs it in a hidden mode, so the relay needs no image of its own:
 // the adapter mounts that binary into a container and starts it there.
+//
+// With "cpu-files" as its one argument it forwards nothing: it prints what the wall reads
+// of the machine's CPUs to ready and returns. The wall runs it in the relay for a
+// container with a CPU limit.
 func Relay(ctx context.Context, forwards []string, ready io.Writer) error {
+	if len(forwards) == 1 && forwards[0] == cpuFilesArg {
+		return writeCPUFiles(ready)
+	}
 	if len(forwards) == 0 {
 		return errors.New("relay: no forwards; want port=host:port")
 	}

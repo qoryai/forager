@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -59,6 +60,30 @@ func TestTheHelpersExecWaitsWithNothingTheProgramLacks(t *testing.T) {
 	self, _ := os.ReadFile(filepath.Join(dir, "self"))
 	if len(parent) == 0 || string(parent) != string(self) {
 		t.Errorf("the helper's exec waits with\n%s\nand the program runs with\n%s", parent, self)
+	}
+}
+
+// TestTheHelpersExecRaisesNothingOutsideAnEnclosure pins the helper's exec with no
+// container of the wall's around it, as here: over two seconds the oom_score_adj of a
+// command in a separate session, and of a process that is not the helper's, stay.
+func TestTheHelpersExecRaisesNothingOutsideAnEnclosure(t *testing.T) {
+	other := exec.Command("sleep", "60")
+	other.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := other.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { other.Process.Kill(); other.Wait() }()
+	file := "/proc/" + strconv.Itoa(other.Process.Pid) + "/oom_score_adj"
+	was, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command(os.Args[0], "exec", "--", "sh", "-c", `setsid -w sh -c 'sleep 2.5; cat /proc/$$/oom_score_adj'`).CombinedOutput()
+	if err != nil || string(out) != string(was) {
+		t.Errorf("the command: %v, %q; want %q", err, out, was)
+	}
+	if now, err := os.ReadFile(file); err != nil || string(now) != string(was) {
+		t.Errorf("the other process: %v, %q; want %q", err, now, was)
 	}
 }
 

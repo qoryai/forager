@@ -674,8 +674,8 @@ up in its parent, so two binds of one root are allowed.
 - **The wall's extra binds.** For `wall.Docker` they are the helper, read-only, the hook
   socket's directory, writable, the session's transcript directory, writable, and,
   read-only, the private directory that contains the
-  run's environment files and, with a CA, the `ca-bundle.pem` and the copies of the
-  trust stores the enclosure binds. A
+  run's environment files, the copies of the machine's CPU files and, with a CA, the
+  `ca-bundle.pem` and the copies of the trust stores the enclosure binds. A
   wall, and its enclosure, lists them through `wall.Binder`. The session lists the
   wall's in the registry when the run starts, the directories it makes later as their
   patterns, `wall.TempDirs()` and the pattern of the runs' socket directories, and the
@@ -974,7 +974,9 @@ The helper is the caller's binary:
 
 - It is built static for Linux.
 - It is mounted read-only into the enclosure.
-- It runs there as the relay the agent reaches the proxy through.
+- It runs there as the relay the agent reaches the proxy through. For a container with a
+  CPU limit the wall also starts it in the relay with `RelayArgs` and `cpu-files`, which
+  prints the machine's CPU files: pass the arguments to `wall.Relay` as they are.
 - It runs there as the hook forwarder.
 - It runs there as `session.Exec`, which starts the runtime and waits for it.
 - For a session with nested Docker, it also runs as `wall.Nest`. That starts the
@@ -1166,6 +1168,51 @@ runtime alone, and the helper passes neither on again.
 The helper passes on the signals that reach it, such as the stop signal, and exits with
 the runtime's exit status. When a signal ended the runtime, the helper ends by the same
 signal, so the run's exit status is the same as without the helper.
+
+### CPU and memory limits
+
+With `Limits.CPUs`, the agent's, After's, the setup, the step and the app container show
+as many CPUs as the limit, rounded up, and at most as many as the machine has. The wall
+binds read-only copies of the machine's files, cut to its first CPUs:
+
+- `/proc/stat`
+- `/sys/devices/system/cpu/online`
+
+With a limit of 4 on a machine with 18 CPUs:
+
+| Program | Shows |
+|---|---|
+| Node's `os.cpus()`, Python's `os.cpu_count()`, `getconf _NPROCESSORS_ONLN` | 4 |
+| `nproc`, Go's `runtime.NumCPU()`, Ruby's `Etc.nprocessors`; on Alpine (musl) also Python's `os.cpu_count()` and `getconf` | 18: they count the CPUs a process may run on, which the limit does not change |
+| `/proc/cpuinfo` | 18: Chromium on arm64 crashes beside a shorter copy |
+| `top` | 4 CPUs and no CPU use: the copy of `/proc/stat` does not change |
+
+- A container that the agent starts with nested Docker shows the machine's CPUs.
+- A program in the container that makes a further user namespace cannot mount a new
+  `/proc` or `/sys` there, such as `bwrap --proc /proc` or `unshare -r --mount-proc`:
+  the kernel refuses it beside the copies.
+- A file is not bound when a mount of the launch covers its path, or when the machine
+  does not have it.
+- A container gets no copies under a runtime that `wall/nest-runtimes.json` does not
+  list, such as `runsc`: a bind there is not tested with it.
+
+When the memory of `Limits.Memory` runs out, the kernel ends one process in the
+container. While the runtime runs, `session.Exec` raises the `oom_score_adj` of its
+commands once a second, to 500 above the runtime's, so the kernel ends a command before
+the runtime. The command ends by signal 9, which a shell shows as `Killed` and exit code
+137. A command is every process of the container outside the runtime's process group, but
+the container's first process, `wall.Nest` and the helper. Claude Code and Codex start
+each shell command in a separate group, and a server that a command leaves behind counts
+too. `session.Exec` raises nothing outside a container of the wall's.
+
+The runtime can still end first when:
+
+- the memory runs out within a second of the command's start;
+- the process that uses the memory is in the runtime's process group, such as an MCP
+  server of Claude Code's, or in a container that the agent started with nested Docker;
+- the runtime uses more memory than the command by over half of the limit;
+- a control group above the container ends all its processes together, as Kubernetes
+  sets a pod's to.
 
 ## Images
 
@@ -1632,7 +1679,7 @@ What to know:
   name. An image the app pulls later gets none.
 - Under `sysbox-runc` the app reaches its daemon directly, with no filter: the container
   holds no place of the machine but the helper, the bundle and the copies of
-  `/etc/passwd`, `/etc/group` and the trust stores.
+  `/etc/passwd`, `/etc/group`, the CPU files and the trust stores.
 - Under `runc` in a pod the app reaches its daemon through
   [the agent's filter](#the-filter-on-the-daemons-socket). An app that needs a container
   with full or added rights, the host's network, or a bind of a folder outside

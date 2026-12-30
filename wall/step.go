@@ -140,6 +140,10 @@ func (e *dockerEnclosure) WrapStep(ctx context.Context, l Launch) (Launch, error
 	if err != nil {
 		return Launch{}, err
 	}
+	cpus, err := e.cpuMounts(ctx, "step", "", l)
+	if err != nil {
+		return Launch{}, err
+	}
 	// Under the engine's default runtime, which stepEngine checked, not the run's: a
 	// runtime such as sysbox-runc lets a process in the container mount.
 	create := []string{"create", "--name", e.step(), "--label", e.label(), "--network", e.inside()}
@@ -153,6 +157,7 @@ func (e *dockerEnclosure) WrapStep(ctx context.Context, l Launch) (Launch, error
 		create = append(create, "--sysctl", "net.ipv6.conf.default.disable_ipv6=1")
 	}
 	create = append(create, limits...)
+	create = append(create, cpus...)
 	create = append(create, "--env-file", envFile, "--workdir", l.Dir)
 	for _, m := range mounts {
 		create = append(create, "--mount", m)

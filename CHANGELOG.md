@@ -3037,6 +3037,11 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Added
 
+- With `Limits.CPUs`, the agent's, After's, the setup, the step and the app container
+  show as many CPUs as the limit, rounded up, in `/proc/stat` and
+  `/sys/devices/system/cpu/online`. Before, Node, Python and other tools counted the
+  machine's CPUs and started too many workers. `nproc`, Go, Ruby and, on Alpine, Python
+  still count the machine's, and `top` shows no CPU use. `docs/wall.md`, CPU and memory limits, has the details.
 - Nested Docker under `runc` in a pod with a user namespace, without Sysbox in the pod.
   To set it up, start the pod with `hostUsers: false`, block `binfmt_misc` on the node,
   and give the image `runtime: runc` and `docker: true`. The agent's container of a
@@ -3433,6 +3438,11 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Added
 
+- When memory runs out in a walled run, the kernel ends a command before the runtime:
+  once a second `session.Exec` raises the `oom_score_adj` of every process of the
+  container outside the runtime's process group. Before, the kernel often ended the runtime, and
+  the session with it. `docs/wall.md`, CPU and memory limits, lists when the runtime can
+  still end first.
 - `session.OpenSpec.StartImage`: the name of one of `Images` the run starts in when
   its policy selects none, in place of `Image`, sent as the run request's
   `images.start`. `Open` refuses one that names none of `Images`, `image_unknown`,
