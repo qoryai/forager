@@ -272,7 +272,7 @@ Behind a wall or behind a separate gateway, the proxy is guarded:
   - `100.100.100.200`, Alibaba Cloud ECS:
     <https://www.alibabacloud.com/help/en/ecs/user-guide/view-instance-metadata>
   - `192.0.0.192`, Oracle Cloud Compute Classic:
-    <https://docs.oracle.com/en/cloud/cloud-at-customer/occ-get-started/retrieve-predefined-instance-metadata.html>
+    <https://docs.oracle.com/en/cloud/iaas-classic/compute-iaas-cloud/stcsg/retrieving-instance-metadata.html>
   - `fd00:ec2::254`, AWS EC2 over IPv6:
     <https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/instancedata-data-retrieval.html>
   - `fd20:ce::254`, Google Compute Engine over IPv6:
