@@ -105,7 +105,7 @@
           }
         },
         "session_file": {
-          "description": "The file each of the runtime's agents writes its session in, which reports the calls that failed. While the runtime runs, the session reads the lines appended to each file that a hook's input contains the path of and resume.subagent_path matches. It needs hooks, and resume with a subagent_path and a prefix that starts with ${<home_var>}/ or /.",
+          "description": "The file each of the runtime's agents writes its session in, which reports the calls that failed and the subagents' texts. While the runtime runs, the session reads the lines appended to each file that a hook's input contains the path of and resume.subagent_path matches. It needs hooks, and resume with a subagent_path and a prefix that starts with ${<home_var>}/ or /.",
           "type": "object",
           "additionalProperties": false,
           "required": ["format", "path_from", "turn_ends", "turn_starts"],
@@ -542,7 +542,7 @@
         "if": {"required": ["from_started"]},
         "then": {
           "properties": {
-            "source": {"const": "output"},
+            "source": {"enum": ["output", "session_file"]},
             "type": {"not": {"const": "dev.qory.runtime.started"}}
           }
         },
@@ -552,16 +552,23 @@
             "then": {
               "required": ["data"],
               "properties": {
-                "type": {"const": "dev.qory.runtime.tool_failed"},
-                "data": {"required": ["tool_use_id"]},
+                "type": {"enum": ["dev.qory.runtime.tool_failed", "dev.qory.runtime.text"]},
                 "from_call": false
+              },
+              "if": {"properties": {"type": {"const": "dev.qory.runtime.text"}}},
+              "then": {
+                "required": ["from_started"],
+                "properties": {"data": {"required": ["agent_id"]}}
+              },
+              "else": {
+                "properties": {"data": {"required": ["tool_use_id"]}, "from_started": false}
               }
             }
           }
         ],
         "properties": {
           "source": {
-            "description": "output, hooks or session_file. A rule of session_file produces dev.qory.runtime.tool_failed alone, with tool_use_id in data and error in data or text. The session adds the other fields of the call's dev.qory.runtime.tool_started, and writes no such event for a call without one, or with an end.",
+            "description": "output, hooks or session_file. A rule of session_file produces one of two types. dev.qory.runtime.tool_failed has tool_use_id in data and error in data or text: the session adds the other fields of the call's dev.qory.runtime.tool_started, and writes no such event for a call without one, or with an end. dev.qory.runtime.text has agent_id in data and session_id in from_started: the session writes none when the two are equal, since the main agent's texts come from the output.",
             "type": "string",
             "enum": [
               "output",
@@ -645,7 +652,7 @@
             }
           },
           "from_started": {
-            "description": "Fields of the event's data the session copies from the session's last dev.qory.runtime.started of the main agent, the one without agent_id, for a runtime whose records after the start do not contain them, such as [session_id]. Only a rule of the output source that produces another type has it. The session writes no event of the rule before such a dev.qory.runtime.started.",
+            "description": "Fields of the event's data the session copies from the session's last dev.qory.runtime.started of the main agent, the one without agent_id, for a runtime whose records after the start do not contain them, such as [session_id]. Only a rule of the output source that produces another type, and a dev.qory.runtime.text rule of session_file, have it. The session writes no event of the rule before such a dev.qory.runtime.started.",
             "type": "array",
             "minItems": 1,
             "uniqueItems": true,

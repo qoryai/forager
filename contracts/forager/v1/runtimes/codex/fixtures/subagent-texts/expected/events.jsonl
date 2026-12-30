@@ -1,0 +1,23 @@
+{"type":"dev.qory.runtime.started","data":{"session_id":"01a1d1f8-0000-7000-8000-00000000f1a9","source":"startup"}}
+{"type":"dev.qory.runtime.prompt_submitted","data":{"session_id":"01a1d1f8-0000-7000-8000-00000000f1a9","prompt":"go"}}
+{"type":"dev.qory.runtime.text","data":{"session_id":"01a1d1f8-0000-7000-8000-00000000f1a9","kind":"text","role":"assistant","text":"I start two readers."}}
+{"type":"dev.qory.runtime.subagent_started","data":{"session_id":"01a1d1f8-0000-7000-8000-00000000f1a9","agent_id":"01a1d1f8-0000-7000-8000-00000000f1d3","agent_type":"default"}}
+{"type":"dev.qory.runtime.text","data":{"session_id":"01a1d1f8-0000-7000-8000-00000000f1a9","kind":"text","role":"assistant","text":"I read the notes.","agent_id":"01a1d1f8-0000-7000-8000-00000000f1d3"}}
+{"type":"dev.qory.runtime.text","data":{"session_id":"01a1d1f8-0000-7000-8000-00000000f1a9","kind":"text","role":"assistant","text":"They have two parts.","agent_id":"01a1d1f8-0000-7000-8000-00000000f1d3"}}
+{"type":"dev.qory.runtime.subagent_started","data":{"session_id":"01a1d1f8-0000-7000-8000-00000000f1a9","agent_id":"01a1d1f8-0000-7000-8000-00000000f1d4","agent_type":"default"}}
+{"type":"dev.qory.runtime.text","data":{"session_id":"01a1d1f8-0000-7000-8000-00000000f1a9","kind":"text","role":"assistant","text":"I read the notes.","agent_id":"01a1d1f8-0000-7000-8000-00000000f1d4"}}
+{"type":"dev.qory.runtime.text","data":{"session_id":"01a1d1f8-0000-7000-8000-00000000f1a9","kind":"text","role":"assistant","text":"They have two parts.","agent_id":"01a1d1f8-0000-7000-8000-00000000f1d4"}}
+{"type":"dev.qory.runtime.text","data":{"session_id":"01a1d1f8-0000-7000-8000-00000000f1a9","kind":"text","role":"assistant","text":"The first part needs a count.","agent_id":"01a1d1f8-0000-7000-8000-00000000f1d3"}}
+{"type":"dev.qory.runtime.text","data":{"session_id":"01a1d1f8-0000-7000-8000-00000000f1a9","kind":"text","role":"assistant","text":"The first part needs a count.","agent_id":"01a1d1f8-0000-7000-8000-00000000f1d4"}}
+{"type":"dev.qory.runtime.subagent_started","data":{"session_id":"01a1d1f8-0000-7000-8000-00000000f1a9","agent_id":"01a1d1f8-0000-7000-8000-00000000f1d5","agent_type":"default"}}
+{"type":"dev.qory.runtime.text","data":{"session_id":"01a1d1f8-0000-7000-8000-00000000f1a9","kind":"text","role":"assistant","text":"I count the lines.","agent_id":"01a1d1f8-0000-7000-8000-00000000f1d5"}}
+{"type":"dev.qory.runtime.text","data":{"session_id":"01a1d1f8-0000-7000-8000-00000000f1a9","kind":"text","role":"assistant","text":"Two lines.","agent_id":"01a1d1f8-0000-7000-8000-00000000f1d5"}}
+{"type":"dev.qory.runtime.subagent_finished","data":{"session_id":"01a1d1f8-0000-7000-8000-00000000f1a9","agent_id":"01a1d1f8-0000-7000-8000-00000000f1d5","agent_type":"default","message":"Two lines."}}
+{"type":"dev.qory.runtime.text","data":{"session_id":"01a1d1f8-0000-7000-8000-00000000f1a9","kind":"text","role":"assistant","text":"The notes are fine.","agent_id":"01a1d1f8-0000-7000-8000-00000000f1d4"}}
+{"type":"dev.qory.runtime.subagent_finished","data":{"session_id":"01a1d1f8-0000-7000-8000-00000000f1a9","agent_id":"01a1d1f8-0000-7000-8000-00000000f1d4","agent_type":"default","message":"The notes are fine."}}
+{"type":"dev.qory.runtime.text","data":{"session_id":"01a1d1f8-0000-7000-8000-00000000f1a9","kind":"text","role":"assistant","text":"The notes are fine.","agent_id":"01a1d1f8-0000-7000-8000-00000000f1d3"}}
+{"type":"dev.qory.runtime.subagent_finished","data":{"session_id":"01a1d1f8-0000-7000-8000-00000000f1a9","agent_id":"01a1d1f8-0000-7000-8000-00000000f1d3","agent_type":"default","message":"The notes are fine."}}
+{"type":"dev.qory.runtime.text","data":{"session_id":"01a1d1f8-0000-7000-8000-00000000f1a9","kind":"text","role":"assistant","text":"I read them again.","agent_id":"01a1d1f8-0000-7000-8000-00000000f1d3"}}
+{"type":"dev.qory.runtime.text","data":{"session_id":"01a1d1f8-0000-7000-8000-00000000f1a9","kind":"text","role":"assistant","text":"Still fine.","agent_id":"01a1d1f8-0000-7000-8000-00000000f1d3"}}
+{"type":"dev.qory.runtime.subagent_finished","data":{"session_id":"01a1d1f8-0000-7000-8000-00000000f1a9","agent_id":"01a1d1f8-0000-7000-8000-00000000f1d3","agent_type":"default","message":"Still fine."}}
+{"type":"dev.qory.runtime.text","data":{"session_id":"01a1d1f8-0000-7000-8000-00000000f1a9","kind":"text","role":"assistant","text":"Both readers are done."}}

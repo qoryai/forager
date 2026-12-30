@@ -103,6 +103,20 @@ func TestASessionFileIsReadWhileTheRuntimeRuns(t *testing.T) {
 	}
 }
 
+// TestAHookReadsTheFileOfEachAgent pins that a hook of a subagent's end, whose input has
+// the path of its parent's file, also reads the subagent's file.
+func TestAHookReadsTheFileOfEachAgent(t *testing.T) {
+	r := newRolloutReads(t, true)
+	parent, child := rolloutAt("parent"), rolloutAt("child")
+	r.write(parent, turnStarts)
+	r.write(child, turnStarts)
+	r.named(parent)
+	r.named(child)
+	r.write(child, numbered(1))
+	r.named(parent)
+	r.want("the subagent's last line", 1)
+}
+
 // TestAResumedSessionFileIsReadFromItsLength pins a file that was there before the
 // launch: the reader passes on only the lines after it.
 func TestAResumedSessionFileIsReadFromItsLength(t *testing.T) {

@@ -882,7 +882,8 @@ release may change what an existing document does, and says so under Upgrading.
   `tool_started`, `tool_finished`, `subagent_started` and `subagent_finished` come from
   Codex's hooks, for its subagents too: the session adds its hooks to
   `/etc/codex/hooks.json`, after the harness's. `dev.qory.runtime.text` comes from the
-  output, for the main agent's texts. A failed shell command, a failed MCP call and a
+  output, for the main agent's texts, and from Codex's session files, for each text of a
+  subagent. A failed shell command, a failed MCP call and a
   patch that could not be written have a `tool_failed`, from Codex's session file; a
   command with exit code 1 and no output has a `tool_finished`. A call that a guard
   of Qory refuses has a `tool_denied`. A call that Codex refuses, or a hook that does not
@@ -891,10 +892,11 @@ release may change what an existing document does, and says so under Upgrading.
   when the patch was written; when it could not be written, the command has a
   `tool_failed`, and the patch, which Codex 0.180.0 reports as a call beside it, has no
   end.
-  Without a wall the session has the texts and no event of a hook or of the session file.
+  Without a wall the session has the main agent's texts and no event of a hook or of the
+  session file.
 - `session_file` under a descriptor's `sources`, and `except` and `text` in its rules: the
-  session reads failed calls from the file each agent of the runtime writes its session
-  in. Added with it: `runtimes.SessionFile`, `runtimes.SessionFiles` and
+  session reads failed calls and subagents' texts from the file each agent of the runtime
+  writes its session in. Added with it: `runtimes.SessionFile`, `runtimes.SessionFiles` and
   `runtimes.SourceSessionFile`. Claude Code is unchanged.
 - A hook that refuses a tool call can report it: a record of the `hooks` source with
   `hook_event_name` `ToolDenied` on `QORY_RUN_SOCKET`, which Codex's descriptor maps to

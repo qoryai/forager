@@ -38,6 +38,10 @@
 # be written. 0.180.0 reports the patch as a call beside the command: it has an end when
 # it was written, and none when it could not be, since the failed line has the command's
 # id. The rules of the rollout were checked on runs of 0.167.2 and 0.180.0.
+#
+# The rollout of a subagent has each of its texts, in an item_completed line with the
+# subagent's thread id. A subagent that starts with its parent's history has the parent's
+# texts in response_item lines, which no rule maps.
 version: 1
 runtime: codex
 title: Codex
@@ -330,6 +334,19 @@ rules:
       agent_id: agent_id
       agent_type: agent_type
       message: last_assistant_message
+  # The main agent's rollout has such a line for each of its texts too: the session writes
+  # no event of it, since its agent_id is the session_id.
+  - source: session_file
+    each: payload.item.content
+    match: {type: event_msg, payload.type: item_completed, payload.item.type: AgentMessage, each.type: Text}
+    type: dev.qory.runtime.text
+    data:
+      agent_id: payload.thread_id
+      text: each.text
+    set:
+      kind: text
+      role: assistant
+    from_started: [session_id]
   # Codex cuts aggregated_output in the rollout at 64 KiB.
   - source: session_file
     match: {type: event_msg, payload.type: item_completed, payload.item.type: CommandExecution, payload.item.status: failed}

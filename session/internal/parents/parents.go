@@ -28,7 +28,9 @@
 // open. A record's fields count for the events of the same record, and a call the
 // record ends is closed after them.
 //
-// A runtime that implements [Filer] also reports its failed calls in its session files.
+// A runtime that implements [Filer] also reports its failed calls and its subagents' texts
+// in its session files. A text whose agent_id is the session_id of that start is the main
+// agent's, which the output has, and the mapper writes none.
 // A call has one end. The mapper gives a failure the data of its call's
 // dev.qory.runtime.tool_started, so it writes none for a call that no hook started, and
 // after it leaves out the call's dev.qory.runtime.tool_finished. A call that was denied
@@ -50,12 +52,14 @@ const Hold = 5 * time.Second
 // The event types and fields the mapper reads and writes.
 const (
 	runtimeStarted  = "dev.qory.runtime.started"
+	runtimeText     = "dev.qory.runtime.text"
 	toolStarted     = "dev.qory.runtime.tool_started"
 	toolFinished    = "dev.qory.runtime.tool_finished"
 	toolDenied      = "dev.qory.runtime.tool_denied"
 	subagentStarted = "dev.qory.runtime.subagent_started"
 	fieldToolUseID  = "tool_use_id"
 	fieldAgentID    = "agent_id"
+	fieldSessionID  = "session_id"
 	fieldParent     = "parent_agent_id"
 	fieldLine       = "line"
 	fieldError      = "error"
@@ -88,7 +92,8 @@ type Caller interface {
 	CallFields(descriptor.Record) []descriptor.CallFields
 }
 
-// Filer is implemented by a runtime whose session files report its failed calls.
+// Filer is implemented by a runtime whose session files report its failed calls and its
+// subagents' texts.
 type Filer interface {
 	SessionFile() (descriptor.SessionFile, bool)
 }
@@ -208,7 +213,11 @@ func (m *Mapper) Handle(rec descriptor.Record) {
 	}
 	for _, e := range m.rt.Map(rec) {
 		if rec.Source == descriptor.SourceSessionFile {
-			m.fail(e)
+			if e.Type == runtimeText {
+				m.text(e)
+			} else {
+				m.fail(e)
+			}
 			continue
 		}
 		e.Data = lined(e.Data, rec)
@@ -269,6 +278,17 @@ func (m *Mapper) Handle(rec descriptor.Record) {
 	for _, id := range ended {
 		m.end(id)
 	}
+}
+
+// text writes e, a subagent's text from its session file, and nothing for a text of the
+// main agent or of no agent.
+func (m *Mapper) text(e descriptor.Event) {
+	agent, _ := e.Data[fieldAgentID].(string)
+	if !m.fromStarted(&e) || agent == "" || agent == e.Data[fieldSessionID] {
+		return
+	}
+	m.queue = append(m.queue, &kept{event: e})
+	m.flush()
 }
 
 // fail writes e, a failure from a session file, as the end of its call, with the data of
