@@ -2264,7 +2264,7 @@ the credential the join request asks the gateway for, for this session.
   `HostProxy.Env`, walled or not, and in the environment of a session without a wall.
   The session writes the bundle when the gateway's answer has an authority. Nil means `wall.DefaultCAEnv`: `SSL_CERT_FILE`, `GIT_SSL_CAINFO`,
   `NODE_EXTRA_CA_CERTS`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE` and `AWS_CA_BUNDLE`.
-  Forager takes the names from `CAEnv` alone. The caller sets it: `qory` is to set it
+  Forager takes the names from `CAEnv` alone. The caller sets it: `qory` sets it
   from `wall.ca_env`. Behind a `Wall`, the wall sets the names for the enclosure's
   bundle instead.
 - `Wall` starts the runtime behind a wall. See [the wall](wall.md#from-go). A walled
