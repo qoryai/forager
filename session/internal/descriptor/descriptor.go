@@ -489,7 +489,8 @@ type Sources struct {
 	// Hooks is the runtime's hook interface; nil when the runtime has none.
 	Hooks *Hooks `yaml:"hooks" json:"hooks,omitempty"`
 	// SessionFile is the file each of the runtime's agents writes its session in, which
-	// reports the calls that failed; nil when the descriptor has none.
+	// reports the calls that failed and the subagents' texts; nil when the descriptor has
+	// none.
 	SessionFile *SessionFile `yaml:"session_file" json:"session_file,omitempty"`
 }
 
@@ -587,7 +588,8 @@ type Rule struct {
 	Set map[string]any `yaml:"set" json:"set,omitempty"`
 	// FromStarted lists the event's fields the session copies from the session's last
 	// dev.qory.runtime.started of the main agent, for a record that does not contain
-	// them, such as session_id. Only a rule of the output source has it.
+	// them, such as session_id. Only a rule of the output source, and a text rule of the
+	// session_file source, have it.
 	FromStarted []string `yaml:"from_started" json:"from_started,omitempty"`
 	// FromCall lists the event's fields the session copies from the open call whose id
 	// is the event's tool_use_id, as the descriptor's calls set them, for a record that

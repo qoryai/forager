@@ -362,8 +362,8 @@ type Summaries interface {
 type SessionFile = descriptor.SessionFile
 
 // SessionFiles is implemented by a runtime whose session files report the calls that
-// failed. It is optional and checked by type assertion, so [Runtime] keeps its methods:
-// the session maps no session file of a runtime without it.
+// failed and the subagents' texts. It is optional and checked by type assertion, so
+// [Runtime] keeps its methods: the session maps no session file of a runtime without it.
 type SessionFiles interface {
 	// SessionFile is the runtime's session file source and true; the zero SessionFile
 	// and false when it has none.

@@ -16,14 +16,13 @@ const maxSessionFiles = 256
 // sessionFiles reads the session files of a launch while the runtime runs, for a runtime
 // whose descriptor has sources.session_file, and passes each new line to handle as a
 // record of [runtimes.SourceSessionFile]. It knows a file from a hook's input, and reads
-// it on each hook that contains its path, before the hook's record is mapped, on each
-// tick of the transcript and once at the runtime's end. It reads only a file below
-// resume.prefix that resume.subagent_path matches, opened and checked as the usage's
-// reads are ([launchFiles.Open], [launchFile.Check]), from its length before the launch
-// on. It reads no more of a file that became shorter, was replaced, is over
-// [maxTranscript] bytes or has a line over [maxTranscriptLine] bytes: the calls there
-// keep the ends that the hooks give. Its methods may be called from any goroutine, and
-// do nothing on nil.
+// each file it knows on each hook, before the hook's record is mapped, on each tick of
+// the transcript and once at the runtime's end. It reads only a file below resume.prefix
+// that resume.subagent_path matches, opened and checked as the usage's reads are
+// ([launchFiles.Open], [launchFile.Check]), from its length before the launch on. It
+// reads no more of a file that became shorter, was replaced, is over [maxTranscript]
+// bytes or has a line over [maxTranscriptLine] bytes: the calls there keep the ends that
+// the hooks give. Its methods may be called from any goroutine, and do nothing on nil.
 type sessionFiles struct {
 	t       *transcript
 	source  runtimes.SessionFile
@@ -50,26 +49,28 @@ func newSessionFiles(t *transcript, source runtimes.SessionFile, handle func(run
 	return &sessionFiles{t: t, source: source, pattern: pattern, handle: handle, files: map[string]*sessionFile{}}
 }
 
-// hook reads the file whose path rec, a hook's record, contains.
+// hook adds the file whose path rec, a hook's record, contains, and reads every file: the
+// hook of a subagent's end contains the path of its parent's file.
 func (s *sessionFiles) hook(rec runtimes.Record) {
 	if s == nil || rec.Source != runtimes.SourceHooks {
 		return
 	}
-	rel, ok := strings.CutPrefix(s.source.PathIn(rec.Record), s.t.resume.Prefix)
+	s.add(s.source.PathIn(rec.Record))
+	s.read()
+}
+
+// add adds the file at path, unless it is one that no session file has or the limit is
+// reached.
+func (s *sessionFiles) add(path string) {
+	rel, ok := strings.CutPrefix(path, s.t.resume.Prefix)
 	if !ok || !s.pattern.matches(rel) {
 		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	f := s.files[rel]
-	if f == nil {
-		if len(s.files) == maxSessionFiles {
-			return
-		}
-		f = &sessionFile{}
-		s.files[rel] = f
+	if s.files[rel] == nil && len(s.files) < maxSessionFiles {
+		s.files[rel] = &sessionFile{}
 	}
-	s.readFile(rel, f)
 }
 
 // read reads every file.

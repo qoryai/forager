@@ -2391,7 +2391,7 @@ The runtime's, produced by a descriptor from what the runtime reports:
 | `dev.qory.runtime.turn_failed` | a turn ended on an API error | `session_id`, `error`, `details`, `message` |
 | `dev.qory.runtime.subagent_started` | a subagent was spawned | `session_id`, `agent_id`, `agent_type`, `parent_agent_id` |
 | `dev.qory.runtime.subagent_finished` | a subagent finished | the same, `message`, `background_tasks` |
-| `dev.qory.runtime.text` | the runtime printed a text or thinking block, of the main conversation or of a subagent, on its standard output | `session_id`, `text`, `kind`, `role`, `agent_id`, `agent_type`, `message_id`, `truncated` |
+| `dev.qory.runtime.text` | the runtime printed a text or thinking block, of the main conversation or of a subagent, on its standard output, or wrote a subagent's text in its session file | `session_id`, `text`, `kind`, `role`, `agent_id`, `agent_type`, `message_id`, `truncated` |
 | `dev.qory.runtime.notification` | the runtime notified its user: waiting for a permission, idle | `session_id`, `kind`, `message`, `title` |
 | `dev.qory.runtime.ended` | the runtime closed its session | `session_id`, `reason` |
 | `dev.qory.runtime.result` | a non-interactive session printed its result, or a launch of a runtime with `result: exit`, such as Codex, ended | `session_id`, `outcome`, `is_error`, `turns`, `duration_ms`, `cost_usd`, `result`, `usage` |
@@ -2549,18 +2549,20 @@ Absent `parent_agent_id` means the main agent started the subagent, or the runti
 not report the parent.
 
 **Text.** `dev.qory.runtime.text` is one text block or thinking block that the runtime
-printed on its standard output, of the main conversation or of a subagent: `text`, the
-block's text unchanged; `kind`, `text` for a reply and `thinking` for the model's
-reasoning; `role`, who wrote the message, in the runtime's words; `message_id`, the
-runtime's id of the message, the same for each block of one message; and `agent_id`
-and `agent_type`, absent for the main conversation. Only a session on pipes has it.
-Claude Code prints the blocks with `--output-format stream-json --verbose`, and a
-subagent's blocks with `--forward-subagent-text` as well, 2.1.292 and later. Its
-descriptor maps each text and thinking block of an assistant message, and each text
-block of a subagent's user message, the prompt that drives the subagent. It maps no user
-message of the main conversation, so a skill's expanded prompt is no text event. Claude
-Code 2.1.316 prints a thinking block with empty text, and its event has `text` `""`. An
-interactive session has no text events. The text is also in the session's
+printed on its standard output, of the main conversation or of a subagent, or that it
+wrote in a subagent's session file: `text`, the block's text unchanged; `kind`, `text` for
+a reply and `thinking` for the model's reasoning; `role`, who wrote the message, in the
+runtime's words; `message_id`, the runtime's id of the message, the same for each block of
+one message; and `agent_id` and `agent_type`, absent for the main conversation. Only a
+session on pipes has it. Claude Code prints the blocks with `--output-format stream-json
+--verbose`, and a subagent's blocks with `--forward-subagent-text` as well, 2.1.292 and
+later. Its descriptor maps each text and thinking block of an assistant message, and each
+text block of a subagent's user message, the prompt that drives the subagent. It maps no
+user message of the main conversation, so a skill's expanded prompt is no text event.
+Claude Code 2.1.316 prints a thinking block with empty text, and its event has `text`
+`""`. An interactive session has no text events. The text is also in the session's
+`dev.qory.run.log`. Codex prints the main agent's blocks alone. A subagent's texts come
+from its session file, behind a wall alone and without its reasoning, so they are not in
 `dev.qory.run.log`.
 
 **A tool's result.** `dev.qory.runtime.tool_result` is what the runtime gave the model
@@ -7034,26 +7036,29 @@ forwarder exits 0 and prints nothing, which every hook interface reads as no dec
 so an installed hook observes and never changes what the runtime does.
 
 `session_file`: the file each agent of the runtime writes its session in, which reports
-the calls that failed. It needs `hooks`, and a `resume` with a `subagent_path` and a
-`prefix` that starts with `${<resume.home_var>}/` or `/`. `format` is `jsonl`.
-`path_from` names the member of a hook's input that contains the file's path, such as
-`transcript_path`. `turn_ends` and `turn_starts` are lists of matches, as in a rule: no
-rule maps a line after one that `turn_ends` matches, up to the next that `turn_starts`
-matches, since a command that the runtime stops at the turn's end did not fail.
+the calls that failed and the subagents' texts. It needs `hooks`, and a `resume` with a
+`subagent_path` and a `prefix` that starts with `${<resume.home_var>}/` or `/`. `format`
+is `jsonl`. `path_from` names the member of a hook's input that contains the file's path,
+such as `transcript_path`. `turn_ends` and `turn_starts` are lists of matches, as in a
+rule: no rule maps a line after one that `turn_ends` matches, up to the next that
+`turn_starts` matches, since a command that the runtime stops at the turn's end did not
+fail.
 
 The session reads a file once a hook named it and `subagent_path` matches it, at each
-hook that names it, each second and at the runtime's end. It reads whole lines, from the
-file's length before the launch on, of at most 256 files. It opens and checks a file as it
-does the transcript: no symbolic link, one hard link behind a wall, at most 64 MiB. It
-reads no more of a file that became shorter, was replaced or has a line over 8 MiB. A
-line that no rule matches gives no event, and no log line.
+hook, each second and at the runtime's end. It reads whole lines, from the file's length
+before the launch on, of at most 256 files. It opens and checks a file as it does the
+transcript: no symbolic link, one hard link behind a wall, at most 64 MiB. It reads no
+more of a file that became shorter, was replaced or has a line over 8 MiB. A line that no
+rule matches gives no event, and no log line.
 
-A rule of `session_file` produces `dev.qory.runtime.tool_failed` alone, with the call's
-`tool_use_id`. The event has the other fields of the call's
-`dev.qory.runtime.tool_started`, and takes the place of its
+A rule of `session_file` produces `dev.qory.runtime.tool_failed` or
+`dev.qory.runtime.text`. A failure has the call's `tool_use_id`. The event has the other
+fields of the call's `dev.qory.runtime.tool_started`, and takes the place of its
 `dev.qory.runtime.tool_finished`: a call has one end, the first the session reads. A
 failure of a call that no hook started gives no event, and neither does one past 1024
-calls without an end or 16 MiB of their data.
+calls without an end or 16 MiB of their data. A text has the agent's id in `agent_id` and
+the session's in `session_id`, from `from_started`. A text whose two ids are equal is the
+main agent's, which the output has, and gives no event.
 
 **Rules**: for each source, a match and a target. `match` is a map of dotted paths into
 the record to values: equality with a string, number or boolean, or `{present: true}`.

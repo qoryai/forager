@@ -1500,8 +1500,8 @@ func (r *Run) session(ctx, runCtx context.Context, spec runSpec, rt runtimes.Run
 	closed := errors.Is(context.Cause(runCtx), errRunClosed)
 	cancelLimit()
 	closeSocket()
-	// The failures at the end of the session files, the events the mapper still keeps
-	// back and the end of the runtime's transcript come before the session's exit.
+	// The failures and texts at the end of the session files, the events the mapper still
+	// keeps back and the end of the runtime's transcript come before the session's exit.
 	if tr != nil {
 		tr.sessionFiles.read()
 	}

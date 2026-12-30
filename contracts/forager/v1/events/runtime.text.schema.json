@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://qory.dev/contracts/forager/v1/events/runtime.text.schema.json",
   "title": "dev.qory.runtime.text",
-  "description": "One text block or thinking block the runtime printed on its standard output, of the main conversation or of a subagent.",
+  "description": "One text block or thinking block the runtime printed on its standard output, of the main conversation or of a subagent, or one that it wrote to a subagent's session file.",
   "type": "object",
   "additionalProperties": false,
   "required": ["session_id", "text", "kind"],
