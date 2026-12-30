@@ -1,12 +1,14 @@
 package session
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"os"
 	"os/signal"
 	"runtime"
 	"strconv"
+	"strings"
 	"syscall"
 	"unsafe"
 
@@ -99,6 +101,90 @@ var prctl = unix.Prctl
 // prctl when it cannot.
 func undumpable() error {
 	return prctl(unix.PR_SET_DUMPABLE, 0, 0, 0, 0)
+}
+
+// commandOOMRaise is what [raiseCommands] adds to the program's oom_score_adj, out of
+// 1000: the kernel then counts half of the memory limit on top of what a command uses.
+const commandOOMRaise = 500
+
+// raiseCommands raises the oom_score_adj of every process below the process helper that
+// is not in the process group of program, to commandOOMRaise above the program's. A
+// launcher and the program it starts share the group, so neither is raised; a runtime
+// starts each of its commands in a separate group or session. A process whose parent
+// ended is below helper when helper is the container's first process. No value is
+// lowered, and a process of another user, or one that ended, is left as it is.
+//
+// shortcut: a command that fills the memory within a second of its start ends before it
+// is raised, and one in the program's group never is; replace this when a run is lost to
+// either.
+func raiseCommands(helper, program int) {
+	procs := processes()
+	base, err := oomScoreAdj(program)
+	if _, ok := procs[program]; !ok || err != nil {
+		return
+	}
+	want := min(base+commandOOMRaise, 1000)
+	for pid, p := range procs {
+		if p.group == procs[program].group || !below(procs, pid, helper) {
+			continue
+		}
+		if adj, err := oomScoreAdj(pid); err == nil && adj < want {
+			os.WriteFile(oomFile(pid), []byte(strconv.Itoa(want)), 0)
+		}
+	}
+}
+
+// procStat is a process's parent and process group.
+type procStat struct{ parent, group int }
+
+// processes are the processes /proc lists, by pid.
+func processes() map[int]procStat {
+	procs := map[int]procStat{}
+	entries, _ := os.ReadDir("/proc")
+	for _, e := range entries {
+		pid, err := strconv.Atoi(e.Name())
+		if err != nil {
+			continue
+		}
+		b, err := os.ReadFile("/proc/" + e.Name() + "/stat")
+		if err != nil {
+			continue
+		}
+		// The second field is the program's name in parentheses, which may hold spaces
+		// and parentheses; the state, the parent and the group follow it.
+		f := strings.Fields(string(b[bytes.LastIndexByte(b, ')')+1:]))
+		if len(f) < 3 {
+			continue
+		}
+		parent, errParent := strconv.Atoi(f[1])
+		group, errGroup := strconv.Atoi(f[2])
+		if errParent == nil && errGroup == nil {
+			procs[pid] = procStat{parent, group}
+		}
+	}
+	return procs
+}
+
+// below reports whether the process pid is a descendant of the process top.
+func below(procs map[int]procStat, pid, top int) bool {
+	// The table is not read at one moment, so a pid used again could close a circle.
+	for range procs {
+		if pid = procs[pid].parent; pid == top || pid == 0 {
+			break
+		}
+	}
+	return pid == top
+}
+
+// oomFile is the oom_score_adj file of the process pid, and oomScoreAdj its value.
+func oomFile(pid int) string { return "/proc/" + strconv.Itoa(pid) + "/oom_score_adj" }
+
+func oomScoreAdj(pid int) (int, error) {
+	b, err := os.ReadFile(oomFile(pid))
+	if err != nil {
+		return 0, err
+	}
+	return strconv.Atoi(strings.TrimSpace(string(b)))
 }
 
 // exited waits until the process pid has exited, leaves it to be reaped, and reports

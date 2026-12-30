@@ -1169,7 +1169,7 @@ The helper passes on the signals that reach it, such as the stop signal, and exi
 the runtime's exit status. When a signal ended the runtime, the helper ends by the same
 signal, so the run's exit status is the same as without the helper.
 
-### CPU limits
+### CPU and memory limits
 
 With `Limits.CPUs`, the agent's, After's, the setup, the step and the app container show
 as many CPUs as the limit, rounded up, and at most as many as the machine has. The wall
@@ -1195,6 +1195,22 @@ With a limit of 4 on a machine with 18 CPUs:
   does not have it.
 - A container gets no copies under a runtime that `wall/nest-runtimes.json` does not
   list, such as `runsc`: a bind there is not tested with it.
+
+When the memory of `Limits.Memory` runs out, the kernel ends one process in the
+container. While the runtime runs, `session.Exec` raises the `oom_score_adj` of its
+commands once a second, to 500 above the runtime's, so the kernel ends a command before
+the runtime. The command ends by signal 9, which a shell shows as `Killed` and exit code
+137. A command is a process that the runtime started in a separate process group or
+session, as Claude Code and Codex start their shell commands, and every process below it.
+
+The runtime can still end first when:
+
+- the memory runs out within a second of the command's start;
+- the process that uses the memory is in the runtime's process group, such as an MCP
+  server of Claude Code's, or in a container that the agent started with nested Docker;
+- the runtime uses more memory than the command by over half of the limit;
+- a control group above the container ends all its processes together, as Kubernetes
+  sets a pod's to.
 
 ## Images
 

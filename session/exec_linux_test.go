@@ -62,6 +62,19 @@ func TestTheHelpersExecWaitsWithNothingTheProgramLacks(t *testing.T) {
 	}
 }
 
+// TestTheHelpersExecRaisesACommandNotTheProgram pins the helper's exec while the program
+// runs: within some seconds a command in a separate session has a higher oom_score_adj
+// than the program.
+func TestTheHelpersExecRaisesACommandNotTheProgram(t *testing.T) {
+	out, err := exec.Command(os.Args[0], "exec", "--", "sh", "-c",
+		`was=$(cat /proc/$$/oom_score_adj)
+setsid -w sh -c 'for i in $(seq 100); do test "$(cat /proc/$$/oom_score_adj)" -gt '$was' && echo raised && exit; sleep 0.1; done'
+test "$(cat /proc/$$/oom_score_adj)" = "$was" && echo kept`).CombinedOutput()
+	if err != nil || string(out) != "raised\nkept\n" {
+		t.Errorf("%v: %q; want the command raised and the program's value kept", err, out)
+	}
+}
+
 // TestTheHelpersExecEndsByAFaultsSignal pins the end of the helper's exec by a signal
 // the Go runtime handles itself, QUIT, ABRT and SEGV, and of USR1: the same signal,
 // with no goroutine dump in its place.
