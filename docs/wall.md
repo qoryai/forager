@@ -1176,7 +1176,6 @@ as many CPUs as the limit, rounded up, and at most as many as the machine has. T
 binds read-only copies of the machine's files, cut to its first CPUs:
 
 - `/proc/stat`
-- `/proc/cpuinfo`
 - `/sys/devices/system/cpu/online`
 
 With a limit of 4 on a machine with 18 CPUs:
@@ -1184,7 +1183,8 @@ With a limit of 4 on a machine with 18 CPUs:
 | Program | Shows |
 |---|---|
 | Node's `os.cpus()`, Python's `os.cpu_count()`, `getconf _NPROCESSORS_ONLN` | 4 |
-| `nproc`, Go's `runtime.NumCPU()` | 18: they count the CPUs a process may run on, which the limit does not change |
+| `nproc`, Go's `runtime.NumCPU()`, Ruby's `Etc.nprocessors`; on Alpine (musl) also Python's `os.cpu_count()` and `getconf` | 18: they count the CPUs a process may run on, which the limit does not change |
+| `/proc/cpuinfo` | 18: Chromium on arm64 crashes beside a shorter copy |
 | `top` | 4 CPUs and no CPU use: the copy of `/proc/stat` does not change |
 
 - A container that the agent starts with nested Docker shows the machine's CPUs.

@@ -21,13 +21,13 @@ import (
 // The files a program counts the machine's CPUs from. The engine's --cpus changes none
 // of them.
 const (
-	statFile    = "/proc/stat"
-	cpuinfoFile = "/proc/cpuinfo"
-	onlineFile  = "/sys/devices/system/cpu/online"
+	statFile   = "/proc/stat"
+	onlineFile = "/sys/devices/system/cpu/online"
 )
 
-// cpuFiles are the files [dockerEnclosure.cpuMounts] binds.
-var cpuFiles = []string{statFile, cpuinfoFile, onlineFile}
+// cpuFiles are the files [dockerEnclosure.cpuMounts] binds. /proc/cpuinfo is not one:
+// Chromium on arm64 crashes when it lists fewer CPUs than the process may run on.
+var cpuFiles = []string{statFile, onlineFile}
 
 // cpuFilesArg is the one argument with which [Relay] prints the machine's [cpuFiles]
 // and returns.
@@ -110,40 +110,27 @@ func cpuCount(cpus string) int {
 	return int(min(math.Ceil(f), math.MaxInt32))
 }
 
-// cpuLine is the line of one CPU in /proc/stat, and cpuBlock the first line of one CPU's
-// block in /proc/cpuinfo, on amd64 and arm64.
-var (
-	cpuLine  = regexp.MustCompile(`^cpu[0-9]+ `)
-	cpuBlock = regexp.MustCompile(`^processor\s*:`)
-)
+// cpuLine is the line of one CPU in /proc/stat.
+var cpuLine = regexp.MustCompile(`^cpu[0-9]+ `)
 
 // firstCPUs is content, the machine's file at p of [cpuFiles], with its first n CPUs
 // alone. What the file says of no single CPU stays, such as the sum over all CPUs in
 // /proc/stat.
 func firstCPUs(p, content string, n int) string {
-	switch p {
-	case statFile:
-		return firstOf(content, "\n", cpuLine, n)
-	case cpuinfoFile:
-		return firstOf(content, "\n\n", cpuBlock, n)
+	if p != statFile {
+		return firstIDs(content, n)
 	}
-	return firstIDs(content, n)
-}
-
-// firstOf is content without the parts, split by sep, that shape matches after the
-// first n that it matches.
-func firstOf(content, sep string, shape *regexp.Regexp, n int) string {
 	var out []string
-	for _, part := range strings.Split(content, sep) {
-		if shape.MatchString(part) {
+	for _, line := range strings.Split(content, "\n") {
+		if cpuLine.MatchString(line) {
 			if n == 0 {
 				continue
 			}
 			n--
 		}
-		out = append(out, part)
+		out = append(out, line)
 	}
-	return strings.Join(out, sep)
+	return strings.Join(out, "\n")
 }
 
 // firstIDs is a list of CPUs as the kernel writes one, such as 0-3,8-11, cut to its
