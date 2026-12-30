@@ -552,6 +552,9 @@ type dockerEnclosure struct {
 	// etc is what [dockerEnclosure.imageEtc] read of the image's /etc/passwd and
 	// /etc/group, by path, nil until it reads them.
 	etc map[string]etcFile
+	// cpus are the machine's [cpuFiles] by path, nil until [dockerEnclosure.cpuMounts]
+	// reads them.
+	cpus map[string]string
 	// config is the image's Config once [dockerEnclosure.imageConfig] read it, configRead
 	// true then: the enclosure's image does not change.
 	config     *imageConf
@@ -1455,7 +1458,8 @@ func (e *dockerEnclosure) firstUse(ctx context.Context, ca []byte) (string, erro
 // for the wall's user are bound read-only, [dockerEnclosure.userMounts], and so are the
 // session's environment file at [SessionEnvPath], [dockerEnclosure.sessionEnv], and,
 // with an authority, the copies of the image's trust stores, [dockerEnclosure.trustMounts]. The
-// session calls it once for each session. With l.Nest the agent's container starts
+// session calls it once for each session. A CPU limit adds the copies of
+// [dockerEnclosure.cpuMounts], here and in the four other containers with l.Limits. With l.Nest the agent's container starts
 // the run's Docker daemon (Request.Docker), with the options the run's runtime needs for
 // it, [dockerEnclosure.nestOptions]. Without it, when [dockerEnclosure.capsIgnored], the
 // container starts through [Nest] with --no-daemon, which drops every capability and
@@ -1522,6 +1526,10 @@ func (e *dockerEnclosure) Wrap(ctx context.Context, l Launch) (Launch, error) {
 	if err != nil {
 		return Launch{}, err
 	}
+	cpus, err := e.cpuMounts(ctx, "agent", e.req.Runtime, l)
+	if err != nil {
+		return Launch{}, err
+	}
 	sessionEnv, err := e.sessionEnv(ctx, env, l.Unset, l.Interactive, l.Nest)
 	if err != nil {
 		return Launch{}, err
@@ -1571,6 +1579,7 @@ func (e *dockerEnclosure) Wrap(ctx context.Context, l Launch) (Launch, error) {
 		run = append(run, "--sysctl", "net.ipv6.conf.default.disable_ipv6=1")
 	}
 	run = append(run, limits...)
+	run = append(run, cpus...)
 	run = append(run, "--env-file", envFile, "--workdir", l.Dir, "--mount", helper)
 	for _, m := range mounts {
 		run = append(run, "--mount", m)
@@ -1702,6 +1711,10 @@ func (e *dockerEnclosure) WrapAfter(ctx context.Context, l Launch) (Launch, erro
 	if err != nil {
 		return Launch{}, err
 	}
+	cpus, err := e.cpuMounts(ctx, "after", e.req.Runtime, l)
+	if err != nil {
+		return Launch{}, err
+	}
 	run := []string{"run", "--rm", "--name", e.after(), "--label", e.label(), "--network", e.inside()}
 	if e.req.Runtime != "" {
 		run = append(run, "--runtime", e.req.Runtime)
@@ -1723,6 +1736,7 @@ func (e *dockerEnclosure) WrapAfter(ctx context.Context, l Launch) (Launch, erro
 		run = append(run, "--sysctl", "net.ipv6.conf.default.disable_ipv6=1")
 	}
 	run = append(run, limits...)
+	run = append(run, cpus...)
 	run = append(run, "--env-file", envFile, "--workdir", l.Dir, "--mount", helper)
 	for _, m := range mounts {
 		run = append(run, "--mount", m)
@@ -1936,6 +1950,10 @@ func (e *dockerEnclosure) StartSetup(ctx context.Context, l Launch) error {
 	if err != nil {
 		return err
 	}
+	cpus, err := e.cpuMounts(ctx, who, e.req.Runtime, l)
+	if err != nil {
+		return err
+	}
 	run := []string{"run", "--detach", "--name", e.setupOf(name), "--label", e.label(), "--network", e.insideOf(name)}
 	run = append(run, aliases...)
 	if e.req.Runtime != "" {
@@ -1961,6 +1979,7 @@ func (e *dockerEnclosure) StartSetup(ctx context.Context, l Launch) error {
 		run = append(run, "--sysctl", "net.ipv6.conf.default.disable_ipv6=1")
 	}
 	run = append(run, limits...)
+	run = append(run, cpus...)
 	run = append(run, "--env-file", envFile, "--workdir", l.Dir, "--mount", helper)
 	for _, m := range mounts {
 		run = append(run, "--mount", m)
@@ -2131,8 +2150,8 @@ func (e *dockerEnclosure) Binds(l Launch) ([]Bind, error) {
 }
 
 // makeTemp makes the private directory that holds the run's environment files, the
-// copies of the image's /etc/passwd and /etc/group, the bundle and the copies of the
-// trust stores, once.
+// copies of the image's /etc/passwd and /etc/group, the copies of the machine's
+// [cpuFiles], the bundle and the copies of the trust stores, once.
 func (e *dockerEnclosure) makeTemp() error {
 	if e.temp != "" {
 		return nil
@@ -3166,8 +3185,8 @@ func (e *dockerEnclosure) relayListens(ctx context.Context, relay string) error 
 const closeWait = 30 * time.Second
 
 // Close removes the containers and the networks, newest first, and the private
-// directory with the environment files, the copies of /etc/passwd and /etc/group, the
-// bundle and the copies of the trust stores. A docker rm that fails with
+// directory with the environment files, the copies of /etc/passwd and /etc/group, of the
+// machine's [cpuFiles] and of the trust stores, and the bundle. A docker rm that fails with
 // [noSuchContainer]'s text is not an error, one whose removal is in progress waits for
 // its end, [dockerEnclosure.awaitRemoval], and a network rm that fails with
 // [goneAlready]'s text is not an error. Every other failure is: a docker rm that fails

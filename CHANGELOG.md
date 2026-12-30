@@ -3037,6 +3037,11 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Added
 
+- With `Limits.CPUs`, the agent's, After's, the setup, the step and the app container
+  show as many CPUs as the limit, rounded up, in `/proc/stat`, `/proc/cpuinfo` and
+  `/sys/devices/system/cpu/online`. Before, Node, Python and other tools counted the
+  machine's CPUs and started too many workers. `nproc` still shows the machine's, and
+  `top` shows no CPU use. `docs/wall.md`, CPU limits, has the details.
 - Nested Docker under `runc` in a pod with a user namespace, without Sysbox in the pod.
   To set it up, start the pod with `hostUsers: false`, block `binfmt_misc` on the node,
   and give the image `runtime: runc` and `docker: true`. The agent's container of a

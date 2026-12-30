@@ -90,6 +90,10 @@ func (e *dockerEnclosure) CreateApp(ctx context.Context, l Launch, pull []string
 	if err != nil {
 		return Launch{}, err
 	}
+	cpus, err := e.cpuMounts(ctx, "app", e.req.Runtime, l)
+	if err != nil {
+		return Launch{}, err
+	}
 	options, filter := e.appFilter()
 	create := []string{"create", "--name", e.app(), "--label", e.label(), "--network", e.inside(), "--network-alias", AppAlias}
 	if e.req.Runtime != "" {
@@ -101,6 +105,7 @@ func (e *dockerEnclosure) CreateApp(ctx context.Context, l Launch, pull []string
 	create = append(create, options...)
 	create = append(create, "--no-healthcheck")
 	create = append(create, limits...)
+	create = append(create, cpus...)
 	create = append(create, "--env-file", envFile, "--workdir", appWorkspace, "--mount", helper)
 	if bundle != "" {
 		create = append(create, "--mount", bundle)

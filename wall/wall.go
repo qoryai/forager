@@ -382,7 +382,8 @@ type Unbound struct {
 // Limits are the resources an enclosure gives the agent. A zero field is no limit of
 // the run's: the engine's own default stands.
 type Limits struct {
-	// CPUs is how many processors' worth of time, a decimal number: 2, 1.5.
+	// CPUs is how many processors' worth of time, a decimal number: 2, 1.5. The files
+	// programs count CPUs from show that many, rounded up.
 	CPUs string
 	// Memory is the most memory, a number of bytes with an optional unit of b, k, m or
 	// g: 8g.

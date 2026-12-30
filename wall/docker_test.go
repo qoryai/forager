@@ -130,6 +130,8 @@ type recorder struct {
 	stepState string
 	// stepSize is what docker inspect --size of the step container prints.
 	stepSize string
+	// cpus are the machine's [cpuFiles] that the relay prints.
+	cpus map[string]string
 	// info is what docker info prints for the step's engine check: the security options
 	// as JSON, then the default runtime; seccomp with the built-in profile and runc when
 	// empty.
@@ -319,6 +321,8 @@ func (r *recorder) output(_ context.Context, argv, env []string) ([]byte, error)
 		r.user = r.pulledUser
 	}
 	switch {
+	case strings.HasSuffix(line, " "+cpuFilesArg):
+		return json.Marshal(r.cpus)
 	case strings.Contains(line, " image inspect --format '{{json .RepoDigests}}' ") && r.stderr != "":
 		return nil, &exec.ExitError{Stderr: []byte(r.stderr + "\n")}
 	case strings.Contains(line, " image inspect --format '{{json .RepoDigests}}' ") && r.down:
