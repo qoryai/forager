@@ -148,6 +148,28 @@ func TestASetupInTheWallPrintsSessionSecretsMasked(t *testing.T) {
 	noneIn(t, "the record's run.log chunks", runLogText(t, events(t, res)), finds...)
 }
 
+// TestTheFirstLinesOfTheAgentHaveNoLineOfASessionSecret pins an agent whose first output is
+// a session secret of several lines, one line at a time: each is ***, in the record and in
+// what the gateway received.
+func TestTheFirstLinesOfTheAgentHaveNoLineOfASessionSecret(t *testing.T) {
+	sp, g := specGateway(t)
+	answerSessionSecrets(g)
+	sp.Wall, sp.Image, sp.Mounts = &openWall{}, "example.com/agent:1", []wall.Mount{{Path: sp.Dir}}
+	sp.Forwarder = nil
+	sp.Command, sp.Args = installedShell, []string{"-c", `printf '%s\n' "$SIGNING_KEY" | while read -r line; do printf '> %s\n' "$line"; sleep 0.1; done`}
+	res, err := run(context.Background(), sp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = "> -----BEGIN FIXTURE KEY-----\n> ***\n> ***\n> -----END FIXTURE KEY-----\n"
+	if sent := noneSent(t, g, "fake-pem-line"); sent != want {
+		t.Errorf("the gateway's run.log chunks %q, want %q", sent, want)
+	}
+	if got := runLogText(t, events(t, res)); got != want {
+		t.Errorf("the record's run.log chunks %q, want %q", got, want)
+	}
+}
+
 // TestASetupContainerPrintsSessionSecretsMasked pins Setup's container printing a
 // session secret with line breaks and one over 4096 bytes: its step's lines have ***
 // in their places, and no line of either.

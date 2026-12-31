@@ -385,14 +385,15 @@ func (r *Run) addServerValues(values map[string]string) {
 	}
 }
 
-// addSessionSecrets adds to the run's masker each of values, the server's session
-// secrets by name, of minServerMask characters or more, every name included. A value that
-// ends in line breaks is added without them too, when that leaves minServerMask characters
-// or more: a program often prints a secret without the break it was saved with. A value
-// the masker refuses, past its mask.MaxSecrets different values, is not masked, and is
-// one Report line with its name, as in addServerValues. Each value has at most
-// mask.MaxSecretSize bytes already: the link refuses a run answer with a session
-// secret's value of more than sealed.MaxValueBytes bytes, the same 16384.
+// addSessionSecrets adds to the run's masker each of values, the server's session secrets
+// by name, of minServerMask characters or more, every name included. A value that ends in
+// line breaks is added without them too, when that leaves minServerMask characters or
+// more: a program often prints a secret without the break it was saved with. Of a value of
+// several lines, the lines that are secret without the others are masked too, see
+// [mask.Masker.AddSecret]. A value the masker refuses, past its mask.MaxSecrets different
+// values, is not masked, and is one Report line with its name, as in addServerValues. Each
+// value has at most mask.MaxSecretSize bytes already: the link refuses a run answer with a
+// session secret's value of more than sealed.MaxValueBytes bytes, the same 16384.
 func (r *Run) addSessionSecrets(values map[string]string) {
 	for _, name := range slices.Sorted(maps.Keys(values)) {
 		v := values[name]

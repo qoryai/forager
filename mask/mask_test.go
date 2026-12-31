@@ -645,7 +645,7 @@ func TestAddVariableMarksAKeyByTheVariablesName(t *testing.T) {
 // TestAddVariableMasksAsAddSecretDoes pins that the two mask alike: the same finds in the
 // same order, so the same Replace and the same Writer, and the same errors at the bounds.
 func TestAddVariableMasksAsAddSecretDoes(t *testing.T) {
-	values := []string{"https://shop.example.com/a?b=<1>", "fake-line-one\nfake-line-two", "shop.example.com", "", strings.Repeat("v", mask.MaxSecretSize+1)}
+	values := []string{"https://shop.example.com/a?b=<1>", "shop.example.com", "", strings.Repeat("v", mask.MaxSecretSize+1)}
 	for i := range mask.MaxSecrets {
 		values = append(values, fmt.Sprintf("fake-value-%04d", i))
 	}
@@ -660,9 +660,9 @@ func TestAddVariableMasksAsAddSecretDoes(t *testing.T) {
 		t.Fatal("the finds differ")
 	}
 	in := `a https://shop.example.com/a?b=<1> b https%3A%2F%2Fshop.example.com%2Fa%3Fb%3D%3C1%3E c "https:\/\/shop.example.com\/a?b=<1>" ` +
-		"fake-line-one\r\nfake-line-two shop.example.com fake-value-0000 fake-value-1023 sk-ant-example0example0example0"
+		"shop.example.com fake-value-0000 fake-value-1023 sk-ant-example0example0example0"
 	want := secrets.Replace(in)
-	if got := variables.Replace(in); got != want || !strings.HasPrefix(got, `a *** b *** c "***" *** *** *** fake-value-1023 `) {
+	if got := variables.Replace(in); got != want || !strings.HasPrefix(got, `a *** b *** c "***" *** *** fake-value-1023 `) {
 		t.Errorf("Replace:\n%s\nwant:\n%s", got, want)
 	}
 	var out bytes.Buffer

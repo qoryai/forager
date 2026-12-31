@@ -95,7 +95,7 @@ func TestTheRunMasksItsSessionSecrets(t *testing.T) {
 // TestASessionSecretIsMaskedWithoutTheLineBreaksAtItsEnd pins addSessionSecrets for a value
 // that ends in line breaks: the masker replaces it, and HasSecret finds it, with them and
 // without them. The spaces around it stay part of it, a single line of a longer secret is
-// not masked, and neither is what is left when that has under 8 characters.
+// masked too, and what is left when that has under 8 characters is not.
 func TestASessionSecretIsMaskedWithoutTheLineBreaksAtItsEnd(t *testing.T) {
 	for _, c := range []struct {
 		value, text, want string
@@ -112,9 +112,9 @@ func TestASessionSecretIsMaskedWithoutTheLineBreaksAtItsEnd(t *testing.T) {
 		{"1234567\n", "a 1234567\nb", "a ***b", true},
 		{"12345678\n", "a 12345678 b", "a *** b", true},
 		{"fake-line-one\nfake-line-two\n", "a fake-line-one\nfake-line-two b", "a *** b", true},
-		{"fake-line-one\nfake-line-two\n", "a fake-line-one b fake-line-two c", "a fake-line-one b fake-line-two c", false},
+		{"fake-line-one\nfake-line-two\n", "a fake-line-one b fake-line-two c", "a *** b *** c", true},
 		{" fake-value \n", "a fake-value b", "a***b", true},
-		{"\nfake-value\n", "a fake-value b", "a fake-value b", false},
+		{"\nfake-value\n", "a fake-value b", "a *** b", true},
 	} {
 		r := &Run{masker: mask.New(), passwords: &mask.Masker{}}
 		r.addSessionSecrets(map[string]string{"SIGNING_KEY": c.value})
@@ -136,7 +136,7 @@ func TestASessionSecretWithALineBreakPastTheCapIsOneReportLine(t *testing.T) {
 		for i := range mask.MaxSecrets - room {
 			r.masker.AddSecret(fmt.Appendf(nil, "fake-filler-%04d", i))
 		}
-		r.addSessionSecrets(map[string]string{"SIGNING_KEY": "fake-value\n"})
+		r.addSessionSecrets(map[string]string{"SIGNING_KEY": "fake-line-one\nfake-line-two\n"})
 		want := []string{"the session secret SIGNING_KEY is not masked: the run's masker has 1024 values already"}
 		if !slices.Equal(lines, want) {
 			t.Errorf("with room for %d, the Report lines %q, want %q", room, lines, want)

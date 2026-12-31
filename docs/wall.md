@@ -134,7 +134,7 @@ You need:
 
 - the `docker` command, with an engine behind it; for [nested Docker](#nested-docker),
   Docker Engine 28 or later;
-- [`qory`](https://github.com/qoryai/qory) 0.7.0 or later;
+- the latest release of [`qory`](https://github.com/qoryai/qory);
 - an image of yours that contains your toolchain. The wall builds none. The image does
   not need the runtime: the wall mounts the folder the runtime is installed in on the
   node, read-only ([the runtime's folder](#the-runtimes-folder)).
