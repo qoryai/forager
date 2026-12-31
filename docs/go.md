@@ -2005,17 +2005,23 @@ a masker you pass as it is: call its `Clear` once your writers are flushed. With
 `Masker`, the run makes one with `mask.New()`, which masks the server's values, apart
 from `QORY_RUN_SYSTEM`'s and `QORY_RUN_REPOSITORIES`', the values of the run's session
 secrets of 8 characters or more, whatever their names, and the forwarders' passwords, and
-`Close` overwrites its copies.
+`Close` clears it.
 
 A session secret that ends in line breaks is masked without them too, when 8 characters or
-more are left. A single line of a longer secret is not.
+more are left.
+
+`AddSecret` also masks the lines of a value of several lines that are secret without the
+others, such as a line of a private key, the value of `DB_PASSWORD` in a `.env` file or the
+password in a database's address, and `HasSecret` finds them. They do not count toward
+`mask.MaxSecrets`.
 
 To check whether a text contains a secret, such as a line you are about to push, call
 `HasSecret` on the masker: it is true for a text with a secret, in any form the masker
 looks for. It does not look for the key shapes. A variable's value counts as a secret when
 the variable's name tells of a key. The run adds the server's variables with
-`AddVariable(name, value)`, which masks as `AddSecret` does; add the values of `--env` and
-`wall.env` with it too. A name tells of a key when one of its words, in any case, is:
+`AddVariable(name, value)`, which masks the value as `AddSecret` does, and its lines when
+the name tells of a key; add the values of `--env` and `wall.env` with it too. A name
+tells of a key when one of its words, in any case, is:
 
 - `KEY`, `KEYS`, `APIKEY`, `APIKEYS`, `PASS` or `PASSPHRASE`, as the whole word;
 - `TOKEN`, `SECRET`, `PASSWORD` or `CREDENTIAL`, or its plural, or `PASSWD`, also at the end

@@ -185,23 +185,25 @@ func (m *Masker) Add(find, put []byte) {
 	}
 }
 
-// AddSecret adds value in each form Add looks for it in, each replaced with Secret as
-// it is: Secret has no character JSON escapes, and * is a character a URL may have
-// unencoded, so *** also stands in a percent-encoded text, such as a query value. A
-// form the masker has a find for already keeps that find's put, so a proxy password
-// keeps ProxyPassword. A value with a line break is also looked for as a terminal
-// writes it, each \n as \r\n. An empty value adds nothing. AddSecret returns an error,
+// AddSecret adds value in each form Add looks for it in, each replaced with Secret as it
+// is: Secret has no character JSON escapes, and * is a character a URL may have unencoded,
+// so *** also stands in a percent-encoded text, such as a query value. A form the masker
+// has a find for already keeps that find's put, so a proxy password keeps ProxyPassword. A
+// value with a line break is also looked for as a terminal writes it, each \n as \r\n, and
+// by the lines that are secret without the others, such as one of a key. Such a line does
+// not count toward MaxSecrets. An empty value adds nothing. AddSecret returns an error,
 // and adds nothing, for a value of more than MaxSecretSize bytes, and for a value the
-// masker does not have yet once it has MaxSecrets different values; a value it has
-// already does not count again. The error contains no value. value stays the caller's
-// to clear; AddSecret keeps copies.
+// masker does not have yet once it has MaxSecrets different values; a value it has already
+// does not count again. The error contains no value. value stays the caller's to clear;
+// AddSecret keeps copies.
 func (m *Masker) AddSecret(value []byte) error { return m.addValue(value, false) }
 
-// AddVariable adds the value of the variable name as [Masker.AddSecret] adds a value,
-// with the same finds, bounds and errors. [Masker.HasSecret] looks for it only when the
-// name tells of a key, or when the value was added another way too, before or after. A
-// name tells of a key when a word of it is one such as KEY, TOKEN, SECRET or PASSWORD (the
-// list is in docs/go.md).
+// AddVariable adds the value of the variable name as [Masker.AddSecret] adds a value, with
+// the same bounds and errors, and by the lines that are secret without the others when the
+// name tells of a key. [Masker.HasSecret] looks for the value only when the name tells of
+// a key, or when the value was added another way too, before or after. A name tells of a
+// key when a word of it is one such as KEY, TOKEN, SECRET or PASSWORD (the list is in
+// docs/go.md).
 func (m *Masker) AddVariable(name string, value []byte) error {
 	return m.addValue(value, !keyName(name))
 }
@@ -227,6 +229,13 @@ func (m *Masker) addValue(value []byte, plain bool) error {
 	}
 	if bytes.IndexByte(value, '\n') >= 0 {
 		m.addPair(bytes.ReplaceAll(value, []byte("\n"), []byte("\r\n")), []byte(Secret), plain)
+	}
+	if !plain && bytes.ContainsAny(value, "\r\n") {
+		for _, line := range secretLines(string(value)) {
+			for _, form := range forms {
+				m.addPair(form([]byte(line)), []byte(Secret), false)
+			}
+		}
 	}
 	return nil
 }

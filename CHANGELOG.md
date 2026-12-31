@@ -2006,6 +2006,8 @@ release may change what an existing document does, and says so under Upgrading.
 
 #### Security
 
+- `mask.Masker` masks a secret of several lines whole and by its lines, such as a line of a
+  private key.
 - `golang.org/x/text` is 0.45.0. Versions before 0.41.0 could hang or crash on invalid input.
 - With nested Docker the agent reaches the inner daemon only through a filter on
   `/var/run/docker.sock`; `dockerd` listens on `/run/qory/dockerd/docker.sock`, which only
